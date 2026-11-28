@@ -415,7 +415,7 @@ describe('UsersService — public profile trust fields', () => {
   });
 });
 
-describe('UsersService — profile createdAt', () => {
+describe('UsersService — own profile', () => {
   let service: UsersService;
   let query: jest.Mock;
 
@@ -476,6 +476,31 @@ describe('UsersService — profile createdAt', () => {
     const profile = await service.getProfile(USER);
     // Must not throw and must be a parseable ISO timestamp.
     expect(Number.isNaN(Date.parse(profile.createdAt))).toBe(false);
+  });
+
+  it.each([
+    { approval: 'false', set: 'bio = $2, updated_at', params: [USER, 'Updated bio'] },
+    {
+      approval: 'true',
+      set: 'bio = $2, open_to_dating = $3, seeking_genders = $4, updated_at',
+      params: [USER, 'Updated bio', false, []],
+    },
+  ])('writes dating fields on profile edits only with approval $approval', async ({ approval, set, params }) => {
+    const previousEnv = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      NEXUS_DATING_ENABLED: 'true',
+      NEXUS_DATING_RC1_APPROVED: approval,
+    });
+    try {
+      query.mockResolvedValueOnce([]);
+      mockProfileReads(null);
+
+      await service.updateProfile(USER, { bio: 'Updated bio', openToDating: false, seekingGenders: [] });
+
+      expect(query.mock.calls[0]).toEqual([expect.stringContaining(`UPDATE users SET ${set}`), params]);
+    } finally {
+      previousEnv.restore();
+    }
   });
 });
 
@@ -542,3 +567,33 @@ describe('UsersService — deleteAccount', () => {
     expect(runnerQuery).not.toHaveBeenCalled();
   });
 });
+
+
+describe('UsersService — private S3 media delivery', () => {
+  it('returns a signed URL for a photo owned by the requested user', async () => {
+    const userId = '11111111-1111-4111-8111-111111111111';
+    const mediaUrl = 'https://g88-uploads-dev.s3.eu-north-1.amazonaws.com/photos/11111111-1111-4111-8111-111111111111/photo.jpg';
+    const signedUrl = 'https://signed.example/read';
+    const query = jest.fn().mockResolvedValue([
+      { id: 'photo-1', url: mediaUrl, position: 0, created_at: new Date().toISOString() },
+    ]);
+    const mediaReadUrl = jest.fn().mockResolvedValue(signedUrl);
+    const mod = await Test.createTestingModule({
+      providers: [
+        UsersService,
+        { provide: getDataSourceToken(), useValue: { query } as unknown as DataSource },
+        { provide: PresenceService, useValue: {} },
+        { provide: MessagingService, useValue: {} },
+        { provide: S3Service, useValue: { mediaReadUrl } },
+        { provide: BlocksService, useValue: {} },
+      ],
+    }).compile();
+    const service = mod.get(UsersService);
+
+    const photos = await service.listPhotos(userId);
+
+    expect(photos[0]?.url).toBe(signedUrl);
+    expect(mediaReadUrl).toHaveBeenCalledWith(mediaUrl, userId);
+  });
+});
+

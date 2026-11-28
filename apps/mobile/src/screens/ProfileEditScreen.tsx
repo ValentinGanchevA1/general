@@ -269,8 +269,7 @@ export function ProfileEditScreen(): React.JSX.Element {
       showGender,
       showOrientation,
       showNationality,
-      openToDating: DATING_ENABLED && openToDating,
-      seekingGenders: DATING_ENABLED ? seekingGenders : [],
+      ...(DATING_ENABLED ? { openToDating, seekingGenders } : {}),
     }));
     if (updateProfile.fulfilled.match(result)) navigation.goBack();
   };

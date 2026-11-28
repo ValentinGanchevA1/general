@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 const source = readFileSync(
   fileURLToPath(new URL('../../.github/workflows/android-release.yml', import.meta.url)),
   'utf8',
-);
+).replace(/\r\n/g, '\n');
 
 function stepBody(name) {
   const header = `      - name: ${name}\n`;
@@ -38,6 +38,27 @@ describe('Android Play Release safety policy', () => {
       stepCondition('Note when publish was skipped'),
       "github.event_name != 'workflow_dispatch' || inputs.publish != true || env.HAS_PLAY_SA != 'true'",
     );
+  });
+
+  it('uses the production Android version in the app and Sentry release metadata', () => {
+    const appConstants = readFileSync(
+      new URL('../../apps/mobile/src/constants/app.ts', import.meta.url),
+      'utf8',
+    );
+    const appGradle = readFileSync(
+      new URL('../../apps/mobile/android/app/build.gradle', import.meta.url),
+      'utf8',
+    );
+    const nativeVersion = appGradle.match(
+      /versionName\(\s*nexusWorldsQaApplicationId\s*\?\s*"[^"]+"\s*:\s*"([^"]+)"\s*\)/,
+    )?.[1];
+    const appVersion = appConstants.match(/export const APP_VERSION = '([^']+)'/)?.[1];
+    const sentryVersion = stepBody('Resolve and validate version code')
+      .match(/SENTRY_RELEASE=com\.g88@([^+\s]+)\+\$VERSION_CODE/)?.[1];
+
+    assert.ok(nativeVersion, 'Missing production Android versionName');
+    assert.equal(appVersion, nativeVersion, 'APP_VERSION must match the production versionName');
+    assert.equal(sentryVersion, nativeVersion, 'Sentry upload release must match versionName');
   });
 
   it('requires verifiable AAB signature and rejects debug certificates', () => {
