@@ -2,8 +2,8 @@
 // (About / Help & Support / Privacy). Keep in one place so the version string
 // and contact address don't drift between screens.
 
-/** Marketing/display version shown on About + Profile footer. */
-export const APP_VERSION = '1.0.0';
+/** App version shown in the UI and used for Sentry release metadata. */
+export const APP_VERSION = '1.0.1';
 
 /** Support + data-request contact. Mirrors the privacy policy's contact email. */
 export const SUPPORT_EMAIL = 'vganchev6@gmail.com';
