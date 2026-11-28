@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { resolveDatabaseUrl } = require('./preview-db-guard');
+const { configureDatabaseUrl, resolveDatabaseUrl } = require('./preview-db-guard');
 
 const PROD = 'postgresql://prod-user:private-password@db.example:5432/nexus';
 const PREVIEW = 'postgresql://test-user:other-secret@test-db.example:5432/nexus_preview';
@@ -96,4 +96,44 @@ test('production-named service is not treated as a preview', () => {
   assert.equal(resolveDatabaseUrl({
     RENDER_SERVICE_NAME: 'g88-api', IS_PULL_REQUEST: 'false', DATABASE_URL: PROD,
   }), PROD);
+});
+
+test('runtime and migrations use the same dedicated DB when the preview flag is false', () => {
+  const env = {
+    RENDER_SERVICE_NAME: 'g88-api PR #1055',
+    IS_PULL_REQUEST: 'false',
+    DATABASE_URL: PROD,
+    NEXUS_PREVIEW_DATABASE_URL: PREVIEW,
+  };
+  const migrationUrl = resolveDatabaseUrl(env);
+
+  configureDatabaseUrl(env);
+
+  assert.equal(env.DATABASE_URL, PREVIEW);
+  assert.equal(env.DATABASE_URL, migrationUrl);
+});
+
+test('runtime refuses to configure a preview without a dedicated database', () => {
+  const env = { RENDER_SERVICE_NAME: 'g88-api PR #1055', DATABASE_URL: PROD };
+
+  assert.throws(() => configureDatabaseUrl(env), /isolation is unverified/);
+  assert.equal(env.DATABASE_URL, PROD);
+});
+
+test('preview identity comparison treats a trailing DNS dot as the same host', () => {
+  const sameHost = 'postgresql://test-user:other-password@db.example./nexus_preview';
+  assert.throws(() => resolveDatabaseUrl({
+    IS_PULL_REQUEST: 'true', DATABASE_URL: PROD, NEXUS_PREVIEW_DATABASE_URL: sameHost,
+  }), /isolation is unverified/);
+});
+
+test('preview connection options can configure TLS while identity stays in the URL', () => {
+  const tlsUrl = `${PREVIEW}?sslmode=require`;
+  const overloadedIdentity = `${PREVIEW}?host=test-db.example`;
+  const env = { IS_PULL_REQUEST: 'true', DATABASE_URL: PROD };
+
+  assert.equal(resolveDatabaseUrl({ ...env, NEXUS_PREVIEW_DATABASE_URL: tlsUrl }), tlsUrl);
+  assert.throws(() => resolveDatabaseUrl({
+    ...env, NEXUS_PREVIEW_DATABASE_URL: overloadedIdentity,
+  }), /isolation is unverified/);
 });

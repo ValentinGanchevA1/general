@@ -7,17 +7,19 @@ const DENIED_MESSAGE = [
   'Use a dedicated preview database on a different host with separate credentials.',
   'Do not run preview migrations against an inherited production database.',
 ].join(' ');
+const CONNECTION_IDENTITY_OPTIONS = ['host', 'port', 'database', 'user'];
 
 function parseDatabase(value) {
   if (typeof value !== 'string' || !value.trim()) return null;
   try {
     const parsed = new URL(value);
     if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) return null;
+    if (CONNECTION_IDENTITY_OPTIONS.some((key) => parsed.searchParams.has(key))) return null;
     const name = decodeURIComponent(parsed.pathname.slice(1));
-    if (!parsed.hostname || !name || !parsed.username) return null;
+    const host = decodeURIComponent(parsed.hostname).toLowerCase().replace(/\.$/, '');
+    if (!host || !name || !parsed.username) return null;
     return {
-      host: parsed.hostname.toLowerCase(),
-      port: parsed.port || '5432',
+      host,
       name,
       user: decodeURIComponent(parsed.username),
     };
@@ -29,7 +31,7 @@ function parseDatabase(value) {
 function isPreview(env) {
   // Render documents IS_PULL_REQUEST=true for PR previews. Also detect a
   // preview-named service if the flag was removed or misconfigured.
-  const flag = String(env.IS_PULL_REQUEST || '').toLowerCase();
+  const flag = String(env.IS_PULL_REQUEST || '').trim().toLowerCase();
   const serviceName = String(env.RENDER_SERVICE_NAME || '');
   return flag === 'true' || /(?:^|[\s_-])pr[\s_-]*#?\d+(?:$|[\s_-])/i.test(serviceName);
 }
@@ -54,4 +56,9 @@ function resolveDatabaseUrl(env) {
   return dedicated;
 }
 
-module.exports = { resolveDatabaseUrl, isPreview };
+function configureDatabaseUrl(env) {
+  const databaseUrl = resolveDatabaseUrl(env);
+  if (databaseUrl !== undefined) env.DATABASE_URL = databaseUrl;
+}
+
+module.exports = { resolveDatabaseUrl, configureDatabaseUrl };
