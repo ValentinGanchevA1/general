@@ -58,7 +58,7 @@ export class UgcTermsAcceptanceService {
 
     const current = configuredUgcTerms();
     const rows = await this.db.query<Array<TermsAcceptanceRow>>(
-      'SELECT terms_sha256, accepted_at FROM user_terms_acceptances WHERE user_id = $1 AND terms_version = $2 LIMIT 1',
+      'SELECT terms_sha256, accepted_at FROM user_ugc_terms_acceptances WHERE user_id = $1 AND terms_version = $2 LIMIT 1',
       [userId, current.version],
     );
     const row = rows[0];
@@ -102,7 +102,7 @@ export class UgcTermsAcceptanceService {
     }
 
     await this.db.query(
-      'INSERT INTO user_terms_acceptances (user_id, terms_version, terms_sha256) VALUES ($1, $2, $3) ON CONFLICT (user_id, terms_version) DO NOTHING',
+      'INSERT INTO user_ugc_terms_acceptances (user_id, terms_version, terms_sha256) VALUES ($1, $2, $3) ON CONFLICT (user_id, terms_version) DO NOTHING',
       [userId, current.version, current.sha256],
     );
     return this.status(userId);

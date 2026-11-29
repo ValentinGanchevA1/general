@@ -8,6 +8,7 @@ const { spawnSync } = require('node:child_process');
 const { auditMigrationHistory, readOwnerSnapshot, HISTORICAL } =
   require('./migration-reconciliation-report.cjs');
 const { assertMigrationHistoryCompatible } = require('./migration-history-guard');
+const TERMS_MIGRATION = '0079_user_ugc_terms_acceptances.sql';
 
 const localFiles = fs.readdirSync(path.join(__dirname, '..', 'migrations'))
   .filter((filename) => filename.endsWith('.sql'));
@@ -24,7 +25,7 @@ test('owner history stays unchanged and the new acceptance migration is surfaced
     report.missingFromCheckout.map(({ filename }) => filename),
     Object.keys(HISTORICAL).sort(),
   );
-  assert.deepEqual(report.checkoutFilesNotRecorded, ['0078_user_terms_acceptance.sql']);
+  assert.deepEqual(report.checkoutFilesNotRecorded, [TERMS_MIGRATION]);
   assert.deepEqual(report.duplicatePrefixes, [
     '0036', '0037', '0038', '0051', '0054', '0072', '0073',
   ]);
@@ -64,7 +65,7 @@ test('changed checkout breaks snapshot match; not-applied migration is surfaced'
   assert.deepEqual(report.checkoutFilesNotRecorded, [
     '0001_initial.sql',
     '0078_new_schema.sql',
-    '0078_user_terms_acceptance.sql',
+    TERMS_MIGRATION,
   ]);
 });
 
@@ -113,7 +114,7 @@ test('offline CLI exits nonzero and reports the unrecorded migration as BLOCKED'
   assert.equal(report.matchesOwnerSnapshot, false);
   assert.equal(report.checkoutCount, 72);
   assert.equal(report.missingFromCheckoutCount, 14);
-  assert.deepEqual(report.checkoutFilesNotRecorded, ['0078_user_terms_acceptance.sql']);
+  assert.deepEqual(report.checkoutFilesNotRecorded, [TERMS_MIGRATION]);
   assert.equal(report.disposition, 'BLOCKED_RECONCILIATION_REVIEW_REQUIRED');
   assert.equal(report.auditReadsDatabase, false);
 });

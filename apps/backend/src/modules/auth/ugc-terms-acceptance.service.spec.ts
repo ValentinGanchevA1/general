@@ -83,7 +83,16 @@ describe('UGC Terms acceptance', () => {
       termsSha256: SHA256,
       acceptedAt: '2026-11-26T12:00:00.000Z',
     });
-    expect(query.mock.calls[1]?.[1]).toEqual([USER_ID, VERSION, SHA256]);
+    expect(query).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining('FROM user_ugc_terms_acceptances'),
+      [USER_ID, VERSION],
+    );
+    expect(query).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('INSERT INTO user_ugc_terms_acceptances'),
+      [USER_ID, VERSION, SHA256],
+    );
   });
 
   it('rejects stale client versions and refuses a reused version with a different hash', async () => {
