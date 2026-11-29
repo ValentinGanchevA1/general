@@ -13,8 +13,12 @@ import { DiscoveryHttpDiagnosticsService } from './common/discovery-http-diagnos
 import { assertProductionCorsOrigins, corsOrigins } from './common/cors-origins';
 import { RedisIoAdapter } from './realtime/redis-io.adapter';
 import { shouldUseSocketIoRedisAdapter } from './realtime/socket-io-redis.config';
+import { configureDatabaseUrl } from '../scripts/preview-db-guard';
 
 loadEnv({ path: join(process.cwd(), '../../.env') });
+// Render service previews inherit the parent's DATABASE_URL by default. Fail
+// closed unless an explicitly separate preview DB has been configured.
+configureDatabaseUrl(process.env);
 assertProductionCorsOrigins();
 
 Sentry.init({

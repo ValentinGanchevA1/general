@@ -41,9 +41,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@f520eceda224fe1a4aed5a2a27a194379a409996 # v6
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
@@ -52,7 +52,7 @@ jobs:
       # macOS runner defaults. The pnpm/CocoaPods null-byte bug is still
       # intermittent across Ruby/CocoaPods versions, so the install step below
       # retries only that exact known transient failure.
-      - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1
+      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1
         with:
           ruby-version: '3.3.3'
 
@@ -153,54 +153,74 @@ jobs:
           xcrun simctl bootstatus "$SIM_UDID" -b
           trap 'xcrun simctl shutdown "$SIM_UDID" >/dev/null 2>&1 || true' EXIT
 
-          xcrun simctl install "$SIM_UDID" "$APP_PATH"
-          LAUNCH_OUTPUT="$(xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID")"
-          echo "$LAUNCH_OUTPUT"
+          report_launch_failure() {
+            printf '::error title=iOS release simulator::%s\n' "$1"
+            python3 - "$LAUNCH_STARTED_AT" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          reports = Path.home() / "Library" / "Logs" / "DiagnosticReports"
+          started = int(sys.argv[1])
+          for path in sorted(reports.glob("G88-*.ips"), reverse=True)[:5]:
+              try:
+                  if path.stat().st_mtime < started:
+                      continue
+                  with path.open(encoding="utf-8") as report:
+                      report.readline()
+                      details = json.load(report)
+              except (OSError, ValueError):
+                  continue
+              summary = []
+              for key, fields in (("exception", ("type", "signal")), ("termination", ("namespace", "code"))):
+                  section = details.get(key) if isinstance(details, dict) else None
+                  if not isinstance(section, dict):
+                      continue
+                  for field in fields:
+                      value = str(section.get(field, ""))
+                      if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", value):
+                          summary.append(f"{key}.{field}={value}")
+              if summary:
+                  print("::notice title=iOS crash metadata::" + ", ".join(summary))
+                  break
+          PY
+            if xcrun simctl spawn "$SIM_UDID" log show --last 2m --style compact \
+              --predicate 'process == "G88"' 2>/dev/null |
+              grep -F 'RNGoogleSignin: failed to determine clientID' >/dev/null; then
+              echo "::notice title=iOS authentication::Native Google Sign-In reported a missing client ID."
+            fi
+          }
+
+          if ! xcrun simctl install "$SIM_UDID" "$APP_PATH" >/dev/null 2>&1; then
+            echo "::error title=iOS release simulator::Could not install the Release app on the simulator."
+            exit 1
+          fi
+
+          LAUNCH_STARTED_AT="$(date +%s)"
+          if ! LAUNCH_OUTPUT="$(xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" 2>&1)"; then
+            report_launch_failure "simctl could not launch the Release app."
+            exit 1
+          fi
 
           PID="${LAUNCH_OUTPUT##*: }"
-          if [[ ! "$PID" =~ ^[0-9]+$ ]]; then
-            echo "Unable to parse simulator process id from launch output." >&2
+          if [[ ! "$PID" =~ ^[1-9][0-9]*$ ]]; then
+            report_launch_failure "Could not determine the Release app process ID."
             exit 1
           fi
+
+          release_app_is_running() {
+            xcrun simctl spawn "$SIM_UDID" ps -p "$PID" -o pid= >/dev/null 2>&1 ||
+              ps -ww -p "$PID" -o command= | grep -Eq '(^|/)G88[.]app/G88([[:space:]]|$)'
+          }
 
           sleep 5
-          # Simulator's own ps can occasionally fail to inspect the launched
-          # app; use host ps as an independent fallback before declaring a crash.
-          if ! xcrun simctl spawn "$SIM_UDID" ps -p "$PID" -o pid= >/dev/null 2>&1 &&
-             ! ps -p "$PID" -o pid= >/dev/null 2>&1; then
-            echo "NEXA exited during the launch smoke window." >&2
-            xcrun simctl spawn "$SIM_UDID" log show \
-              --last 2m \
-              --style compact \
-              --predicate 'process == "G88"' || true
-            # CI uses synthetic client config. Summarize crash metadata only;
-            # never upload entire reports, filesystem paths, or device IDs.
-            python3 - <<'PY'
-          import glob, json, os
-
-          reports = glob.glob(os.path.expanduser('~/Library/Logs/DiagnosticReports/G88-*.ips'))
-          for path in sorted(reports, key=os.path.getmtime, reverse=True)[:2]:
-              try:
-                  with open(path, encoding='utf-8') as report:
-                      lines = [next(report) for _ in range(2)]
-                  for line in lines:
-                      entry = json.loads(line)
-                      if not isinstance(entry, dict):
-                          continue
-                      for key in ('exception', 'termination'):
-                          value = entry.get(key)
-                          if isinstance(value, dict):
-                              print(f'{key}:', {
-                                  field: value[field] for field in ('type', 'signal', 'namespace', 'code')
-                                  if field in value
-                              })
-              except (OSError, StopIteration, ValueError):
-                  continue
-          PY
+          if ! release_app_is_running; then
+            report_launch_failure "NEXUS exited during the launch smoke window."
             exit 1
           fi
 
-          echo "NEXA launch smoke passed with pid=$PID."
+          echo "NEXUS launch smoke passed with pid=$PID."
 
       - name: Rebuild with CI-only MapLibre smoke entry
         env:

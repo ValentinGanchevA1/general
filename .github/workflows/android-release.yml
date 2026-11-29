@@ -1,7 +1,7 @@
 name: Android Release (AAB)
 
 # Builds a signed Android App Bundle for Google Play (closed testing / production).
-# Manual via the Actions tab, or automatically on a v* tag push.
+# Manual builds via Actions, or build-only on v* tag pushes (no implicit Play upload).
 # The first upload to the Play Console must be done by hand (Play requires it to
 # establish the app); afterwards the .aab artifact from here can be uploaded
 # manually or wired to a service-account auto-publish step (see DEPLOY.md).
@@ -12,6 +12,10 @@ on:
         description: "Play track to publish to (e.g. closed track name, 'alpha', or 'internal')"
         required: false
         default: "alpha"
+      version_code:
+        description: "Optional explicit Android versionCode (NEXUS RC2: 13, only after full Play Console max check); empty uses workflow run number"
+        required: false
+        default: ""
       publish:
         description: "Explicitly opt in to Play upload (default is safe build-only; requires PLAY_SERVICE_ACCOUNT_JSON)"
         type: boolean
@@ -57,14 +61,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
 
-      - uses: pnpm/action-setup@f520eceda224fe1a4aed5a2a27a194379a409996 # v6
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
@@ -74,8 +78,15 @@ jobs:
         working-directory: .
 
       - name: Guard production legal URLs
+        if: inputs.publish == true
         env:
           NEXA_PLAY_TRACK: ${{ inputs.track || 'alpha' }}
+          # Exact immutable version approved by counsel and configured for backend Terms acceptance.
+          # Empty until legal sign-off: a production dispatch must fail closed.
+          NEXUS_TERMS_VERSION: ${{ vars.NEXUS_TERMS_VERSION }}
+          # Exact approved HTML digest recorded by the human reviewer.
+          # Required only for production; never populate before legal sign-off.
+          NEXUS_TERMS_SHA256: ${{ vars.NEXUS_TERMS_SHA256 }}
         run: node scripts/check-production-legal-urls.mjs
 
       - name: Guard required release secrets
@@ -144,7 +155,7 @@ jobs:
           EOF
 
       - name: Cache Gradle
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches
@@ -152,17 +163,34 @@ jobs:
           key: gradle-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-
 
-      - name: Build signed release AAB
+      - name: Resolve and validate version code
         env:
-          SENTRY_RELEASE: com.g88@1.0.0+${{ github.run_number }}
-          SENTRY_DIST: ${{ github.run_number }}
+          REQUESTED_VERSION_CODE: ${{ inputs.version_code || '' }}
+          FALLBACK_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          VERSION_CODE="${REQUESTED_VERSION_CODE:-$FALLBACK_VERSION_CODE}"
+          if ! [[ "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]] || [ "${#VERSION_CODE}" -gt 10 ] || [ "$VERSION_CODE" -gt 2100000000 ]; then
+            echo "::error::Invalid Android versionCode"
+            exit 1
+          fi
+          echo "ANDROID_RELEASE_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "SENTRY_RELEASE=com.g88@1.0.1+$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "SENTRY_DIST=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "::notice::Building Android versionCode $VERSION_CODE; verify it exceeds all Play Console uploads."
+
+      - name: Check merged release manifest for forbidden media permissions
+        run: |
+          cd android
+          ./gradlew checkReleaseMediaPermissions --no-daemon --init-script ci-init.gradle
+
+      - name: Build signed release AAB
         run: |
           cd android
           ATTEMPTS=5
           for i in $(seq 1 "$ATTEMPTS"); do
             if ./gradlew bundleRelease --no-daemon \
               --init-script ci-init.gradle \
-              -PversionCodeOverride=${{ github.run_number }}; then
+              -PversionCodeOverride=${ANDROID_RELEASE_VERSION_CODE}; then
               exit 0
             fi
             if [ "$i" -eq "$ATTEMPTS" ]; then
@@ -174,32 +202,69 @@ jobs:
             sleep "$sleep_s"
           done
 
-      - name: Verify the AAB is not debug-signed
+      - name: Verify permissions in generated AAB
+        run: |
+          set -euo pipefail
+          AAB=android/app/build/outputs/bundle/release/app-release.aab
+          test -f "$AAB" || { echo "::error::Release AAB missing"; exit 1; }
+          BUNDLETOOL_VERSION=1.18.2
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar" \
+            --output /tmp/bundletool.jar
+          java -jar /tmp/bundletool.jar dump manifest --bundle="$AAB" --module=base > /tmp/rc2-aab-manifest.xml
+          if grep -Eq 'android.permission.READ_MEDIA_(IMAGES|VIDEO)' /tmp/rc2-aab-manifest.xml; then
+            echo "::error::Forbidden broad media permission found in generated AAB"
+            exit 1
+          fi
+          echo "::notice::Generated AAB manifest contains neither READ_MEDIA_IMAGES nor READ_MEDIA_VIDEO."
+
+      - name: Verify the AAB is signed with a non-debug certificate
         run: |
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -f "$AAB" || { echo "::error::AAB not produced"; exit 1; }
-          # Fail loudly if the bundle is still signed with the Android debug key.
-          if unzip -p "$AAB" META-INF/*.RSA 2>/dev/null | keytool -printcert 2>/dev/null | grep -q "Android Debug"; then
-            echo "::error::AAB is debug-signed — upload keystore secrets are missing or misconfigured."
+
+          # A missing signer must be an error, not a successful "not debug-signed" check.
+          # Android App Bundles use JAR signing, which jarsigner can verify.
+          SIGNATURE_OUTPUT="$(jarsigner -verify "$AAB" 2>&1)" || {
+            echo "::error::AAB signature verification failed."
+            exit 1
+          }
+          if ! grep -Fq 'jar verified.' <<< "$SIGNATURE_OUTPUT"; then
+            echo "::error::AAB has no verifiable JAR signature."
             exit 1
           fi
 
+          CERT_INFO="$(keytool -printcert -jarfile "$AAB" 2>&1)" || {
+            echo "::error::Could not read AAB signing certificate."
+            exit 1
+          }
+          if ! grep -q '^Owner:' <<< "$CERT_INFO"; then
+            echo "::error::AAB signing certificate metadata missing."
+            exit 1
+          fi
+          if grep -qi 'Android Debug' <<< "$CERT_INFO"; then
+            echo "::error::AAB uses an Android Debug certificate, not the upload key."
+            exit 1
+          fi
+          echo "::notice::AAB JAR signature verified with a non-debug certificate. Confirm its SHA-256 against the Play Console upload certificate before upload."
+
       - name: Upload AAB artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: g88-release-aab
           path: apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
           retention-days: 14
 
-      # Publishes to the Play track via a service account. Auto-skips until the
-      # PLAY_SERVICE_ACCOUNT_JSON secret exists, so the build stays green before
-      # automation is set up. Requires the app to already exist in the Console
-      # with at least one manual release on the target track (Play API rule).
+      # Never upload solely because a v* tag was pushed, even if Play credentials exist.
+      # Publishing requires a manual workflow_dispatch with publish=true AND a
+      # configured Play service account. Tag pushes always remain build-only.
+      # The first upload on a new app/track may still need to be performed in Console.
       - name: Publish to Google Play
         if: >-
-          env.HAS_PLAY_SA == 'true' &&
-          (github.event_name == 'push' || inputs.publish == true)
-        uses: r0adkll/upload-google-play@eb49699984a39f23558439581660aa6f088acfd6 # v1
+          github.event_name == 'workflow_dispatch' &&
+          inputs.publish == true &&
+          env.HAS_PLAY_SA == 'true'
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: com.g88
@@ -209,5 +274,8 @@ jobs:
           whatsNewDirectory: apps/mobile/distribution/whatsnew
 
       - name: Note when publish was skipped
-        if: env.HAS_PLAY_SA != 'true'
-        run: echo "::notice::PLAY_SERVICE_ACCOUNT_JSON not set — built the AAB but skipped Play upload. Download the g88-release-aab artifact and upload manually, or add the secret to enable automation (see DEPLOY.md)."
+        if: >-
+          github.event_name != 'workflow_dispatch' ||
+          inputs.publish != true ||
+          env.HAS_PLAY_SA != 'true'
+        run: echo "::notice::Build-only AAB; Play upload skipped. Explicit manual publish=true plus PLAY_SERVICE_ACCOUNT_JSON are required. The first Play upload can be completed manually in the Console."
