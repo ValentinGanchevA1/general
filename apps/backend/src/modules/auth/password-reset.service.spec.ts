@@ -1,7 +1,7 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
-import { PasswordResetMailer } from './password-reset-mailer';
+import { PasswordResetDeliveryError, PasswordResetMailer } from './password-reset-mailer';
 import { PasswordResetService } from './password-reset.service';
 import { ResetPasswordDto } from './dto';
 import { validate } from 'class-validator';
@@ -113,7 +113,7 @@ it('binds encrypted outbox payloads to their challenge, rejecting tampering', ()
 
 it('claims queued mail, sends the code and clears encrypted content after delivery', async () => {
   const send = jest.spyOn(mailer, 'send').mockResolvedValue(undefined);
-  db.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id, email, delivery_claim: 'claim', delivery_ciphertext: mailer.encrypt(code, id) }]).mockResolvedValue([]);
+  db.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id, email, delivery_claim: 'claim', delivery_attempts: 1, delivery_ciphertext: mailer.encrypt(code, id) }]).mockResolvedValue([]);
   await service.deliverPending();
   expect(send).toHaveBeenCalledWith(email, code);
   expect(db.query.mock.calls[1]?.[0]).toContain('FOR UPDATE OF r SKIP LOCKED');
@@ -121,8 +121,8 @@ it('claims queued mail, sends the code and clears encrypted content after delive
 });
 
 it('retries provider failures without consuming the reset challenge', async () => {
-  jest.spyOn(mailer, 'send').mockRejectedValue(new Error('private provider details'));
-  db.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id, email, delivery_claim: 'claim', delivery_ciphertext: mailer.encrypt(code, id) }]).mockResolvedValue([]);
+  jest.spyOn(mailer, 'send').mockRejectedValue(new PasswordResetDeliveryError('provider_unavailable', true, 503));
+  db.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id, email, delivery_claim: 'claim', delivery_attempts: 1, delivery_ciphertext: mailer.encrypt(code, id) }]).mockResolvedValue([]);
   await service.deliverPending();
   expect(db.query.mock.calls[2]?.[0]).toContain('delivery_attempts >= 3');
   expect(db.query.mock.calls[2]?.[0]).not.toContain('DELETE');
@@ -132,4 +132,98 @@ it('rejects malformed codes and bcrypt-truncated Unicode passwords through DTO v
   const dto = Object.assign(new ResetPasswordDto(), { email, resetCode: '123', newPassword: '😀'.repeat(20) });
   const errors = await validate(dto);
   expect(errors.map((e) => e.property)).toEqual(expect.arrayContaining(['resetCode', 'newPassword']));
+});
+
+function queued(attempt = 1, ciphertext = mailer.encrypt(code, id)): void {
+  db.query.mockResolvedValueOnce([]).mockResolvedValueOnce([{
+    id, email, delivery_claim: 'claim', delivery_attempts: attempt, delivery_ciphertext: ciphertext,
+  }]);
+}
+
+it.each([
+  ['provider_bad_request', 400],
+  ['provider_authentication', 401],
+  ['provider_forbidden', 403],
+] as const)('stops permanent provider rejection %s without deleting the challenge', async (reason, status) => {
+  queued();
+  jest.spyOn(mailer, 'send').mockRejectedValue(new PasswordResetDeliveryError(reason, false, status));
+  await service.deliverPending();
+  expect(db.query.mock.calls[2]?.[0]).toContain('WHEN NOT $4::boolean OR delivery_attempts >= 3');
+  expect(db.query.mock.calls[2]?.[1]).toEqual([id, 'claim', 30, false]);
+});
+
+it('honors Retry-After and bounds retries by attempt count and remaining code lifetime', async () => {
+  queued(2);
+  jest.spyOn(mailer, 'send').mockRejectedValue(new PasswordResetDeliveryError('provider_rate_limit', true, 429, 120));
+  await service.deliverPending();
+  expect(db.query.mock.calls[1]?.[0]).toContain('r.delivery_attempts < 3');
+  expect(db.query.mock.calls[1]?.[0]).toContain("r.expires_at > NOW() + INTERVAL '10 seconds'");
+  expect(db.query.mock.calls[2]?.[0]).toContain('expires_at <= NOW()');
+  expect(db.query.mock.calls[2]?.[1]).toEqual([id, 'claim', 120, true]);
+});
+
+it('uses 60 second backoff on the second transient failure', async () => {
+  queued(2);
+  jest.spyOn(mailer, 'send').mockRejectedValue(new PasswordResetDeliveryError('timeout', true));
+  await service.deliverPending();
+  expect(db.query.mock.calls[2]?.[1]).toEqual([id, 'claim', 60, true]);
+});
+
+it('classifies decryption failure as terminal without contacting the provider or leaking data', async () => {
+  queued(1, 'invalid-encrypted-data');
+  const send = jest.spyOn(mailer, 'send');
+  const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  await service.deliverPending();
+  expect(send).not.toHaveBeenCalled();
+  expect(db.query.mock.calls[2]?.[1]).toEqual([id, 'claim', 30, false]);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('"stage":"decryption"'));
+  expect(JSON.stringify(warn.mock.calls)).not.toContain('invalid-encrypted-data');
+});
+
+it('logs only fixed metadata for unknown provider failures', async () => {
+  queued();
+  jest.spyOn(mailer, 'send').mockRejectedValue(new Error('private provider details'));
+  const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  await service.deliverPending();
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('"reason":"unexpected_error"'));
+  expect(JSON.stringify(warn.mock.calls)).not.toContain('private provider details');
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(email);
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(code);
+  expect(db.query.mock.calls[2]?.[1]).toEqual([id, 'claim', 30, false]);
+});
+
+it('retries acknowledgement only after provider acceptance, not email delivery', async () => {
+  queued();
+  db.query.mockRejectedValueOnce(new Error('private database details')).mockResolvedValueOnce([]);
+  const send = jest.spyOn(mailer, 'send').mockResolvedValue(undefined);
+  const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+  await service.deliverPending();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(db.query.mock.calls[2]).toEqual(db.query.mock.calls[3]);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('"stage":"outbox_ack"'));
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('"event":"password_reset_provider_accepted"'));
+  expect(JSON.stringify(warn.mock.calls)).not.toContain('private database details');
+});
+
+it('leaves the lease after two acknowledgement failures and stops the current poll', async () => {
+  queued();
+  db.query.mockRejectedValueOnce(new Error('ack failed')).mockRejectedValueOnce(new Error('ack failed'));
+  const send = jest.spyOn(mailer, 'send').mockResolvedValue(undefined);
+  await service.deliverPending();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(db.query).toHaveBeenCalledTimes(4);
+  expect(db.query.mock.calls[2]).toEqual(db.query.mock.calls[3]);
+});
+
+it('classifies retry-state persistence failure and stops the current poll without an immediate resend', async () => {
+  queued();
+  db.query.mockRejectedValueOnce(new Error('private persistence details'));
+  const send = jest.spyOn(mailer, 'send').mockRejectedValue(new PasswordResetDeliveryError('network_error', true));
+  const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  await service.deliverPending();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(db.query).toHaveBeenCalledTimes(3);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('"stage":"outbox_retry_update"'));
+  expect(JSON.stringify(warn.mock.calls)).not.toContain('private persistence details');
 });
