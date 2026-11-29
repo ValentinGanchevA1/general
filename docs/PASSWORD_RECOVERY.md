@@ -20,9 +20,11 @@ for all accounts. Code delivery failures do not reveal account existence.
 
 ## Deployment prerequisites
 
-1. Apply `0051_password_reset.sql` using the normal migration runner before
-   deploying the API changes. It adds the challenge/outbox table and version
-   columns on users and refresh tokens; existing rows default to version 0.
+1. Verify the normal migration history and required schema, including
+   `0051_password_reset.sql` (challenge/outbox and session-version columns) and
+   `0064_password_reset_rate_limits.sql` (durable request limits), before enabling
+   recovery. Follow the existing migration reconciliation and deployment gates;
+   do not run individual SQL files or bypass a blocked migration gate in production.
 2. Configure `SENDGRID_API_KEY`, `SENDGRID_FROM_EMAIL` (verified sender), and
    `PASSWORD_RESET_SECRET` (independent random secret, at least 32 characters).
    Generate the secret locally with `openssl rand -hex 32`. Use the same value
@@ -38,14 +40,40 @@ real QA email automatically. Missing configuration disables recovery without a
 fixed-code or log-code fallback. Keep the secret stable while challenges are
 live; rotating it invalidates outstanding codes/outbox payloads.
 
+## Render troubleshooting: BUG-001 / HTTP 503
+
+- In the intended Render service, open Environment and verify the three
+  recovery variables listed above without copying their values into a ticket,
+  screenshot, chat, or repository. A missing key, blank sender, or too-short
+  recovery secret disables the feature for every account before database access.
+- Create a SendGrid key scoped to Mail Send and use a verified sender. Enter the
+  credentials directly in Render. Incoming Cloudflare Email Routing is not
+  an outbound mail transport. Keep the existing recovery secret if present;
+  generate a new one only for initial configuration or an approved rotation.
+- After a controlled staging restart, check startup logs for the fixed message
+  `Password recovery disabled: missing or invalid configuration`. Only names
+  of failing settings are logged. Absence of the warning means only the local
+  presence/length checks passed; it does not prove sender verification, provider
+  acceptance, database readiness, or inbox delivery.
+- Verify a controlled password account on staging: request returns the generic
+  HTTP 200 response, actual code reaches the inbox, wrong/expired/replayed code
+  fails, valid code changes the password, old password fails, new login works,
+  and previous refresh tokens cannot be used. Check that an unknown address
+  receives the same public response. Do not capture codes or secrets in QA evidence.
+- If delivery fails after HTTP 200, inspect the existing sanitized outbox retry
+  warnings and the SendGrid activity dashboard privately. Check the database
+  migration gate and provider configuration without printing recipient data.
+- Promote only after staging evidence and release approval. Do not treat this
+  diagnostic change, a healthy process, or mocked tests as proof of mail delivery.
+
 ## Security and lifecycle
 
 - Cryptographically random 8-digit codes, 15-minute lifetime from request.
 - Verification uses a purpose-bound HMAC; mail outbox content is AES-256-GCM
   encrypted and authenticated against the random challenge ID. No raw code in
   database rows, responses, application logs or diagnostic payloads.
-- Shared Redis Lua limits: 60-second resend cooldown and 5 requests/hour per
-  normalized email HMAC; identical limits for nonexistent accounts.
+- Durable PostgreSQL request limits: 60-second resend cooldown and 5 requests/hour
+  per normalized email HMAC; identical limits for nonexistent accounts.
 - At most 5 failed code checks per challenge. Failed attempts commit even though
   the endpoint returns an error; resend replaces the old challenge.
 - Password update, session-version increment, refresh revocation and challenge

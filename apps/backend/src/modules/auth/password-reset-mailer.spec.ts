@@ -1,4 +1,5 @@
 import { scrubSentryPayload } from '@g88/shared';
+import { Logger } from '@nestjs/common';
 import { PasswordResetMailer } from './password-reset-mailer';
 
 const savedEnv = { ...process.env };
@@ -30,4 +31,55 @@ it('scrubs reset codes and passwords from diagnostics', () => {
   expect(scrubSentryPayload({ resetCode: '12345678', newPassword: 'private-password' })).toEqual({
     resetCode: '[redacted]', newPassword: '[redacted]',
   });
+});
+
+it.each([
+  ['SENDGRID_API_KEY', ''],
+  ['SENDGRID_API_KEY', '   '],
+  ['SENDGRID_FROM_EMAIL', ''],
+  ['SENDGRID_FROM_EMAIL', '   '],
+  ['PASSWORD_RESET_SECRET', 'too-short'],
+  ['PASSWORD_RESET_SECRET', ' '.repeat(32)],
+] as const)('fails closed and reports only the configuration label for %s', (key, value) => {
+  process.env[key] = value;
+  const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  const mailer = new PasswordResetMailer();
+  mailer.onModuleInit();
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn).toHaveBeenCalledWith(`Password recovery disabled: missing or invalid configuration (${key})`);
+  try {
+    mailer.assertConfigured();
+    throw new Error('Expected recovery to be unavailable');
+  } catch (error: unknown) {
+    expect(error).toMatchObject({
+      status: 503,
+      response: {
+        code: 'auth.recovery_unavailable',
+        message: 'Password recovery is temporarily unavailable. Please try again later.',
+      },
+    });
+  }
+  expect(warn).toHaveBeenCalledTimes(1);
+});
+
+it('reports all absent keys once without logging configured values or enabling recovery', () => {
+  delete process.env.SENDGRID_API_KEY;
+  delete process.env.SENDGRID_FROM_EMAIL;
+  delete process.env.PASSWORD_RESET_SECRET;
+  const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  const mailer = new PasswordResetMailer();
+  mailer.onModuleInit();
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn).toHaveBeenCalledWith(
+    'Password recovery disabled: missing or invalid configuration (SENDGRID_API_KEY, SENDGRID_FROM_EMAIL, PASSWORD_RESET_SECRET)',
+  );
+  expect(() => mailer.assertConfigured()).toThrow();
+});
+
+it('does not warn when all required recovery configuration is present', () => {
+  const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  const mailer = new PasswordResetMailer();
+  mailer.onModuleInit();
+  expect(warn).not.toHaveBeenCalled();
+  expect(() => mailer.assertConfigured()).not.toThrow();
 });
