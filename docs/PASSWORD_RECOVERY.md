@@ -60,9 +60,14 @@ live; rotating it invalidates outstanding codes/outbox payloads.
   fails, valid code changes the password, old password fails, new login works,
   and previous refresh tokens cannot be used. Check that an unknown address
   receives the same public response. Do not capture codes or secrets in QA evidence.
-- If delivery fails after HTTP 200, inspect the existing sanitized outbox retry
-  warnings and the SendGrid activity dashboard privately. Check the database
-  migration gate and provider configuration without printing recipient data.
+- If delivery fails after HTTP 200, inspect the structured
+  `password_reset_delivery_failed` and `password_reset_provider_accepted`
+  events and SendGrid activity privately. Provider 401/403: verify key scope,
+  sender and account status. 429/5xx: inspect rate limits/provider availability.
+  Decryption failures: verify a stable recovery secret across replicas without
+  printing its value. Outbox acknowledgement/update failures: check database
+  connectivity and migration gate. Provider acceptance alone is not proof of
+  inbox delivery. Never paste provider payloads or recipients.
 - Promote only after staging evidence and release approval. Do not treat this
   diagnostic change, a healthy process, or mocked tests as proof of mail delivery.
 
@@ -82,11 +87,27 @@ live; rotating it invalidates outstanding codes/outbox payloads.
 - Already-issued access JWTs, including established realtime sessions, retain
   the pre-existing lifetime/connection policy. This change does not implement
   immediate access-token or active-socket eviction. Access JWT TTL is 15 minutes.
-- Delivery is at-least-once: a crash after provider acceptance may duplicate an
-  email containing the same code. Only the latest challenge works. A claim has a
-  60-second lease; failed sends retry after 30 seconds, at most 3 claims total.
-  Encrypted payload is cleared on acceptance or retry exhaustion; expired rows
-  are purged by the worker. No provider response body is logged.
+- Delivery may be duplicated after an ambiguous transport failure, crash, or
+  lost acknowledgement. Only the latest challenge works. A claim has a
+  60-second lease and at most 3 claims total. Transient failures (408, 429,
+  5xx, network or timeout) use 30/60-second backoff, extended by Retry-After
+  (bounded by the 15-minute lifetime). Permanent provider errors, unknown
+  errors and decryption failures stop delivery for that challenge when
+  persistence succeeds. Encrypted payload is cleared on acceptance, terminal
+  failure or retry exhaustion when persistence succeeds; expired rows are
+  purged by the worker. The claim query reserves 10 seconds for transport; no
+  retry is scheduled with insufficient remaining lifetime. The reset challenge
+  itself is not deleted by a delivery failure.
+- HTTP 202 means provider acceptance, not inbox delivery. After acceptance,
+  only the claim-guarded acknowledgement is retried once immediately. If both
+  updates fail, leave the lease and stop the poll; later lease recovery may
+  resend the same code. No exactly-once guarantee is implied.
+- Structured logs distinguish decryption, provider, outbox acknowledgement and
+  retry-state update failures. Fields are fixed event/stage/reason, attempt,
+  HTTP status, bounded retry delay and a hash of the random challenge ID.
+  No recipient, code, key, raw error, provider body or header is logged.
+  A retryable flag describes classification, not proof of a scheduled retry;
+  the database also checks attempt count and expiry.
 - Mobile shows generic request confirmation, a resend countdown, inline
   validation/errors and success. Returning to login clears recovery state;
   request IDs prevent late responses from reopening a dismissed flow. Passwords

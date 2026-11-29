@@ -1,17 +1,26 @@
-import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Injectable, Logger, BadRequestException, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import type { ForgotPasswordResponse, ResetPasswordRequest, ResetPasswordResponse } from '@g88/shared';
-import { PasswordResetMailer } from './password-reset-mailer';
+import { PasswordResetDeliveryError, PasswordResetMailer } from './password-reset-mailer';
 
 const GENERIC_RESPONSE: ForgotPasswordResponse = {
   message: 'If this email has a password account, you will receive a reset code shortly. Check your spam folder too.',
   retryAfterSeconds: 60,
 };
 interface ChallengeRow { id: string; user_id: string; code_hash: string; attempts: number }
-interface DeliveryRow { id: string; email: string; delivery_ciphertext: string; delivery_claim: string }
+interface DeliveryRow { id: string; email: string; delivery_ciphertext: string; delivery_claim: string; delivery_attempts: number }
+
+type DeliveryStage = 'decryption' | 'provider' | 'outbox_ack' | 'outbox_retry_update';
+interface DeliveryFailure {
+  stage: DeliveryStage;
+  reason: PasswordResetDeliveryError['reason'] | 'decryption_failed' | 'outbox_ack_failed' | 'outbox_retry_update_failed';
+  retryable: boolean;
+  status?: number;
+  retryAfterSeconds?: number;
+}
 
 @Injectable()
 export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
@@ -126,6 +135,56 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
     return { message: 'Password updated. Sign in with your new password.' };
   }
 
+  private deliveryContext(row: DeliveryRow): { correlation: string; attempt: number } {
+    // Hash the random challenge ID, never a user ID or email.
+    return { correlation: createHash('sha256').update(row.id).digest('hex').slice(0, 16), attempt: row.delivery_attempts };
+  }
+
+  private logDeliveryFailure(row: DeliveryRow, failure: DeliveryFailure): void {
+    this.logger.warn(JSON.stringify({
+      event: 'password_reset_delivery_failed',
+      ...this.deliveryContext(row),
+      stage: failure.stage,
+      reason: failure.reason,
+      retryable: failure.retryable,
+      status: failure.status,
+      retryAfterSeconds: failure.retryAfterSeconds,
+    }));
+  }
+
+  private async recordDeliveryFailure(row: DeliveryRow, failure: DeliveryFailure): Promise<boolean> {
+    this.logDeliveryFailure(row, failure);
+    const delay = Math.max(row.delivery_attempts === 1 ? 30 : 60, failure.retryAfterSeconds ?? 0);
+    try {
+      await this.db.query(`UPDATE password_reset_requests SET delivery_claim = NULL, delivery_lease_until = NULL,
+        next_delivery_at = NOW() + ($3::integer * INTERVAL '1 second'),
+        delivery_ciphertext = CASE
+          WHEN NOT $4::boolean OR delivery_attempts >= 3
+            OR expires_at <= NOW() + (($3::integer + 10) * INTERVAL '1 second') THEN NULL
+          ELSE delivery_ciphertext END
+        WHERE id = $1 AND delivery_claim = $2`, [row.id, row.delivery_claim, delay, failure.retryable]);
+      return true;
+    } catch {
+      // Keep the existing lease on persistence failure; no resend in this poll.
+      this.logDeliveryFailure(row, { stage: 'outbox_retry_update', reason: 'outbox_retry_update_failed', retryable: true });
+      return false;
+    }
+  }
+
+  private async acknowledgeDelivery(row: DeliveryRow): Promise<boolean> {
+    // Retry only the idempotent, claim-guarded acknowledgement after acceptance.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await this.db.query('UPDATE password_reset_requests SET delivery_ciphertext = NULL, delivery_claim = NULL, delivery_lease_until = NULL WHERE id = $1 AND delivery_claim = $2', [row.id, row.delivery_claim]);
+        return true;
+      } catch {
+        this.logDeliveryFailure(row, { stage: 'outbox_ack', reason: 'outbox_ack_failed', retryable: true });
+      }
+    }
+    // Later lease recovery may resend; exactly-once is not guaranteed.
+    return false;
+  }
+
   /** Multiple API instances safely share the outbox through a bounded claim lease. */
   async deliverPending(): Promise<void> {
     if (this.delivering) return;
@@ -139,7 +198,7 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
           `WITH candidate AS (
              SELECT r.user_id FROM password_reset_requests r JOIN users u ON u.id = r.user_id
               WHERE r.delivery_ciphertext IS NOT NULL AND r.delivery_attempts < 3
-                AND r.expires_at > NOW() AND r.next_delivery_at <= NOW()
+                AND r.expires_at > NOW() + INTERVAL '10 seconds' AND r.next_delivery_at <= NOW()
                 AND (r.delivery_lease_until IS NULL OR r.delivery_lease_until < NOW())
                 AND u.deleted_at IS NULL
               ORDER BY r.next_delivery_at FOR UPDATE OF r SKIP LOCKED LIMIT 1
@@ -147,21 +206,34 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
              UPDATE password_reset_requests r SET delivery_claim = $1,
                delivery_lease_until = NOW() + INTERVAL '60 seconds', delivery_attempts = delivery_attempts + 1
              FROM candidate c WHERE r.user_id = c.user_id
-             RETURNING r.id, r.user_id, r.delivery_ciphertext, r.delivery_claim
+             RETURNING r.id, r.user_id, r.delivery_ciphertext, r.delivery_claim, r.delivery_attempts
            ) SELECT c.*, u.email FROM claimed c JOIN users u ON u.id = c.user_id`, [claim],
         );
         const row = rows[0];
         if (!row) break;
+        let resetCode: string;
         try {
-          await this.mailer.send(row.email, this.mailer.decrypt(row.delivery_ciphertext, row.id));
-          await this.db.query('UPDATE password_reset_requests SET delivery_ciphertext = NULL, delivery_claim = NULL, delivery_lease_until = NULL WHERE id = $1 AND delivery_claim = $2', [row.id, row.delivery_claim]);
+          resetCode = this.mailer.decrypt(row.delivery_ciphertext, row.id);
+          if (!/^\d{8}$/.test(resetCode)) throw new Error('Invalid recovery payload');
         } catch {
-          this.logger.warn('Password reset email delivery failed; bounded retry scheduled');
-          await this.db.query(`UPDATE password_reset_requests SET delivery_claim = NULL, delivery_lease_until = NULL,
-            next_delivery_at = NOW() + INTERVAL '30 seconds',
-            delivery_ciphertext = CASE WHEN delivery_attempts >= 3 THEN NULL ELSE delivery_ciphertext END
-            WHERE id = $1 AND delivery_claim = $2`, [row.id, row.delivery_claim]);
+          if (!(await this.recordDeliveryFailure(row, {
+            stage: 'decryption', reason: 'decryption_failed', retryable: false,
+          }))) break;
+          continue;
         }
+        try {
+          await this.mailer.send(row.email, resetCode);
+        } catch (error: unknown) {
+          const failure: DeliveryFailure = error instanceof PasswordResetDeliveryError
+            ? { stage: 'provider', reason: error.reason, retryable: error.retryable, status: error.status, retryAfterSeconds: error.retryAfterSeconds }
+            : { stage: 'provider', reason: 'unexpected_error', retryable: false };
+          if (!(await this.recordDeliveryFailure(row, failure))) break;
+          continue;
+        }
+        this.logger.log(JSON.stringify({
+          event: 'password_reset_provider_accepted', ...this.deliveryContext(row), status: 202,
+        }));
+        if (!(await this.acknowledgeDelivery(row))) break;
       }
     } catch {
       // No exception objects: provider responses/URLs can contain recipient or auth data.
