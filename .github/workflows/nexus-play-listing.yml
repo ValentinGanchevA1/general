@@ -1,0 +1,25 @@
+name: NEXUS Play Store listing
+
+on:
+  pull_request:
+    paths:
+      - "play-console/listings/**"
+      - "scripts/play-console/**"
+      - ".github/workflows/nexus-play-listing.yml"
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  validate:
+    name: Validate localized listing (offline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+      - run: node --test scripts/play-console/validate-listing.test.mjs
+      - run: node scripts/play-console/validate-listing.mjs
