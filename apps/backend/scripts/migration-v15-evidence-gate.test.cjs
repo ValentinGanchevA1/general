@@ -16,17 +16,30 @@ const fixture = fs.readFileSync(path.join(__dirname,'fixtures','migration-histor
 const local = fs.readdirSync(path.join(__dirname,'..','migrations')).filter((s)=>s.endsWith('.sql'));
 const sample = JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','v15-redacted-evidence.json'),'utf8'));
 const containment = JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','v15-containment-observed.json'),'utf8'));
-const input = (evidence=sample, cfg=containment, names=fixture) => ({
-  evidence, containment:cfg, trackerFiles:names, masterFiles:local, sourceManifest:manifest,
+const input = (evidence=sample, cfg=containment, names=fixture, masterFiles=local) => ({
+  evidence, containment:cfg, trackerFiles:names, masterFiles, sourceManifest:manifest,
 });
 
-test('v14 report provides 70/15/85 evidence but cannot grant production release',()=>{
+test('recognizes the v14 archive with 0076 restored to the checkout',()=>{
   const r=auditV15(input());
   assert.equal(r.baselineEvidenceMatches,true);
   assert.equal(r.guardMustRemainFailClosed,true);
   assert.equal(r.migrationRunnerAuthorization,false);
   assert.equal(r.releaseDecision,'NO-GO');
   assert.equal(r.sourceExecutionAttested,false);
+});
+
+test('recognizes the original 70-file checkout used for the v14 archive',()=>{
+  const archived = local.filter((name) => name !== '0076_child_safety_report_reason.sql');
+  assert.equal(archived.length, 70);
+  assert.equal(auditV15(input(sample, containment, fixture, archived)).baselineEvidenceMatches, true);
+});
+
+test('rejects an unreviewed change to the checkout migration filenames',()=>{
+  const unexpected = [...local, '0099_unreviewed.sql'];
+  const report = auditV15(input(sample, containment, fixture, unexpected));
+  assert.equal(report.baselineEvidenceMatches, false);
+  assert.ok(report.blockers.includes('OFFLINE_BASELINE_MISMATCH'));
 });
 
 test('observed Render preview auto-deploy and shared database fail containment',()=>{
@@ -72,18 +85,18 @@ function fakeClient(names){const queries=[];return {
  },
 };}
 
-test('actual migration guard still rejects all 15 historic names BEFORE writes',async()=>{
+test('actual migration guard rejects the 14 unresolved filenames before writes',async()=>{
   const db=fakeClient(fixture);
   await assert.rejects(assertMigrationHistoryCompatible(db,local,[]),
-    e=>e.code==='MIGRATION_HISTORY_DRIFT' && /15 applied/.test(e.message));
+    e=>e.code==='MIGRATION_HISTORY_DRIFT' && /14 applied/.test(e.message));
   assert.equal(db.queries.length,2);
   assert.ok(db.queries.every(q=>q.startsWith('SELECT')));
 });
 
-test('actual migration guard rejects a 16th unknown filename BEFORE writes',async()=>{
+test('actual migration guard also rejects an unexpected applied filename before writes',async()=>{
   const db=fakeClient([...fixture,'0099_unknown_draft.sql']);
   await assert.rejects(assertMigrationHistoryCompatible(db,local,[]),
-    e=>e.code==='MIGRATION_HISTORY_DRIFT' && /16 applied/.test(e.message));
+    e=>e.code==='MIGRATION_HISTORY_DRIFT' && /15 applied/.test(e.message));
   assert.equal(db.queries.length,2);
   assert.ok(db.queries.every(q=>q.startsWith('SELECT')));
 });
@@ -96,6 +109,7 @@ test('offline CLI intentionally exits 2 even on matching baseline',()=>{
   assert.equal(run.status,2);
   assert.equal(run.stderr,'');
   const report=JSON.parse(run.stdout);
+  assert.equal(report.baselineEvidenceMatches,true);
   assert.equal(report.releaseDecision,'NO-GO');
   assert.equal(report.migrationRunnerAuthorization,false);
 });

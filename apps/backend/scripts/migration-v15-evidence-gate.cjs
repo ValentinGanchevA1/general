@@ -11,6 +11,7 @@ const path = require('node:path');
 const PINNED_MASTER_SHA = 'ee1bcbc790704d53b3586148c56066ae72baeb97';
 const ARCHIVE_SHA256 = '1D15E6909163D27F35EE087587F64231FAA2E46A9D6319FC25630A3C571C3D65';
 const NAME_PATTERN = /^\d{4}_[a-z0-9_]+\.sql$/;
+const RESTORED_CHILD_SAFETY_SOURCE = '0076_child_safety_report_reason.sql';
 const EXPECTED_PREVIEW_NAMES = Object.freeze(['g88-api PR #1055', 'g88-api PR #1074']);
 
 function exactSet(left, right) {
@@ -29,9 +30,14 @@ function auditV15({ evidence, sourceManifest, masterFiles, trackerFiles, contain
   const candidateNames = sourceManifest?.entries?.map((entry) => entry.filename);
   const timeline = evidence?.migration_chronology_v14?.rows;
   const timelineNames = timeline?.map((entry) => entry.filename);
+  // The archived baseline predates the restoration of 0076 to master.
+  const archivedMasterFiles = Array.isArray(masterFiles)
+    ? masterFiles.filter((name) => name !== RESTORED_CHILD_SAFETY_SOURCE)
+    : [];
   const fieldsOk = validNameList(candidateNames) && candidateNames.length === 15 &&
+    candidateNames.includes(RESTORED_CHILD_SAFETY_SOURCE) &&
     sourceManifest.entries.every((row) => /^[0-9a-f]{40}$/.test((row.sourceGitBlob ?? row.git_blob_sha1))) &&
-    validNameList(masterFiles) && masterFiles.length === 70 &&
+    validNameList(masterFiles) && archivedMasterFiles.length === 70 &&
     validNameList(trackerFiles) && trackerFiles.length === 85;
   const baselineOk = fieldsOk &&
     evidence?.scope === 'public schema ONLY: not full Supabase disaster recovery' &&
@@ -62,7 +68,7 @@ function auditV15({ evidence, sourceManifest, masterFiles, trackerFiles, contain
     timeline.every((row) => row && typeof row.applied_at_utc === 'string' &&
       !Number.isNaN(Date.parse(row.applied_at_utc))) &&
     exactSet(timelineNames, candidateNames) &&
-    exactSet(masterFiles.concat(candidateNames), trackerFiles) &&
+    exactSet(archivedMasterFiles.concat(candidateNames), trackerFiles) &&
     evidence?.counts?.tables === 66 && evidence?.counts?.migration_rows === 85;
 
   const previewRows = containment?.previews;
