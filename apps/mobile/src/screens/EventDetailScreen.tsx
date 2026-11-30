@@ -89,22 +89,25 @@ export function EventDetailScreen(): React.JSX.Element {
     refresh();
   }, [refresh]);
 
+  const startsAt = event?.startsAt;
+  const endsAt = event?.endsAt;
+
   // A Portal left open across an event's start or end must update status
   // without requiring the user to pull to refresh or attempting a mutation.
   // A single bounded timer is active per Portal; no persistent animation.
   useEffect(() => {
-    if (!portalEntry || event == null || error != null) return;
+    if (!portalEntry || startsAt == null || error != null) return;
     const now = Date.now();
     const boundaries = [
-      Date.parse(event.startsAt),
-      event.endsAt == null ? Number.NaN : Date.parse(event.endsAt),
+      Date.parse(startsAt),
+      endsAt == null ? Number.NaN : Date.parse(endsAt),
     ].filter((timestamp) => Number.isFinite(timestamp) && timestamp > now);
     const nearest = boundaries.length === 0 ? null : Math.min(...boundaries);
     if (nearest === null) return;
     const delay = Math.min(Math.max(nearest - now + 100, 1), 24 * 60 * 60 * 1000);
     const timer = setTimeout(() => setPortalAsOf(Date.now()), delay);
     return () => clearTimeout(timer);
-  }, [portalEntry, event?.startsAt, event?.endsAt, error, portalAsOf]);
+  }, [portalEntry, startsAt, endsAt, error, portalAsOf]);
 
   // On foreground restore, revalidate event visibility and blocks as well as
   // updating its clock. Never assume old event metadata is still authorized.
