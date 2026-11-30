@@ -72,6 +72,8 @@ jobs:
         run: pnpm --filter @g88/shared build
       - name: Test runtime renderer policy verifier
         run: node --test scripts/check-runtime-renderer-policy.test.mjs
+      - name: Test Render application build is migration-free (offline)
+        run: node --test scripts/render/build-backend.test.cjs
       - name: Test Render PR-preview database isolation guard
         run: node --test apps/backend/scripts/preview-db-guard.test.cjs
       - name: Test fail-closed migration history preflight (read-only)
@@ -126,6 +128,6 @@ jobs:
       - name: Test MapLibre release config gate
         run: node --test apps/mobile/scripts/maplibre-release-config.test.mjs
       - name: Test production legal URL gate
-        run: node --test apps/mobile/scripts/legal-url-gate.test.mjs
+        run: node --test apps/mobile/scripts/legal-url-gate.test.mjs apps/mobile/scripts/legal-publication-gate.test.mjs
       - name: Test
         run: pnpm --filter @g88/mobile exec jest --ci

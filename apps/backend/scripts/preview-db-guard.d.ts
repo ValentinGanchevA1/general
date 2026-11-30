@@ -2,3 +2,6 @@
 export function resolveDatabaseUrl(
   env: Readonly<Record<string, string | undefined>>,
 ): string | undefined;
+
+/** Selects the database URL used by the application during bootstrap. */
+export function configureDatabaseUrl(env: Record<string, string | undefined>): void;

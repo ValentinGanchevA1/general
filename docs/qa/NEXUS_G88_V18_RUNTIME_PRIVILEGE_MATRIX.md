@@ -19,7 +19,7 @@ These are effective privilege counts from PostgreSQL catalogs, **not proof of ne
 - Auth and Chat execute raw SQL via the database abstraction.
 - Events uses transactions and raw SQL.
 - Map discovery uses SQL and advisory transaction locking.
-- Render production build still includes migration:run and production DATABASE_URL uses postgres (owner-confirmed).
+- The 17 November inspection recorded a migration-running build and the owner reported the `postgres` user. On 25 November, the deployed revision `0518d55` used the build-only script from #1139. Runtime role privileges still require separate verification.
 - Supabase Data API reachability and frontend usage remain unverified.
 
 ## Proposed role matrix (NOT authorized grants)

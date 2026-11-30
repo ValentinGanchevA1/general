@@ -21,7 +21,7 @@ Render workspace `tea-d87btoog4nts73domv40` returned the following with `include
 
 No dedicated staging backend or preview service was returned by this workspace listing. This does not demonstrate that historical preview credentials have been revoked; deleted preview services may have left active secrets in other integrations.
 
-The production `g88-api` build command still includes `pnpm --filter @g88/backend migration:run` and the owner has confirmed its database username is `postgres`. This is **not** a safe staging test target.
+At the 17 November inspection, the production build command included the migration runner and the owner reported the `postgres` database user. The 25 November deployment at `0518d55` used the build-only script from #1139. Use an independently identified staging target for validation.
 
 ## Required isolated staging identity gates
 

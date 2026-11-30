@@ -34,8 +34,10 @@ const DEV_API_URL = isLocalDevHost(DEV_HOST)
   ? `http://${DEV_HOST}:3001`
   : `https://${DEV_HOST}`;
 
+const WORLDS_QA_MODE = process.env.NEXUS_WORLDS_QA === '1';
+
 export const Config = {
-  API_BASE_URL: __DEV__
+  API_BASE_URL: __DEV__ || WORLDS_QA_MODE
     ? DEV_API_URL
     : 'https://g88-api.onrender.com',
   // OAuth 2.0 Web Client ID from Google Cloud Console (same value used by backend GOOGLE_CLIENT_ID)
@@ -47,6 +49,9 @@ export const Config = {
   // the rollout resolver fails closed to legacy for every other value.
   MAP_RENDERER_REQUESTED:
     (process.env.NEXA_MAP_RENDERER as string | undefined) ?? 'legacy',
+  // Opt-in to the incremental Map Chrome visual prototype; unset/0 keeps current UI.
+  MAP_CHROME_PROTOTYPE_REQUESTED:
+    (process.env.NEXA_MAP_CHROME_PROTOTYPE as string | undefined) ?? '0',
   // Public MapTiler client configuration. The API key is embedded in the app bundle;
   // treat it as a client credential and restrict/rotate it in MapTiler, never as a secret.
   MAPTILER_API_KEY:

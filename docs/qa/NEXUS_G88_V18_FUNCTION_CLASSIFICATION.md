@@ -66,7 +66,7 @@ This reads PostgreSQL metadata only. It does not execute any application functio
 2. **Do not revoke all function EXECUTE rights.** The extension-owned functions may support `citext` indexes, comparisons, operators and casts; changes can break application behavior.
 3. **Do not treat trigger routines as ordinary RPCs.** They require trigger invocation context, although the underlying trigger operations still warrant a code review.
 4. **Review `g88_slugify` separately.** Confirm its implementation and intended callers; if unnecessary for public API roles, test narrow ACL changes in isolated staging only.
-5. **Runtime role isolation remains unproven.** The application still uses production `postgres`; the Render production build still runs `migration:run`; 15 historical migration names remain unresolved.
+5. **Runtime role isolation remains unproven.** The owner reported the production `postgres` user in the original audit. The 25 November deployment used the build-only script from #1139. Runtime privileges and reconciliation of the 15 historical migration names still need separate evidence.
 6. **Staging validation has not run.** No runtime role has been created and no credential rotation is authorized.
 
 This is supplemental, sanitized evidence. It is not a vulnerability confirmation, production release sign-off, or permission to merge or deploy.
