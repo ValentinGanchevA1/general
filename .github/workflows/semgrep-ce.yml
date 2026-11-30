@@ -45,5 +45,5 @@ jobs:
         run: |
           semgrep scan \
             --config .semgrep/rules/nexa-security.yml \
-            --metrics=off --disable-version-check --error --strict \
+            --metrics=off --disable-version-check --error --strict --verbose \
             apps/backend/src apps/mobile/src packages/shared/src web/src
