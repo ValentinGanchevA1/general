@@ -4,14 +4,16 @@ import { DataSource } from 'typeorm';
 import { DatingService } from './dating.service';
 
 describe('DatingService release gate', () => {
-  const originalEnabled = process.env.NEXUS_DATING_ENABLED;
-  const originalApproval = process.env.NEXUS_DATING_RC1_APPROVED;
   let service: DatingService;
   let query: jest.Mock;
   let transaction: jest.Mock;
   let isBlocked: jest.Mock;
 
+  const originalEnv = process.env;
+  afterEach(() => { process.env = originalEnv; });
+
   beforeEach(() => {
+    process.env = { ...originalEnv };
     delete process.env.NEXUS_DATING_ENABLED;
     delete process.env.NEXUS_DATING_RC1_APPROVED;
     query = jest.fn();
@@ -24,12 +26,6 @@ describe('DatingService release gate', () => {
     );
   });
 
-  afterAll(() => {
-    if (originalEnabled === undefined) delete process.env.NEXUS_DATING_ENABLED;
-    else process.env.NEXUS_DATING_ENABLED = originalEnabled;
-    if (originalApproval === undefined) delete process.env.NEXUS_DATING_RC1_APPROVED;
-    else process.env.NEXUS_DATING_RC1_APPROVED = originalApproval;
-  });
 
   it('blocks like before any DB or block lookup when disabled', async () => {
     await expect(service.like('user-a', { toUserId: 'user-b' })).rejects.toBeInstanceOf(NotFoundException);

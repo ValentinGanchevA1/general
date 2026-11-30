@@ -12,18 +12,6 @@ const context = {
 };
 
 describe('DiscoveryEntityResolver', () => {
-  const previousDatingFlag = process.env.NEXUS_DATING_ENABLED;
-  const previousDatingApproval = process.env.NEXUS_DATING_RC1_APPROVED;
-  beforeAll(() => {
-    process.env.NEXUS_DATING_ENABLED = 'true';
-    process.env.NEXUS_DATING_RC1_APPROVED = 'true';
-  });
-  afterAll(() => {
-    if (previousDatingFlag === undefined) delete process.env.NEXUS_DATING_ENABLED;
-    else process.env.NEXUS_DATING_ENABLED = previousDatingFlag;
-    if (previousDatingApproval === undefined) delete process.env.NEXUS_DATING_RC1_APPROVED;
-    else process.env.NEXUS_DATING_RC1_APPROVED = previousDatingApproval;
-  });
   let resolver: DiscoveryEntityResolver;
   let query: jest.Mock;
   let listFriendIds: jest.Mock;
@@ -31,7 +19,11 @@ describe('DiscoveryEntityResolver', () => {
   let whichAreOnline: jest.Mock;
   let lastSeenMap: jest.Mock;
 
+  const originalEnv = process.env;
+  afterEach(() => { process.env = originalEnv; });
+
   beforeEach(async () => {
+    process.env = { ...originalEnv, NEXUS_DATING_ENABLED: 'true', NEXUS_DATING_RC1_APPROVED: 'true' };
     query = jest.fn().mockResolvedValue([]);
     listFriendIds = jest.fn().mockResolvedValue([]);
     listWhoAllowFriendsOnline = jest.fn().mockResolvedValue(new Set<string>());
@@ -174,17 +166,11 @@ describe('DiscoveryEntityResolver', () => {
   });
 
   it('returns null for Dating subscription while disabled', async () => {
-    const previous = process.env.NEXUS_DATING_ENABLED;
     delete process.env.NEXUS_DATING_ENABLED;
-    try {
-      await expect(resolver.resolveForViewer({
-        viewerId: 'viewer', kind: 'user', entityId: 'u1', context: { ...context, datingOnly: true },
-      })).resolves.toBeNull();
-      expect(query).not.toHaveBeenCalled();
-    } finally {
-      if (previous === undefined) delete process.env.NEXUS_DATING_ENABLED;
-      else process.env.NEXUS_DATING_ENABLED = previous;
-    }
+    await expect(resolver.resolveForViewer({
+      viewerId: 'viewer', kind: 'user', entityId: 'u1', context: { ...context, datingOnly: true },
+    })).resolves.toBeNull();
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('returns null when the entity is not visible to the viewer', async () => {

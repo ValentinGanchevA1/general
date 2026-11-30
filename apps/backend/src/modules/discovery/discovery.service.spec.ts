@@ -40,18 +40,6 @@ type LoosePoint = {
 const asPoints = (ps: unknown): LoosePoint[] => ps as LoosePoint[];
 
 describe('DiscoveryService', () => {
-  const previousDatingFlag = process.env.NEXUS_DATING_ENABLED;
-  const previousDatingApproval = process.env.NEXUS_DATING_RC1_APPROVED;
-  beforeAll(() => {
-    process.env.NEXUS_DATING_ENABLED = 'true';
-    process.env.NEXUS_DATING_RC1_APPROVED = 'true';
-  });
-  afterAll(() => {
-    if (previousDatingFlag === undefined) delete process.env.NEXUS_DATING_ENABLED;
-    else process.env.NEXUS_DATING_ENABLED = previousDatingFlag;
-    if (previousDatingApproval === undefined) delete process.env.NEXUS_DATING_RC1_APPROVED;
-    else process.env.NEXUS_DATING_RC1_APPROVED = previousDatingApproval;
-  });
   let service: DiscoveryService;
   let query: jest.Mock;
   let whichAreOnline: jest.Mock;
@@ -61,7 +49,11 @@ describe('DiscoveryService', () => {
   let redisGet: jest.Mock;
   let redisSet: jest.Mock;
 
+  const originalEnv = process.env;
+  afterEach(() => { process.env = originalEnv; });
+
   beforeEach(async () => {
+    process.env = { ...originalEnv, NEXUS_DATING_ENABLED: 'true', NEXUS_DATING_RC1_APPROVED: 'true' };
     (h3ResolutionForZoom as jest.Mock).mockReturnValue(8);
     (isEntityZoom as jest.Mock).mockReturnValue(true);
     (cellsForViewport as jest.Mock).mockReturnValue(['c1']);
@@ -94,19 +86,10 @@ describe('DiscoveryService', () => {
 
   describe('guards', () => {
     it('rejects Dating discovery while disabled before any database access', async () => {
-      const previousEnabled = process.env.NEXUS_DATING_ENABLED;
-      const previousApproved = process.env.NEXUS_DATING_RC1_APPROVED;
       delete process.env.NEXUS_DATING_ENABLED;
       delete process.env.NEXUS_DATING_RC1_APPROVED;
-      try {
-        await expect(call({ datingOnly: true })).rejects.toBeInstanceOf(NotFoundException);
-        expect(query).not.toHaveBeenCalled();
-      } finally {
-        if (previousEnabled === undefined) delete process.env.NEXUS_DATING_ENABLED;
-        else process.env.NEXUS_DATING_ENABLED = previousEnabled;
-        if (previousApproved === undefined) delete process.env.NEXUS_DATING_RC1_APPROVED;
-        else process.env.NEXUS_DATING_RC1_APPROVED = previousApproved;
-      }
+      await expect(call({ datingOnly: true })).rejects.toBeInstanceOf(NotFoundException);
+      expect(query).not.toHaveBeenCalled();
     });
     it('returns empty (no DB hit) when the viewport produces no cells', async () => {
       (cellsForViewport as jest.Mock).mockReturnValue([]);
