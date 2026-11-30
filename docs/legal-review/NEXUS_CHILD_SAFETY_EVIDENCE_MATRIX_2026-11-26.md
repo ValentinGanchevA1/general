@@ -1,6 +1,6 @@
 # NEXUS Child Safety — operational evidence matrix (26 November 2026)
 
-**Status: NOT RUN / NO-GO for self-certification.**
+**Test evidence pending.** The rows below track operational verification. PR #1183 added the provisional public standards to `docs/legal/child-safety/index.html`. Verify the served page against the approved revision for CS-12.
 Scope: NEXUS Social 18+, Dating OFF. All test content must be synthetic and text-only. Never create, request, download, attach, copy, or circulate suspected CSAM.
 
 | ID | Controlled test | Required evidence | Status |
@@ -20,7 +20,7 @@ Scope: NEXUS Social 18+, Dating OFF. All test content must be synthetic and text
 
 ## Execution controls
 
-- Use a dedicated isolated NEXUS staging API/database and synthetic accounts. The 25 Nov owner review says the staging project has no application schema or migration history and a separate Render staging API is not yet available. Do not run this matrix against production as a workaround.
+- Use a dedicated isolated NEXUS staging API/database and synthetic accounts. Record the isolated API, database and migration checkpoint before testing. The staging setup is documented in [the Redis runbook](../ops/NEXUS_STAGING_UPSTASH_REDIS_SETUP.md). Do not run this matrix against production as a workaround.
 - Record app package/version/versionCode, signed AAB SHA-256, device model, Android version, API commit, database schema/migration checkpoint, test time (UTC), expected result, actual result, and redacted evidence link.
 - Do not include reporter email, DOB, precise coordinates, message contents, access tokens, sensitive report details, or personal data in public PR comments.
 - Do not assert that reviewing a report suspends an account. Do not assert immediate purge of media from caches or recipient devices.
