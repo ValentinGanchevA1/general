@@ -2,8 +2,9 @@
 
 /** Offline lexical review index, not SQL parsing or authorization. */
 const { createHash } = require('node:crypto');
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 const { join } = require('node:path');
+const MIGRATION_DIRECTORY = join(__dirname, '..', 'migrations');
 
 const rules = [
   ['acl', /\b(?:GRANT|REVOKE|ALTER\s+DEFAULT\s+PRIVILEGES)\b/gi],
@@ -32,7 +33,7 @@ function indexSql(bytes) {
   });
 }
 
-function reviewManifest(manifest, readSql) {
+function reviewManifest(manifest, sqlByName) {
   if (manifest?.directory !== 'apps/backend/migrations' ||
       !/^[a-f0-9]{40}$/.test(manifest.commit) ||
       !Array.isArray(manifest.files) || manifest.files.length === 0 ||
@@ -45,12 +46,13 @@ function reviewManifest(manifest, readSql) {
       throw new Error('Invalid or duplicate migration filename');
     }
     seen.add(file.filename);
-    const bytes = readSql(file.filename);
+    const bytes = sqlByName.get(file.filename);
     if (!Buffer.isBuffer(bytes) || bytes.length !== file.bytes || digest(bytes) !== file.sha256) {
       throw new Error('Migration bytes differ from reviewed manifest');
     }
     return { filename: file.filename, sha256: file.sha256, markers: indexSql(bytes) };
   });
+  if (seen.size !== sqlByName.size) throw new Error('Migration file set differs from manifest');
   const fingerprint = digest(manifest.files.map((file) => file.sha256 + '  ' + file.filename + '\n').join(''));
   if (fingerprint !== manifest.manifestSha256) throw new Error('Manifest fingerprint mismatch');
   const totals = Object.fromEntries(rules.map(([kind]) => [kind,
@@ -66,11 +68,19 @@ function reviewManifest(manifest, readSql) {
 }
 
 function main() {
-  const manifestPath = process.argv[2];
-  if (!manifestPath) throw new Error('Manifest path required');
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  const directory = join(__dirname, '..', 'migrations');
-  const report = reviewManifest(manifest, (filename) => readFileSync(join(directory, filename)));
+  if (process.argv.length !== 2) throw new Error('Pass manifest JSON through stdin, not a path');
+  const manifest = JSON.parse(readFileSync(0, 'utf8'));
+  const sqlByName = new Map();
+  // Only filesystem directory entries under the fixed checkout path may be read.
+  // Manifest names are lookup keys, never filesystem path components.
+  for (const entry of readdirSync(MIGRATION_DIRECTORY, { withFileTypes: true })) {
+    if (!entry.name.endsWith('.sql')) continue;
+    if (!entry.isFile() || !/^\d{4}_[a-zA-Z0-9_.-]+\.sql$/.test(entry.name)) {
+      throw new Error('Unsupported migration directory entry');
+    }
+    sqlByName.set(entry.name, readFileSync(join(MIGRATION_DIRECTORY, entry.name)));
+  }
+  const report = reviewManifest(manifest, sqlByName);
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
 }
 

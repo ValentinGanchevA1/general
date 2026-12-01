@@ -42,3 +42,6 @@ These examples affect future objects of that specific role only. They are NOT su
 - Backup/recovery evidence and independently confirmed Data API settings.
 - Render billing recovery and isolated Redis.
 - #1048/#1198 device QA. #1199 is validation-only; never merge it.
+
+### Input-boundary remediation
+The security index reads manifest JSON only from stdin and rejects CLI arguments. SQL bytes come only from regular SQL entries enumerated in the fixed migrations directory; manifest filenames are map keys, not paths. Missing, extra, malformed or symlinked migration entries are rejected. This addresses Sonar path injection without suppressing the finding; rerun analysis to confirm.
