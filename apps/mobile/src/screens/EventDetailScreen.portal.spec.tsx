@@ -3,7 +3,7 @@ import { AppState, View } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import type { EventDetail } from '@g88/shared';
 
-import { rsvpToEvent, useEvent } from '@/features/events/useEvents';
+import { rsvpToEvent, shareEventJoinToPulse, useEvent } from '@/features/events/useEvents';
 import { EventDetailScreen } from './EventDetailScreen';
 
 let mockRoute: { params: { eventId: string; entry?: 'portal' } } = {
@@ -107,15 +107,23 @@ describe('Portal Entry EventDetail integration', () => {
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
   });
 
-  it('holds RSVP buttons while the authoritative Portal detail request is refreshing', () => {
-    const { screen } = setup(event, null, true);
-    expect(screen.getByText('Sea Garden Meet-up')).toBeTruthy();
-    for (const status of ['going', 'maybe', 'declined']) {
-      const button = screen.getByTestId(`event-rsvp-${status}`);
-      expect(button.props.accessibilityState.disabled).toBe(true);
-      fireEvent.press(button);
-    }
+  it('hides cached metadata and actions during authoritative Portal refresh', () => {
+    const { screen } = setup({ ...event, myRsvp: 'going' }, null, true);
+    expect(screen.queryByText('Sea Garden Meet-up')).toBeNull();
+    expect(screen.queryByTestId('event-rsvp-going')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Share event RSVP to Pulse' })).toBeNull();
     expect(rsvpToEvent).not.toHaveBeenCalled();
+    expect(shareEventJoinToPulse).not.toHaveBeenCalled();
+  });
+
+  it('hides cached details when explicit Pulse sharing loses access', async () => {
+    jest.mocked(shareEventJoinToPulse).mockRejectedValueOnce({ statusCode: 403, message: 'private event metadata' });
+    const { screen } = setup({ ...event, myRsvp: 'going' });
+    expect(shareEventJoinToPulse).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByRole('button', { name: 'Share event RSVP to Pulse' }));
+    expect(await screen.findByText('Portal unavailable')).toBeTruthy();
+    expect(screen.queryByText('Sea Garden Meet-up')).toBeNull();
+    expect(screen.queryByText(/private event metadata/i)).toBeNull();
   });
 
   it('distinguishes backend ended conflicts and refreshes without claiming capacity is full', async () => {
