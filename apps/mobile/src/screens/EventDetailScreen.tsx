@@ -390,7 +390,7 @@ function QuestionsSection({ eventId, questions, onChanged }: { eventId: string; 
   }, [onChanged]);
   return (
     <View>
-      <Text style={styles.sectionTitle}>Q&A</Text>
+      <Text style={styles.sectionTitle}>{'Q&A'}</Text>
       <View style={styles.askRow}>
         <TextInput style={styles.askInput} placeholder="Ask the host a question…" placeholderTextColor={colors.textFaint} value={body} onChangeText={setBody} multiline />
         <TouchableOpacity style={[styles.askBtn, (!body.trim() || submitting) && styles.askBtnDisabled]} disabled={!body.trim() || submitting} onPress={() => void onAsk()}>

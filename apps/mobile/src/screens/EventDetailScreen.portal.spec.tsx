@@ -14,11 +14,11 @@ jest.mock('@react-navigation/native', () => ({
   useRoute: () => mockRoute,
 }));
 jest.mock('@/components/ScreenHeader', () => ({ ScreenHeader: 'ScreenHeader' }));
-jest.mock('@/components/EmptyState', () => ({ EmptyState: 'EmptyState' }));
 jest.mock('@/features/events/EventReviewsSection', () => ({
   EventReviewsSection: 'EventReviewsSection',
 }));
 jest.mock('@/theme', () => ({
+  ...jest.requireActual('@/theme/tokens'),
   useAppTheme: () => ({
     colors: jest.requireActual('@/theme/colors').darkColors,
   }),
@@ -138,9 +138,8 @@ describe('Portal Entry EventDetail integration', () => {
 
     fireEvent.press(screen.getByTestId('event-rsvp-going'));
     await waitFor(() => expect(screen.queryByText('Sea Garden Meet-up')).toBeNull());
-    const empty = screen.UNSAFE_getByType('EmptyState');
-    expect(empty.props.title).toBe('Portal unavailable');
-    expect(empty.props.body).not.toContain('hidden private venue');
+    expect(screen.getByText('Portal unavailable')).toBeTruthy();
+    expect(screen.queryByText(/hidden private venue/i)).toBeNull();
   });
 
   it('refreshes the visible lifecycle automatically at event start and end boundaries', () => {
@@ -209,19 +208,18 @@ describe('Portal Entry EventDetail integration', () => {
       const { screen } = setup(event, { statusCode: code, message: 'private event data' });
       expect(screen.queryByText('Sea Garden Meet-up')).toBeNull();
       expect(screen.queryByTestId('portal-entry-banner')).toBeNull();
-      const empty = screen.UNSAFE_getByType('EmptyState');
-      expect(empty.props.title).toBe('Portal unavailable');
-      expect(empty.props.body).not.toContain('private event data');
+      expect(screen.getByText('Portal unavailable')).toBeTruthy();
+      expect(screen.queryByText(/private event data/i)).toBeNull();
       screen.unmount();
     }
   });
 
   it('shows retry state without stale metadata when offline', () => {
-    const { screen } = setup(event, { statusCode: 0, message: 'Network Error' });
+    const { screen, refresh } = setup(event, { statusCode: 0, message: 'Network Error' });
     expect(screen.queryByText('Sea Garden Meet-up')).toBeNull();
-    const empty = screen.UNSAFE_getByType('EmptyState');
-    expect(empty.props.title).toBe('Could not load Portal');
-    expect(typeof empty.props.onAction).toBe('function');
+    expect(screen.getByText('Could not load Portal')).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    expect(refresh).toHaveBeenCalledTimes(1);
     expect(rsvpToEvent).not.toHaveBeenCalled();
   });
 
