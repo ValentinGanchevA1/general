@@ -3,7 +3,7 @@ import {
   formatNexaSpatialDistance,
   resolveNexaSpatialSheetVisual,
   spatialSheetKindFromEntityKind,
-} from './nexaSpatialSheet';
+} from './nexaSpatialSheetModel';
 
 describe('NEXA spatial sheet identity', () => {
   it('keeps canonical geometry for every entity family', () => {

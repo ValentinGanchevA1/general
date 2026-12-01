@@ -11,7 +11,7 @@ import type { SocialStackParamList } from '@/navigation/stacks';
 import type { RootStackParamList } from '@/navigation/AppNavigator';
 import { getJson, postJson } from '@/api/client';
 import { Avatar } from '@/components/Avatar';
-import { formatNexaSpatialDistance } from '@/components/map/nexaSpatialSheet';
+import { formatNexaSpatialDistance } from '@/components/map/nexaSpatialSheetModel';
 import { MutualPreviewStack } from '@/features/friends/MutualPreviewStack';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { EmptyState } from '@/components/EmptyState';
