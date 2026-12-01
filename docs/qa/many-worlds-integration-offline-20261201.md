@@ -15,3 +15,6 @@ Validation only, on a dedicated branch with no deployment. Base master 8f0fb353d
 - [ ] iOS smoke and device checks, two-account visibility, viewport persistence and manual filter precedence.
 
 Keep this validation PR Draft; never merge it into master. Merge source PRs separately only after their own sign-off. No production flags/deploy.
+
+## Workflow trigger
+The dedicated offline workflow is restricted to this QA branch. A branch push must register a run before counting offline build/LCOV evidence; creation of a branch/PR alone is not proof that the push-only workflow ran.
