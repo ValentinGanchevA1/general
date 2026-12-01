@@ -34,7 +34,8 @@ jobs:
   ios-maplibre:
     name: iOS MapLibre compile
     runs-on: macos-15
-    timeout-minutes: 60
+    # Two unsigned Release builds, including the native MapLibre readiness probe.
+    timeout-minutes: 110
     defaults:
       run:
         working-directory: apps/mobile
