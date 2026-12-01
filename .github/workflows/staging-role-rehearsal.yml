@@ -4,6 +4,13 @@ on:
   pull_request:
     paths:
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
+      - 'apps/backend/scripts/qa-staging-runtime-matrix.cjs'
+      - 'apps/backend/src/modules/auth/**'
+      - 'apps/backend/src/modules/discovery/**'
+      - 'apps/backend/src/modules/events/**'
+      - 'apps/backend/src/modules/chat/**'
+      - 'apps/backend/src/modules/messaging/**'
+      - 'apps/backend/src/modules/listings/**'
       - 'apps/backend/scripts/qa-empty-db-bootstrap.cjs'
       - 'apps/backend/scripts/migrate.js'
       - 'apps/backend/migrations/**'
