@@ -37,6 +37,8 @@ const empty = {
   version_num: 170012, read_only: true, default_read_only: true,
   expected_database: true, public_relations: 0, public_routines: 0,
   tracker_exists: false, postgis: true, pgcrypto: true, citext: false,
+  owner_public_default_grants: 0, auth_users: 0, storage_buckets: 0,
+  storage_objects: 0, realtime_public_tables: 0,
 };
 function fakeClient(row, fail = false) {
   const calls = [];
@@ -58,6 +60,8 @@ test('empty inventory is evidence only and never authorizes mutations', async ()
   const report = await inspectReadOnly(client);
   assert.equal(report.candidateForReviewedBootstrap, true);
   assert.equal(report.extensions.citext, false);
+  assert.equal(report.securityInventory.dataApiConfiguration, 'EXTERNAL_ATTESTATION_REQUIRED');
+  assert.equal(report.securityInventory.implicitGlobalFunctionExecute, 'REVIEW_REQUIRED');
   assert.equal(report.disposition, 'EVIDENCE_ONLY_NOT_MIGRATION_OR_DEPLOY_AUTHORIZATION');
   assert.equal(client.calls.length, 3);
   assert.match(client.calls[0], /READ ONLY$/);
@@ -69,6 +73,8 @@ test('nonempty or incompatible inventory never qualifies', async () => {
   for (const patch of [
     { public_relations: 1 }, { public_routines: 1 }, { tracker_exists: true },
     { version_num: 160012 }, { postgis: false }, { pgcrypto: false },
+    { owner_public_default_grants: 24 }, { auth_users: 1 }, { storage_buckets: 1 },
+    { storage_objects: 1 }, { realtime_public_tables: 1 },
   ]) assert.equal((await inspectReadOnly(fakeClient({ ...empty, ...patch }))).candidateForReviewedBootstrap, false);
 });
 
@@ -77,6 +83,8 @@ test('rejects invalid read-only evidence and rolls back even on inventory failur
     fakeClient({ ...empty, read_only: false }),
     fakeClient({ ...empty, default_read_only: false }),
     fakeClient({ ...empty, expected_database: false }),
+    fakeClient({ ...empty, owner_public_default_grants: undefined }),
+    fakeClient({ ...empty, auth_users: -1 }),
     fakeClient(empty, true),
   ]) {
     await assert.rejects(inspectReadOnly(client));

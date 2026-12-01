@@ -54,3 +54,20 @@ node apps/backend/scripts/staging-migration-manifest.cjs HEAD
 ```
 
 A successful manifest command authorizes nothing. Keep the existing read-only staging preflight exit 2 behavior and review gate. No production credentials are required.
+
+## Security decision — 2026-12-02 EET
+- Operator attestation: Data API disabled; exposed schema list unknown. This is not independently verified via management API. Keep disabled; verify again before any remote migration. Unknown schema list is relevant before re-enabling.
+- Supabase Security Advisor returned zero lints on the empty staging project. Catalog: 0 app relations/routines, 0 auth users/buckets/objects, 0 public Realtime publication tables, no migration tracker. Zero lints does not certify future objects.
+- Current postgres has BYPASSRLS, CREATEROLE and CREATEDB; planned roles nexus_staging_runtime/nexus_staging_migrator were not present in the queried role inventory. Current postgres public default ACL: 24 explicit entries for anon/authenticated alone, independent of Data API toggle.
+- Scoped GitHub search found root dependencies @supabase/ssr and @supabase/supabase-js, but no matches for searched REST URLs, SUPABASE_URL, SUPABASE_ANON_KEY or createClient supabase. Not a complete dependency audit. Do not remove libraries or change client configuration on this evidence alone.
+- Enhanced read-only preflight now inventories auth/storage/Realtime counts and explicit public-schema default grants of the connected migration owner, including PUBLIC and service_role. Any nonzero count disqualifies the conservative fresh-bootstrap candidate. This is not a full effective-ACL audit (global grants, role inheritance, explicit grants in migration SQL and implicit PUBLIC function EXECUTE need separate review). Always exits 2.
+- Migration manifest artifact 15546266726 (run 46758056289, source PR head b3748c4) exists; six workflows passed at that head. Compare manifest content with the rehearsal before authorizing writes.
+
+### Proposed staging-only security preparation (NOT executed)
+1. Confirm exact project and Data API toggle; retain screenshot or management evidence, and check any client use of Supabase. Do not touch production.
+2. Review migration SQL for explicit GRANT, SECURITY DEFINER, extension creation and role/ownership requirements. Choose migration owner and a dedicated least-privilege runtime login; never connect the backend as postgres.
+3. Rehearse removal of automatic table/sequence/function grants to anon/authenticated/service_role for the actual migration owner in a disposable Supabase-compatible environment. Review implicit global PUBLIC EXECUTE separately: schema-local REVOKE does not cancel a global grant. Scope any default-privilege changes carefully; no blanket revocation of existing extension/managed-schema privileges or changes to supabase_admin. Approve an exact staging-only change set before execution.
+4. Verify future app objects and effective grants, RLS where appropriate, view security and function permissions. Runtime role must not own app tables, have BYPASSRLS, CREATEROLE, CREATEDB or broad administrator membership. Derive necessary schema USAGE, table/sequence/function privileges from backend access patterns; test using the real runtime role. Keep migration tracker write access separate.
+5. Review a restorable backup/empty-baseline recovery procedure and rehearse the exact manifest. Remote migration requires separate explicit authorization. Do not seed real users or enable the Data API to resolve backend connection failures.
+
+Status: SECURITY PREPARATION / NO-GO for remote bootstrap pending owner/ACL review, manifest verification and explicit approval. No SQL writes or provider configuration changes were executed by this review.

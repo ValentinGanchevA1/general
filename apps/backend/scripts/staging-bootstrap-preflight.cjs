@@ -53,6 +53,19 @@ SELECT current_setting('server_version_num')::integer AS version_num,
           AND NOT EXISTS (SELECT 1 FROM pg_depend d
             WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
        ) AS public_routines,
+       (SELECT count(*)::integer FROM pg_default_acl d
+        JOIN pg_namespace n ON n.oid = d.defaclnamespace
+        CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+        WHERE n.nspname = 'public'
+          AND pg_get_userbyid(d.defaclrole) = current_user
+          AND (a.grantee = 0 OR pg_get_userbyid(a.grantee) IN ('anon', 'authenticated', 'service_role'))
+       ) AS owner_public_default_grants,
+       (SELECT count(*)::integer FROM auth.users) AS auth_users,
+       (SELECT count(*)::integer FROM storage.buckets) AS storage_buckets,
+       (SELECT count(*)::integer FROM storage.objects) AS storage_objects,
+       (SELECT count(*)::integer FROM pg_publication_tables
+        WHERE schemaname = 'public' AND pubname = 'supabase_realtime'
+       ) AS realtime_public_tables,
        to_regclass('public.schema_migrations') IS NOT NULL AS tracker_exists,
        EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'postgis') AS postgis,
        EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto') AS pgcrypto,
@@ -71,6 +84,13 @@ async function inspectReadOnly(client) {
         row.public_routines < 0 || typeof row.tracker_exists !== 'boolean' ||
         typeof row.postgis !== 'boolean' || typeof row.pgcrypto !== 'boolean' ||
         typeof row.citext !== 'boolean') throw new Error('Invalid read-only inventory');
+    const securityCounts = [
+      row.owner_public_default_grants, row.auth_users, row.storage_buckets,
+      row.storage_objects, row.realtime_public_tables,
+    ];
+    if (!securityCounts.every((value) => Number.isInteger(value) && value >= 0)) {
+      throw new Error('Invalid read-only security inventory');
+    }
     const empty = row.public_relations === 0 && row.public_routines === 0 &&
       row.tracker_exists === false;
     return {
@@ -82,8 +102,17 @@ async function inspectReadOnly(client) {
       migrationTrackerExists: row.tracker_exists,
       extensions: { postgis: row.postgis, pgcrypto: row.pgcrypto, citext: row.citext },
       emptyPublicInventory: empty,
+      securityInventory: {
+        ownerPublicDefaultGrantEntries: row.owner_public_default_grants,
+        authUsers: row.auth_users,
+        storageBuckets: row.storage_buckets,
+        storageObjects: row.storage_objects,
+        realtimePublicTables: row.realtime_public_tables,
+        dataApiConfiguration: 'EXTERNAL_ATTESTATION_REQUIRED',
+        implicitGlobalFunctionExecute: 'REVIEW_REQUIRED',
+      },
       candidateForReviewedBootstrap: empty && Math.floor(row.version_num / 10000) === 17 &&
-        row.postgis && row.pgcrypto,
+        row.postgis && row.pgcrypto && securityCounts.every((value) => value === 0),
       disposition: 'EVIDENCE_ONLY_NOT_MIGRATION_OR_DEPLOY_AUTHORIZATION',
     };
   } finally {
