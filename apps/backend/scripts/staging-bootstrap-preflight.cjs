@@ -10,19 +10,23 @@ const STAGING_HOST = 'db.' + STAGING_REF + '.supabase.co';
 
 function parseStagingTarget(raw) {
   try {
-    if (typeof raw !== 'string' || raw.trim() !== raw || !raw) throw new Error();
+    if (typeof raw !== 'string' || raw.trim() !== raw || !raw) throw new Error('Missing or malformed connection input');
     const url = new URL(raw);
     if (!['postgres:', 'postgresql:'].includes(url.protocol) ||
         url.search || url.hash || url.pathname !== '/postgres' ||
-        (url.port || '5432') !== '5432') throw new Error();
+        (url.port || '5432') !== '5432') throw new Error('Unsupported connection parameters');
     const host = url.hostname.toLowerCase();
     const user = decodeURIComponent(url.username);
     const password = decodeURIComponent(url.password);
-    if (!password || !user || /[\s\u0000]/.test(user + password)) throw new Error();
+    // Reject decoded whitespace and NUL independently; never log credentials.
+    if (!password || !user || /\s/.test(user + password) ||
+        user.includes(String.fromCharCode(0)) || password.includes(String.fromCharCode(0))) {
+      throw new Error('Invalid connection credentials');
+    }
     const direct = host === STAGING_HOST && user === 'postgres';
     const sessionPooler = /^[a-z0-9-]+\.pooler\.supabase\.com$/.test(host) &&
       user === 'postgres.' + STAGING_REF;
-    if (!direct && !sessionPooler) throw new Error();
+    if (!direct && !sessionPooler) throw new Error('Destination is not allowlisted');
     // Construct the client configuration explicitly. Do not let URI options
     // override host, port, user, TLS or the default read-only transaction.
     return {
@@ -77,7 +81,7 @@ async function inspectReadOnly(client) {
   try {
     const { rows } = await client.query(INVENTORY_SQL);
     const row = rows[0];
-    if (!row || row.read_only !== true || row.default_read_only !== true ||
+    if (row?.read_only !== true || row.default_read_only !== true ||
         row.expected_database !== true ||
         !Number.isInteger(row.version_num) || !Number.isInteger(row.public_relations) ||
         !Number.isInteger(row.public_routines) || row.public_relations < 0 ||

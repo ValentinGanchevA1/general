@@ -25,7 +25,11 @@ function buildManifest(commit, tree, readBlob) {
     files.push({ filename, gitBlob: blob, sha256: hash(bytes), bytes: bytes.length });
   }
   if (files.length === 0) throw new Error('No migration files');
-  files.sort((a, b) => a.filename < b.filename ? -1 : a.filename > b.filename ? 1 : 0);
+  files.sort((a, b) => {
+    if (a.filename < b.filename) return -1;
+    if (a.filename > b.filename) return 1;
+    return 0;
+  });
   const manifestSha256 = hash(files.map((file) => file.sha256 + '  ' + file.filename + '\n').join(''));
   return {
     commit, directory: DIR, migrationCount: files.length, manifestSha256, files,

@@ -29,6 +29,12 @@ test('rejects production, wrong pooler role, transaction pooler, URL overrides a
     direct.replace('.supabase.co', '.supabase.co.invalid'),
     direct.replace('/postgres', '/other'),
     direct.replace(':dummy@', ':@'),
+    direct.replace(':dummy@', ':du%00mmy@'),
+    direct.replace(':dummy@', ':du%20mmy@'),
+    direct.replace(':dummy@', ':du%09mmy@'),
+    direct.replace('postgres:dummy', 'post%00gres:dummy'),
+    direct.replace('postgres:dummy', 'post%20gres:dummy'),
+    direct.replace(':dummy@', ':%ZZ@'),
     'postgresql://postgres:dummy@localhost/postgres',
   ]) assert.throws(() => parseStagingTarget(raw), /^Error: Rejected staging destination/);
 });
@@ -85,6 +91,8 @@ test('rejects invalid read-only evidence and rolls back even on inventory failur
     fakeClient({ ...empty, expected_database: false }),
     fakeClient({ ...empty, owner_public_default_grants: undefined }),
     fakeClient({ ...empty, auth_users: -1 }),
+    fakeClient(undefined),
+    fakeClient(null),
     fakeClient(empty, true),
   ]) {
     await assert.rejects(inspectReadOnly(client));
