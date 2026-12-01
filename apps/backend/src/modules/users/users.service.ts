@@ -177,17 +177,6 @@ export class UsersService {
       }
     }
 
-    try {
-      await this.presence.markOffline(userId);
-    } catch {
-      /* presence is TTL'd */
-    }
-    try {
-      await this.s3.deleteUserObjects(userId);
-    } catch {
-      /* swept later */
-    }
-
     const runner = this.db.createQueryRunner();
     await runner.connect();
     await runner.startTransaction();
@@ -200,6 +189,19 @@ export class UsersService {
       throw err;
     } finally {
       await runner.release();
+    }
+
+    // Do not remove media or external presence before the database commit.
+    // Cleanup remains best-effort until the durable deletion outbox is implemented.
+    try {
+      await this.presence.markOffline(userId);
+    } catch {
+      /* presence is TTL'd */
+    }
+    try {
+      await this.s3.deleteUserObjects(userId);
+    } catch {
+      /* durable cleanup/retry is a separate release gate */
     }
   }
 
