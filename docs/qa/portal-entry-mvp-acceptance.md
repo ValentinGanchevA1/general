@@ -1,6 +1,6 @@
 # PORTAL-03 — Event Entry device QA
 
-Feature is development-only and stacked on PORTAL-02 (#1046). Open an event
+Feature is development / isolated Worlds QA only; PORTAL-02 (#1046) is merged. #1048 targets master. Open an event
 marker on the existing Map; select **Explore Portal**; verify that the existing
 EventDetail route shows the Portal banner while a normal EventDetail deep link
 still uses its original presentation.
@@ -29,11 +29,13 @@ still uses its original presentation.
 | Return to map | Same map instance; selection and camera restoration verified |
 | Production bundle | `PORTAL_EVENT_PREVIEW_ENABLED` false; original event sheet remains |
 
-## Correct Android build for DEV-only Portal testing
+## Correct Android build for isolated Portal testing
+
+The existing Worlds QA workflow (#1163) can exercise Portal only from a commit containing this gate change. Use `com.g88.qa` with `NEXUS_WORLDS_QA=1` and verified isolated API/DB/Redis/provider credentials; see [NEXUS_WORLDS_QA_BUILD_RUNBOOK.md](NEXUS_WORLDS_QA_BUILD_RUNBOOK.md). Do not dispatch against production. A normal Play Release APK must keep Portal disabled.
 
 **Do not use** the successful `Release APK (sideload)` artifact from #1046 to
 test Portal. That workflow executes `assembleRelease`, whose embedded JS has
-`__DEV__ === false`; `PORTAL_EVENT_PREVIEW_ENABLED` is therefore off.
+`__DEV__ === false` and does not set the QA gate; Portal is therefore off.
 An APK installing successfully does not establish Portal functional QA.
 
 Use the checked-out `feat/portal-event-detail-entry-states` branch and a
@@ -73,12 +75,15 @@ event sheet and unchanged map behavior.
 
 ## Backend follow-up
 
-This PR blocks ended-event RSVP in the Portal UI only. A future independent
-server-side product rule must enforce lifecycle restrictions consistently for
-all API clients before claiming that ended RSVPs are impossible.
+#1056 is already merged: the backend rejects RSVP changes after a known event end. Validate the server policy with the actual isolated API; UI-only checks are not authorization.
 
 ## Release gates
 
 No change to production feature flags, Google Play configuration, database
-migrations, event endpoints or Socket.IO rooms. Do not merge this stacked PR
-before PORTAL-02 #1046 is accepted and the mobile CI suite passes.
+migrations, event endpoints or Socket.IO rooms. PORTAL-02 #1046 is merged. Keep this PR Draft until fresh CI and device QA pass.
+
+## Additional hardening acceptance
+- During Portal refresh, hide stale metadata and actions until the authoritative response completes.
+- Share to Pulse remains explicit; 401/403/404 hides cached details, other failures show fixed copy and refresh.
+- SonarCloud previously reported six new issues and 0% new-code coverage despite a passing gate. Exact findings and LCOV import need independent inspection; do not mark resolved based on green CI alone.
+
