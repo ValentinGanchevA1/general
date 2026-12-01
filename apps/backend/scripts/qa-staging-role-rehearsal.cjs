@@ -27,7 +27,8 @@ async function verifyLogin(client, role) {
   const { rows: [row] } = await client.query(`
     SELECT current_database() = 'nexa_qa_bootstrap' AS db_ok,
       current_user::text AS effective_role, session_user::text AS login_role,
-      NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls) AS restricted,
+      NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication) AS restricted,
+      NOT pg_has_role(current_user, 'nexa_qa', 'MEMBER') AS no_admin_membership,
       rolcanlogin AS can_login
     FROM pg_roles WHERE rolname=current_user
   `);
@@ -36,7 +37,13 @@ async function verifyLogin(client, role) {
   assert.equal(row.login_role, role);
   assert.equal(row.restricted, true);
   assert.equal(row.can_login, true);
+  assert.equal(row.no_admin_membership, true);
   await assert.rejects(client.query('SET ROLE nexa_qa'), { code: '42501' });
+  await assert.rejects(client.query('SET SESSION AUTHORIZATION nexa_qa'), { code: '42501' });
+  await client.query('RESET ROLE');
+  const { rows: [reset] } = await client.query('SELECT current_user::text AS effective_role, session_user::text AS login_role');
+  assert.equal(reset?.effective_role, role);
+  assert.equal(reset.login_role, role);
 }
 
 async function verifyFresh(client) {
@@ -134,6 +141,15 @@ async function verifySchema(client) {
   return expected.length;
 }
 
+async function verifyWrongPasswordRejected() {
+  const rejected = fixtureConnection('nexus_staging_runtime', fixturePassword());
+  try {
+    await assert.rejects(rejected.connect(), { code: '28P01' });
+  } finally {
+    await rejected.end().catch(() => undefined);
+  }
+}
+
 async function verifyIndependentLogins(admin) {
   const migratorPassword = fixturePassword();
   const runtimePassword = fixturePassword();
@@ -142,6 +158,7 @@ async function verifyIndependentLogins(admin) {
   await admin.query(`ALTER ROLE nexus_staging_migrator LOGIN NOINHERIT PASSWORD '${migratorPassword}'`);
   await admin.query(`ALTER ROLE nexus_staging_runtime LOGIN NOINHERIT PASSWORD '${runtimePassword}'`);
   await admin.query('GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO nexus_staging_migrator, nexus_staging_runtime');
+  await verifyWrongPasswordRejected();
   const migrator = fixtureConnection('nexus_staging_migrator', migratorPassword);
   const runtime = fixtureConnection('nexus_staging_runtime', runtimePassword);
   try {
@@ -182,7 +199,7 @@ async function main() {
   assertDisposableTarget(databaseUrl);
   const url = new URL(databaseUrl);
   if (url.hostname !== '127.0.0.1') throw new Error('Only the CI IPv4 loopback service is allowed');
-  const client = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: 8000, query_timeout: 30000 });
+  const client = fixtureConnection('nexa_qa', decodeURIComponent(url.password));
   try {
     await client.connect();
     await verifyFresh(client);
@@ -191,6 +208,8 @@ async function main() {
     process.stdout.write(JSON.stringify({
       migrationCount: count, migrationNamesMatch: true, ownerChecksPassed: true,
       noUnexpectedApiRoleGrants: true, distinctRestrictedLogins: true,
+      wrongPasswordRejected: true, resetRoleRetainsLoginIdentity: true,
+      adminSessionAuthorizationDenied: true,
       runtimeSelectAllowed: true, trackerReadWriteAndDdlDenied: true,
       unrelatedRelationAndDeleteDenied: true, adminAndOwnerRoleEscalationDenied: true,
       anonSelectDenied: true,
