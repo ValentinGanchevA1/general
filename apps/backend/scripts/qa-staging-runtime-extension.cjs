@@ -42,16 +42,20 @@ async function createFixtureUser(runtime, email) {
       VALUES ($1, $2, $3, 'private', $4) RETURNING id`,
     [email, 'disposable-fixture-not-a-login-hash', 'QA fixture', '1990-01-01'],
   );
-  assert.ok(row?.id);
+  assert.ok(row?.id, 'Fixture user insert must return an id');
   return row.id;
 }
 
 async function verifySocialSql(runtime, a, b) {
-  const [low, high] = [a, b].sort();
+  // UUID text is ASCII; an explicit lexical comparison matches PostgreSQL UUID ordering.
+  const low = a < b ? a : b;
+  const high = a < b ? b : a;
+  assert.notEqual(low, high);
   const { rows: [request] } = await runtime.query(
     `INSERT INTO friend_requests (requester_id, addressee_id, status)
        VALUES ($1, $2, 'pending') RETURNING id`, [a, b],
   );
+  assert.ok(request?.id, 'Friend request insert must return an id');
   const locked = await runtime.query(
     `SELECT id, requester_id, addressee_id, status FROM friend_requests
        WHERE id = $1 FOR UPDATE`, [request.id],
@@ -88,7 +92,7 @@ async function verifyProfileSql(runtime, userId) {
       VALUES ($1, $2, (SELECT COALESCE(MAX(position), 0) + 1 FROM user_photos WHERE user_id = $1))
       RETURNING id`, [userId, 'https://example.invalid/fixture.jpg'],
   );
-  assert.ok(photo?.id);
+  assert.ok(photo?.id, 'Photo insert must return an id');
   assert.equal((await runtime.query(
     'UPDATE user_photos SET position = $1 WHERE id = $2 AND user_id = $3', [2, photo.id, userId],
   )).rowCount, 1);
