@@ -36,8 +36,11 @@ function buildManifest(commit, tree, readBlob) {
 function main() {
   const ref = process.argv[2] || 'HEAD';
   if (ref !== 'HEAD' && !/^[a-f0-9]{40}$/.test(ref)) throw new Error('Use HEAD or a full commit SHA');
-  const git = (args, encoding) => execFileSync('git', args, {
+  // CI and the documented local WSL/Linux invocation use the system Git.
+  // Do not resolve an executable from a caller-controlled PATH.
+  const git = (args, encoding) => execFileSync('/usr/bin/git', args, {
     encoding, maxBuffer: 16 * 1024 * 1024,
+    env: { PATH: '/usr/bin:/bin', LANG: 'C', GIT_NO_REPLACE_OBJECTS: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const commit = git(['rev-parse', '--verify', ref + '^{commit}'], 'utf8').trim();

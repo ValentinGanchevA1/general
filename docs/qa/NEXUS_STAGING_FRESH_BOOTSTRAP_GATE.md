@@ -71,3 +71,6 @@ A successful manifest command authorizes nothing. Keep the existing read-only st
 5. Review a restorable backup/empty-baseline recovery procedure and rehearse the exact manifest. Remote migration requires separate explicit authorization. Do not seed real users or enable the Data API to resolve backend connection failures.
 
 Status: SECURITY PREPARATION / NO-GO for remote bootstrap pending owner/ACL review, manifest verification and explicit approval. No SQL writes or provider configuration changes were executed by this review.
+
+### Manifest executable trust
+Run the manifest generator on GitHub Ubuntu CI or a trusted Linux/WSL checkout with system Git installed at `/usr/bin/git`. It intentionally does not resolve Git from PATH, inherit caller Git environment overrides, or honor Git replacement objects. Native Windows execution is not supported by this helper; use WSL or CI. The Sonar PATH finding was addressed in code; new analysis is required to confirm closure.
