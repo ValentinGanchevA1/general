@@ -5,6 +5,8 @@ on:
     paths:
       - 'apps/backend/scripts/staging-isolation-preflight.cjs'
       - 'apps/backend/scripts/staging-isolation-preflight.test.cjs'
+      - 'apps/backend/scripts/staging-bootstrap-preflight.cjs'
+      - 'apps/backend/scripts/staging-bootstrap-preflight.test.cjs'
       - '.github/workflows/staging-isolation-offline.yml'
   workflow_dispatch:
 
@@ -23,7 +25,7 @@ jobs:
         with:
           node-version: '22'
       - name: Run offline preflight unit tests
-        run: node --test apps/backend/scripts/staging-isolation-preflight.test.cjs
+        run: node --test apps/backend/scripts/staging-isolation-preflight.test.cjs apps/backend/scripts/staging-bootstrap-preflight.test.cjs
       - name: Confirm CLI does not authorize deploy
         run: |
           if env -u DATABASE_URL -u NEXUS_STAGING_DATABASE_URL -u REDIS_URL -u NEXUS_STAGING_REDIS_URL node apps/backend/scripts/staging-isolation-preflight.cjs >/tmp/staging-audit.json 2>/tmp/staging-audit.err; then
