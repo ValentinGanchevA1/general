@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
@@ -13,7 +14,10 @@ import {
   ugcTermsAcceptanceEnabled,
 } from './ugc-terms-acceptance.service';
 
+import { ALLOW_TERMS_PRIVACY_REDUCTION, isPrivacyReductionOnly } from './terms-privacy-reduction';
+
 interface AuthenticatedRequest {
+  body?: unknown;
   user?: { id?: string };
 }
 
@@ -21,7 +25,7 @@ interface AuthenticatedRequest {
 export class UgcTermsAcceptanceGuard implements CanActivate {
   private readonly acceptance: UgcTermsAcceptanceService;
 
-  constructor(@InjectDataSource() db: DataSource) {
+  constructor(@InjectDataSource() db: DataSource, private readonly reflector: Reflector) {
     this.acceptance = new UgcTermsAcceptanceService(db);
   }
 
@@ -36,6 +40,9 @@ export class UgcTermsAcceptanceGuard implements CanActivate {
         message: 'Accept the current NEXUS Terms before creating or uploading user content.',
       });
     }
+
+    if (this.reflector.get<boolean>(ALLOW_TERMS_PRIVACY_REDUCTION, context.getHandler())
+      && isPrivacyReductionOnly(request.body)) return true;
 
     const status = await this.acceptance.status(userId);
     if (status.accepted) return true;

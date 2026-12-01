@@ -41,6 +41,7 @@ import type {
 
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { UgcTermsAcceptanceGuard } from '../auth/ugc-terms-acceptance.guard';
+import { AllowPrivacyReductionWithoutTerms } from '../auth/terms-privacy-reduction';
 import { SkipAdultEligibility } from '../auth/age-eligibility.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { UsersService } from './users.service';
@@ -170,6 +171,7 @@ export class UsersController {
   }
 
   @UseGuards(UgcTermsAcceptanceGuard)
+  @AllowPrivacyReductionWithoutTerms()
   @Patch('me/profile')
   async updateProfile(
     @CurrentUser('id') userId: string,
