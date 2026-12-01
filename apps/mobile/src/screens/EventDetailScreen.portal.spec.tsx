@@ -1,4 +1,5 @@
 import React from 'react';
+import { AppState, View } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import type { EventDetail } from '@g88/shared';
 
@@ -71,13 +72,17 @@ function setup(detail: EventDetail | null = event, error: unknown | null = null,
     refreshPolls: jest.fn(),
     refreshQuestions: jest.fn(),
   });
-  return { screen: render(<EventDetailScreen />), refresh };
+  return { screen: render(<View><EventDetailScreen /></View>), refresh };
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(rsvpToEvent).mockReset();
+  jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
   mockRoute = { params: { eventId: 'portal-event', entry: 'portal' } };
 });
+
+afterEach(() => { jest.restoreAllMocks(); });
 
 describe('Portal Entry EventDetail integration', () => {
   it('shows authenticated Portal details but never RSVPs just from entering', () => {
@@ -137,8 +142,8 @@ describe('Portal Entry EventDetail integration', () => {
     const { screen } = setup();
 
     fireEvent.press(screen.getByTestId('event-rsvp-going'));
-    await waitFor(() => expect(screen.queryByText('Sea Garden Meet-up')).toBeNull());
-    expect(screen.getByText('Portal unavailable')).toBeTruthy();
+    expect(await screen.findByText('Portal unavailable')).toBeTruthy();
+    expect(screen.queryByText('Sea Garden Meet-up')).toBeNull();
     expect(screen.queryByText(/hidden private venue/i)).toBeNull();
   });
 
@@ -166,20 +171,14 @@ describe('Portal Entry EventDetail integration', () => {
   });
 
   it('revalidates event access on app foreground without auto-RSVPing', () => {
-    const { AppState } = jest.requireActual('react-native') as typeof import('react-native');
-    const spy = jest.spyOn(AppState, 'addEventListener');
-    try {
-      const { screen, refresh } = setup();
-      const changeCall = spy.mock.calls.find(([type]) => type === 'change');
-      expect(changeCall).toBeDefined();
-      const listener = changeCall?.[1] as ((state: 'active') => void) | undefined;
-      act(() => listener?.('active'));
-      expect(refresh).toHaveBeenCalledTimes(1);
-      expect(rsvpToEvent).not.toHaveBeenCalled();
-      screen.unmount();
-    } finally {
-      spy.mockRestore();
-    }
+    const { screen, refresh } = setup();
+    const [changeCall] = jest.mocked(AppState.addEventListener).mock.calls.filter(([type]) => type === 'change');
+    expect(changeCall).toBeDefined();
+    const listener = changeCall?.[1] as ((state: 'active') => void) | undefined;
+    act(() => listener?.('active'));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(rsvpToEvent).not.toHaveBeenCalled();
+    screen.unmount();
   });
 
   it('prevents changes to past events through a Portal entry', () => {
