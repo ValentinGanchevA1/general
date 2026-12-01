@@ -154,21 +154,29 @@ export function EventDetailScreen(): React.JSX.Element {
 
   const onShareToPulse = useCallback(async (): Promise<void> => {
     if (pulseShareBusy || pulseShared) return;
+    if (portalEntry && (loading || error != null || portalAccessFailureCode != null || event?.visibility !== 'public' || event.myRsvp !== 'going')) return;
     setPulseShareBusy(true);
     setPulseShareError(null);
     try {
       await shareEventJoinToPulse(eventId);
       setPulseShared(true);
     } catch (err) {
-      setPulseShareError(extractMessage(err, 'Could not share this RSVP to Pulse.'));
+      if (portalEntry) {
+        const failure = resolvePortalRsvpFailure(err);
+        if (failure.accessLost) setPortalAccessFailureCode(failure.statusCode ?? 404);
+        else {
+          setPulseShareError('Could not confirm sharing to Pulse. Check your connection and refresh.');
+          refresh();
+        }
+      } else setPulseShareError(extractMessage(err, 'Could not share this RSVP to Pulse.'));
     } finally {
       setPulseShareBusy(false);
     }
-  }, [eventId, pulseShareBusy, pulseShared]);
+  }, [eventId, pulseShareBusy, pulseShared, portalEntry, loading, error, portalAccessFailureCode, event, refresh]);
 
   // Portal access must fail closed. If a detail refresh denies access or
   // cannot revalidate it, never keep rendering previously cached event data.
-  if (!event || (portalEntry && (error != null || portalAccessFailureCode != null))) {
+  if (!event || (portalEntry && (loading || error != null || portalAccessFailureCode != null))) {
     const unavailable = resolvePortalLoadPresentation(
       portalAccessFailureCode == null ? error : { statusCode: portalAccessFailureCode },
     );
