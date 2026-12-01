@@ -2,12 +2,42 @@
 
 /** GitHub-hosted disposable role experiment only; never use a remote database. */
 const { readdirSync } = require('node:fs');
+const { randomBytes } = require('node:crypto');
 const { join } = require('node:path');
 const { Client } = require('pg');
 const { assertDisposableTarget } = require('./qa-empty-db-bootstrap.cjs');
 const { run } = require('./migrate.js');
 
 const assert = require('node:assert/strict');
+
+// The only credentials created here are ephemeral random hex fixture passwords.
+// The fixed role names and restricted alphabet keep DDL literal inputs safe.
+function fixturePassword() {
+  return randomBytes(32).toString('hex');
+}
+
+function fixtureConnection(user, password) {
+  return new Client({
+    host: '127.0.0.1', port: 5432, database: 'nexa_qa_bootstrap',
+    user, password, ssl: false, connectionTimeoutMillis: 8000, query_timeout: 30000,
+  });
+}
+
+async function verifyLogin(client, role) {
+  const { rows: [row] } = await client.query(`
+    SELECT current_database() = 'nexa_qa_bootstrap' AS db_ok,
+      current_user::text AS effective_role, session_user::text AS login_role,
+      NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls) AS restricted,
+      rolcanlogin AS can_login
+    FROM pg_roles WHERE rolname=current_user
+  `);
+  assert.equal(row?.db_ok, true);
+  assert.equal(row.effective_role, role);
+  assert.equal(row.login_role, role);
+  assert.equal(row.restricted, true);
+  assert.equal(row.can_login, true);
+  await assert.rejects(client.query('SET ROLE nexa_qa'), { code: '42501' });
+}
 
 async function verifyFresh(client) {
   const { rows: [row] } = await client.query(`
@@ -62,8 +92,6 @@ async function prepareRoles(client) {
       REVOKE EXECUTE ON FUNCTIONS FROM anon, authenticated, service_role;
     ALTER DEFAULT PRIVILEGES FOR ROLE nexus_staging_migrator
       REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
-    SET ROLE nexus_staging_migrator;
-    SET search_path TO public, pg_catalog;
   `);
 }
 
@@ -106,24 +134,44 @@ async function verifySchema(client) {
   return expected.length;
 }
 
-async function verifyRestrictedRuntime(client) {
-  // A deliberately narrow SELECT grant is a capability experiment, not the
-  // backend's complete privilege matrix.
-  await client.query('GRANT SELECT ON public.users TO nexus_staging_runtime');
-  await client.query('RESET ROLE; SET ROLE nexus_staging_runtime');
-  const { rows: [row] } = await client.query(`
-    SELECT current_user = 'nexus_staging_runtime' AS role_ok,
-           NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls) AS restricted
-    FROM pg_roles WHERE rolname=current_user
-  `);
-  assert.equal(row.role_ok, true);
-  assert.equal(row.restricted, true);
-  await client.query('SELECT id FROM public.users LIMIT 0');
-  await assert.rejects(client.query('UPDATE public.schema_migrations SET filename=filename WHERE false'), { code: '42501' });
-  await assert.rejects(client.query('CREATE TABLE public.qa_forbidden_probe(id integer)'), { code: '42501' });
-  await client.query('RESET ROLE; SET ROLE anon');
-  await assert.rejects(client.query('SELECT id FROM public.users LIMIT 0'), { code: '42501' });
-  await client.query('RESET ROLE');
+async function verifyIndependentLogins(admin) {
+  const migratorPassword = fixturePassword();
+  const runtimePassword = fixturePassword();
+  // Only random hex strings generated within this process enter the fixed DDL.
+  // Never take role names, password literals or endpoints from user input.
+  await admin.query(`ALTER ROLE nexus_staging_migrator LOGIN NOINHERIT PASSWORD '${migratorPassword}'`);
+  await admin.query(`ALTER ROLE nexus_staging_runtime LOGIN NOINHERIT PASSWORD '${runtimePassword}'`);
+  await admin.query('GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO nexus_staging_migrator, nexus_staging_runtime');
+  const migrator = fixtureConnection('nexus_staging_migrator', migratorPassword);
+  const runtime = fixtureConnection('nexus_staging_runtime', runtimePassword);
+  try {
+    await migrator.connect();
+    await verifyLogin(migrator, 'nexus_staging_migrator');
+    await migrator.query('SET search_path TO public, pg_catalog');
+    await run(migrator);
+    const count = await verifySchema(migrator);
+    // Explicit representative grant only; no blanket application privileges.
+    await migrator.query('GRANT SELECT ON public.users TO nexus_staging_runtime');
+    await runtime.connect();
+    await verifyLogin(runtime, 'nexus_staging_runtime');
+    await assert.rejects(runtime.query('SET ROLE nexus_staging_migrator'), { code: '42501' });
+    await runtime.query('SELECT id FROM public.users LIMIT 0');
+    await assert.rejects(runtime.query('UPDATE public.schema_migrations SET filename=filename WHERE false'), { code: '42501' });
+    await assert.rejects(runtime.query('CREATE TABLE public.qa_forbidden_probe(id integer)'), { code: '42501' });
+    await assert.rejects(runtime.query('SELECT filename FROM public.schema_migrations'), { code: '42501' });
+    await assert.rejects(runtime.query('SELECT id FROM public.events LIMIT 0'), { code: '42501' });
+    await assert.rejects(runtime.query('DELETE FROM public.users WHERE false'), { code: '42501' });
+    await admin.query('SET ROLE anon');
+    try {
+      await assert.rejects(admin.query('SELECT id FROM public.users LIMIT 0'), { code: '42501' });
+    } finally {
+      await admin.query('RESET ROLE');
+    }
+    return count;
+  } finally {
+    await runtime.end().catch(() => undefined);
+    await migrator.end().catch(() => undefined);
+  }
 }
 
 async function main() {
@@ -132,18 +180,20 @@ async function main() {
   }
   const databaseUrl = process.env.NEXUS_DISPOSABLE_DATABASE_URL;
   assertDisposableTarget(databaseUrl);
+  const url = new URL(databaseUrl);
+  if (url.hostname !== '127.0.0.1') throw new Error('Only the CI IPv4 loopback service is allowed');
   const client = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: 8000, query_timeout: 30000 });
   try {
     await client.connect();
     await verifyFresh(client);
     await prepareRoles(client);
-    await run(client);
-    const count = await verifySchema(client);
-    await verifyRestrictedRuntime(client);
+    const count = await verifyIndependentLogins(client);
     process.stdout.write(JSON.stringify({
       migrationCount: count, migrationNamesMatch: true, ownerChecksPassed: true,
-      noUnexpectedApiRoleGrants: true, runtimeSelectAllowed: true,
-      trackerWriteAndDdlDenied: true, anonSelectDenied: true,
+      noUnexpectedApiRoleGrants: true, distinctRestrictedLogins: true,
+      runtimeSelectAllowed: true, trackerReadWriteAndDdlDenied: true,
+      unrelatedRelationAndDeleteDenied: true, adminAndOwnerRoleEscalationDenied: true,
+      anonSelectDenied: true,
       disposition: 'DISPOSABLE_ROLE_EXPERIMENT_ONLY_NOT_REMOTE_BOOTSTRAP_AUTHORIZATION',
     }, null, 2) + '\n');
   } finally {

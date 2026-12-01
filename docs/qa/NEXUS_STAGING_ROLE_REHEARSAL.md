@@ -14,3 +14,6 @@ Postconditions: exact migration filenames; no unexpected application object owne
 - No application endpoint, realtime, cross-account, user creation, provider API, or full CRUD tests are included.
 - No remote bootstrap command, automatic migration or role changes are added to the deployment process.
 - Approval remains separate for real staging ACL/roles and migrations. Compare actual provider settings, reviewed migration manifest and backup recovery evidence first.
+
+## Phase IV — separate login sessions (proposed)
+The updated experiment creates ephemeral random fixture credentials inside the CI process and connects independently over fixed IPv4 loopback as the migrator and runtime. It checks session_user/current_user, restricted role attributes, and denies switching to the administrator or (for runtime) migration owner. Runtime still receives only the specific users SELECT grant; tracker read/write, unrelated events SELECT, users DELETE and DDL must be denied. This supersedes the earlier SET ROLE-only limitation for these two identities; anon still uses SET ROLE as a mock. No actual provider login/TLS, NestJS privileges, real users or endpoint QA is certified. The new result must pass CI before acceptance. No remote SQL execution or production changes.
