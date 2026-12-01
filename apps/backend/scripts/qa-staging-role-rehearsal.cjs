@@ -7,6 +7,7 @@ const { join } = require('node:path');
 const { Client } = require('pg');
 const { assertDisposableTarget } = require('./qa-empty-db-bootstrap.cjs');
 const { run } = require('./migrate.js');
+const { verifyRuntimeMatrix } = require('./qa-staging-runtime-matrix.cjs');
 
 const assert = require('node:assert/strict');
 
@@ -178,6 +179,14 @@ async function verifyIndependentLogins(admin) {
     await assert.rejects(runtime.query('SELECT filename FROM public.schema_migrations'), { code: '42501' });
     await assert.rejects(runtime.query('SELECT id FROM public.events LIMIT 0'), { code: '42501' });
     await assert.rejects(runtime.query('DELETE FROM public.users WHERE false'), { code: '42501' });
+    await admin.query('SET ROLE anon');
+    try {
+      await assert.rejects(admin.query('SELECT id FROM public.users LIMIT 0'), { code: '42501' });
+    } finally {
+      await admin.query('RESET ROLE');
+    }
+    await verifyRuntimeMatrix(migrator, runtime);
+    // The mock API role must remain denied after adding runtime-only grants.
     await admin.query('SET ROLE anon');
     try {
       await assert.rejects(admin.query('SELECT id FROM public.users LIMIT 0'), { code: '42501' });
