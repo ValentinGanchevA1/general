@@ -183,7 +183,7 @@ export class UsersService {
     try {
       // Password reset takes the same user-row lock before changing credentials.
       // Compare the verified snapshot under lock, not a second unlocked lookup.
-      const locked = await runner.query<Array<{ password_hash: string | null; auth_version: number }>>(
+      const locked = await runner.manager.query<Array<{ password_hash: string | null; auth_version: number }>>(
         `SELECT password_hash, auth_version FROM users
          WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
         [userId],

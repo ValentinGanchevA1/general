@@ -504,6 +504,7 @@ describe('UsersService — deleteAccount', () => {
       rollbackTransaction,
       release,
       query: runnerQuery,
+      manager: { query: runnerQuery },
     });
     const mod = await Test.createTestingModule({
       providers: [
