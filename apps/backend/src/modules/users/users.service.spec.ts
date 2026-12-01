@@ -485,18 +485,24 @@ describe('UsersService — deleteAccount', () => {
   let runnerQuery: jest.Mock;
   let markOffline: jest.Mock;
   let deleteUserObjects: jest.Mock;
+  let commitTransaction: jest.Mock;
+  let rollbackTransaction: jest.Mock;
+  let release: jest.Mock;
 
   beforeEach(async () => {
     query = jest.fn().mockResolvedValue([]);
     runnerQuery = jest.fn().mockResolvedValue([]);
     markOffline = jest.fn().mockResolvedValue(undefined);
     deleteUserObjects = jest.fn().mockResolvedValue(0);
+    commitTransaction = jest.fn().mockResolvedValue(undefined);
+    rollbackTransaction = jest.fn().mockResolvedValue(undefined);
+    release = jest.fn().mockResolvedValue(undefined);
     const createQueryRunner = jest.fn().mockReturnValue({
       connect: jest.fn().mockResolvedValue(undefined),
       startTransaction: jest.fn().mockResolvedValue(undefined),
-      commitTransaction: jest.fn().mockResolvedValue(undefined),
-      rollbackTransaction: jest.fn().mockResolvedValue(undefined),
-      release: jest.fn().mockResolvedValue(undefined),
+      commitTransaction,
+      rollbackTransaction,
+      release,
       query: runnerQuery,
     });
     const mod = await Test.createTestingModule({
@@ -527,9 +533,34 @@ describe('UsersService — deleteAccount', () => {
 
     expect(markOffline).toHaveBeenCalledWith(USER);
     expect(deleteUserObjects).toHaveBeenCalledWith(USER);
+    expect(commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(markOffline.mock.invocationCallOrder[0]!);
+    expect(commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(deleteUserObjects.mock.invocationCallOrder[0]!);
     // conversations cleared (array isn't an FK) then the user row (cascades the rest).
     expect(runnerQuery.mock.calls.some((c) => /DELETE FROM conversations/.test(c[0]))).toBe(true);
     expect(runnerQuery.mock.calls.some((c) => /DELETE FROM users/.test(c[0]))).toBe(true);
+  });
+
+  it('does not remove external state when a database DELETE is denied', async () => {
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null }]);
+    const denied = new Error('permission denied');
+    runnerQuery.mockResolvedValueOnce([]).mockRejectedValueOnce(denied);
+    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBe(denied);
+    expect(rollbackTransaction).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(commitTransaction).not.toHaveBeenCalled();
+    expect(markOffline).not.toHaveBeenCalled();
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+  });
+
+  it('does not remove external state when commit fails', async () => {
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null }]);
+    const failure = new Error('commit failed');
+    commitTransaction.mockRejectedValueOnce(failure);
+    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBe(failure);
+    expect(rollbackTransaction).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(markOffline).not.toHaveBeenCalled();
+    expect(deleteUserObjects).not.toHaveBeenCalled();
   });
 
   it('rejects a password account when the password is wrong', async () => {
