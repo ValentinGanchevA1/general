@@ -491,7 +491,7 @@ describe('UsersService — deleteAccount', () => {
 
   beforeEach(async () => {
     query = jest.fn().mockResolvedValue([]);
-    runnerQuery = jest.fn().mockResolvedValue([]);
+    runnerQuery = jest.fn().mockResolvedValue([]).mockResolvedValueOnce([{ password_hash: null, auth_version: 1 }]);
     markOffline = jest.fn().mockResolvedValue(undefined);
     deleteUserObjects = jest.fn().mockResolvedValue(0);
     commitTransaction = jest.fn().mockResolvedValue(undefined);
@@ -528,7 +528,7 @@ describe('UsersService — deleteAccount', () => {
   });
 
   it('deletes an OAuth-only account (null hash) — purges external state + cascades', async () => {
-    query.mockResolvedValueOnce([{ id: USER, password_hash: null }]); // SELECT user
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]); // SELECT user
     await service.deleteAccount(USER, 'DELETE');
 
     expect(markOffline).toHaveBeenCalledWith(USER);
@@ -541,7 +541,7 @@ describe('UsersService — deleteAccount', () => {
   });
 
   it('does not remove external state when a database DELETE is denied', async () => {
-    query.mockResolvedValueOnce([{ id: USER, password_hash: null }]);
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
     const denied = new Error('permission denied');
     runnerQuery.mockResolvedValueOnce([]).mockRejectedValueOnce(denied);
     await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBe(denied);
@@ -553,7 +553,7 @@ describe('UsersService — deleteAccount', () => {
   });
 
   it('does not remove external state when commit fails', async () => {
-    query.mockResolvedValueOnce([{ id: USER, password_hash: null }]);
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
     const failure = new Error('commit failed');
     commitTransaction.mockRejectedValueOnce(failure);
     await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBe(failure);
@@ -563,10 +563,40 @@ describe('UsersService — deleteAccount', () => {
     expect(deleteUserObjects).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { password_hash: null, auth_version: 2 },
+    { password_hash: 'changed-credential-hash', auth_version: 1 },
+  ])('rejects changed credentials after initial verification', async (current) => {
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
+    runnerQuery.mockReset().mockResolvedValueOnce([current]);
+    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toMatchObject({
+      response: { code: 'account.credentials_changed' },
+    });
+    expect(runnerQuery).toHaveBeenCalledTimes(1);
+    expect(runnerQuery).toHaveBeenCalledWith(expect.stringContaining('FOR UPDATE'), [USER]);
+    expect(rollbackTransaction).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(commitTransaction).not.toHaveBeenCalled();
+    expect(markOffline).not.toHaveBeenCalled();
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+  });
+
+  it('rejects an account removed before the lock is acquired', async () => {
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
+    runnerQuery.mockReset().mockResolvedValueOnce([]);
+    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBeInstanceOf(NotFoundException);
+    expect(runnerQuery).toHaveBeenCalledTimes(1);
+    expect(rollbackTransaction).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(commitTransaction).not.toHaveBeenCalled();
+    expect(markOffline).not.toHaveBeenCalled();
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+  });
+
   it('rejects a password account when the password is wrong', async () => {
     // bcrypt hash of 'correct-pw'; 'wrong-pw' will not match.
     const hash = '$2b$10$N9qo8uLOickgx2ZMRZoMy.Mrq4n0Z5Q1l8t9xq1Z5Q1l8t9xq1Zu';
-    query.mockResolvedValueOnce([{ id: USER, password_hash: hash }]);
+    query.mockResolvedValueOnce([{ id: USER, password_hash: hash, auth_version: 1 }]);
     await expect(service.deleteAccount(USER, 'DELETE', 'wrong-pw')).rejects.toMatchObject({
       response: { code: 'account.password_mismatch' },
     });
