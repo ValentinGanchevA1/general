@@ -1,0 +1,43 @@
+name: Staging Role Disposable Rehearsal
+
+on:
+  pull_request:
+    paths:
+      - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
+      - 'apps/backend/scripts/qa-empty-db-bootstrap.cjs'
+      - 'apps/backend/scripts/migrate.js'
+      - 'apps/backend/migrations/**'
+      - '.github/workflows/staging-role-rehearsal.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  disposable-roles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgis/postgis:17-3.7
+        env:
+          POSTGRES_USER: nexa_qa
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: nexa_qa_bootstrap
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nexa_qa -d nexa_qa_bootstrap"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    env:
+      NEXUS_DISPOSABLE_ROLE_REHEARSAL: '1'
+      NEXUS_DISPOSABLE_DATABASE_URL: postgresql://nexa_qa:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_qa_bootstrap
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Rehearse restricted owner and runtime on disposable PostgreSQL
+        run: node apps/backend/scripts/qa-staging-role-rehearsal.cjs

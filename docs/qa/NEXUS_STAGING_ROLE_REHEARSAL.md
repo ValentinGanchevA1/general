@@ -1,0 +1,16 @@
+# NEXUS-STAGING disposable role rehearsal
+
+**Validation only. No remote database writes, provider settings, deployments, or production feature flags.**
+
+This experiment runs only in a GitHub Actions job with a new loopback PostgreSQL 17/PostGIS service and explicit opt-in. The existing disposable-target allowlist rejects remote targets, and additional preconditions require an empty app inventory and no pre-existing experiment roles. CI uses per-run fixture credentials, not GitHub secrets. It does not import production data.
+
+The administrator preinstalls the three known extensions. The experiment creates NOLOGIN roles and switches effective identity with SET ROLE. It simulates provider-style explicit ACL defaults and removes them for the dedicated migration owner, including global PUBLIC function EXECUTE. The repository's unchanged migration runner then applies every current SQL file as the restricted owner.
+
+Postconditions: exact migration filenames; no unexpected application object owners; no effective application table, sequence or routine grants to the three mock API roles or the runtime role before a specific grant. The experiment grants runtime SELECT on users only, verifies SELECT with LIMIT 0, checks tracker UPDATE and DDL are denied, and checks anon SELECT is denied. A failure is an investigation blocker, not permission to increase privileges or retry on Supabase. Container is discarded by CI.
+
+## Limits
+- This is generic PostgreSQL, not a Supabase provider-compatible rehearsal. It does not prove Supabase extension namespace, managed roles, RLS policy, Data API, TLS or pooler compatibility.
+- SET ROLE tests effective permissions on an administrative session; it does not prove actual restricted login/session privileges. Runtime SELECT on users is a narrow fixture, not a production or staging privilege matrix.
+- No application endpoint, realtime, cross-account, user creation, provider API, or full CRUD tests are included.
+- No remote bootstrap command, automatic migration or role changes are added to the deployment process.
+- Approval remains separate for real staging ACL/roles and migrations. Compare actual provider settings, reviewed migration manifest and backup recovery evidence first.
