@@ -37,3 +37,20 @@ The script uses a default read-only session plus explicit read-only transaction,
 - [ ] Audit Data API exposure and restricted runtime role.
 - [ ] Restore staging API service and attest independent Redis/DB/provider config.
 - [ ] Verify runtime smoke and connected QA; no production enablement.
+
+## Follow-up read-only inventory (2026-12-02 EET)
+- auth.users count 0; storage.buckets count 0; storage.objects count 0. No user rows or object contents retrieved.
+- public schema: anon/authenticated both have USAGE, neither has CREATE. Explicit default ACL entries for postgres and supabase_admin in public grant both roles table SELECT/INSERT/UPDATE/DELETE (and additional privileges), sequence SELECT/UPDATE/USAGE and function EXECUTE.
+- This is a confirmed pre-bootstrap exposure risk, NOT evidence that an actual application table is currently exposed. Data API enabled/exposed-schema settings have not been independently checked.
+- The intended architecture is NestJS-mediated database access. Before any remote migration, independently verify mobile/web do not require direct Supabase Data API access; if unused, disable it in the staging project only (operator approval). If needed, restrict exposure to explicitly approved schemas/objects and verify RLS/grants and function EXECUTE including PUBLIC defaults. Do not blanket-revoke extension/managed-schema privileges or change production. Review the migration-owner role's effective defaults and any explicit migration grants, not just postgres.
+- Review Supabase official guidance: https://supabase.com/docs/guides/api/securing-your-api. No ACL, API setting, auth or storage change performed.
+- GitHub Actions combined QA run 46756920652: disposable DB bootstrap, lint/typecheck, mobile Jest and LCOV upload steps passed. Android compile/signature and gate still pending at observation. No remote DB bootstrap.
+
+## Exact migration bytes manifest
+The offline audit generates a JSON artifact with full Git commit SHA, ordered SQL filenames, Git blob IDs, byte sizes, per-file SHA-256 and aggregate digest. It reads committed Git blobs, not uncommitted workspace files. It does not connect to a DB or prove migration compatibility. Compare the digest against the reviewed source commit and the disposable rehearsal checkout before approving a remote run.
+
+```sh
+node apps/backend/scripts/staging-migration-manifest.cjs HEAD
+```
+
+A successful manifest command authorizes nothing. Keep the existing read-only staging preflight exit 2 behavior and review gate. No production credentials are required.
