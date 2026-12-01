@@ -18,3 +18,6 @@ Keep this validation PR Draft; never merge it into master. Merge source PRs sepa
 
 ## Workflow trigger
 The dedicated offline workflow is restricted to this QA branch. A branch push must register a run before counting offline build/LCOV evidence; creation of a branch/PR alone is not proof that the push-only workflow ran.
+
+## Fusion resync — 2026-12-02
+Source Fusion head `61dc41f` (refactor and regression tests); both changed files copied exactly. Source Mobile/Backend CI passed; Sonar report 3 issues (was 7), details pending. Offline workflow adds a same-repository, exact-head-branch pull_request trigger; no secrets or live endpoint. Verify the actual run before claiming offline QA completion.

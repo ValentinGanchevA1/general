@@ -129,45 +129,28 @@ function createStyles(colors: ThemeColors) {
   });
 }
 
-export function WorldFusionScreen(): React.JSX.Element {
-  const dispatch = useAppDispatch();
-  const reduxStore = useStore<RootState>();
-  const { colors } = useAppTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  const userId = useAppSelector((state) => state.auth.user?.id ?? null);
-  const primary = useAppSelector((state) => state.worldModes);
-  const fusion = useAppSelector((state) => state.worldFusion);
-  const currentLens = useSyncExternalStore(
-    nexaSpatialLensStore.subscribe,
-    nexaSpatialLensStore.getSnapshot,
-  );
-  const mapIntent = useSyncExternalStore(
-    nexaMapFilterIntentStore.subscribe,
-    nexaMapFilterIntentStore.getSnapshot,
-  );
+type FusionDraft = { ownerId: string; discoveryWorld: WorldModeId | null } | null;
+type FusionStyles = ReturnType<typeof createStyles>;
+type FusionLens = ReturnType<typeof nexaSpatialLensStore.getSnapshot>;
+type MapIntent = ReturnType<typeof nexaMapFilterIntentStore.getSnapshot>;
 
-  // Keep an unsaved preview locally, scoped to its owner. A different account
-  // can never see a previous account's unconfirmed selection.
-  const [draft, setDraft] = useState<{
-    ownerId: string;
-    discoveryWorld: WorldModeId | null;
-  } | null>(null);
-  const primaryReady = userId != null &&
-    primary.ownerId === userId && primary.hydrated;
-  const fusionReady = userId != null &&
-    fusion.ownerId === userId && fusion.hydrated;
+function resolveCandidate(
+  fusionReady: boolean, draft: FusionDraft, userId: string | null,
+  savedWorld: WorldModeId | null,
+): WorldModeId | null {
+  if (!fusionReady) return null;
+  if (draft != null && draft.ownerId === userId) return draft.discoveryWorld;
+  return savedWorld;
+}
+
+function buildFusionModel(
+  userId: string | null, primary: RootState['worldModes'], fusion: RootState['worldFusion'],
+  draft: FusionDraft, currentLens: FusionLens, mapIntent: MapIntent,
+) {
+  const primaryReady = userId != null && primary.ownerId === userId && primary.hydrated;
+  const fusionReady = userId != null && fusion.ownerId === userId && fusion.hydrated;
   const ready = FUSION_ENABLED && primaryReady && fusionReady && !primary.saving;
-
-  useEffect(() => {
-    if (!FUSION_ENABLED || userId == null) return;
-    void dispatch(hydrateWorldMode(userId));
-    void dispatch(hydrateWorldFusion(userId));
-  }, [dispatch, userId]);
-
-  const candidate = fusionReady
-    ? draft?.ownerId === userId ? draft.discoveryWorld : fusion.discoveryWorld
-    : null;
-
+  const candidate = resolveCandidate(fusionReady, draft, userId, fusion.discoveryWorld);
   const appearanceWorld = primaryReady ? primary.selectedId : 'nexus';
   const preference = createWorldFusionPreference(appearanceWorld, candidate);
   const preview = resolveWorldFusionPreview(preference, {
@@ -188,7 +171,54 @@ export function WorldFusionScreen(): React.JSX.Element {
   const canRemove = ready && fusion.discoveryWorld !== null && !saving;
   const canOpenLens = ready && !saving && unchanged && secondary !== null &&
     preview.canOfferLensChange && navigationRef.isReady();
+  return {
+    appearanceWorld, appearancePalette, secondary, discoveryPalette, activeSecondary,
+    ready, fusionReady, unchanged, saving, canApply, canRemove, canOpenLens,
+    preview, currentLens, mapIntent, fusion,
+  };
+}
 
+type FusionModel = ReturnType<typeof buildFusionModel>;
+
+function hasCurrentSavedFusion(state: RootState, userId: string, secondary: WorldModeId): boolean {
+  const { auth, worldModes, worldFusion } = state;
+  return auth.user?.id === userId &&
+    worldModes.ownerId === userId && worldModes.hydrated && !worldModes.saving &&
+    worldFusion.ownerId === userId && worldFusion.hydrated &&
+    !worldFusion.saving && worldFusion.discoveryWorld === secondary;
+}
+
+function tryOpenSavedLens(
+  getState: () => RootState, userId: string | null, secondary: WorldModeId | null,
+): void {
+  if (!FUSION_ENABLED || userId == null || secondary == null || !navigationRef.isReady()) return;
+  const freshState = getState();
+  if (!hasCurrentSavedFusion(freshState, userId, secondary)) return;
+  const freshIntent = nexaMapFilterIntentStore.getSnapshot();
+  const next = resolveWorldFusionPreview(
+    createWorldFusionPreference(freshState.worldModes.selectedId, secondary),
+    {
+      currentLens: nexaSpatialLensStore.getSnapshot(),
+      hasExplicitMapFilters: !freshIntent.known || freshIntent.hasExplicitFilters,
+    },
+  );
+  if (!next.canOfferLensChange || next.suggestedLens == null) return;
+  const originalLens = nexaSpatialLensStore.getSnapshot();
+  try {
+    nexaSpatialLensStore.set(next.suggestedLens);
+    // Navigate into the existing Main/Map instance; no new map renderer.
+    navigationRef.navigate('Main', { screen: 'Map' });
+  } catch {
+    nexaSpatialLensStore.set(originalLens);
+    // No forced map state change if the navigation could not complete.
+  }
+}
+
+function createFusionActions(
+  model: FusionModel, userId: string | null, dispatch: ReturnType<typeof useAppDispatch>,
+  setDraft: React.Dispatch<React.SetStateAction<FusionDraft>>, getState: () => RootState,
+) {
+  const { ready, saving, canApply, canRemove, secondary, fusion } = model;
   const selectWorld = (id: WorldModeId): void => {
     if (!ready || saving) return;
     dispatch(clearWorldFusionError());
@@ -215,35 +245,264 @@ export function WorldFusionScreen(): React.JSX.Element {
   };
 
   const openSuggestedLens = (): void => {
-    // Recheck current auth, saved selection, manual filters, and current lens
-    // synchronously when pressed; a preview alone never changes the map.
-    if (!ready || fusion.saving || secondary === null ||
-        secondary !== fusion.discoveryWorld || !navigationRef.isReady()) return;
-    const freshState = reduxStore.getState();
-    if (freshState.auth.user?.id !== userId || freshState.worldModes.ownerId !== userId ||
-        !freshState.worldModes.hydrated || freshState.worldModes.saving ||
-        freshState.worldFusion.ownerId !== userId || !freshState.worldFusion.hydrated ||
-        freshState.worldFusion.saving || freshState.worldFusion.discoveryWorld !== secondary) return;
-    const freshIntent = nexaMapFilterIntentStore.getSnapshot();
-    const next = resolveWorldFusionPreview(
-      createWorldFusionPreference(freshState.worldModes.selectedId, freshState.worldFusion.discoveryWorld),
-      {
-        currentLens: nexaSpatialLensStore.getSnapshot(),
-        hasExplicitMapFilters: !freshIntent.known || freshIntent.hasExplicitFilters,
-      },
-    );
-    if (!next.canOfferLensChange || next.suggestedLens == null) return;
-    const originalLens = nexaSpatialLensStore.getSnapshot();
-    try {
-      nexaSpatialLensStore.set(next.suggestedLens);
-      // Navigate into the existing Main/Map instance; no new map renderer.
-      navigationRef.navigate('Main', { screen: 'Map' });
-    } catch {
-      nexaSpatialLensStore.set(originalLens);
-      // No forced map state change if the navigation could not complete.
-    }
+    // Recheck the live account, saved preference, map intent and navigation at the press.
+    if (!ready || saving || secondary !== fusion.discoveryWorld) return;
+    tryOpenSavedLens(getState, userId, secondary);
   };
+  return { selectWorld, apply, remove, openSuggestedLens };
+}
 
+function useFusionController() {
+  const dispatch = useAppDispatch();
+  const reduxStore = useStore<RootState>();
+  const userId = useAppSelector((state) => state.auth.user?.id ?? null);
+  const primary = useAppSelector((state) => state.worldModes);
+  const fusion = useAppSelector((state) => state.worldFusion);
+  const currentLens = useSyncExternalStore(
+    nexaSpatialLensStore.subscribe,
+    nexaSpatialLensStore.getSnapshot,
+  );
+  const mapIntent = useSyncExternalStore(
+    nexaMapFilterIntentStore.subscribe,
+    nexaMapFilterIntentStore.getSnapshot,
+  );
+
+  // Keep an unsaved preview locally, scoped to its owner. A different account
+  // can never see a previous account's unconfirmed selection.
+  const [draft, setDraft] = useState<FusionDraft>(null);
+  useEffect(() => {
+    if (!FUSION_ENABLED || userId == null) return;
+    void dispatch(hydrateWorldMode(userId));
+    void dispatch(hydrateWorldFusion(userId));
+  }, [dispatch, userId]);
+  const model = buildFusionModel(userId, primary, fusion, draft, currentLens, mapIntent);
+  const actions = createFusionActions(model, userId, dispatch, setDraft, () => reduxStore.getState());
+  return { model, actions };
+}
+
+type FusionActions = ReturnType<typeof createFusionActions>;
+type FusionSectionProps = { model: FusionModel; styles: FusionStyles; colors: ThemeColors };
+
+function savedFusionLabel(model: FusionModel): string {
+  const { fusionReady, activeSecondary, appearanceWorld } = model;
+  if (!fusionReady) return 'Loading your saved Fusion…';
+  if (activeSecondary == null) return 'No Fusion currently active';
+  return `Saved: ${WORLD_MODES[appearanceWorld].label} + ${WORLD_MODES[activeSecondary].label}`;
+}
+
+function lensLabel(lens: NonNullable<FusionModel['preview']['suggestedLens']>): string {
+  return lens === 'experiences' ? 'Experiences' : 'Opportunities';
+}
+
+function suggestedLensCopy(lens: FusionModel['preview']['suggestedLens']): string {
+  if (lens == null) return 'No automated discovery lens is implemented for this World.';
+  return `Suggested existing lens: ${lensLabel(lens)}. The map will not switch automatically.`;
+}
+
+function lensBlockedMessage(mapIntent: MapIntent, currentLens: FusionLens): string | null {
+  if (!mapIntent.known) return 'Open the Map once to verify your manual filter settings before switching lenses.';
+  if (mapIntent.hasExplicitFilters) return 'Manual map filters are active. Review or clear them on Map before using this shortcut.';
+  if (currentLens !== 'map') return 'Your selected map lens has priority. Return to Map first to use this shortcut.';
+  return null;
+}
+
+function applyButtonLabel(model: FusionModel): string {
+  if (!model.ready) return 'Loading Fusion…';
+  if (model.unchanged && model.secondary !== null) return 'Fusion saved';
+  return 'Apply Fusion';
+}
+
+function FusionPair({ model, styles, colors }: FusionSectionProps): React.JSX.Element {
+  const { appearanceWorld, appearancePalette, secondary, discoveryPalette } = model;
+  return (
+    <View style={styles.card}>
+      <Text style={styles.eyebrow}>YOUR FUSION</Text>
+      <View style={styles.pairRow}>
+        <View
+          style={[styles.worldCard, { borderColor: appearancePalette.accent }]}
+          testID="fusion-appearance-world"
+        >
+          <Text style={[styles.worldSymbol, { color: appearancePalette.accent }]}>
+            {WORLD_MODES[appearanceWorld].symbol}
+          </Text>
+          <Text style={styles.worldLabel}>{WORLD_MODES[appearanceWorld].label}</Text>
+          <Text style={styles.worldRole}>A · Appearance</Text>
+        </View>
+        <View
+          style={[
+            styles.worldCard,
+            { borderColor: discoveryPalette?.accent ?? colors.borderDefault },
+          ]}
+          testID="fusion-discovery-world"
+        >
+          <Text style={[styles.worldSymbol, { color: discoveryPalette?.accent ?? colors.textSecondary }]}>
+            {secondary == null ? '＋' : WORLD_MODES[secondary].symbol}
+          </Text>
+          <Text style={styles.worldLabel}>
+            {secondary == null ? 'Choose World B' : WORLD_MODES[secondary].label}
+          </Text>
+          <Text style={styles.worldRole}>B · Discovery idea</Text>
+        </View>
+      </View>
+      <Text style={styles.detail} testID="fusion-saved-state">
+        {savedFusionLabel(model)}
+      </Text>
+    </View>
+  );
+}
+
+function FusionOptions({ model, styles, colors, selectWorld }: FusionSectionProps & Pick<FusionActions, 'selectWorld'>): React.JSX.Element {
+  const { appearanceWorld, secondary, ready, saving } = model;
+  return (
+    <>
+      <Text style={styles.sectionTitle} accessibilityRole="header">Choose your second World</Text>
+      <View style={styles.options} testID="fusion-world-options">
+        {WORLD_MODE_IDS.filter((id) => id !== appearanceWorld).map((id) => {
+          const selected = secondary === id;
+          const palette = worldModePalettes[id];
+          return (
+            <TouchableOpacity
+              key={id}
+              onPress={() => selectWorld(id)}
+              disabled={!ready || saving}
+              testID={`fusion-option-${id}`}
+              accessibilityRole="button"
+              accessibilityState={{ selected, disabled: !ready || saving }}
+              accessibilityLabel={`Preview ${WORLD_MODES[id].label} as discovery World`}
+              accessibilityHint="Previews only. Does not change settings until Apply Fusion."
+              style={[
+                styles.option,
+                selected
+                  ? { borderColor: palette.accent, backgroundColor: palette.glow }
+                  : undefined,
+              ]}
+            >
+              <Text style={[styles.worldSymbol, { color: palette.accent }]}>
+                {WORLD_MODES[id].symbol}
+              </Text>
+              <Text style={styles.optionName}>{WORLD_MODES[id].label}</Text>
+              {selected ? <Icon name="check-circle" size={18} color={colors.textPrimary} /> : null}
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </>
+  );
+}
+
+function FusionPreview({ model, styles, colors }: FusionSectionProps): React.JSX.Element {
+  const { appearanceWorld, appearancePalette, secondary, discoveryPalette, preview } = model;
+  return (
+    <View style={styles.card} testID="fusion-preview">
+      <View style={styles.labelRow}>
+        <Icon name="layers-triple-outline" size={20} color={appearancePalette.accent} />
+        <Text style={styles.sectionTitle}>Fusion preview</Text>
+      </View>
+      <View style={[styles.previewLine, { borderLeftColor: appearancePalette.accent }]}>
+        <Text style={styles.activeStatus}>
+          {WORLD_MODES[appearanceWorld].label} appearance
+        </Text>
+        <Text style={styles.detail}>Decorative World A accents. Current app theme and trust badges remain unchanged.</Text>
+      </View>
+      <View style={[
+        styles.previewLine,
+        { borderLeftColor: discoveryPalette?.accent ?? colors.borderDefault },
+      ]}>
+        <Text style={styles.activeStatus}>
+          {secondary == null
+            ? 'No discovery World selected'
+            : `${WORLD_MODES[secondary].label} discovery inspiration`}
+        </Text>
+        <Text style={styles.detail} testID="fusion-lens-suggestion">
+          {suggestedLensCopy(preview.suggestedLens)}
+        </Text>
+      </View>
+      <Text style={styles.hint}>
+        Preview only: no live map data, new permissions, automatic RSVP, or hidden profiling.
+      </Text>
+    </View>
+  );
+}
+
+function FusionLensShortcut({ model, styles, openSuggestedLens }: Omit<FusionSectionProps, 'colors'> & Pick<FusionActions, 'openSuggestedLens'>): React.JSX.Element | null {
+  const { ready, unchanged, secondary, preview, canOpenLens, mapIntent, currentLens } = model;
+  const suggestedLens = preview.suggestedLens;
+  if (!ready || !unchanged || secondary == null || suggestedLens == null) return null;
+  const blockedMessage = lensBlockedMessage(mapIntent, currentLens);
+  return (
+    <View style={{ gap: 6 }}>
+      <TouchableOpacity
+        testID="fusion-open-lens"
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${lensLabel(suggestedLens)} on the existing map`}
+        accessibilityHint="Explicitly switches the map lens. Does not change location permissions or saved filters."
+        accessibilityState={{ disabled: !canOpenLens }}
+        disabled={!canOpenLens}
+        onPress={openSuggestedLens}
+        style={[styles.secondaryButton, { opacity: canOpenLens ? 1 : 0.5 }]}
+      >
+        <Text style={styles.secondaryText}>
+          {`Open ${lensLabel(suggestedLens)} lens`}
+        </Text>
+      </TouchableOpacity>
+      {blockedMessage != null ? (
+        <Text testID="fusion-lens-blocked" style={styles.hint}>{blockedMessage}</Text>
+      ) : null}
+    </View>
+  );
+}
+
+function FusionFooter({ model, styles, colors, apply, remove }: FusionSectionProps & Pick<FusionActions, 'apply' | 'remove'>): React.JSX.Element {
+  const { fusion, saving, canApply, canRemove, fusionReady } = model;
+  return (
+    <View style={styles.footer}>
+      {fusion.error != null ? (
+        <Text accessibilityRole="alert" style={styles.error} testID="fusion-error">
+          {fusion.error}
+        </Text>
+      ) : null}
+      <TouchableOpacity
+        onPress={() => { void apply(); }}
+        disabled={!canApply}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !canApply }}
+        accessibilityHint="Stores your choice on this device for your account. Does not change the active map."
+        style={[styles.primaryButton, { opacity: canApply ? 1 : 0.5 }]}
+        testID="fusion-apply"
+      >
+        {saving ? <ActivityIndicator color={colors.onPrimary} /> : (
+          <>
+            <Icon name="check-circle-outline" size={19} color={colors.onPrimary} />
+            <Text style={styles.primaryText}>
+              {applyButtonLabel(model)}
+            </Text>
+          </>
+        )}
+      </TouchableOpacity>
+      {fusion.discoveryWorld != null && fusionReady ? (
+        <TouchableOpacity
+          onPress={() => { void remove(); }}
+          disabled={!canRemove}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !canRemove }}
+          accessibilityLabel="Remove saved World Fusion"
+          style={[styles.secondaryButton, { opacity: canRemove ? 1 : 0.5 }]}
+          testID="fusion-remove"
+        >
+          <Text style={styles.secondaryText}>Remove Fusion</Text>
+        </TouchableOpacity>
+      ) : null}
+      <Text style={styles.hint}>
+        Your identity, friends, location visibility and manual map filters stay unchanged.
+      </Text>
+    </View>
+  );
+}
+
+export function WorldFusionScreen(): React.JSX.Element {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { model, actions } = useFusionController();
   if (!FUSION_ENABLED) {
     return (
       <View style={styles.root}>
@@ -269,182 +528,12 @@ export function WorldFusionScreen(): React.JSX.Element {
           Keep your active World for appearance. Choose a second World to
           inspire discovery — without changing your map filters or privacy settings.
         </Text>
-        <View style={styles.card}>
-          <Text style={styles.eyebrow}>YOUR FUSION</Text>
-          <View style={styles.pairRow}>
-            <View
-              style={[styles.worldCard, { borderColor: appearancePalette.accent }]}
-              testID="fusion-appearance-world"
-            >
-              <Text style={[styles.worldSymbol, { color: appearancePalette.accent }]}>
-                {WORLD_MODES[appearanceWorld].symbol}
-              </Text>
-              <Text style={styles.worldLabel}>{WORLD_MODES[appearanceWorld].label}</Text>
-              <Text style={styles.worldRole}>A · Appearance</Text>
-            </View>
-            <View
-              style={[
-                styles.worldCard,
-                { borderColor: discoveryPalette?.accent ?? colors.borderDefault },
-              ]}
-              testID="fusion-discovery-world"
-            >
-              <Text style={[styles.worldSymbol, { color: discoveryPalette?.accent ?? colors.textSecondary }]}>
-                {secondary == null ? '＋' : WORLD_MODES[secondary].symbol}
-              </Text>
-              <Text style={styles.worldLabel}>
-                {secondary == null ? 'Choose World B' : WORLD_MODES[secondary].label}
-              </Text>
-              <Text style={styles.worldRole}>B · Discovery idea</Text>
-            </View>
-          </View>
-          <Text style={styles.detail} testID="fusion-saved-state">
-            {!fusionReady
-              ? 'Loading your saved Fusion…'
-              : activeSecondary == null
-                ? 'No Fusion currently active'
-                : `Saved: ${WORLD_MODES[appearanceWorld].label} + ${WORLD_MODES[activeSecondary].label}`}
-          </Text>
-        </View>
-        <Text style={styles.sectionTitle} accessibilityRole="header">Choose your second World</Text>
-        <View style={styles.options} testID="fusion-world-options">
-          {WORLD_MODE_IDS.filter((id) => id !== appearanceWorld).map((id) => {
-            const selected = secondary === id;
-            const palette = worldModePalettes[id];
-            return (
-              <TouchableOpacity
-                key={id}
-                onPress={() => selectWorld(id)}
-                disabled={!ready || saving}
-                testID={`fusion-option-${id}`}
-                accessibilityRole="button"
-                accessibilityState={{ selected, disabled: !ready || saving }}
-                accessibilityLabel={`Preview ${WORLD_MODES[id].label} as discovery World`}
-                accessibilityHint="Previews only. Does not change settings until Apply Fusion."
-                style={[
-                  styles.option,
-                  selected
-                    ? { borderColor: palette.accent, backgroundColor: palette.glow }
-                    : undefined,
-                ]}
-              >
-                <Text style={[styles.worldSymbol, { color: palette.accent }]}>
-                  {WORLD_MODES[id].symbol}
-                </Text>
-                <Text style={styles.optionName}>{WORLD_MODES[id].label}</Text>
-                {selected ? <Icon name="check-circle" size={18} color={colors.textPrimary} /> : null}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-        <View style={styles.card} testID="fusion-preview">
-          <View style={styles.labelRow}>
-            <Icon name="layers-triple-outline" size={20} color={appearancePalette.accent} />
-            <Text style={styles.sectionTitle}>Fusion preview</Text>
-          </View>
-          <View style={[styles.previewLine, { borderLeftColor: appearancePalette.accent }]}>
-            <Text style={styles.activeStatus}>
-              {WORLD_MODES[appearanceWorld].label} appearance
-            </Text>
-            <Text style={styles.detail}>Decorative World A accents. Current app theme and trust badges remain unchanged.</Text>
-          </View>
-          <View style={[
-            styles.previewLine,
-            { borderLeftColor: discoveryPalette?.accent ?? colors.borderDefault },
-          ]}>
-            <Text style={styles.activeStatus}>
-              {secondary == null
-                ? 'No discovery World selected'
-                : `${WORLD_MODES[secondary].label} discovery inspiration`}
-            </Text>
-            <Text style={styles.detail} testID="fusion-lens-suggestion">
-              {preview.suggestedLens == null
-                ? 'No automated discovery lens is implemented for this World.'
-                : `Suggested existing lens: ${preview.suggestedLens === 'experiences'
-                  ? 'Experiences'
-                  : 'Opportunities'}. The map will not switch automatically.`}
-            </Text>
-          </View>
-          <Text style={styles.hint}>
-            Preview only: no live map data, new permissions, automatic RSVP, or hidden profiling.
-          </Text>
-        </View>
-        {ready && unchanged && secondary !== null && preview.suggestedLens !== null ? (
-          <View style={{ gap: 6 }}>
-            <TouchableOpacity
-              testID="fusion-open-lens"
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${preview.suggestedLens === 'experiences'
-                ? 'Experiences' : 'Opportunities'} on the existing map`}
-              accessibilityHint="Explicitly switches the map lens. Does not change location permissions or saved filters."
-              accessibilityState={{ disabled: !canOpenLens }}
-              disabled={!canOpenLens}
-              onPress={openSuggestedLens}
-              style={[styles.secondaryButton, { opacity: canOpenLens ? 1 : 0.5 }]}
-            >
-              <Text style={styles.secondaryText}>
-                {preview.suggestedLens === 'experiences'
-                  ? 'Open Experiences lens'
-                  : 'Open Opportunities lens'}
-              </Text>
-            </TouchableOpacity>
-            {!mapIntent.known ? (
-              <Text testID="fusion-lens-blocked" style={styles.hint}>
-                Open the Map once to verify your manual filter settings before switching lenses.
-              </Text>
-            ) : mapIntent.hasExplicitFilters ? (
-              <Text testID="fusion-lens-blocked" style={styles.hint}>
-                Manual map filters are active. Review or clear them on Map before using this shortcut.
-              </Text>
-            ) : currentLens !== 'map' ? (
-              <Text testID="fusion-lens-blocked" style={styles.hint}>
-                Your selected map lens has priority. Return to Map first to use this shortcut.
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
+        <FusionPair model={model} styles={styles} colors={colors} />
+        <FusionOptions model={model} styles={styles} colors={colors} selectWorld={actions.selectWorld} />
+        <FusionPreview model={model} styles={styles} colors={colors} />
+        <FusionLensShortcut model={model} styles={styles} openSuggestedLens={actions.openSuggestedLens} />
       </ScrollView>
-      <View style={styles.footer}>
-        {fusion.error != null ? (
-          <Text accessibilityRole="alert" style={styles.error} testID="fusion-error">
-            {fusion.error}
-          </Text>
-        ) : null}
-        <TouchableOpacity
-          onPress={() => { void apply(); }}
-          disabled={!canApply}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !canApply }}
-          accessibilityHint="Stores your choice on this device for your account. Does not change the active map."
-          style={[styles.primaryButton, { opacity: canApply ? 1 : 0.5 }]}
-          testID="fusion-apply"
-        >
-          {saving ? <ActivityIndicator color={colors.onPrimary} /> : (
-            <>
-              <Icon name="check-circle-outline" size={19} color={colors.onPrimary} />
-              <Text style={styles.primaryText}>
-                {!ready ? 'Loading Fusion…' : unchanged && secondary !== null ? 'Fusion saved' : 'Apply Fusion'}
-              </Text>
-            </>
-          )}
-        </TouchableOpacity>
-        {fusion.discoveryWorld != null && fusionReady ? (
-          <TouchableOpacity
-            onPress={() => { void remove(); }}
-            disabled={!canRemove}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !canRemove }}
-            accessibilityLabel="Remove saved World Fusion"
-            style={[styles.secondaryButton, { opacity: canRemove ? 1 : 0.5 }]}
-            testID="fusion-remove"
-          >
-            <Text style={styles.secondaryText}>Remove Fusion</Text>
-          </TouchableOpacity>
-        ) : null}
-        <Text style={styles.hint}>
-          Your identity, friends, location visibility and manual map filters stay unchanged.
-        </Text>
-      </View>
+      <FusionFooter model={model} styles={styles} colors={colors} apply={actions.apply} remove={actions.remove} />
     </View>
   );
 }

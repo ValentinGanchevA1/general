@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - qa/many-worlds-integration-20261201
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
@@ -20,7 +23,9 @@ env:
 jobs:
   config-preflight:
     name: Mobile CI and offline DB safety preflight
-    if: github.ref_name == 'qa/many-worlds-integration-20261201'
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/many-worlds-integration-20261201') ||
+      (github.event_name != 'pull_request' && github.ref_name == 'qa/many-worlds-integration-20261201')
     runs-on: ubuntu-latest
     permissions:
       contents: read

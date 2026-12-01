@@ -194,6 +194,30 @@ describe('WorldFusionScreen interaction flow', () => {
     expect(nexaSpatialLensStore.getSnapshot()).toBe('map');
   });
 
+  it('uses the canonical Pathfinder lens while Architect stays a discovery hint', async () => {
+    const { screen } = await setup();
+    fireEvent.press(screen.getByTestId('fusion-option-pathfinder'));
+    expect(screen.getByText(/Suggested existing lens: Experiences/)).toBeTruthy();
+    fireEvent.press(screen.getByTestId('fusion-option-architect'));
+    expect(screen.getByText('No automated discovery lens is implemented for this World.')).toBeTruthy();
+    expect(nexaSpatialLensStore.getSnapshot()).toBe('map');
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('restores the original lens if navigation throws', async () => {
+    const { screen, store } = await setup();
+    act(() => nexaMapFilterIntentStore.publish(false));
+    fireEvent.press(screen.getByTestId('fusion-option-bazaar'));
+    fireEvent.press(screen.getByTestId('fusion-apply'));
+    await waitFor(() => expect(store.getState().worldFusion.discoveryWorld).toBe('bazaar'));
+    jest.mocked(navigationRef.navigate).mockImplementationOnce(() => {
+      throw new Error('navigation unavailable');
+    });
+    fireEvent.press(screen.getByTestId('fusion-open-lens'));
+    expect(nexaSpatialLensStore.getSnapshot()).toBe('map');
+    expect(store.getState().worldFusion.discoveryWorld).toBe('bazaar');
+  });
+
   it('does not navigate when the root navigator is not ready', async () => {
     const { screen, store } = await setup();
     act(() => nexaMapFilterIntentStore.publish(false));
