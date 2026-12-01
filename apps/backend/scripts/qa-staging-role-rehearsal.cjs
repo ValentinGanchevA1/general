@@ -9,6 +9,7 @@ const { assertDisposableTarget } = require('./qa-empty-db-bootstrap.cjs');
 const { run } = require('./migrate.js');
 const { verifyRuntimeMatrix } = require('./qa-staging-runtime-matrix.cjs');
 const { verifyRuntimeExtension } = require('./qa-staging-runtime-extension.cjs');
+const { verifyDeletionOutbox } = require('./qa-staging-deletion-outbox.cjs');
 
 const assert = require('node:assert/strict');
 
@@ -62,7 +63,7 @@ async function verifyFresh(client) {
              WHERE n.nspname='public' AND NOT EXISTS (SELECT 1 FROM pg_depend d
                WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e')) AS routines,
            (SELECT count(*)::integer FROM pg_roles WHERE rolname IN
-             ('nexus_staging_migrator','nexus_staging_runtime','anon','authenticated','service_role')) AS roles
+             ('nexus_staging_migrator','nexus_staging_runtime','nexus_qa_deletion_worker','anon','authenticated','service_role')) AS roles
   `);
   assert.equal(row?.db_ok, true);
   assert.equal(row.role_ok, true);
@@ -152,6 +153,25 @@ async function verifyWrongPasswordRejected() {
   }
 }
 
+async function rehearseDeletionQueue(admin, migrator, runtime) {
+  const password = fixturePassword();
+  await admin.query(`CREATE ROLE nexus_qa_deletion_worker LOGIN NOINHERIT NOSUPERUSER
+    NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION PASSWORD '${password}'`);
+  await admin.query('GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO nexus_qa_deletion_worker');
+  const first = fixtureConnection('nexus_qa_deletion_worker', password);
+  const second = fixtureConnection('nexus_qa_deletion_worker', password);
+  try {
+    await first.connect();
+    await second.connect();
+    await verifyLogin(first, 'nexus_qa_deletion_worker');
+    await verifyLogin(second, 'nexus_qa_deletion_worker');
+    await verifyDeletionOutbox(admin, migrator, runtime, first, second);
+  } finally {
+    await second.end().catch(() => undefined);
+    await first.end().catch(() => undefined);
+  }
+}
+
 async function verifyIndependentLogins(admin) {
   const migratorPassword = fixturePassword();
   const runtimePassword = fixturePassword();
@@ -188,6 +208,7 @@ async function verifyIndependentLogins(admin) {
     }
     await verifyRuntimeMatrix(migrator, runtime);
     await verifyRuntimeExtension(migrator, runtime);
+    await rehearseDeletionQueue(admin, migrator, runtime);
     // The mock API role must remain denied after adding runtime-only grants.
     await admin.query('SET ROLE anon');
     try {

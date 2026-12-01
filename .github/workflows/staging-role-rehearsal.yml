@@ -6,6 +6,7 @@ on:
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-matrix.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-extension.cjs'
+      - 'apps/backend/scripts/qa-staging-deletion-outbox.cjs'
       - 'apps/backend/src/modules/users/**'
       - 'apps/backend/src/modules/notifications/**'
       - 'apps/backend/src/modules/verification/**'
