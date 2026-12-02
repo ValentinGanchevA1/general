@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
+      - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
+      - 'apps/backend/src/qa-gate-2-3d.integration.spec.ts'
       - 'apps/backend/scripts/qa-staging-runtime-matrix.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-extension.cjs'
       - 'apps/backend/scripts/qa-staging-deletion-outbox.cjs'
@@ -32,7 +34,7 @@ permissions:
 jobs:
   disposable-roles:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     services:
       postgres:
         image: postgis/postgis:17-3.7
@@ -43,6 +45,12 @@ jobs:
         ports: ['127.0.0.1:5432:5432']
         options: >-
           --health-cmd "pg_isready -U nexa_qa -d nexa_qa_bootstrap"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports: ['127.0.0.1:6379:6379']
+        options: >-
+          --health-cmd 'redis-cli ping'
           --health-interval 5s --health-timeout 5s --health-retries 15
     env:
       NEXUS_DISPOSABLE_ROLE_REHEARSAL: '1'
@@ -56,5 +64,7 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Build shared contracts
+        run: pnpm --filter @g88/shared build
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
         run: node apps/backend/scripts/qa-staging-role-rehearsal.cjs

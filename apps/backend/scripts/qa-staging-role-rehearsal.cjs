@@ -13,6 +13,7 @@ const { verifyDeletionOutbox } = require('./qa-staging-deletion-outbox.cjs');
 
 const assert = require('node:assert/strict');
 const { verifyMigrationBytes, verifyGate23c } = require('./qa-gate-2-3c-runtime.cjs');
+const { verifyGate23d } = require('./qa-gate-2-3d-http.cjs');
 
 // The only credentials created here are ephemeral random hex fixture passwords.
 // The fixed role names and restricted alphabet keep DDL literal inputs safe.
@@ -221,6 +222,7 @@ async function verifyIndependentLogins(admin) {
     await verifyRuntimeExtension(migrator, runtime);
     await rehearseDeletionQueue(admin, migrator, runtime);
     await verifyGate23c(admin, migrator, runtime, fixtureConnection);
+    await verifyGate23d(admin, migrator, runtimePassword);
     // The mock API role must remain denied after adding runtime-only grants.
     await admin.query('SET ROLE anon');
     try {
