@@ -54,8 +54,29 @@ describe('JwtStrategy access-token credential epoch', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
-  it('fails closed on database failure', async () => {
-    query.mockRejectedValueOnce(new Error('database unavailable'));
-    await expect(strategy.validate(payload)).rejects.toThrow('database unavailable');
+  it('fails closed with a redacted 503 on database failure', async () => {
+    query.mockRejectedValueOnce(new Error('private database driver detail'));
+    await expect(strategy.validate(payload)).rejects.toMatchObject({
+      status: 503,
+      response: {
+        code: 'auth.session_check_unavailable',
+        message: 'Session verification is temporarily unavailable.',
+      },
+    });
+  });
+
+  it.each([null, undefined, [], 42, 'invalid'])('rejects malformed payload %s before SQL', async (value) => {
+    await expect(strategy.validate(value as unknown as JwtPayload)).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the version on each request instead of caching an earlier success', async () => {
+    const versioned = { ...payload, auth_version: 4 };
+    await expect(strategy.validate(versioned)).resolves.toEqual({ id: subject, email: payload.email });
+    query.mockResolvedValueOnce([]);
+    await expect(strategy.validate(versioned)).rejects.toMatchObject({
+      response: { code: 'auth.session_changed' },
+    });
+    expect(query).toHaveBeenCalledTimes(2);
   });
 });
