@@ -13,6 +13,7 @@ import { REDIS_CLIENT } from './config/redis.provider';
 import { S3Service } from './common/s3.service';
 import { validateDeletionTarget } from './modules/users/account-deletion-worker';
 import { SecurityDataSources } from './config/security-data-sources';
+import { IdVerificationGateway } from './modules/id-verification/gateways/id-verification.gateway';
 
 const NAMESPACE='/realtime';
 interface WireMessageEvent {
@@ -56,7 +57,7 @@ class SocketIoWireClient {
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private intentionalClose = false;
 
-  constructor(private readonly url: string) {}
+  constructor(private readonly url: string, private readonly namespace: string = NAMESPACE) {}
 
   connect(token: string): Promise<void> {
     const WebSocketCtor = (
@@ -92,7 +93,7 @@ class SocketIoWireClient {
   emitWithAck<T>(event: string, payload: unknown): Promise<T> {
     const socket = this.requireSocket();
     const ackId = this.nextAckId++;
-    const packet = `42${NAMESPACE},${ackId}${JSON.stringify([event, payload])}`;
+    const packet = `42${this.namespace},${ackId}${JSON.stringify([event, payload])}`;
 
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -142,7 +143,7 @@ class SocketIoWireClient {
         continue;
       }
       if (frame.startsWith('0')) {
-        this.requireSocket().send(`40${NAMESPACE},${JSON.stringify({ token })}`);
+        this.requireSocket().send(`40${this.namespace},${JSON.stringify({ token })}`);
         continue;
       }
       if (!frame.startsWith('4')) continue;
@@ -151,7 +152,7 @@ class SocketIoWireClient {
   }
 
   private handleSocketIoPacket(packet: string): void {
-    const connectPrefix = `0${NAMESPACE},`;
+    const connectPrefix = `0${this.namespace},`;
     if (packet.startsWith(connectPrefix)) {
       this.clearConnectTimer();
       const resolve = this.connectResolve;
@@ -161,19 +162,19 @@ class SocketIoWireClient {
       return;
     }
 
-    const connectErrorPrefix = `4${NAMESPACE},`;
+    const connectErrorPrefix = `4${this.namespace},`;
     if (packet.startsWith(connectErrorPrefix)) {
       this.failConnect(new Error(`Socket.IO namespace connect failed: ${packet}`));
       return;
     }
 
-    const ackPrefix = `3${NAMESPACE},`;
+    const ackPrefix = `3${this.namespace},`;
     if (packet.startsWith(ackPrefix)) {
       this.handleAck(packet.slice(ackPrefix.length));
       return;
     }
 
-    const eventPrefix = `2${NAMESPACE},`;
+    const eventPrefix = `2${this.namespace},`;
     if (packet.startsWith(eventPrefix)) {
       this.handleEvent(packet.slice(eventPrefix.length));
     }
@@ -316,6 +317,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
         if(db?.isInitialized)await db.destroy();
       }
       delete process.env.ADMIN_USER_IDS;
+      delete process.env.MODERATOR_USER_IDS;
+      delete process.env.ID_REVIEWER_USER_IDS;
       await sleep(50);
       // Aggregate resource types only: never URLs, credentials or user data.
       process.stdout.write('Gate 2.3D teardown resources: '+JSON.stringify(process.getActiveResourcesInfo().sort())+'\n');
@@ -394,26 +397,32 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
     process.env.ADMIN_USER_IDS=a.user.id;
+    process.env.MODERATOR_USER_IDS=outsider.user.id;
+    process.env.ID_REVIEWER_USER_IDS=a.user.id;
+    // Legacy administrator and reviewer identities must not gain moderation access.
+    await request('GET','/admin/content-reports',403,at);
+    await request('GET','/admin/verifications/pending',403,ct);
     const moderator=await security.get(db,'moderator');
     expect((await moderator.query("SELECT session_user::text AS login"))[0].login).toBe('nexus_staging_moderator');
-    await request('POST','/reports',201,bt,{targetType:'user',targetId:outsider.user.id,reason:'spam'});
-    await request('POST','/reports',201,bt,{targetType:'user',targetId:outsider.user.id,reason:'spam'});
+    await request('POST','/reports',201,bt,{targetType:'user',targetId:a.user.id,reason:'spam'});
+    await request('POST','/reports',201,bt,{targetType:'user',targetId:a.user.id,reason:'spam'});
     await request('GET','/admin/content-reports',403,bt);
-    const queue=await request<{items:Array<{id:string;reporterId:string;targetId:string;status:string}>}>('GET','/admin/content-reports',200,at);
-    const reports=queue.items.filter(item=>item.reporterId===b.user.id&&item.targetId===outsider.user.id);
+    const queue=await request<{items:Array<{id:string;reporterId:string;targetId:string;status:string}>}>('GET','/admin/content-reports',200,ct);
+    const reports=queue.items.filter(item=>item.reporterId===b.user.id&&item.targetId===a.user.id);
     expect(reports).toHaveLength(1);
     expect(reports[0]?.status).toBe('open');
     await request('POST','/admin/content-reports/'+reports[0]!.id+'/decide',403,bt,{decision:'dismiss'});
-    await request('POST','/admin/content-reports/'+reports[0]!.id+'/decide',201,at,{decision:'review',note:'synthetic review'});
-    await request('POST','/reports',201,bt,{targetType:'user',targetId:outsider.user.id,reason:'spam'});
+    await request('POST','/admin/content-reports/'+reports[0]!.id+'/decide',201,ct,{decision:'review',note:'synthetic review'});
+    await request('POST','/reports',201,bt,{targetType:'user',targetId:a.user.id,reason:'spam'});
     expect((await moderator.query("SELECT status,reason FROM content_abuse_reports WHERE id=$1",[reports[0]!.id]))[0]).toEqual({status:'reviewed',reason:'spam'});
     // Synthetic review setup; report queue and hide execute through real HTTP.
     const [review]=await db.query<Array<{id:string}>>("INSERT INTO event_reviews(event_id,user_id,rating,tags,comment) VALUES($1,$2,5,ARRAY['welcoming'],'synthetic') RETURNING id",[event.id,b.user.id]);
     await db.query("INSERT INTO event_review_reports(review_id,reporter_id,reason) VALUES($1,$2,'spam')",[review!.id,outsider.user.id]);
     await request('GET','/admin/event-reviews/reports',403,bt);
-    const reviewQueue=await request<{items:Array<{reviewId:string}>}>('GET','/admin/event-reviews/reports',200,at);
+    await request('GET','/admin/event-reviews/reports',403,at);
+    const reviewQueue=await request<{items:Array<{reviewId:string}>}>('GET','/admin/event-reviews/reports',200,ct);
     expect(reviewQueue.items.map(item=>item.reviewId)).toContain(review!.id);
-    await request('POST','/admin/event-reviews/'+event.id+'/'+review!.id+'/hide',201,at);
+    await request('POST','/admin/event-reviews/'+event.id+'/'+review!.id+'/hide',201,ct);
     expect((await db.query('SELECT hidden_at FROM event_reviews WHERE id=$1',[review!.id]))[0].hidden_at).not.toBeNull();
     // Development-only OTPs; no provider credentials.
     await request('POST','/verification/email/start',200,bt);
@@ -426,9 +435,27 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const writer=await security.get(db,'verification');
     expect((await reviewer.query("SELECT session_user::text AS login"))[0].login).toBe('nexus_staging_id_reviewer');
     expect((await writer.query("SELECT session_user::text AS login"))[0].login).toBe('nexus_staging_verification_worker');
+    const gateway=app!.get(IdVerificationGateway);
+    const allowedAdmin=new SocketIoWireClient(socketUrl,'/admin');
+    const deniedAdmin=new SocketIoWireClient(socketUrl,'/admin');
+    clients.push(allowedAdmin,deniedAdmin);
+    await allowedAdmin.connect(at);
+    // Socket.IO may acknowledge the namespace before the async authorization hook.
+    await deniedAdmin.connect(ct).catch(()=>undefined);
+    for(let attempt=0;attempt<50;attempt++){
+      if((await gateway.server.in('admins').fetchSockets()).length===1)break;
+      await sleep(20);
+    }
+    const admitted=await gateway.server.in('admins').fetchSockets();
+    expect(admitted).toHaveLength(1);
+    expect(admitted[0]!.data.reviewerSession.sub).toBe(a.user.id);
+    const updates:unknown[]=[];
+    allowedAdmin.on('verification:updated',event=>updates.push(event));
     const media={selfie:'YQ==',selfieContentType:'image/jpeg',idFront:'Yg==',idFrontContentType:'image/jpeg'};
     const submitted=await request<{status:string;verificationId:string}>('POST','/verification/id/submit',201,bt,media);
     expect(submitted.status).toBe('pending');
+    for(let attempt=0;attempt<50&&updates.length===0;attempt++)await sleep(20);
+    expect(updates).toContainEqual(expect.objectContaining({id:submitted.verificationId,status:'pending'}));
     const verification={id:submitted.verificationId};
     expect((await reviewer.query('SELECT status,reviewed_by FROM user_id_verifications WHERE id=$1',[verification.id]))[0]).toEqual({status:'pending',reviewed_by:null});
     await request('GET','/admin/verifications/pending',403,bt);
@@ -436,6 +463,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await request('GET','/admin/verifications/pending/'+b.user.id,200,at);
     const decide='/admin/verifications/pending/'+b.user.id+'/decide';
     await request('POST',decide,403,bt,{decision:'approved'});
+    await request('POST',decide,403,ct,{decision:'approved'});
     const approval=await request<{status:string;verificationId:string}>('POST',decide,201,at,{decision:'approved'});
     expect(approval).toEqual({status:'verified',verificationId:verification.id});
     const [approvedRow]=await reviewer.query<Array<{status:string;reviewed_at:Date;reviewed_by:string;rejection_reason:string|null}>>('SELECT status,reviewed_at,reviewed_by,rejection_reason FROM user_id_verifications WHERE id=$1',[verification.id]);
@@ -444,6 +472,11 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await request('POST',decide,409,at,{decision:'rejected',reason:'synthetic'});
     expect((await reviewer.query('SELECT status,reviewed_at,reviewed_by,rejection_reason FROM user_id_verifications WHERE id=$1',[verification.id]))[0]).toEqual(approvedRow);
     expect((await db.query('SELECT id_verification_status,verification_level FROM users WHERE id=$1',[b.user.id]))[0]).toEqual({id_verification_status:'verified',verification_level:'id'});
+    delete process.env.ID_REVIEWER_USER_IDS;
+    await gateway.emitVerificationUpdate({id:verification.id,userId:b.user.id,status:'verified'});
+    expect(await gateway.server.in('admins').fetchSockets()).toHaveLength(0);
+    await request('GET','/admin/verifications/pending',403,at);
+    process.env.ID_REVIEWER_USER_IDS=a.user.id;
     const secondSubmission=await request<{verificationId:string}>('POST','/verification/id/submit',201,ct,media);
     await request('POST','/admin/verifications/pending/'+outsider.user.id+'/decide',201,at,{decision:'rejected',reason:'synthetic'});
     expect((await reviewer.query('SELECT status,rejection_reason FROM user_id_verifications WHERE id=$1',[secondSubmission.verificationId]))[0]).toEqual({status:'rejected',rejection_reason:'synthetic'});

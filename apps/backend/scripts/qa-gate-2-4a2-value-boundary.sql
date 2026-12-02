@@ -1,6 +1,7 @@
 -- Gate 2.4A.2 proposal. Loaded ONLY by the guarded disposable rehearsal.
 -- Not a migration or authorization to change Supabase.
 -- INVOKER functions: the worker gets only submission user/status metadata, not media.
+GRANT SELECT(phone) ON public.users TO nexus_staging_verification_worker;
 GRANT SELECT(user_id,status) ON public.user_id_verifications TO nexus_staging_verification_worker;
 
 CREATE FUNCTION public.qa_guard_verification_writer() RETURNS trigger

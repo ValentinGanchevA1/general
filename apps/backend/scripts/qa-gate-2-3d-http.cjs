@@ -35,6 +35,11 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     process.stderr.write('Gate 2.3D child exit: '+JSON.stringify({status:result.status,signal:result.signal,errorCode:result.error?.code??null})+'\n');
     throw new Error('Gate 2.3D HTTP/socket rehearsal failed');
   }
+  // Unit mocks must not inherit scoped DB URLs or require live connections.
+  const unitEnv={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',NODE_ENV:'test'};
+  const unit=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/modules/id-verification/id-verification.service.spec.ts','src/modules/id-verification/admin.guard.spec.ts','src/modules/id-verification/gateways/id-verification.gateway.spec.ts'],{cwd:join(__dirname,'..'),env:unitEnv,stdio:'inherit',timeout:120000});
+  if(unit.error||unit.status!==0)throw new Error('Gate 2.4A.2 authorization unit regression failed');
+  process.stdout.write(JSON.stringify({gate:'2.4A.2',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',authorizationRegressionPassed:true})+'\n');
   process.stdout.write(JSON.stringify({gate:'2.4A.1',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',hardenedHttpSocketTestsPassed:true})+'\n');
   process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true})+'\n');
 }

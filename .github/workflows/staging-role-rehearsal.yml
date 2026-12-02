@@ -6,6 +6,7 @@ on:
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
       - 'apps/backend/scripts/qa-gate-2-4a1-*'
+      - 'apps/backend/scripts/qa-gate-2-4a2-*'
       - 'apps/backend/src/config/security-data-sources*'
       - 'apps/backend/src/modules/content-reports/**'
       - 'apps/backend/src/modules/stories/**'
