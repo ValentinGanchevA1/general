@@ -69,6 +69,7 @@ import { FriendsService } from '../modules/friends/friends.service';
 import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../modules/auth/access-token-epoch';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
 import { corsOrigins } from '../common/cors-origins';
+import { SocketEpochSweep } from '../modules/auth/socket-epoch-sweep';
 
 type G88Server = Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
 type G88Socket = Socket<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
@@ -117,6 +118,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private static readonly AGE_SWEEP_MS = 10_000;
   private ageSweepTimer: ReturnType<typeof setInterval> | null = null;
   private ageSweepRunning = false;
+  private sessionSweep: SocketEpochSweep | null = null;
 
   // Property injection preserves the existing gateway constructor contract.
   @Inject(AdultEligibilityService)
@@ -140,6 +142,11 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   ) {}
 
   afterInit(): void {
+    if (!this.sessionSweep) {
+      this.sessionSweep = new SocketEpochSweep(this.server.local, this.jwt, this.sessionDb,
+        () => this.logger.error('Realtime credential sweep failed; disconnecting local sockets'));
+      this.sessionSweep.start();
+    }
     if (!adultAgeGateEnabled() || this.ageSweepTimer !== null) return;
 
     this.ageSweepTimer = setInterval(() => {
@@ -149,6 +156,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   onModuleDestroy(): void {
+    this.sessionSweep?.stop();
+    this.sessionSweep = null;
     if (this.ageSweepTimer !== null) {
       clearInterval(this.ageSweepTimer);
       this.ageSweepTimer = null;

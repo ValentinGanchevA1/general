@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, OnModuleDestroy } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -13,6 +13,7 @@ import type { VerificationUpdatedEvent } from '@g88/shared';
 import { corsOrigins } from '../../../common/cors-origins';
 import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../../auth/access-token-epoch';
 import { isAdminUserId } from '../admin.guard';
+import { SocketEpochSweep } from '../../auth/socket-epoch-sweep';
 
 /**
  * Admin-only realtime for the ID verification queue.
@@ -26,11 +27,12 @@ import { isAdminUserId } from '../admin.guard';
     credentials: true,
   },
 })
-export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection {
+export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection, OnModuleDestroy {
   @WebSocketServer()
   server!: Server;
 
   private readonly logger = new Logger(IdVerificationGateway.name);
+  private sessionSweep: SocketEpochSweep | null = null;
 
   constructor(
     private readonly jwt: JwtService,
@@ -38,7 +40,17 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
   ) {}
 
   afterInit(): void {
+    if (!this.sessionSweep) {
+      this.sessionSweep = new SocketEpochSweep(this.server.local, this.jwt, this.db,
+        () => this.logger.error('Admin credential sweep failed; disconnecting local sockets'), isAdminUserId);
+      this.sessionSweep.start();
+    }
     this.logger.log(`Admin WS ready. CORS: ${corsOrigins().join(', ')}`);
+  }
+
+  onModuleDestroy(): void {
+    this.sessionSweep?.stop();
+    this.sessionSweep = null;
   }
 
   async handleConnection(client: Socket): Promise<void> {
@@ -60,6 +72,7 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
 
       await assertCurrentAccessTokenEpoch(this.db, epoch);
       if (!client.connected) return;
+      client.data.userId = epoch.subject;
       await client.join('admins');
       await assertCurrentAccessTokenEpoch(this.db, epoch);
     } catch {

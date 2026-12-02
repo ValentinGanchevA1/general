@@ -16,6 +16,7 @@ function createSocket(token?: string): SocketHarness {
   const socket = {
     handshake: { auth: token ? { token } : {} },
     connected: true,
+    data: {},
     join,
     disconnect,
   } as unknown as Socket;
@@ -84,6 +85,7 @@ describe('IdVerificationGateway admin authorization', () => {
 
     expect(verify).toHaveBeenCalledWith('valid-token', { secret: 'test-secret' });
     expect(join).toHaveBeenCalledWith('admins');
+    expect(socket.data.userId).toBe('11111111-1111-4111-8111-111111111111');
     expect(disconnect).not.toHaveBeenCalled();
   });
 
