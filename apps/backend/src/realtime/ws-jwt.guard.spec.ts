@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { ExecutionContext } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import type { DataSource } from 'typeorm';
 
 import { AdultEligibilityService } from '../modules/auth/adult-eligibility.service';
 import { WsJwtGuard } from './ws-jwt.guard';
@@ -8,6 +9,7 @@ import { WsJwtGuard } from './ws-jwt.guard';
 describe('WsJwtGuard — adult eligibility on every event', () => {
   let verify: jest.Mock;
   let eligibility: jest.Mock;
+  let query: jest.Mock;
   let disconnect: jest.Mock;
   let data: { userId?: string };
   let guard: WsJwtGuard;
@@ -25,13 +27,15 @@ describe('WsJwtGuard — adult eligibility on every event', () => {
   }
 
   beforeEach(() => {
-    verify = jest.fn().mockReturnValue({ sub: 'user-1', email: 'test@example.test' });
+    verify = jest.fn().mockReturnValue({ sub: '11111111-1111-4111-8111-111111111111', email: 'test@example.test' });
     eligibility = jest.fn().mockResolvedValue(undefined);
+    query = jest.fn().mockResolvedValue([{ id: '11111111-1111-4111-8111-111111111111' }]);
     disconnect = jest.fn();
     data = {};
     guard = new WsJwtGuard(
       { verify } as unknown as JwtService,
       { assertEligible: eligibility } as unknown as AdultEligibilityService,
+      { query } as unknown as DataSource,
     );
   });
 
@@ -45,14 +49,37 @@ describe('WsJwtGuard — adult eligibility on every event', () => {
     await expect(guard.canActivate(context('valid-token'))).resolves.toBe(true);
     await expect(guard.canActivate(context('valid-token'))).resolves.toBe(true);
     expect(eligibility).toHaveBeenCalledTimes(2);
-    expect(eligibility).toHaveBeenCalledWith('user-1');
-    expect(data.userId).toBe('user-1');
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(eligibility).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111');
+    expect(data.userId).toBe('11111111-1111-4111-8111-111111111111');
   });
 
   it('disconnects an already authorized socket when DOB is revoked', async () => {
     await expect(guard.canActivate(context('token'))).resolves.toBe(true);
     eligibility.mockRejectedValueOnce(new Error('age missing'));
     await expect(guard.canActivate(context('token'))).resolves.toBe(false);
+    expect(disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('denies a stale credential epoch on the next inbound event', async () => {
+    await expect(guard.canActivate(context('token'))).resolves.toBe(true);
+    query.mockResolvedValueOnce([]);
+    await expect(guard.canActivate(context('token'))).resolves.toBe(false);
+    expect(disconnect).toHaveBeenCalledWith(true);
+    expect(eligibility).toHaveBeenCalledTimes(1);
+  });
+
+  it('denies a credential lookup outage before eligibility', async () => {
+    query.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(guard.canActivate(context('token'))).resolves.toBe(false);
+    expect(disconnect).toHaveBeenCalledWith(true);
+    expect(eligibility).not.toHaveBeenCalled();
+  });
+
+  it('rejects a changed subject on an existing socket', async () => {
+    data.userId = '22222222-2222-4222-8222-222222222222';
+    await expect(guard.canActivate(context('token'))).resolves.toBe(false);
+    expect(query).not.toHaveBeenCalled();
     expect(disconnect).toHaveBeenCalledWith(true);
   });
 

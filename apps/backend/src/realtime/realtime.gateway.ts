@@ -11,6 +11,8 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import {
   ConnectedSocket,
   MessageBody,
@@ -64,7 +66,7 @@ import { LocationShareService } from '../modules/chat/location-share.service';
 import { NotificationsService } from '../modules/notifications/notifications.service';
 import { ChallengesService } from '../modules/challenges/challenges.service';
 import { FriendsService } from '../modules/friends/friends.service';
-import type { JwtPayload } from '../modules/auth/jwt.strategy';
+import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../modules/auth/access-token-epoch';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
 import { corsOrigins } from '../common/cors-origins';
 
@@ -119,6 +121,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   // Property injection preserves the existing gateway constructor contract.
   @Inject(AdultEligibilityService)
   private readonly adultEligibility!: AdultEligibilityService;
+
+  @InjectDataSource()
+  private readonly sessionDb!: DataSource;
 
   constructor(
     private readonly presence: PresenceService,
@@ -180,33 +185,31 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   async handleConnection(client: G88Socket): Promise<void> {
-    const token = client.handshake.auth?.['token'] as string | undefined;
-    if (!token) {
+    const token: unknown = client.handshake.auth?.['token'];
+    if (typeof token !== 'string' || !token) {
       client.disconnect(true);
       return;
     }
-    try {
-      const payload = this.jwt.verify<JwtPayload>(token, { secret: process.env.JWT_SECRET! });
-      client.data.userId = payload.sub;
-    } catch {
-      client.disconnect(true);
-      return;
-    }
-
-    const userId = client.data.userId;
-    if (adultAgeGateEnabled()) {
-      try {
-        // No user/cell/conversation room is joined before eligibility succeeds.
-        await this.adultEligibility.assertEligible(userId);
-      } catch {
-        client.disconnect(true);
-        return;
-      }
-    }
+    // Initialize connection-scoped state before the first asynchronous check.
     client.data.rooms = new Set();
     client.data.friendPresenceAnnounced = false;
-    client.join(this.userRoom(userId));
-    this.logger.log(`socket connected: user=${userId} sid=${client.id}`);
+    try {
+      const payload: unknown = this.jwt.verify(token, { secret: process.env.JWT_SECRET! });
+      const epoch = parseAccessTokenEpoch(payload);
+      await assertCurrentAccessTokenEpoch(this.sessionDb, epoch);
+      if (adultAgeGateEnabled()) {
+        await this.adultEligibility.assertEligible(epoch.subject);
+      }
+      if (!client.connected) return;
+      client.data.userId = epoch.subject;
+      await client.join(this.userRoom(epoch.subject));
+      // Adapter join can yield; recheck the epoch before considering the
+      // connection admitted. On denial, disconnect removes all joined rooms.
+      await assertCurrentAccessTokenEpoch(this.sessionDb, epoch);
+      this.logger.log(`socket connected: user=${epoch.subject} sid=${client.id}`);
+    } catch {
+      client.disconnect(true);
+    }
   }
 
   async handleDisconnect(client: G88Socket): Promise<void> {

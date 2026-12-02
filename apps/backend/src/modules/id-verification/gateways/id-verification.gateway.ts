@@ -1,5 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import {
   OnGatewayConnection,
   OnGatewayInit,
@@ -9,7 +11,7 @@ import {
 import { Server, Socket } from 'socket.io';
 import type { VerificationUpdatedEvent } from '@g88/shared';
 import { corsOrigins } from '../../../common/cors-origins';
-import type { JwtPayload } from '../../auth/jwt.strategy';
+import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../../auth/access-token-epoch';
 import { isAdminUserId } from '../admin.guard';
 
 /**
@@ -30,29 +32,36 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
 
   private readonly logger = new Logger(IdVerificationGateway.name);
 
-  constructor(private readonly jwt: JwtService) {}
+  constructor(
+    private readonly jwt: JwtService,
+    @InjectDataSource() private readonly db: DataSource,
+  ) {}
 
   afterInit(): void {
     this.logger.log(`Admin WS ready. CORS: ${corsOrigins().join(', ')}`);
   }
 
-  handleConnection(client: Socket): void {
-    const token = client.handshake.auth?.['token'] as string | undefined;
-    if (!token) {
+  async handleConnection(client: Socket): Promise<void> {
+    const token: unknown = client.handshake.auth?.['token'];
+    if (typeof token !== 'string' || !token) {
       this.rejectConnection(client, 'missing token');
       return;
     }
 
     try {
-      const payload = this.jwt.verify<JwtPayload>(token, {
+      const payload: unknown = this.jwt.verify(token, {
         secret: process.env.JWT_SECRET!,
       });
-      if (!isAdminUserId(payload.sub)) {
+      const epoch = parseAccessTokenEpoch(payload);
+      if (!isAdminUserId(epoch.subject)) {
         this.rejectConnection(client, 'non-admin subject');
         return;
       }
 
-      void client.join('admins');
+      await assertCurrentAccessTokenEpoch(this.db, epoch);
+      if (!client.connected) return;
+      await client.join('admins');
+      await assertCurrentAccessTokenEpoch(this.db, epoch);
     } catch {
       this.rejectConnection(client, 'invalid token');
     }

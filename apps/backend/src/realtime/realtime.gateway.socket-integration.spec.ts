@@ -259,7 +259,8 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       _conversationId: string,
       _dmOnly?: boolean,
     ): Promise<string[]> => blocked ? [] : [sharerId, peerId]);
-    const dbQuery = jest.fn(async (sql: string): Promise<unknown[]> => {
+    const dbQuery = jest.fn(async (sql: string, params?: unknown[]): Promise<unknown[]> => {
+      if (sql.includes('deleted_at IS NULL AND auth_version = $2')) return [{ id: params?.[0] }];
       if (sql.includes('INSERT INTO user_blocks')) {
         blocked = true;
         return [];

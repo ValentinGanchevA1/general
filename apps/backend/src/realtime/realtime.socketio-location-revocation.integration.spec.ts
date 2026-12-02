@@ -141,20 +141,22 @@ describe('RealtimeGateway Socket.IO location revocation integration', () => {
     Object.assign(gateway, {
       chatRealtimeAccess: { getRecipientIds },
       jwt: { verify },
+      sessionDb: { query: jest.fn(async () => [{ id: sharerId }]) },
       locationShare: { update },
       server: realtime,
       logger: { log: jest.fn(), error: jest.fn() },
     });
 
     realtime.on('connection', (socket) => {
-      void gateway.handleConnection(socket as never);
-      serverSockets.set(socket.data.userId, socket);
+      const ready = gateway.handleConnection(socket as never).then(() => {
+        if (socket.connected) serverSockets.set(socket.data.userId, socket);
+      });
 
       socket.on('conversation:join', (payload, ack) => {
-        void gateway.onConversationJoin(socket as never, payload).then(ack);
+        void ready.then(() => gateway.onConversationJoin(socket as never, payload)).then(ack);
       });
       socket.on('location:share:update', (payload, ack) => {
-        void gateway.onLocationShareUpdate(socket as never, payload).then(ack);
+        void ready.then(() => gateway.onLocationShareUpdate(socket as never, payload)).then(ack);
       });
     });
 
