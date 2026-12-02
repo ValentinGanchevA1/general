@@ -417,6 +417,82 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
   });
 
 
+  it('denies passive location recipients across adapter nodes after credential epoch changes', async () => {
+    const activeId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const key = `nexa:test:socket.io:epoch:${process.pid}`;
+    const nodeA = await createRedisBackedNode(key, 'epoch-a');
+    const nodeB = await createRedisBackedNode(key, 'epoch-b');
+    const realtimeA = nodeA.io.of('/realtime');
+    const realtimeB = nodeB.io.of('/realtime');
+    const clients: TestSocketClient[] = [];
+    const sockets: RealtimeServerSocket[] = [];
+    let revokedVersion = 0;
+    const join = async (socket: RealtimeServerSocket): Promise<void> => {
+      const subject: unknown = socket.handshake.auth.userId;
+      if (subject !== userId && subject !== activeId) {
+        socket.disconnect(true);
+        return;
+      }
+      socket.data.userId = subject;
+      socket.data.rooms = new Set<string>();
+      socket.data.sessionEpoch = { subject, version: 0, expiresAt: Math.floor(Date.now() / 1000) + 3600 };
+      await socket.join(`user:${subject}`);
+      sockets.push(socket);
+    };
+    realtimeA.on('connection', socket => { void join(socket); });
+    realtimeB.on('connection', socket => { void join(socket); });
+    const query = jest.fn(async (_sql: string, params: [string[]]) =>
+      params[0].map(id => ({ id, auth_version: id === userId ? revokedVersion : 0 })),
+    );
+    // Real Redis adapter and sockets; deterministic credential storage fixture.
+    const gateway = Object.assign(Object.create(RealtimeGateway.prototype) as object, {
+      server: realtimeA,
+      sessionDb: { query },
+      chatRealtimeAccess: { getRecipientIds: jest.fn().mockResolvedValue([userId, activeId]) },
+      locationShare: { update: jest.fn().mockResolvedValue({ conversationId, updatedAt: '2026-12-02T00:00:00.000Z' }) },
+      logger: { error: jest.fn() },
+    }) as unknown as RealtimeGateway;
+    try {
+      const oldA = await connectUser(`http://127.0.0.1:${nodeA.port}/realtime`);
+      clients.push(oldA);
+      const oldB = await connectUser(`http://127.0.0.1:${nodeB.port}/realtime`);
+      clients.push(oldB);
+      const activeB = await connectUser(`http://127.0.0.1:${nodeB.port}/realtime`, activeId);
+      clients.push(activeB);
+      await waitFor(() => sockets.length === 3);
+      const oldEventsA: LocationShareUpdateEvent[] = [];
+      const oldEventsB: LocationShareUpdateEvent[] = [];
+      const activeEvents: LocationShareUpdateEvent[] = [];
+      oldA.on('location:share:update', event => oldEventsA.push(event));
+      oldB.on('location:share:update', event => oldEventsB.push(event));
+      activeB.on('location:share:update', event => activeEvents.push(event));
+      const sender = sockets.find(socket => socket.data.userId === activeId);
+      if (!sender) throw new Error('Missing active fixture sender');
+      const payload = { sessionId, location: { lat: 43.214, lng: 27.935 } };
+      await expect(gateway.onLocationShareUpdate(sender as never, payload)).resolves.toMatchObject({ ok: true });
+      await waitFor(() => oldEventsA.length === 1 && oldEventsB.length === 1 && activeEvents.length === 1);
+      // Simulate the committed epoch increment without disconnecting the old sockets.
+      revokedVersion = 1;
+      query.mockClear();
+      await expect(gateway.onLocationShareUpdate(sender as never, payload)).resolves.toMatchObject({ ok: true });
+      await waitFor(() => activeEvents.length === 2);
+      await new Promise<void>(resolvePromise => setTimeout(resolvePromise, 150));
+      expect(oldEventsA).toHaveLength(1);
+      expect(oldEventsB).toHaveLength(1);
+      expect(sockets.filter(socket => socket.data.userId === userId).every(socket => socket.connected)).toBe(true);
+      expect(query).toHaveBeenCalledTimes(1);
+      query.mockRejectedValueOnce(new Error('simulated credential storage outage'));
+      await gateway.onLocationShareUpdate(sender as never, payload);
+      await new Promise<void>(resolvePromise => setTimeout(resolvePromise, 150));
+      expect(activeEvents).toHaveLength(2);
+      expect(oldEventsA).toHaveLength(1);
+      expect(oldEventsB).toHaveLength(1);
+    } finally {
+      for (const client of clients) client.close();
+      await Promise.all([closeNode(nodeA), closeNode(nodeB)]);
+    }
+  });
+
   itPostgres('revokes remote group sockets after JWT HTTP kick and a real PostgreSQL commit', async () => {
     const databaseUrl = process.env.NEXA_ROOM_TEST_DATABASE_URL;
     if (!databaseUrl) throw new Error('Isolated PostgreSQL test URL is required');
