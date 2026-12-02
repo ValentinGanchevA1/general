@@ -9,6 +9,7 @@ const { assertDisposableTarget } = require('./qa-empty-db-bootstrap.cjs');
 const { run } = require('./migrate.js');
 const { verifyRuntimeMatrix } = require('./qa-staging-runtime-matrix.cjs');
 const { verifyRuntimeExtension } = require('./qa-staging-runtime-extension.cjs');
+const { verifyRuntimeAclExpansion } = require('./qa-staging-runtime-acl-expansion.cjs');
 const { verifyDeletionOutbox } = require('./qa-staging-deletion-outbox.cjs');
 
 const assert = require('node:assert/strict');
@@ -208,6 +209,7 @@ async function verifyIndependentLogins(admin) {
     }
     await verifyRuntimeMatrix(migrator, runtime);
     await verifyRuntimeExtension(migrator, runtime);
+    await verifyRuntimeAclExpansion(migrator, runtime);
     await rehearseDeletionQueue(admin, migrator, runtime);
     // The mock API role must remain denied after adding runtime-only grants.
     await admin.query('SET ROLE anon');
