@@ -229,7 +229,7 @@ export class VerificationService {
       await (await securityDb(this.security, this.db, 'verification')).query(
         `UPDATE users
             SET phone = $2,
-                phone_verified_at = COALESCE(phone_verified_at, NOW()),
+                phone_verified_at = CASE WHEN phone IS DISTINCT FROM $2 THEN NOW() ELSE COALESCE(phone_verified_at, NOW()) END,
                 verification_level = CASE
                   WHEN verification_level IN ('selfie', 'id') THEN verification_level
                   ELSE 'phone'

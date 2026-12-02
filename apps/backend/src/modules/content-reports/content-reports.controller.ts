@@ -3,7 +3,7 @@ import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { SkipAdultEligibility } from '../auth/age-eligibility.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
-import { AdminGuard } from '../id-verification/admin.guard';
+import { ModeratorGuard } from '../id-verification/admin.guard';
 import { ContentReportsService } from './content-reports.service';
 import { ContentReportQueueDto, CreateContentReportDto, DecideContentReportDto } from './dto';
 
@@ -20,7 +20,7 @@ export class ContentReportsController {
 }
 
 @Controller('admin/content-reports')
-@UseGuards(JwtAuthGuard, AdminGuard)
+@UseGuards(JwtAuthGuard, ModeratorGuard)
 @Throttle({ default: { ttl: 60_000, limit: 30 } })
 export class AdminContentReportsController {
   constructor(private readonly service: ContentReportsService) {}

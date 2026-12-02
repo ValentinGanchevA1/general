@@ -26,6 +26,7 @@ import {
   type RekognitionReadiness,
 } from './rekognition.service';
 import { IdVerificationGateway } from './gateways/id-verification.gateway';
+import { getScopedAdminUserIds } from './admin.guard';
 
 interface UserRow {
   id: string;
@@ -103,6 +104,7 @@ export class IdVerificationService {
   async submitVerification(userId: string, dto: SubmitIdVerificationDto) {
     await this.requireEligible(userId);
 
+    const verificationDb = await securityDb(this.security, this.db, 'verification');
     const uploadedKeys: string[] = [];
     let verificationId: string | undefined;
 
@@ -142,7 +144,7 @@ export class IdVerificationService {
         dto.idFront,
       );
 
-      verificationId = await (await securityDb(this.security, this.db, 'verification')).transaction(async (manager) => {
+      verificationId = await verificationDb.transaction(async (manager) => {
         const inserted = await manager.query<{ id: string }[]>(
           `INSERT INTO user_id_verifications (
              user_id, selfie_url, id_front_url, id_back_url,
@@ -189,7 +191,7 @@ export class IdVerificationService {
       throw error;
     }
 
-    this.verificationGateway.emitVerificationUpdate({
+    await this.verificationGateway.emitVerificationUpdate({
       id: verificationId,
       userId,
       status: 'pending',
@@ -212,16 +214,13 @@ export class IdVerificationService {
   }
 
   getOperationalReadiness(): TrustOpsReadiness {
-    const adminUserCount = (process.env.ADMIN_USER_IDS ?? '')
-      .split(',')
-      .map((id) => id.trim())
-      .filter(Boolean).length;
+    const adminUserCount = getScopedAdminUserIds('reviewer').length;
     const s3BucketConfigured = Boolean(process.env.AWS_S3_BUCKET?.trim());
     const awsRegionConfigured = Boolean(process.env.AWS_REGION?.trim());
     const rekognition = this.rekognitionService.getReadiness();
     const issues: string[] = [];
 
-    if (adminUserCount === 0) issues.push('ADMIN_USER_IDS is not configured');
+    if (adminUserCount === 0) issues.push('ID_REVIEWER_USER_IDS is not configured');
     if (!s3BucketConfigured) issues.push('AWS_S3_BUCKET is not configured');
     if (!awsRegionConfigured) issues.push('AWS_REGION is not explicitly configured');
     if (rekognition.status !== 'ready') {
@@ -328,7 +327,7 @@ export class IdVerificationService {
       dto.decision === 'rejected' ? trimmedReason : undefined,
     );
 
-    this.verificationGateway.emitVerificationUpdate({
+    await this.verificationGateway.emitVerificationUpdate({
       id: result,
       userId: targetUserId,
       status: newStatus as 'verified' | 'rejected',
