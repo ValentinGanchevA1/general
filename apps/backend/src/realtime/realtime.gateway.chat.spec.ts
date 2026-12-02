@@ -15,7 +15,12 @@ function setup(joined = true) {
   const getRecipientIds = jest.fn().mockResolvedValue([senderId, recipientId]);
   const push = jest.fn().mockResolvedValue(undefined);
   Object.assign(gateway, {
-    server: { to },
+    server: { to, in: jest.fn().mockReturnValue({ fetchSockets: jest.fn().mockResolvedValue(
+      [senderId, recipientId, memberCId].map(userId => ({
+        id: `socket:${userId}`, data: { userId, sessionEpoch: { subject: userId, version: 0, expiresAt: Math.floor(Date.now() / 1000) + 3600 } },
+      })),
+    ) }) },
+    sessionDb: { query: jest.fn(async (_sql: string, params: [string[]]) => params[0].map(id => ({ id, auth_version: 0 }))) },
     chat: { persist },
     chatRealtimeAccess: { getRecipientIds },
     logger: { warn: jest.fn(), error: jest.fn() },
@@ -37,14 +42,14 @@ function setup(joined = true) {
 }
 
 describe('RealtimeGateway persisted text-message fanout', () => {
-  it('reauthorizes recipients and emits only to their user rooms', async () => {
+  it('reauthorizes recipients and emits only to their current sockets', async () => {
     const { send, to, emit, getRecipientIds, push } = setup();
     await expect(send()).resolves.toEqual({ ok: true, data: message });
     expect(getRecipientIds).toHaveBeenCalledTimes(1);
     expect(getRecipientIds).toHaveBeenCalledWith(conversationId, false);
     expect(to).toHaveBeenCalledTimes(2);
-    expect(to).toHaveBeenNthCalledWith(1, `user:${senderId}`);
-    expect(to).toHaveBeenNthCalledWith(2, `user:${recipientId}`);
+    expect(to).toHaveBeenNthCalledWith(1, `socket:${senderId}`);
+    expect(to).toHaveBeenNthCalledWith(2, `socket:${recipientId}`);
     expect(emit).toHaveBeenCalledTimes(2);
     expect(emit).toHaveBeenNthCalledWith(1, 'chat:message', message);
     expect(emit).toHaveBeenNthCalledWith(2, 'chat:message', message);
@@ -57,9 +62,9 @@ describe('RealtimeGateway persisted text-message fanout', () => {
 
     await expect(send()).resolves.toEqual({ ok: true, data: message });
     expect(to).toHaveBeenCalledTimes(3);
-    expect(to).toHaveBeenNthCalledWith(1, `user:${senderId}`);
-    expect(to).toHaveBeenNthCalledWith(2, `user:${recipientId}`);
-    expect(to).toHaveBeenNthCalledWith(3, `user:${memberCId}`);
+    expect(to).toHaveBeenNthCalledWith(1, `socket:${senderId}`);
+    expect(to).toHaveBeenNthCalledWith(2, `socket:${recipientId}`);
+    expect(to).toHaveBeenNthCalledWith(3, `socket:${memberCId}`);
     expect(emit).toHaveBeenCalledTimes(3);
   });
 
@@ -68,8 +73,8 @@ describe('RealtimeGateway persisted text-message fanout', () => {
     getRecipientIds.mockResolvedValue([senderId]);
     await expect(send()).resolves.toEqual({ ok: true, data: message });
     expect(to).toHaveBeenCalledTimes(1);
-    expect(to).toHaveBeenCalledWith(`user:${senderId}`);
-    expect(to).not.toHaveBeenCalledWith(`user:${recipientId}`);
+    expect(to).toHaveBeenCalledWith(`socket:${senderId}`);
+    expect(to).not.toHaveBeenCalledWith(`socket:${recipientId}`);
     expect(emit).toHaveBeenCalledTimes(1);
   });
 
