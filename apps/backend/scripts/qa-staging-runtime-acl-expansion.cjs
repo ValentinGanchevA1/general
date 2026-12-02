@@ -56,7 +56,8 @@ async function verifyLocation(runtime, conversationId, sharerId) {
 }
 
 async function verifyDm(runtime, a, b) {
-  const ids = [a,b].sort();
+  // Canonical UUID strings use ASCII order, matching PostgreSQL UUID ordering.
+  const ids = [a, b].sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
   const { rows: [conversation] } = await runtime.query(
     "INSERT INTO public.conversations (participant_ids,kind) VALUES ($1::uuid[],'dm') RETURNING id", [ids],
   );
