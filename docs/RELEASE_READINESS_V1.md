@@ -8,7 +8,7 @@ Scope: Android closed/internal testing readiness. This document distinguishes co
 
 - [x] Package/namespace is `com.g88`.
 - [x] Android `versionName` is `1.0.0`.
-- [x] CI supplies a monotonically changing `versionCode` via `github.run_number`.
+- [x] The AAB workflow accepts an explicit `versionCode` and otherwise uses `github.run_number`. Verify the selected code exceeds the highest Play upload.
 - [x] Signed AAB workflow exists for Play distribution.
 - [x] Release workflow injects the upload keystore from GitHub secrets.
 - [x] Release workflow rejects a debug-signed AAB.
@@ -59,8 +59,8 @@ There is no `ACCESS_BACKGROUND_LOCATION` permission in the application manifest.
 ### Legal release guard
 
 - [x] Privacy Policy has a dedicated HTTPS URL.
-- [x] CI blocks the `production` Play track while Terms of Service resolves to the Privacy Policy.
-- [ ] Dedicated legal-reviewed NEXUS Terms of Service remains issue #592.
+- [x] The [production legal gate](../apps/mobile/scripts/check-production-legal-urls.mjs) checks the separate URLs and verifies published Terms against the expected version and SHA-256.
+- [ ] Record approval and hosted-content verification for issue #592. The mobile app already points to separate `/terms/` and `/privacy/` paths.
 
 Closed/internal testing may continue while #592 is open. Public production remains NO-GO until the dedicated Terms document is reviewed, published, reachable without authentication, and wired in the app.
 
@@ -120,3 +120,4 @@ These cannot be proven by repository code alone:
 Closed/internal Android testing is **GO** when all code-level checks above are green and every item under “External gates before Play closed testing” that applies to the selected track has been manually verified.
 
 Public production is **NO-GO** while any Production-only gate required for launch scope remains unresolved.
+

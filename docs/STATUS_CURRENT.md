@@ -1,7 +1,8 @@
 # NEXUS — current status
 
-> **Synced:** 2026-11-24  
-> **Verified source baseline:** `master` at `38687e9815f6c0ba97e809d837e2d02e6cf432d7` (includes docs/play child-safety draft #1076 and prior group-chat work). Merged code is not evidence of deployed backend state or physical-device sign-off.  
+> **Targeted source audit (2026-12-02):** [b42b39a](https://github.com/ValentinGanchevA1/general/commit/b42b39a1003d42e116c01946e129a12a1d831533). Reviewed browser navigation and map dependencies, Android legal URL wiring and deletion-pipeline status. For staging database evidence and pending runtime checks, see the [bootstrap review](qa/NEXUS_STAGING_FRESH_BOOTSTRAP_GATE.md).
+> **Earlier implementation snapshot:** 2026-11-24  
+> **Earlier snapshot baseline:** `master` at `38687e9815f6c0ba97e809d837e2d02e6cf432d7` (includes docs/play child-safety draft #1076 and prior group-chat work). Merged code is not evidence of deployed backend state or physical-device sign-off.  
 > **Migration allocation:** inspect `apps/backend/migrations` and the CI prefix guard before allocating a number. Group-chat related migrations on disk include **0038**, **0066**, **0067**. Earlier recovery 0051 / reviews 0052 / occupation 0053 remain merged historically; deployment application is not verified by this snapshot.  
 > Root `STATUS.md` is a historical progress log and may lag. This file is the live status pointer from `README.md`.  
 > Early super-app MVP drafts are historical only — see `docs/HISTORICAL-SUPERAPP-PLANS.md`.
@@ -12,7 +13,7 @@
 
 **NEXUS is a map-first, identity-verified, real-time social app.**
 
-Canonical primary surfaces for mobile v3 are **Map / Experiences / Opportunities / Connections / Identity** (see `docs/IA_NAVIGATION.md`). Browser v1 still uses **Map / Discover / Pulse / Connections / You**. Nearby people, events and listings lead into lightweight interactions, 1:1 and **group** chat, friendship, attendance, stories and local trade. Launch-market context remains **Varna, BG**.
+Canonical primary surfaces for mobile v3 are **Map / Experiences / Opportunities / Connections / Identity** (see `docs/IA_NAVIGATION.md`). The browser uses the same five destinations. Experiences and Opportunities filter the existing map to events and listings. Nearby people, events and listings lead into lightweight interactions, 1:1 and **group** chat, friendship, attendance, stories and local trade. Launch-market context remains **Varna, BG**.
 
 Public product identity is **NEXUS**. Compatibility identifiers such as `@g88/*`, Android package/application ID `com.g88`, storage keys and legacy infrastructure hostnames remain intentionally unchanged unless a separate compatibility migration is approved.
 
@@ -37,7 +38,7 @@ Current high-signal slices:
 | **Conversation refresh diagnostics** | ✅ | Refresh failures collapse into a fixed privacy-safe class/status shape; no URL, token, conversation/user id, response body or free-text diagnostic is retained (#805) |
 | **Marketplace privacy** | ✅ | Bilateral block isolation covers discovery and direct listing/offer access paths |
 | **Admin** | ✅ | Vite verification queue; active browser-facing identity is `NEXUS Admin` (#781) |
-| **Web v1 foundation** | ✅ code foundation | Browser Map / Discover / Pulse / Connections / You, hardened HttpOnly refresh flow, same-origin edge, realtime chat and Chromium browser E2E |
+| **Web v1 foundation** | ✅ code foundation | Browser Map / Experiences / Opportunities / Connections / Identity, hardened HttpOnly refresh flow, same-origin edge, realtime chat and Chromium browser E2E |
 | **Product analytics** | ✅ canonical pipeline | Backend/Postgres allow-listed event persistence is canonical; optional PostHog mirror is backend-only and disabled until explicitly configured/verified (#804) |
 | **Migrations** | ✅ source changes | Group schema 0038/0066/0067 on disk; recovery 0051, reviews 0052, occupation 0053 historically merged; verify deployed schema separately |
 
@@ -116,7 +117,7 @@ The first repo-backed NEXUS browser foundation is merged (#578). Browser-specifi
 **Still gated before public production web release:**
 1. final production web hostname/deployment policy and same-origin `/api/v1` + `/socket.io` topology;
 2. supported-browser matrix beyond the current Chromium automation evidence;
-3. production web map/tile stack replacing preview-only OSM standard raster tiles;
+3. validation of the configured MapLibre GL JS / MapTiler stack on the final HTTPS origin;
 4. deployed HTTPS end-to-end validation against the final topology.
 
 Do not treat an old PR-scoped preview as authoritative production evidence.
@@ -127,7 +128,7 @@ Do not treat an old PR-scoped preview as authoritative production evidence.
 
 | Gate | State | Why it remains open |
 |---|---|---|
-| **#592 — dedicated NEXUS Terms of Service** | 🔴 open (P1) | Formal path in `docs/legal-review/` (draft 2026-11-07, counsel handoff 2026-11-19, PUBLICATION_GUIDE, `scripts/legal/prepare-approved-terms.mjs`). Public `/terms` must stay unpublished until counsel + owner approval + `NEXUS_TERMS_APPROVAL.json` + prepare `--write` via reviewed PR. Live `g88-legal` `/terms` = **404** (correct). `TERMS_OF_SERVICE_URL` still equals Privacy until approved. PR #1067 acceptance needs approved URL. Do not invent or deploy final legal language. |
+| **#592 — dedicated NEXUS Terms of Service** | 🔴 open (P1) | [Mobile configuration](../apps/mobile/src/constants/app.ts) uses distinct `/terms/` and `/privacy/` paths. Record approval and verify the hosted content, expected version and SHA-256 through the [production gate](../apps/mobile/scripts/check-production-legal-urls.mjs). See the [publication guide](legal-review/NEXUS_TERMS_PUBLICATION_GUIDE.md). |
 | **#580 — physical Android release audit** | 🟡 external/device | Requires RC installation and focused QA on a real Android device, including Friends/429, privacy, accessibility, visual/interaction checks, and **group chat** smoke. |
 | **#669 — launch calibration** | 🟡 external/device | Requires physical-device recordings + telemetry before changing launch timing constants. |
 | **#616 — Play Store visual set** | 🟡 sequenced | Final screenshots follow physical-device sign-off; live UI evidence must come from an approved audited RC/device capture. |
@@ -154,7 +155,7 @@ The PostHog mirror (#804):
 - sends only the existing HMAC subject hash, canonical event name and already-sanitized low-cardinality properties;
 - does not receive raw user IDs, exact coordinates, free text, auth tokens, contact data or private entity/conversation identifiers;
 - must remain disabled (`POSTHOG_ENABLED=false`) until #815 retention/personless-event deletion requirements are verified;
-- #829 proposes a durable deletion pipeline but remains open; staging deletion/query verification is still required before production enablement.
+- [#829](https://github.com/ValentinGanchevA1/general/pull/829) merged the deletion pipeline. Follow the [outbox rehearsal](qa/NEXUS_ACCOUNT_DELETION_OUTBOX_REHEARSAL.md) for staging verification before enabling the mirror.
 
 Conversation refresh diagnostics (#805) use the same privacy principle: fixed classes/status only, no retained free-text transport detail.
 
@@ -163,11 +164,11 @@ Conversation refresh diagnostics (#805) use the same privacy principle: fixed cl
 ## 7. Current priorities
 
 1. **Physical-device release QA** — complete #580 and #669 without changing launch constants from subjective feel alone; include group create/send/leave/kick.
-2. **Legal production gate (#592)** — keep public `/terms` 404 until counsel-approved candidate HTML + approval manifest + prepare script write via reviewed PR → Render. Then wire `TERMS_OF_SERVICE_URL`, CI `NEXUS_TERMS_VERSION` / `NEXUS_TERMS_SHA256`, migration 0072, and device acceptance QA before `NEXUS_REQUIRE_UGC_TERMS`.
+2. **Legal production gate (#592)** — complete legal review, production publication checks and device acceptance QA before enabling mandatory UGC Terms acceptance.
 3. **Controlled MapLibre rollout evidence** — complete live remote-policy proof, manual provider canaries and physical-device validation before any production opt-in.
 4. **Play Store visuals** — finish #616 only after the approved device baseline has no open P0/P1 release blocker.
-5. **Web production topology** — choose final hostname/edge policy + production tile stack and run deployed HTTPS validation against the final topology.
-6. **Analytics mirror rollout** — resolve #815 retention/account-deletion verification, review #829 and prove staging deletion before production enablement; canonical Postgres persistence stays authoritative.
+5. **Web production topology** — confirm the final hostname, edge routing and MapTiler configuration and run deployed HTTPS validation against the final topology.
+6. **Analytics mirror rollout** — resolve #815 retention/account-deletion verification, exercise the merged outbox and prove staging deletion before production enablement; canonical Postgres persistence stays authoritative.
 7. **Ops** — confirm group-chat migrations applied on Render when exercising groups in any shared environment.
 
 Explicitly deferred unless reprioritized: live streaming, broad microservices/Kafka/GraphQL rewrites, and speculative features not tied to the release gates above.
@@ -211,3 +212,4 @@ Shared DTO/socket/geo contracts live in `packages/shared` (`@g88/shared` remains
 - Map provider/API client configuration must be allowlisted and fail closed; do not introduce arbitrary runtime URLs as a convenience fallback.
 - Remote renderer policy may only reduce capability unless the build explicitly opted into MapLibre; stale/malformed/unavailable policy resolves to legacy.
 - Third-party analytics mirrors must not receive raw identity, exact location, free text, auth material or private entity identifiers; canonical backend persistence remains authoritative.
+
