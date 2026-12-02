@@ -7,7 +7,9 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { SecurityDataSources, securityDb } from '../../config/security-data-sources';
 import { DataSource, QueryFailedError } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { OAuth2Client } from 'google-auth-library';
@@ -45,6 +47,7 @@ export class AuthService {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly jwt: JwtService,
+    @Optional() private readonly security?: SecurityDataSources,
   ) {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     this.googleClient = new OAuth2Client(clientId);
@@ -173,7 +176,8 @@ export class AuthService {
       throw new UnauthorizedException({ code: 'auth.oauth_failed', message: 'Google token verification failed' });
     }
 
-    const existing = await this.db.query<UserRow[]>(
+    const verificationDb = await securityDb(this.security, this.db, 'verification');
+    const existing = await verificationDb.query<UserRow[]>(
       `SELECT id, email, display_name, avatar_url, verification_level, auth_version
          FROM users
         WHERE (google_id = $1 OR email = $2) AND deleted_at IS NULL
@@ -185,7 +189,7 @@ export class AuthService {
     const found = existing[0];
     if (found) {
       user = found;
-      await this.db.query(
+      await verificationDb.query(
         `UPDATE users
             SET google_id = COALESCE(google_id, $1),
                 verification_level = CASE
@@ -197,14 +201,14 @@ export class AuthService {
           WHERE id = $2`,
         [googleId, user.id],
       );
-      const refreshed = await this.db.query<UserRow[]>(
+      const refreshed = await verificationDb.query<UserRow[]>(
         `SELECT id, email, display_name, avatar_url, verification_level, auth_version
            FROM users WHERE id = $1`,
         [user.id],
       );
       if (refreshed[0]) user = refreshed[0];
     } else {
-      const rows = await this.db.query<UserRow[]>(
+      const rows = await verificationDb.query<UserRow[]>(
         `INSERT INTO users (email, display_name, avatar_url, google_id, verification_level, email_verified_at, visibility)
               VALUES ($1, $2, $3, $4, 'email', NOW(), 'private')
            RETURNING id, email, display_name, avatar_url, verification_level, auth_version`,

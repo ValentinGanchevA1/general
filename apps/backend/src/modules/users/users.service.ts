@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -37,6 +38,7 @@ import {
 import { PresenceService } from '../presence/presence.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { BlocksService } from '../blocks/blocks.service';
+import { AccountDeletionWorker, deleteAccountTransaction } from './account-deletion-worker';
 
 interface UserRow {
   id: string;
@@ -150,6 +152,7 @@ export class UsersService {
     private readonly messaging: MessagingService,
     private readonly s3: S3Service,
     private readonly blocks: BlocksService,
+    @Optional() private readonly deletionWorker?: AccountDeletionWorker,
   ) {}
 
   async deleteAccount(userId: string, confirm: string, password?: string): Promise<void> {
@@ -177,35 +180,14 @@ export class UsersService {
       }
     }
 
-    const runner = this.db.createQueryRunner();
-    await runner.connect();
-    await runner.startTransaction();
-    try {
-      // Password reset takes the same user-row lock before changing credentials.
-      // Compare the verified snapshot under lock, not a second unlocked lookup.
-      const locked = await runner.manager.query<Array<{ password_hash: string | null; auth_version: number }>>(
-        `SELECT password_hash, auth_version FROM users
-         WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
-        [userId],
-      );
-      const current = locked[0];
-      if (!current) {
-        throw new NotFoundException({ code: 'account.not_found', message: 'Account not found' });
+    if (this.deletionWorker) {
+      await this.deletionWorker.delete(userId, user);
+    } else {
+      // Compatibility for isolated test modules. Full UsersModule always supplies the worker.
+      if (process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true') {
+        throw new Error('Restricted account deletion worker unavailable');
       }
-      if (current.auth_version !== user.auth_version || current.password_hash !== user.password_hash) {
-        throw new UnauthorizedException({
-          code: 'account.credentials_changed',
-          message: 'Account credentials changed. Please authenticate again before deleting your account.',
-        });
-      }
-      await runner.query(`DELETE FROM conversations WHERE $1 = ANY(participant_ids)`, [userId]);
-      await runner.query(`DELETE FROM users WHERE id = $1`, [userId]);
-      await runner.commitTransaction();
-    } catch (err) {
-      await runner.rollbackTransaction();
-      throw err;
-    } finally {
-      await runner.release();
+      await deleteAccountTransaction(this.db, userId, user);
     }
 
     // Do not remove media or external presence before the database commit.

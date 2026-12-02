@@ -1,5 +1,7 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { SecurityDataSources, securityDb } from '../../config/security-data-sources';
 import { DataSource, EntityManager } from 'typeorm';
 import type { EventAttendancePage, EventReview, EventReviewEligibility, EventReviewPage, EventReviewReport, MyEventReview } from '@g88/shared';
 import { ReportEventReviewDto, ReviewPageDto, SaveEventReviewDto } from './review.dto';
@@ -16,7 +18,8 @@ const notFound = (): NotFoundException => new NotFoundException({ code: 'event.n
 
 @Injectable()
 export class EventReviewsService {
-  constructor(@InjectDataSource() private readonly db: DataSource) {}
+  constructor(@InjectDataSource() private readonly db: DataSource,
+    @Optional() private readonly security?: SecurityDataSources) {}
 
   /** Event row lock serializes attendance, completion, review writes and existing RSVP mutations. */
   private async gate(tx: EntityManager, actor: string, eventId: string, lock = false): Promise<EventGate> {
@@ -183,7 +186,7 @@ export class EventReviewsService {
 
   async reports(dto: ReviewPageDto): Promise<{ items: EventReviewReport[]; nextCursor: string | null }> {
     const limit = dto.limit ?? 20;
-    const rows = await this.db.query<Array<{ id: string; review_id: string; event_id: string; reason: EventReviewReport['reason']; created_at: Date }>>(`SELECT p.id, p.review_id, r.event_id, p.reason, p.created_at
+    const rows = await (await securityDb(this.security, this.db, 'moderator')).query<Array<{ id: string; review_id: string; event_id: string; reason: EventReviewReport['reason']; created_at: Date }>>(`SELECT p.id, p.review_id, r.event_id, p.reason, p.created_at
       FROM event_review_reports p JOIN event_reviews r ON r.id = p.review_id
       WHERE r.hidden_at IS NULL AND ($1::uuid IS NULL OR p.id > $1) ORDER BY p.id LIMIT $2`, [dto.cursor ?? null, limit + 1]);
     const items = rows.slice(0, limit).map(r => ({ id: r.id, eventId: r.event_id, reviewId: r.review_id, reason: r.reason, createdAt: r.created_at.toISOString() }));
@@ -191,7 +194,7 @@ export class EventReviewsService {
   }
 
   async hide(eventId: string, reviewId: string): Promise<{ hidden: true }> {
-    await this.db.transaction(async tx => {
+    await (await securityDb(this.security, this.db, 'moderator')).transaction(async tx => {
       // Same lock order as normal writes. The controller requires AdminGuard.
       const [event] = await tx.query<Array<{ id: string }>>('SELECT id FROM events WHERE id = $1 FOR UPDATE', [eventId]);
       if (!event) throw notFound();

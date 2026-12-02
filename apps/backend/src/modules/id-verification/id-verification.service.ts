@@ -5,7 +5,9 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { SecurityDataSources, securityDb } from '../../config/security-data-sources';
 import { DataSource } from 'typeorm';
 
 import type { IdVerificationStatus } from '@g88/shared';
@@ -24,6 +26,7 @@ import {
   type RekognitionReadiness,
 } from './rekognition.service';
 import { IdVerificationGateway } from './gateways/id-verification.gateway';
+import { getScopedAdminUserIds } from './admin.guard';
 
 interface UserRow {
   id: string;
@@ -90,6 +93,7 @@ export class IdVerificationService {
     private readonly notificationsService: NotificationsService,
     private readonly rekognitionService: RekognitionService,
     private readonly verificationGateway: IdVerificationGateway,
+    @Optional() private readonly security?: SecurityDataSources,
   ) {}
 
   async startVerification(userId: string) {
@@ -100,6 +104,7 @@ export class IdVerificationService {
   async submitVerification(userId: string, dto: SubmitIdVerificationDto) {
     await this.requireEligible(userId);
 
+    const verificationDb = await securityDb(this.security, this.db, 'verification');
     const uploadedKeys: string[] = [];
     let verificationId: string | undefined;
 
@@ -139,15 +144,15 @@ export class IdVerificationService {
         dto.idFront,
       );
 
-      verificationId = await this.db.transaction(async (manager) => {
+      verificationId = await verificationDb.transaction(async (manager) => {
         const inserted = await manager.query<{ id: string }[]>(
           `INSERT INTO user_id_verifications (
-             user_id, selfie_url, id_front_url, id_back_url, status,
+             user_id, selfie_url, id_front_url, id_back_url,
              face_similarity, selfie_face_count, id_front_face_count,
              selfie_face_confidence, id_front_face_confidence,
              rekognition_status, rekognition_error, rekognition_at
            ) VALUES (
-             $1, $2, $3, $4, 'pending',
+             $1, $2, $3, $4,
              $5, $6, $7, $8, $9, $10, $11, now()
            )
            RETURNING id`,
@@ -186,7 +191,7 @@ export class IdVerificationService {
       throw error;
     }
 
-    this.verificationGateway.emitVerificationUpdate({
+    await this.verificationGateway.emitVerificationUpdate({
       id: verificationId,
       userId,
       status: 'pending',
@@ -209,16 +214,13 @@ export class IdVerificationService {
   }
 
   getOperationalReadiness(): TrustOpsReadiness {
-    const adminUserCount = (process.env.ADMIN_USER_IDS ?? '')
-      .split(',')
-      .map((id) => id.trim())
-      .filter(Boolean).length;
+    const adminUserCount = getScopedAdminUserIds('reviewer').length;
     const s3BucketConfigured = Boolean(process.env.AWS_S3_BUCKET?.trim());
     const awsRegionConfigured = Boolean(process.env.AWS_REGION?.trim());
     const rekognition = this.rekognitionService.getReadiness();
     const issues: string[] = [];
 
-    if (adminUserCount === 0) issues.push('ADMIN_USER_IDS is not configured');
+    if (adminUserCount === 0) issues.push('ID_REVIEWER_USER_IDS is not configured');
     if (!s3BucketConfigured) issues.push('AWS_S3_BUCKET is not configured');
     if (!awsRegionConfigured) issues.push('AWS_REGION is not explicitly configured');
     if (rekognition.status !== 'ready') {
@@ -259,9 +261,13 @@ export class IdVerificationService {
 
     // Atomic conditional update: prevents double-process race between two admins.
     // Notification stays outside the transaction (side-effect convention).
-    const result = await this.db.transaction(async (manager) => {
+    const result = await (await securityDb(this.security, this.db, 'reviewer')).transaction(async (manager) => {
+      // TypeORM PostgreSQL raw UPDATE returns [rows, rowCount], even for zero rows.
+      // A top-level SELECT returns only rows, so a lost conditional update cannot
+      // accidentally advance users or emit a second decision.
       const updated = await manager.query<{ id: string }[]>(
-        `UPDATE user_id_verifications
+        `WITH changed AS (
+         UPDATE user_id_verifications
          SET status = $1::id_verification_status,
              reviewed_by = $2::uuid,
              reviewed_at = now(),
@@ -274,11 +280,12 @@ export class IdVerificationService {
              ORDER BY created_at DESC
              LIMIT 1
            )
-         RETURNING id`,
+         RETURNING id)
+         SELECT id FROM changed`,
         [newStatus, adminId, rejectionReason, targetUserId],
       );
 
-      if (!updated[0]) {
+      if (!updated[0]?.id) {
         const existing = await manager.query<{ id: string; status: string }[]>(
           `SELECT id, status FROM user_id_verifications
            WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
@@ -320,7 +327,7 @@ export class IdVerificationService {
       dto.decision === 'rejected' ? trimmedReason : undefined,
     );
 
-    this.verificationGateway.emitVerificationUpdate({
+    await this.verificationGateway.emitVerificationUpdate({
       id: result,
       userId: targetUserId,
       status: newStatus as 'verified' | 'rejected',
@@ -346,7 +353,7 @@ export class IdVerificationService {
     } catch (error) {
       if (!(error instanceof BadRequestException)) throw error;
 
-      const rows = await this.db.query<LatestDecisionRow[]>(
+      const rows = await (await securityDb(this.security, this.db, 'reviewer')).query<LatestDecisionRow[]>(
         `SELECT id, status FROM user_id_verifications
          WHERE user_id = $1
          ORDER BY created_at DESC
@@ -374,14 +381,14 @@ export class IdVerificationService {
     const offset = (page - 1) * limit;
 
     const [rows, countRows] = await Promise.all([
-      this.db.query<{ id: string; user_id: string; created_at: string }[]>(
+      (await securityDb(this.security, this.db, 'reviewer')).query<{ id: string; user_id: string; created_at: string }[]>(
         `SELECT id, user_id, created_at FROM user_id_verifications
          WHERE status = 'pending'
          ORDER BY created_at ASC
          LIMIT $1 OFFSET $2`,
         [limit, offset],
       ),
-      this.db.query<{ count: string }[]>(
+      (await securityDb(this.security, this.db, 'reviewer')).query<{ count: string }[]>(
         `SELECT COUNT(*) FROM user_id_verifications WHERE status = 'pending'`,
       ),
     ]);
@@ -401,7 +408,7 @@ export class IdVerificationService {
   async getVerificationDetail(
     targetUserId: string,
   ): Promise<AdminVerificationDetailDto> {
-    const rows = await this.db.query<VerificationRow[]>(
+    const rows = await (await securityDb(this.security, this.db, 'reviewer')).query<VerificationRow[]>(
       `SELECT id, user_id, status, selfie_url, id_front_url, id_back_url,
               created_at, reviewed_by, reviewed_at, rejection_reason,
               face_similarity, selfie_face_count, id_front_face_count,

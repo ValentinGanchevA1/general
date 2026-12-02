@@ -7,7 +7,9 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { SecurityDataSources, securityDb } from '../../config/security-data-sources';
 import { DataSource, QueryFailedError } from 'typeorm';
 import type Redis from 'ioredis';
 import { randomInt } from 'crypto';
@@ -92,6 +94,7 @@ export class VerificationService {
     @InjectDataSource() private readonly db: DataSource,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly users: UsersService,
+    @Optional() private readonly security?: SecurityDataSources,
   ) {}
 
   /**
@@ -223,10 +226,10 @@ export class VerificationService {
     }
 
     try {
-      await this.db.query(
+      await (await securityDb(this.security, this.db, 'verification')).query(
         `UPDATE users
             SET phone = $2,
-                phone_verified_at = COALESCE(phone_verified_at, NOW()),
+                phone_verified_at = CASE WHEN phone IS DISTINCT FROM $2 THEN NOW() ELSE COALESCE(phone_verified_at, NOW()) END,
                 verification_level = CASE
                   WHEN verification_level IN ('selfie', 'id') THEN verification_level
                   ELSE 'phone'
@@ -323,7 +326,7 @@ export class VerificationService {
       });
     }
 
-    await this.db.query(
+    await (await securityDb(this.security, this.db, 'verification')).query(
       `UPDATE users
           SET email_verified_at = COALESCE(email_verified_at, NOW()),
               verification_level = CASE

@@ -1,0 +1,369 @@
+{
+  "gate": "2.4A.1",
+  "disposition": "DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION",
+  "sourceManifestSha256": "dfbba7abe2dff4f9882289e6a0dc8f926c827dca8d6648fd22ba6a214493175c",
+  "sourceHead": "cbb683d64a9f5bd13f2dd116febb187d9733fa77",
+  "newRoles": [
+    "moderator",
+    "id_reviewer",
+    "verification_worker"
+  ],
+  "columns": [
+    {
+      "role": "nexus_staging_runtime",
+      "relation": "content_abuse_reports",
+      "op": "INSERT",
+      "columns": [
+        "reporter_id",
+        "target_type",
+        "target_id",
+        "reason"
+      ]
+    },
+    {
+      "role": "nexus_staging_runtime",
+      "relation": "content_abuse_reports",
+      "op": "SELECT",
+      "columns": [
+        "reporter_id",
+        "target_type",
+        "target_id",
+        "reason",
+        "status"
+      ]
+    },
+    {
+      "role": "nexus_staging_runtime",
+      "relation": "content_abuse_reports",
+      "op": "UPDATE",
+      "columns": [
+        "reason"
+      ]
+    },
+    {
+      "role": "nexus_staging_runtime",
+      "relation": "event_review_reports",
+      "op": "INSERT",
+      "columns": [
+        "review_id",
+        "reporter_id",
+        "reason"
+      ]
+    },
+    {
+      "role": "nexus_staging_runtime",
+      "relation": "event_review_reports",
+      "op": "SELECT",
+      "columns": [
+        "review_id",
+        "reporter_id"
+      ]
+    },
+    {
+      "role": "nexus_staging_moderator",
+      "relation": "content_abuse_reports",
+      "op": "SELECT",
+      "columns": [
+        "id",
+        "reporter_id",
+        "target_type",
+        "target_id",
+        "reason",
+        "status",
+        "created_at",
+        "reviewed_at"
+      ]
+    },
+    {
+      "role": "nexus_staging_moderator",
+      "relation": "content_abuse_reports",
+      "op": "UPDATE",
+      "columns": [
+        "status",
+        "reviewed_by",
+        "reviewed_at",
+        "review_note"
+      ]
+    },
+    {
+      "role": "nexus_staging_moderator",
+      "relation": "users",
+      "op": "SELECT",
+      "columns": [
+        "id",
+        "display_name"
+      ]
+    },
+    {
+      "role": "nexus_staging_moderator",
+      "relation": "stories",
+      "op": "SELECT",
+      "columns": [
+        "id",
+        "author_id",
+        "caption",
+        "media_url",
+        "deleted_at"
+      ]
+    },
+    {
+      "role": "nexus_staging_moderator",
+      "relation": "stories",
+      "op": "UPDATE",
+      "columns": [
+        "deleted_at"
+      ]
+    },
+    {
+      "role": "nexus_staging_moderator",
+      "relation": "event_review_reports",
+      "op": "SELECT",
+      "columns": [
+        "id",
+        "review_id",
+        "reason",
+        "created_at"
+      ]
+    },
+    {
+      "role": "nexus_staging_moderator",
+      "relation": "event_reviews",
+      "op": "SELECT",
+      "columns": [
+        "id",
+        "event_id",
+        "hidden_at"
+      ]
+    },
+    {
+      "role": "nexus_staging_moderator",
+      "relation": "event_reviews",
+      "op": "UPDATE",
+      "columns": [
+        "hidden_at"
+      ]
+    },
+    {
+      "role": "nexus_staging_moderator",
+      "relation": "events",
+      "op": "SELECT",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "role": "nexus_staging_moderator",
+      "relation": "events",
+      "op": "UPDATE",
+      "columns": [
+        "updated_at"
+      ]
+    },
+    {
+      "role": "nexus_staging_id_reviewer",
+      "relation": "user_id_verifications",
+      "op": "SELECT",
+      "columns": [
+        "id",
+        "user_id",
+        "status",
+        "selfie_url",
+        "id_front_url",
+        "id_back_url",
+        "created_at",
+        "reviewed_by",
+        "reviewed_at",
+        "rejection_reason",
+        "face_similarity",
+        "selfie_face_count",
+        "id_front_face_count",
+        "selfie_face_confidence",
+        "id_front_face_confidence",
+        "rekognition_status",
+        "rekognition_error",
+        "rekognition_at"
+      ]
+    },
+    {
+      "role": "nexus_staging_id_reviewer",
+      "relation": "user_id_verifications",
+      "op": "UPDATE",
+      "columns": [
+        "status",
+        "reviewed_by",
+        "reviewed_at",
+        "rejection_reason"
+      ]
+    },
+    {
+      "role": "nexus_staging_id_reviewer",
+      "relation": "users",
+      "op": "SELECT",
+      "columns": [
+        "id",
+        "id_verified_at",
+        "verification_level"
+      ]
+    },
+    {
+      "role": "nexus_staging_id_reviewer",
+      "relation": "users",
+      "op": "UPDATE",
+      "columns": [
+        "id_verification_status",
+        "id_verified_at",
+        "verification_level",
+        "updated_at"
+      ]
+    },
+    {
+      "role": "nexus_staging_verification_worker",
+      "relation": "user_id_verifications",
+      "op": "SELECT",
+      "columns": [
+        "id"
+      ]
+    },
+    {
+      "role": "nexus_staging_verification_worker",
+      "relation": "user_id_verifications",
+      "op": "INSERT",
+      "columns": [
+        "user_id",
+        "selfie_url",
+        "id_front_url",
+        "id_back_url",
+        "face_similarity",
+        "selfie_face_count",
+        "id_front_face_count",
+        "selfie_face_confidence",
+        "id_front_face_confidence",
+        "rekognition_status",
+        "rekognition_error",
+        "rekognition_at"
+      ]
+    },
+    {
+      "role": "nexus_staging_verification_worker",
+      "relation": "users",
+      "op": "SELECT",
+      "columns": [
+        "id",
+        "email",
+        "display_name",
+        "avatar_url",
+        "google_id",
+        "deleted_at",
+        "verification_level",
+        "auth_version",
+        "email_verified_at",
+        "phone_verified_at",
+        "id_verification_status"
+      ]
+    },
+    {
+      "role": "nexus_staging_verification_worker",
+      "relation": "users",
+      "op": "INSERT",
+      "columns": [
+        "email",
+        "display_name",
+        "avatar_url",
+        "google_id",
+        "verification_level",
+        "email_verified_at",
+        "visibility"
+      ]
+    },
+    {
+      "role": "nexus_staging_verification_worker",
+      "relation": "users",
+      "op": "UPDATE",
+      "columns": [
+        "google_id",
+        "phone",
+        "verification_level",
+        "email_verified_at",
+        "phone_verified_at",
+        "id_verification_status",
+        "updated_at"
+      ]
+    }
+  ],
+  "usersBaselineColumns": [
+    "id",
+    "email",
+    "password_hash",
+    "display_name",
+    "avatar_url",
+    "verification_level",
+    "visibility",
+    "location",
+    "location_h3_r4",
+    "location_h3_r5",
+    "location_h3_r6",
+    "location_h3_r7",
+    "location_h3_r8",
+    "location_h3_r9",
+    "location_h3_r10",
+    "created_at",
+    "updated_at",
+    "deleted_at",
+    "bio",
+    "google_id",
+    "goals",
+    "phone",
+    "date_of_birth",
+    "subscription_tier",
+    "interests",
+    "stripe_customer_id",
+    "stripe_subscription_id",
+    "id_verification_status",
+    "id_verified_at",
+    "hometown_city",
+    "hometown_country",
+    "show_age",
+    "show_hometown",
+    "friends_see_online_status",
+    "cover_url",
+    "story_suspended_until",
+    "gender",
+    "gender_self_describe",
+    "sexual_orientation",
+    "orientation_self_describe",
+    "nationality",
+    "show_gender",
+    "show_orientation",
+    "show_nationality",
+    "open_to_dating",
+    "seeking_genders",
+    "email_verified_at",
+    "phone_verified_at",
+    "auth_version",
+    "occupation",
+    "show_occupation"
+  ],
+  "usersHeldColumns": [
+    "google_id",
+    "phone",
+    "verification_level",
+    "email_verified_at",
+    "phone_verified_at",
+    "id_verification_status",
+    "id_verified_at"
+  ],
+  "definerSignatures": [
+    "extensions.st_estimatedextent(text,text)",
+    "extensions.st_estimatedextent(text,text,text)",
+    "extensions.st_estimatedextent(text,text,text,boolean)"
+  ],
+  "held": [
+    "provider TEMP grantor/preservation approval",
+    "actual Supabase PostGIS 3.3.7 parity",
+    "Data API and TLS proof",
+    "verification_writer value-level restrictions",
+    "users non-identity fields full least privilege",
+    "story own-row isolation and report reason value enforcement",
+    "separate process isolation"
+  ]
+}

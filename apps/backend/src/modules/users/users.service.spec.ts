@@ -538,6 +538,9 @@ describe('UsersService — deleteAccount', () => {
     expect(commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(deleteUserObjects.mock.invocationCallOrder[0]!);
     // conversations cleared (array isn't an FK) then the user row (cascades the rest).
     expect(runnerQuery.mock.calls.some((c) => /DELETE FROM conversations/.test(c[0]))).toBe(true);
+    const statements = runnerQuery.mock.calls.map((c) => String(c[0]));
+    expect(statements.findIndex(sql => sql.includes('UPDATE waves'))).toBeLessThan(statements.findIndex(sql => sql.includes('DELETE FROM conversations')));
+    expect(statements.findIndex(sql => sql.includes('UPDATE user_id_verifications'))).toBeLessThan(statements.findIndex(sql => sql.includes('DELETE FROM users')));
     expect(runnerQuery.mock.calls.some((c) => /DELETE FROM users/.test(c[0]))).toBe(true);
   });
 

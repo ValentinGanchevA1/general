@@ -12,6 +12,8 @@ const { verifyRuntimeExtension } = require('./qa-staging-runtime-extension.cjs')
 const { verifyDeletionOutbox } = require('./qa-staging-deletion-outbox.cjs');
 
 const assert = require('node:assert/strict');
+const { verifyMigrationBytes, verifyGate23c } = require('./qa-gate-2-3c-runtime.cjs');
+const { verifyGate23d } = require('./qa-gate-2-3d-http.cjs');
 
 // The only credentials created here are ephemeral random hex fixture passwords.
 // The fixed role names and restricted alphabet keep DDL literal inputs safe.
@@ -76,9 +78,17 @@ async function verifyFresh(client) {
 
 async function prepareRoles(client) {
   await client.query(`
-    CREATE EXTENSION IF NOT EXISTS postgis;
-    CREATE EXTENSION IF NOT EXISTS pgcrypto;
-    CREATE EXTENSION IF NOT EXISTS citext;
+    -- This is a verified empty CI database, never a provider database.
+    DROP EXTENSION IF EXISTS postgis_tiger_geocoder;
+    DROP EXTENSION IF EXISTS postgis_topology;
+    DROP EXTENSION IF EXISTS postgis_raster;
+    DROP EXTENSION IF EXISTS postgis;
+    DROP EXTENSION IF EXISTS pgcrypto;
+    DROP EXTENSION IF EXISTS citext;
+    CREATE SCHEMA extensions;
+    CREATE EXTENSION postgis WITH SCHEMA extensions;
+    CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
+    CREATE EXTENSION citext WITH SCHEMA extensions;
     CREATE ROLE nexus_staging_migrator NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
     CREATE ROLE nexus_staging_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
     CREATE ROLE anon NOLOGIN;
@@ -87,6 +97,8 @@ async function prepareRoles(client) {
     REVOKE CREATE ON SCHEMA public FROM PUBLIC;
     GRANT USAGE, CREATE ON SCHEMA public TO nexus_staging_migrator;
     GRANT USAGE ON SCHEMA public TO nexus_staging_runtime, anon, authenticated, service_role;
+    GRANT USAGE ON SCHEMA extensions TO nexus_staging_migrator, nexus_staging_runtime;
+    ALTER ROLE nexus_staging_runtime IN DATABASE nexa_qa_bootstrap SET search_path = pg_catalog, public, extensions;
     -- Simulate provider-style explicit defaults, then apply the proposed policy.
     ALTER DEFAULT PRIVILEGES FOR ROLE nexus_staging_migrator IN SCHEMA public
       GRANT ALL ON TABLES TO anon, authenticated, service_role;
@@ -186,7 +198,7 @@ async function verifyIndependentLogins(admin) {
   try {
     await migrator.connect();
     await verifyLogin(migrator, 'nexus_staging_migrator');
-    await migrator.query('SET search_path TO public, pg_catalog');
+    await migrator.query('SET search_path TO public, extensions, pg_catalog');
     await run(migrator);
     const count = await verifySchema(migrator);
     // Explicit representative grant only; no blanket application privileges.
@@ -209,6 +221,8 @@ async function verifyIndependentLogins(admin) {
     await verifyRuntimeMatrix(migrator, runtime);
     await verifyRuntimeExtension(migrator, runtime);
     await rehearseDeletionQueue(admin, migrator, runtime);
+    await verifyGate23c(admin, migrator, runtime, fixtureConnection);
+    await verifyGate23d(admin, migrator, runtimePassword);
     // The mock API role must remain denied after adding runtime-only grants.
     await admin.query('SET ROLE anon');
     try {
@@ -227,6 +241,7 @@ async function main() {
   if (process.env.GITHUB_ACTIONS !== 'true' || process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL !== '1') {
     throw new Error('Disposable role rehearsal requires explicit CI opt-in');
   }
+  verifyMigrationBytes();
   const databaseUrl = process.env.NEXUS_DISPOSABLE_DATABASE_URL;
   assertDisposableTarget(databaseUrl);
   const url = new URL(databaseUrl);

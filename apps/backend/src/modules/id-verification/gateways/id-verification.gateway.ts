@@ -1,5 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../../auth/access-token-epoch';
 import {
   OnGatewayConnection,
   OnGatewayInit,
@@ -10,7 +13,7 @@ import { Server, Socket } from 'socket.io';
 import type { VerificationUpdatedEvent } from '@g88/shared';
 import { corsOrigins } from '../../../common/cors-origins';
 import type { JwtPayload } from '../../auth/jwt.strategy';
-import { isAdminUserId } from '../admin.guard';
+import { hasAdminScope } from '../admin.guard';
 
 /**
  * Admin-only realtime for the ID verification queue.
@@ -30,13 +33,13 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
 
   private readonly logger = new Logger(IdVerificationGateway.name);
 
-  constructor(private readonly jwt: JwtService) {}
+  constructor(private readonly jwt: JwtService, @InjectDataSource() private readonly db: DataSource) {}
 
   afterInit(): void {
     this.logger.log(`Admin WS ready. CORS: ${corsOrigins().join(', ')}`);
   }
 
-  handleConnection(client: Socket): void {
+  async handleConnection(client: Socket): Promise<void> {
     const token = client.handshake.auth?.['token'] as string | undefined;
     if (!token) {
       this.rejectConnection(client, 'missing token');
@@ -44,26 +47,46 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
     }
 
     try {
-      const payload = this.jwt.verify<JwtPayload>(token, {
+      const payload = this.jwt.verify<JwtPayload & { exp?: number }>(token, {
         secret: process.env.JWT_SECRET!,
       });
-      if (!isAdminUserId(payload.sub)) {
+      if (!hasAdminScope(payload.sub, 'reviewer')) {
         this.rejectConnection(client, 'non-admin subject');
         return;
       }
 
-      void client.join('admins');
+      const epoch = parseAccessTokenEpoch(payload);
+      await assertCurrentAccessTokenEpoch(this.db, epoch);
+      if (!Number.isInteger(payload.exp) || payload.exp! <= Date.now() / 1000) throw new Error('invalid expiry');
+      client.data.reviewerSession = { sub: epoch.subject, auth_version: epoch.version, exp: payload.exp };
+      await client.join('admins');
     } catch {
       this.rejectConnection(client, 'invalid token');
     }
   }
 
-  emitVerificationUpdate(update: VerificationUpdatedEvent): void {
+  async emitVerificationUpdate(update: VerificationUpdatedEvent): Promise<void> {
     if (!this.server) {
       this.logger.warn('emitVerificationUpdate skipped: server not ready');
       return;
     }
-    this.server.to('admins').emit('verification:updated', update);
+    // Reauthorize existing sockets before delivering sensitive queue events.
+    // No blanket room emit: revoked allowlists, expired tokens and reset epochs fail closed.
+    try {
+      const sockets = await this.server.in('admins').fetchSockets();
+      await Promise.all(sockets.map(async socket => {
+        try {
+          const session: unknown = socket.data.reviewerSession;
+          if (typeof session !== 'object' || session === null || !('exp' in session) ||
+              typeof session.exp !== 'number' || !Number.isInteger(session.exp) ||
+              session.exp <= Date.now() / 1000) throw new Error('invalid expiry');
+          const epoch = parseAccessTokenEpoch(session);
+          if (!hasAdminScope(epoch.subject, 'reviewer')) throw new Error('scope removed');
+          await assertCurrentAccessTokenEpoch(this.db, epoch);
+          socket.emit('verification:updated', update);
+        } catch { socket.disconnect(true); }
+      }));
+    } catch { this.logger.warn('Verification update delivery unavailable'); }
   }
 
   private rejectConnection(client: Socket, reason: string): void {
