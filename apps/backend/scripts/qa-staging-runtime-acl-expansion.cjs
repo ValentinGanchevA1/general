@@ -5,14 +5,18 @@ const assert = require('node:assert/strict');
 const { randomUUID, createHash } = require('node:crypto');
 
 async function verifyIdentity(client, role) {
+  // Docker port forwarding can expose a container address to PostgreSQL.
+  // Check the configured client endpoint, not the server-side bind address.
+  assert.equal(client.connectionParameters.host, '127.0.0.1');
+  assert.equal(client.connectionParameters.port, 5432);
   const { rows: [row] } = await client.query(`
     SELECT current_database() = 'nexa_qa_bootstrap' AS db_ok,
       session_user::text AS login_role, current_user::text AS effective_role,
-      inet_server_addr() = '127.0.0.1'::inet AS loopback,
+      inet_server_addr() IS NOT NULL AS tcp_connected,
       NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication) AS restricted
     FROM pg_roles WHERE rolname=current_user
   `);
-  assert.deepEqual(row, { db_ok: true, login_role: role, effective_role: role, loopback: true, restricted: true });
+  assert.deepEqual(row, { db_ok: true, login_role: role, effective_role: role, tcp_connected: true, restricted: true });
 }
 
 async function fixtureUser(runtime) {
