@@ -237,6 +237,47 @@ describe('VerificationService', () => {
     });
   });
 
+  describe('public verification boundary', () => {
+    it.each([undefined, 'staging', 'production', 'unexpected', 'development'])(
+      'denies fallback when NODE_ENV is %s without explicit local enablement',
+      async (env) => {
+        if (env === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = env;
+        delete process.env.ALLOW_DEV_VERIFICATION;
+        query.mockResolvedValueOnce([{ email: 'fixture@example.invalid', verification_level: 'none', email_verified_at: null }]);
+        await expect(service.startEmail('u1')).rejects.toMatchObject({
+          response: { code: 'verification.unavailable' },
+        });
+        expect(redis.setex).not.toHaveBeenCalled();
+      },
+    );
+
+    it('never accepts a previously stored development email OTP in production', async () => {
+      process.env.NODE_ENV = 'production';
+      process.env.ALLOW_DEV_VERIFICATION = 'true';
+      query.mockResolvedValueOnce([{ email: 'fixture@example.invalid', verification_level: 'none', email_verified_at: null }]);
+      redis.get.mockResolvedValueOnce('123456');
+      await expect(service.checkEmail('u1', '123456')).rejects.toBeInstanceOf(BadRequestException);
+      expect(redis.get).not.toHaveBeenCalled();
+      expect(query).toHaveBeenCalledTimes(1);
+    });
+
+    it('never accepts a previously stored development phone OTP in production', async () => {
+      process.env.NODE_ENV = 'production';
+      redis.get.mockResolvedValueOnce('123456');
+      await expect(service.checkPhone('u1', '+15550001111', '123456')).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(redis.get).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it('does not advertise a dev channel for an already verified production account', async () => {
+      process.env.NODE_ENV = 'production';
+      query.mockResolvedValueOnce([{ email: 'fixture@example.invalid', verification_level: 'email', email_verified_at: '2026-01-01' }]);
+      await expect(service.startEmail('u1')).resolves.toMatchObject({ channel: 'email' });
+      expect(redis.setex).not.toHaveBeenCalled();
+    });
+  });
+
   describe('checkEmail', () => {
     it('accepts Redis-stored OTP and promotes to email', async () => {
       query
