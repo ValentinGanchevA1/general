@@ -487,10 +487,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         payload.conversationId,
         true,
       );
-      for (const userId of recipients) {
-        this.server.to(this.userRoom(userId)).emit('location:share:started', { session, message });
-        this.server.to(this.userRoom(userId)).emit('chat:message', message);
-      }
+      await this.deliverToCurrentSessions(recipients, socketId => {
+        this.server.to(socketId).emit('location:share:started', { session, message });
+        this.server.to(socketId).emit('chat:message', message);
+      });
       void this.pushToOfflineParticipants(
         payload.conversationId,
         client.data.userId,
@@ -519,14 +519,15 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         payload.sessionId,
         payload.location,
       );
-      for (const userId of await this.authorizedConversationRecipients(conversationId, true)) {
-        this.server.to(this.userRoom(userId)).emit('location:share:update', {
+      await this.deliverToCurrentSessions(
+        await this.authorizedConversationRecipients(conversationId, true),
+        socketId => this.server.to(socketId).emit('location:share:update', {
           sessionId: payload.sessionId,
           conversationId,
           location: payload.location,
           updatedAt,
-        });
-      }
+        }),
+      );
       return { ok: true, data: { updatedAt } };
     } catch (err) {
       const { code, message } = extractApiError(err);
@@ -548,14 +549,15 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         client.data.userId,
         payload.sessionId,
       );
-      for (const userId of await this.authorizedConversationRecipients(conversationId, true)) {
-        this.server.to(this.userRoom(userId)).emit('location:share:ended', {
+      await this.deliverToCurrentSessions(
+        await this.authorizedConversationRecipients(conversationId, true),
+        socketId => this.server.to(socketId).emit('location:share:ended', {
           sessionId: payload.sessionId,
           conversationId,
           reason: 'stopped',
           endedAt,
-        });
-      }
+        }),
+      );
       return { ok: true, data: { ended: true } };
     } catch (err) {
       const { code, message } = extractApiError(err);
@@ -673,14 +675,14 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     endedAt: string,
   ): Promise<void> {
     const recipients = await this.authorizedConversationRecipients(conversationId, true);
-    for (const userId of recipients) {
-      this.server.to(this.userRoom(userId)).emit('location:share:ended', {
+    await this.deliverToCurrentSessions(recipients, socketId => {
+      this.server.to(socketId).emit('location:share:ended', {
         sessionId,
         conversationId,
         reason,
         endedAt,
       });
-    }
+    });
   }
 
   async emitFriendRequest(toUserId: string, evt: FriendRequestEvent): Promise<void> {
@@ -759,8 +761,31 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private async emitChatMessageToParticipants(message: ChatMessageEvent): Promise<void> {
     // Never fall back to a stale conversation room after authorization lookup fails.
     const recipients = await this.authorizedConversationRecipients(message.conversationId);
-    for (const userId of recipients) {
-      this.server.to(this.userRoom(userId)).emit('chat:message', message);
+    await this.deliverToCurrentSessions(recipients, socketId => {
+      this.server.to(socketId).emit('chat:message', message);
+    });
+  }
+
+  /** Best-effort fanout after persistence: never fall back to a user room on failure. */
+  private async deliverToCurrentSessions(
+    recipientIds: readonly string[],
+    deliver: (socketId: string) => void,
+  ): Promise<void> {
+    if (recipientIds.length === 0) return;
+    try {
+      const recipients = new Set(recipientIds);
+      const sockets = await this.server.in([...recipients].map(id => this.userRoom(id))).fetchSockets();
+      const candidates = sockets.map(socket => {
+        const session = socket.data.sessionEpoch;
+        return recipients.has(socket.data.userId) && session?.subject === socket.data.userId
+          ? session : undefined;
+      });
+      const allowed = await currentSocketSessionIndexes(this.sessionDb, candidates);
+      for (const [index, socket] of sockets.entries()) {
+        if (allowed.has(index)) deliver(socket.id);
+      }
+    } catch {
+      this.logger.error('Private realtime delivery authorization unavailable');
     }
   }
 
