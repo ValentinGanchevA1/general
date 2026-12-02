@@ -51,7 +51,8 @@ async function verifyProviderAcl(admin, owner, runtime) {
   assert.equal((await runtime.query('SHOW search_path')).rows[0].search_path, 'pg_catalog, public, extensions, pg_temp');
   const spatial = "SELECT ST_DWithin(ST_SetSRID(ST_MakePoint(0,0),4326)::geography,ST_SetSRID(ST_MakePoint(0,0),4326)::geography,1) AS nearby";
   await assert.rejects(runtime.query('SELECT extensions.ST_MakePoint(0,0)'), {code:'42501'});
-  await assert.rejects(runtime.query(spatial), {code:'42883'});
+  // Type resolution fails before function lookup when extensions is invisible.
+  await assert.rejects(runtime.query(spatial), {code:'42704'});
   await admin.query('GRANT USAGE ON SCHEMA extensions TO nexus_staging_runtime');
   assert.equal((await runtime.query(spatial)).rows[0].nearby, true);
   assert.equal((await runtime.query("SELECT 'QA'::citext = 'qa'::citext AS equal")).rows[0].equal, true);
