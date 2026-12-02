@@ -66,7 +66,8 @@ import { LocationShareService } from '../modules/chat/location-share.service';
 import { NotificationsService } from '../modules/notifications/notifications.service';
 import { ChallengesService } from '../modules/challenges/challenges.service';
 import { FriendsService } from '../modules/friends/friends.service';
-import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../modules/auth/access-token-epoch';
+import { assertCurrentAccessTokenEpoch } from '../modules/auth/access-token-epoch';
+import { parseSocketSessionEpoch } from './socket-session-epoch';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
 import { corsOrigins } from '../common/cors-origins';
 
@@ -195,7 +196,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     client.data.friendPresenceAnnounced = false;
     try {
       const payload: unknown = this.jwt.verify(token, { secret: process.env.JWT_SECRET! });
-      const epoch = parseAccessTokenEpoch(payload);
+      const epoch = parseSocketSessionEpoch(payload);
       await assertCurrentAccessTokenEpoch(this.sessionDb, epoch);
       if (adultAgeGateEnabled()) {
         await this.adultEligibility.assertEligible(epoch.subject);
@@ -206,6 +207,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       // Adapter join can yield; recheck the epoch before considering the
       // connection admitted. On denial, disconnect removes all joined rooms.
       await assertCurrentAccessTokenEpoch(this.sessionDb, epoch);
+      if (!client.connected) return;
+      if (epoch.expiresAt <= Math.floor(Date.now() / 1000)) {
+        client.disconnect(true);
+        return;
+      }
+      client.data.sessionEpoch = epoch;
       this.logger.log(`socket connected: user=${epoch.subject} sid=${client.id}`);
     } catch {
       client.disconnect(true);
