@@ -407,6 +407,21 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await request('POST','/admin/content-reports/'+reports[0]!.id+'/decide',201,at,{decision:'review',note:'synthetic review'});
     await request('POST','/reports',201,bt,{targetType:'user',targetId:outsider.user.id,reason:'spam'});
     expect((await moderator.query("SELECT status,reason FROM content_abuse_reports WHERE id=$1",[reports[0]!.id]))[0]).toEqual({status:'reviewed',reason:'spam'});
+    // Synthetic review setup; report queue and hide execute through real HTTP.
+    const [review]=await db.query<Array<{id:string}>>("INSERT INTO event_reviews(event_id,user_id,rating,tags,comment) VALUES($1,$2,5,ARRAY['welcoming'],'synthetic') RETURNING id",[event.id,b.user.id]);
+    await db.query("INSERT INTO event_review_reports(review_id,reporter_id,reason) VALUES($1,$2,'spam')",[review!.id,outsider.user.id]);
+    await request('GET','/admin/event-reviews/reports',403,bt);
+    const reviewQueue=await request<{items:Array<{reviewId:string}>}>('GET','/admin/event-reviews/reports',200,at);
+    expect(reviewQueue.items.map(item=>item.reviewId)).toContain(review!.id);
+    await request('POST','/admin/event-reviews/'+event.id+'/'+review!.id+'/hide',201,at);
+    expect((await db.query('SELECT hidden_at FROM event_reviews WHERE id=$1',[review!.id]))[0].hidden_at).not.toBeNull();
+    // Development-only OTPs; no provider credentials.
+    await request('POST','/verification/email/start',200,bt);
+    await request('POST','/verification/email/check',200,bt,{code:'000000'});
+    const fixturePhone='+12025550123';
+    await request('POST','/verification/phone/start',200,bt,{phone:fixturePhone});
+    await request('POST','/verification/phone/check',200,bt,{phone:fixturePhone,code:'000000'});
+    expect((await db.query('SELECT verification_level FROM users WHERE id=$1',[b.user.id]))[0].verification_level).toBe('phone');
     const reviewer=await security.get(db,'reviewer');
     const writer=await security.get(db,'verification');
     expect((await reviewer.query("SELECT session_user::text AS login"))[0].login).toBe('nexus_staging_id_reviewer');
