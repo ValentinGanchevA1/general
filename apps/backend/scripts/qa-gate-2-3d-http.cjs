@@ -29,7 +29,10 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     ANALYTICS_HMAC_KEY:randomBytes(32).toString('hex'),NEXUS_REQUIRE_ADULT_AGE:'true',
     POSTHOG_ENABLED:'false',POSTHOG_PRIVACY_ENABLED:'false',SOCKET_IO_REDIS_ADAPTER:'false'};
   const result=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/qa-gate-2-3d.integration.spec.ts'],{cwd:join(__dirname,'..'),env,stdio:'inherit',timeout:240000});
-  if(result.error||result.status!==0) throw new Error('Gate 2.3D HTTP/socket rehearsal failed');
+  if(result.error||result.status!==0) {
+    process.stderr.write('Gate 2.3D child exit: '+JSON.stringify({status:result.status,signal:result.signal,errorCode:result.error?.code??null})+'\n');
+    throw new Error('Gate 2.3D HTTP/socket rehearsal failed');
+  }
   process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true})+'\n');
 }
 module.exports={verifyGate23d};

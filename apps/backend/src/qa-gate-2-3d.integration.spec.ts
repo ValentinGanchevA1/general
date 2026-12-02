@@ -1,6 +1,8 @@
 /** Real AppModule + HTTP + Socket.IO on the existing restricted disposable DB. */
 import type { AddressInfo } from 'node:net';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Test } from '@nestjs/testing';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { getDataSourceToken } from '@nestjs/typeorm';
@@ -267,6 +269,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   let app:INestApplication|undefined;
   let db:DataSource;
   let redis:Redis|undefined;
+  const redisClients:Redis[]=[];
   let origin:string;
   const clients:SocketIoWireClient[]=[];
   const mediaCleanup=jest.fn(async()=>0);
@@ -274,6 +277,14 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     // Dynamic import after the guarded fixture environment has been checked.
     const {AppModule}=await import('./app.module');
     redis=new Redis('redis://127.0.0.1:6379/15');
+    redisClients.push(redis);
+    // Track the real pub/sub duplicates too, even if a lifecycle hook fails.
+    const duplicate=redis.duplicate.bind(redis);
+    jest.spyOn(redis,'duplicate').mockImplementation((...args:Parameters<Redis['duplicate']>)=>{
+      const client=duplicate(...args);
+      redisClients.push(client);
+      return client;
+    });
     await redis.ping();
     const moduleRef=await Test.createTestingModule({imports:[AppModule]})
       .overrideProvider(REDIS_CLIENT).useValue(redis)
@@ -293,14 +304,34 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     try {
       await Promise.all(clients.map(client => client.close()));
     } finally {
-      try { if(app)await app.close(); } finally { redis?.disconnect(); }
+      try { if(app)await app.close(); } finally {
+        for(const client of redisClients)client.disconnect();
+        if(db?.isInitialized)await db.destroy();
+      }
+      await sleep(50);
+      // Aggregate resource types only: never URLs, credentials or user data.
+      process.stdout.write('Gate 2.3D teardown resources: '+JSON.stringify(process.getActiveResourcesInfo().sort())+'\n');
     }
   });
 
   async function request<T>(method:string,path:string,status:number,token?:string,body?:object):Promise<T>{
-    const response=await fetch(origin+'/api/v1'+path,{method,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(10000)});
+    // Use an explicitly non-pooled local HTTP connection, so test-owned
+    // keep-alive sockets cannot keep the Jest child alive after app.close().
+    const payload=body?JSON.stringify(body):undefined;
+    const response=await new Promise<{status:number;body:string}>((resolve,reject)=>{
+      const req=httpRequest(origin+'/api/v1'+path,{method,agent:false,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{}),...(payload?{'content-length':Buffer.byteLength(payload)}:{})}},res=>{
+        let text='';
+        res.setEncoding('utf8');
+        res.on('data',(chunk:string)=>{text+=chunk;});
+        res.on('end',()=>resolve({status:res.statusCode??0,body:text}));
+        res.on('error',reject);
+      });
+      req.on('error',reject);
+      req.setTimeout(10000,()=>req.destroy(new Error('HTTP fixture request timed out')));
+      req.end(payload);
+    });
     expect({path,status:response.status}).toEqual({path,status});
-    return (status===204?undefined:await response.json()) as T;
+    return (status===204?undefined:JSON.parse(response.body)) as T;
   }
 
   it('registers, logs in, discovers, chats, RSVPs, trades, blocks and deletes via the worker',async()=>{
@@ -355,9 +386,24 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
     const [verification]=await db.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status,reviewed_by) VALUES($1,'qa-fixture','qa-fixture','verified',$2) RETURNING id",[b.user.id,a.user.id]);
-    const hash='a'.repeat(64);
-    await db.query('INSERT INTO analytics_subjects(user_id,subject_hash) VALUES($1,$2)',[a.user.id,hash]);
-    await db.query("INSERT INTO analytics_events(subject_hash,event_name) VALUES($1,'app.session_started')",[hash]);
+    // Chat records analytics asynchronously using the real HMAC subject.
+    // Wait for that specific event and reuse the canonical subject, not a
+    // competing synthetic primary key. Also exercise the actual ingest API.
+    const expectedHash=createHmac('sha256',process.env.ANALYTICS_HMAC_KEY!).update(a.user.id).digest('hex');
+    let chatAnalytics=false;
+    for(let attempt=0;attempt<50;attempt++){
+      const [row]=await db.query<Array<{subject_hash:string;has_chat:boolean}>>(
+        "SELECT s.subject_hash, EXISTS(SELECT 1 FROM analytics_events e WHERE e.subject_hash=s.subject_hash AND e.event_name='chat.message_sent') AS has_chat FROM analytics_subjects s WHERE s.user_id=$1",[a.user.id]);
+      if(row){
+        expect(row.subject_hash).toBe(expectedHash);
+        if(row.has_chat){chatAnalytics=true;break;}
+      }
+      await sleep(40);
+    }
+    expect(chatAnalytics).toBe(true);
+    await request('POST','/analytics/events',204,at,{event:'app.session_started',properties:{path:'map'}});
+    const hash=expectedHash;
+    expect((await db.query("SELECT id FROM analytics_events WHERE subject_hash=$1 AND event_name='app.session_started'",[hash])).length).toBeGreaterThan(0);
     await expect(db.query('DELETE FROM users WHERE false')).rejects.toMatchObject({code:'42501'});
     await expect(db.query('DELETE FROM conversations WHERE false')).rejects.toMatchObject({code:'42501'});
     await request('DELETE','/users/me',401,at,{confirm:'DELETE',password:'incorrect'});
@@ -369,6 +415,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect((await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).length).toBe(0);
     expect((await db.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification!.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
     expect((await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).length).toBe(0);
+    expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(0);
     await request('GET','/worlds',401,at);
   });
 });
