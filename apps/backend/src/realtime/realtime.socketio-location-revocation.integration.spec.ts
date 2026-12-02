@@ -136,12 +136,15 @@ describe('RealtimeGateway Socket.IO location revocation integration', () => {
 
     const getRecipientIds = jest.fn(async () => authorizedRecipientIds);
     const update = jest.fn().mockResolvedValue({ conversationId, updatedAt });
-    const verify = jest.fn((token: string) => ({ sub: token }));
+    const verify = jest.fn((token: string) => ({ sub: token, exp: Math.floor(Date.now() / 1000) + 3600 }));
 
     Object.assign(gateway, {
       chatRealtimeAccess: { getRecipientIds },
       jwt: { verify },
-      sessionDb: { query: jest.fn(async () => [{ id: sharerId }]) },
+      sessionDb: { query: jest.fn(async (_sql: string, params: [string | string[], number?]) => {
+        const ids = Array.isArray(params[0]) ? params[0] : [params[0]];
+        return ids.map(id => ({ id, auth_version: 0 }));
+      }) },
       locationShare: { update },
       server: realtime,
       logger: { log: jest.fn(), error: jest.fn() },
