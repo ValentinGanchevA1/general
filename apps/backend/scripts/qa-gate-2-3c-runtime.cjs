@@ -6,6 +6,8 @@ const { createHash, randomUUID, randomBytes } = require('node:crypto');
 const { readFileSync, readdirSync } = require('node:fs');
 const { join } = require('node:path');
 const review = require('./qa-gate-2-3c-manifest.json');
+const { latLngToCell } = require('h3-js');
+const h3Cells = Array.from({length:7},(_,i)=>latLngToCell(0,0,i+4));
 
 const role = 'nexus_staging_runtime';
 const permitted = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
@@ -124,7 +126,7 @@ async function fixtureDm(runtime, a, b) {
 }
 
 async function fixtureEvent(runtime, a, b) {
-  const { rows: [e] } = await runtime.query("INSERT INTO events(host_id,title,starts_at,ends_at,location,visibility) VALUES ($1,'QA event',now()-interval '1 hour',now()+interval '1 hour',ST_SetSRID(ST_MakePoint(0,0),4326)::geography,'public') RETURNING id",[a]);
+  const { rows: [e] } = await runtime.query("INSERT INTO events(host_id,title,starts_at,ends_at,location,visibility,location_h3_r4,location_h3_r5,location_h3_r6,location_h3_r7,location_h3_r8,location_h3_r9,location_h3_r10) VALUES ($1,'QA event',now()-interval '1 hour',now()+interval '1 hour',ST_SetSRID(ST_MakePoint(0,0),4326)::geography,'public',$2,$3,$4,$5,$6,$7,$8) RETURNING id",[a,...h3Cells]);
   assert.ok(e?.id);
   await runtime.query("INSERT INTO event_attendees(event_id,user_id,status,pulse_shared_at) VALUES ($1,$2,'going',now())",[e.id,b]);
   await runtime.query("UPDATE event_attendees SET status='maybe' WHERE event_id=$1 AND user_id=$2",[e.id,b]);
@@ -157,11 +159,27 @@ async function exerciseDomain(runtime) {
     await runtime.query('INSERT INTO dating_passes(from_user_id,to_user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING',[a,b]);
     assert.equal((await runtime.query('DELETE FROM dating_passes WHERE from_user_id=$1 AND to_user_id=$2',[a,b])).rowCount,1);
     await runtime.query("INSERT INTO waves(from_user_id,to_user_id,context) VALUES ($1,$2,'map')",[a,b]);
+    await runtime.query("UPDATE users SET visibility='public',location=ST_SetSRID(ST_MakePoint(0,0),4326)::geography,location_h3_r4=$2,location_h3_r5=$3,location_h3_r6=$4,location_h3_r7=$5,location_h3_r8=$6,location_h3_r9=$7,location_h3_r10=$8 WHERE id=$1",[b,...h3Cells]);
+    const visibleSql="SELECT id FROM v_discoverable_entity d WHERE d.id=$1 AND d.kind='user' AND d.visibility='public' AND NOT EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$2 AND blocked_id=$1) OR (blocker_id=$1 AND blocked_id=$2))";
+    assert.equal((await runtime.query(visibleSql,[b,a])).rowCount,1);
     await runtime.query('INSERT INTO user_blocks(blocker_id,blocked_id) VALUES ($1,$2)',[a,b]);
-    const hidden=await runtime.query("SELECT id FROM v_discoverable_entity d WHERE d.id=$1 AND NOT EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$2 AND blocked_id=$1) OR (blocker_id=$1 AND blocked_id=$2))",[b,a]);
-    assert.equal(hidden.rowCount,0);
+    assert.equal((await runtime.query(visibleSql,[b,a])).rowCount,0);
+    await runtime.query('DELETE FROM user_blocks WHERE blocker_id=$1 AND blocked_id=$2',[a,b]);
+    assert.equal((await runtime.query(visibleSql,[b,a])).rowCount,1);
+    const {rows:[listing]}=await runtime.query("INSERT INTO listings(seller_id,title,price_cents,currency,category,location,location_h3_r4,location_h3_r5,location_h3_r6,location_h3_r7,location_h3_r8,location_h3_r9,location_h3_r10) VALUES($1,'QA listing',100,'EUR','other',ST_SetSRID(ST_MakePoint(0,0),4326)::geography,$2,$3,$4,$5,$6,$7,$8) RETURNING id",[a,...h3Cells]);
+    await runtime.query("INSERT INTO trade_offers(listing_id,buyer_id,offer_cents) VALUES($1,$2,90) ON CONFLICT(listing_id,buyer_id) DO UPDATE SET offer_cents=excluded.offer_cents",[listing.id,b]);
+    assert.equal((await runtime.query('SELECT offer_cents FROM trade_offers WHERE listing_id=$1 AND buyer_id=$2',[listing.id,b])).rows[0].offer_cents,90);
+    assert.equal((await runtime.query("SELECT meta->>'marketplaceKind' AS kind FROM v_discoverable_entity WHERE id=$1",[listing.id])).rows[0].kind,'for_sale');
+    const pulseId=randomUUID();
+    await runtime.query("INSERT INTO pulse_check_ins(id,user_id,place_label,audience,location_h3_r7,created_at,expires_at) VALUES($1,$2,'QA place','nearby',$3,now(),now()+interval '1 hour')",[pulseId,a,h3Cells[3]]);
+    assert.equal((await runtime.query('SELECT location_h3_r7 FROM pulse_check_ins WHERE id=$1',[pulseId])).rows[0].location_h3_r7,h3Cells[3]);
+    await expectedFailure(runtime,'UPDATE pulse_check_ins SET deleted_at=now() WHERE id=$1','42501',[pulseId]);
+    await runtime.query("INSERT INTO challenge_progress(user_id,challenge_id,progress) VALUES($1,'qa-fixture',1) ON CONFLICT(user_id,challenge_id,day) DO UPDATE SET progress=challenge_progress.progress+1",[a]);
+    await runtime.query("INSERT INTO xp_events(user_id,reason,amount,dedupe_key) VALUES($1,'alert.posted',10,'qa-fixture') ON CONFLICT(user_id,dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING",[a]);
+    await runtime.query('INSERT INTO user_gamification(user_id,total_xp) VALUES($1,10) ON CONFLICT(user_id) DO UPDATE SET total_xp=excluded.total_xp',[a]);
+    assert.equal((await runtime.query('SELECT total_xp FROM user_gamification WHERE user_id=$1',[a])).rows[0].total_xp,10);
     // These are DB query-shape fixtures, not endpoint authorization tests.
-    return 17;
+    return 'chat-location, event-review, map, social, marketplace, pulse, challenges and gamification SQL fixtures passed';
   });
 }
 
@@ -273,7 +291,7 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   process.stdout.write(JSON.stringify({
     gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:71,
     relationAclChecks:61,columnPrivilegeChecks:columns, applicationTriggers:4,
-    sequenceUsageVerified:true, domainFixtureChecks:domainChecks, negativeSqlChecks:16,
+    sequenceUsageVerified:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:16,
     analyticsQueueCascade:true, accountDeletionWaveFkBlockerReproduced:true,
     accountDeletionFixtureCascade:true, worldRegistryCount:10,
     disposition:'DISPOSABLE_SQL_REHEARSAL_ONLY_NO_REMOTE_AUTHORIZATION',
