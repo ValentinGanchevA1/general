@@ -22,6 +22,7 @@ interface WireCloseEvent {
 }
 
 interface WireWebSocket {
+  readonly readyState: number;
   onmessage: ((event: WireMessageEvent) => void) | null;
   onerror: ((event: unknown) => void) | null;
   onclose: ((event: WireCloseEvent) => void) | null;
@@ -112,11 +113,22 @@ class SocketIoWireClient {
     return () => handlers.delete(wrapped);
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.intentionalClose = true;
     this.clearConnectTimer();
     this.rejectOutstandingAcks(new Error('Socket.IO test client closed'));
-    this.socket?.close();
+    const socket = this.socket;
+    if (!socket) return;
+    if (socket.readyState !== 3) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Socket.IO transport close timeout')), 5_000);
+        socket.onclose = () => { clearTimeout(timer); resolve(); };
+        if (socket.readyState < 2) socket.close();
+      });
+    }
+    socket.onmessage = null;
+    socket.onerror = null;
+    socket.onclose = null;
     this.socket = null;
   }
 
@@ -180,6 +192,9 @@ class SocketIoWireClient {
     const payload = this.parseArray(body);
     const event = payload[0];
     if (typeof event !== 'string') return;
+    if (event === 'exception') {
+      this.rejectOutstandingAcks(new Error('Socket.IO server emitted an exception while awaiting acknowledgement'));
+    }
     const handlers = this.eventHandlers.get(event);
     if (!handlers) return;
     for (const handler of handlers) handler(payload[1]);
@@ -275,8 +290,11 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect((await db.query("SELECT current_database() AS db,current_user::text AS role,session_user::text AS login"))[0]).toEqual({db:'nexa_qa_bootstrap',role:'nexus_staging_runtime',login:'nexus_staging_runtime'});
   });
   afterAll(async()=>{
-    for(const client of clients)client.close();
-    try { if(app)await app.close(); } finally { redis?.disconnect(); }
+    try {
+      await Promise.all(clients.map(client => client.close()));
+    } finally {
+      try { if(app)await app.close(); } finally { redis?.disconnect(); }
+    }
   });
 
   async function request<T>(method:string,path:string,status:number,token?:string,body?:object):Promise<T>{
@@ -324,16 +342,16 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect((await first.emitWithAck<AckResult<unknown>>('conversation:join',payload)).ok).toBe(true);
     expect((await second.emitWithAck<AckResult<unknown>>('conversation:join',payload)).ok).toBe(true);
     expect((await third.emitWithAck<AckResult<unknown>>('conversation:join',payload)).ok).toBe(false);
-    expect((await first.emitWithAck<AckResult<unknown>>('chat:send',{...payload,body:'QA real message'})).ok).toBe(true);
+    expect((await first.emitWithAck<AckResult<unknown>>('chat:send',{...payload,body:'QA real message',clientMessageId:randomUUID()})).ok).toBe(true);
     const history=await request<unknown>('GET','/conversations/'+dm!.id+'/messages',200,bt);
     expect(JSON.stringify(history)).toContain('QA real message');
     await request('POST','/blocks/'+a.user.id,201,bt);
     expect((await second.emitWithAck<AckResult<unknown>>('conversation:join',payload)).ok).toBe(false);
-    expect((await first.emitWithAck<AckResult<unknown>>('chat:send',{...payload,body:'Must not persist'})).ok).toBe(false);
+    expect((await first.emitWithAck<AckResult<unknown>>('chat:send',{...payload,body:'Must not persist',clientMessageId:randomUUID()})).ok).toBe(false);
     expect((await db.query("SELECT count(*)::int AS n FROM messages WHERE conversation_id=$1 AND body='Must not persist'",[dm!.id]))[0].n).toBe(0);
     expect((await request<Array<{id:string}>>('POST','/marketplace/browse',200,bt,browse)).map(x=>x.id)).not.toContain(listing.id);
     await request('DELETE','/blocks/'+a.user.id,200,bt);
-    for(const client of clients)client.close();
+    await Promise.all(clients.map(client => client.close()));
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
     const [verification]=await db.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status,reviewed_by) VALUES($1,'qa-fixture','qa-fixture','verified',$2) RETURNING id",[b.user.id,a.user.id]);
