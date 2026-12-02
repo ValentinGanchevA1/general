@@ -31,8 +31,13 @@ async function getTwilio(): Promise<TwilioClient | null> {
   const token = process.env.TWILIO_AUTH_TOKEN;
   if (!sid || !token || !process.env.TWILIO_VERIFY_SERVICE_SID) return null;
   if (!twilioClient) {
-    const { Twilio } = await import('twilio');
-    twilioClient = new Twilio(sid, token);
+    try {
+      const { Twilio } = await import('twilio');
+      twilioClient = new Twilio(sid, token);
+    } catch {
+      // SDK initialization may include configuration details in its exception.
+      return null;
+    }
   }
   return twilioClient;
 }
@@ -383,6 +388,11 @@ export class VerificationService {
       } catch {
         // invalid / expired
       }
+    } else if (!allowDevOtp()) {
+      throw new ServiceUnavailableException({
+        code: 'verification.unavailable',
+        message: 'Email verification is temporarily unavailable',
+      });
     }
 
     return false;
