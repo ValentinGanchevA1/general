@@ -13,8 +13,8 @@ import type { VerificationUpdatedEvent } from '@g88/shared';
 import { corsOrigins } from '../../../common/cors-origins';
 import { assertCurrentAccessTokenEpoch } from '../../auth/access-token-epoch';
 import { boundSocketSessionEpoch, currentSocketSessionIndexes, parseSocketSessionEpoch } from '../../../realtime/socket-session-epoch';
-import { isAdminUserId } from '../admin.guard';
 import { SocketEpochSweep } from '../../auth/socket-epoch-sweep';
+import { isAdminUserId } from '../admin.guard';
 
 /**
  * Admin-only realtime for the ID verification queue.
@@ -41,17 +41,23 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
   ) {}
 
   afterInit(): void {
-    if (!this.sessionSweep) {
-      this.sessionSweep = new SocketEpochSweep(this.server.local, this.db,
-        () => this.logger.error('Admin credential sweep failed; disconnecting local sockets'), isAdminUserId);
-      this.sessionSweep.start();
-    }
-    this.logger.log(`Admin WS ready. CORS: ${corsOrigins().join(', ')}`);
+    this.logger.log('Admin WS ready');
+    this.getSessionSweep().start();
   }
 
   onModuleDestroy(): void {
     this.sessionSweep?.stop();
     this.sessionSweep = null;
+  }
+
+  async sweepAdminSessions(): Promise<void> {
+    if (this.server) await this.getSessionSweep().run();
+  }
+
+  private getSessionSweep(): SocketEpochSweep {
+    this.sessionSweep ??= new SocketEpochSweep(this.server.local.in('admins'), this.db,
+      () => this.logger.error('Admin credential sweep unavailable'), isAdminUserId);
+    return this.sessionSweep;
   }
 
   async handleConnection(client: Socket): Promise<void> {
@@ -73,11 +79,10 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
 
       await assertCurrentAccessTokenEpoch(this.db, epoch);
       if (!client.connected) return;
-      client.data.userId = epoch.subject;
       await client.join('admins');
       await assertCurrentAccessTokenEpoch(this.db, epoch);
       if (!client.connected) return;
-      if (epoch.expiresAt <= Math.floor(Date.now() / 1000)) {
+      if (!isAdminUserId(epoch.subject) || epoch.expiresAt <= Math.floor(Date.now() / 1000)) {
         client.disconnect(true);
         return;
       }
@@ -87,22 +92,24 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
     }
   }
 
-  async emitVerificationUpdate(update: VerificationUpdatedEvent): Promise<void> {
-    if (!this.server) {
-      this.logger.warn('emitVerificationUpdate skipped: server not ready');
-      return;
-    }
+  emitVerificationUpdate(update: VerificationUpdatedEvent): void {
+    void this.deliverVerificationUpdate(update);
+  }
+
+  /** Best effort after persistence; never broadcast to the unvalidated room. */
+  async deliverVerificationUpdate(update: VerificationUpdatedEvent): Promise<void> {
+    if (!this.server) return;
     try {
       const sockets = await this.server.in('admins').fetchSockets();
       const candidates = sockets.map(socket => boundSocketSessionEpoch(socket.data, isAdminUserId));
       const allowed = await currentSocketSessionIndexes(this.db, candidates);
       for (const [index, socket] of sockets.entries()) {
         if (allowed.has(index) && boundSocketSessionEpoch(socket.data, isAdminUserId)) {
-          socket.emit('verification:updated', update);
+          this.server.to(socket.id).emit('verification:updated', update);
         }
       }
     } catch {
-      this.logger.warn('Verification update dropped: recipient authorization unavailable');
+      this.logger.error('Admin verification delivery authorization unavailable');
     }
   }
 

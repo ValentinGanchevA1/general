@@ -14,9 +14,9 @@ function harness() {
   const query = jest.fn().mockResolvedValue([{ id: subject, auth_version: 3 }]);
   const local = { fetchSockets: jest.fn().mockResolvedValue(sockets), disconnectSockets: jest.fn() };
   const logger = { error: jest.fn() };
-  const gateway = Object.assign(Object.create(RealtimeGateway.prototype) as RealtimeGateway, {
+  const gateway = Object.assign(Object.create(RealtimeGateway.prototype), {
     server: { local }, sessionDb: { query }, logger,
-  });
+  }) as RealtimeGateway;
   return { gateway, sockets, query, local, logger };
 }
 
