@@ -1,0 +1,5 @@
+# REDIS-01 — startup safety (partial implementation)
+
+Incident: Render g88-api deploy dep-dc84ppc0916s738k7b70 built successfully, then Redis TCP refusal and timeout. g88-redis observed suspended. Exact production URL mapping unverified. No infrastructure changes.
+
+Factory and DI provider, Socket.IO publisher/subscriber audited. Production startup now requires explicit Redis and adapter, with 15-second deadline per startup connection group, 5-second connect timeout, capped reconnect delay, fixed sanitized throttled error logs, cleanup on failure. No silent local fallback. Existing channel prefixes and privacy routing unchanged. Production adapter explicit off is intentionally rejected. Nonproduction provider remains eager for compatibility. Total Nest startup is not bounded by this change; DB startup and sequential groups are separate. Runtime consumer error handling, post-start readiness and provider shutdown remain open. Tests use loopback stalled peer and synthetic log marker; refusal/auth/TLS and full multi-instance acceptance still pending. No remote SQL, deployment or merge.

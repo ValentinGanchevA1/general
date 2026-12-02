@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import Redis from 'ioredis';
-import { createRedisClient, type RedisEnvironment } from '../config/redis-client';
+import { attachRedisErrorLogging, connectRedisForStartup, createRedisClient, type RedisEnvironment } from '../config/redis-client';
 import {
   assertSocketIoRedisConfiguration,
   socketIoRedisChannelKey,
@@ -31,11 +31,10 @@ export class RedisIoAdapter extends IoAdapter {
       connectionName: 'nexa-socketio-subscriber',
     });
 
-    this.attachErrorLogging(publisher, 'publisher');
-    this.attachErrorLogging(subscriber, 'subscriber');
+    attachRedisErrorLogging(subscriber);
 
     try {
-      await Promise.all([publisher.connect(), subscriber.connect()]);
+      await connectRedisForStartup([publisher, subscriber]);
       const channelKey = socketIoRedisChannelKey(env);
       this.adapterConstructor = createAdapter(publisher, subscriber, {
         key: channelKey,
@@ -73,12 +72,6 @@ export class RedisIoAdapter extends IoAdapter {
     }
   }
 
-  private attachErrorLogging(client: Redis, role: 'publisher' | 'subscriber'): void {
-    client.on('error', (error: Error) => {
-      this.redisLogger.error(`Socket.IO Redis ${role} error: ${error.message}`);
-    });
-  }
-
   private async closeRedisConnections(): Promise<void> {
     const clients = [this.publisher, this.subscriber].filter(
       (client): client is Redis => client !== null,
@@ -96,11 +89,7 @@ export class RedisIoAdapter extends IoAdapter {
           return;
         }
 
-        try {
-          await client.quit();
-        } catch {
-          client.disconnect();
-        }
+        client.disconnect();
       }),
     );
   }

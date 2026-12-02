@@ -1,0 +1,43 @@
+import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
+import { Logger } from '@nestjs/common';
+import { connectRedisForStartup, createRedisClient } from './redis-client';
+import { shouldUseSocketIoRedisAdapter } from '../realtime/socket-io-redis.config';
+
+describe('Redis startup safety', () => {
+  it('rejects missing production configuration and disabled adapter', () => {
+    expect(() => createRedisClient({}, { NODE_ENV: 'production' })).toThrow('Redis production configuration is required');
+    expect(() => shouldUseSocketIoRedisAdapter({ NODE_ENV: 'production', SOCKET_IO_REDIS_ADAPTER: 'off' })).toThrow('cannot be disabled');
+  });
+
+  it('bounds a real loopback TCP peer that never answers Redis commands', async () => {
+    const sockets = new Set<import('node:net').Socket>();
+    const server = createServer(socket => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+      socket.on('error', () => undefined);
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    const client = createRedisClient({ lazyConnect: true }, { REDIS_HOST: '127.0.0.1', REDIS_PORT: String(port) });
+    try {
+      await expect(connectRedisForStartup([client], 150)).rejects.toThrow('required dependency unavailable');
+      expect(['end', 'close']).toContain(client.status);
+    } finally {
+      client.disconnect();
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('never includes raw error text in connection logs', () => {
+    const spy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const client = createRedisClient({ lazyConnect: true }, { REDIS_HOST: '127.0.0.1' });
+    try {
+      client.emit('error', new Error('synthetic-sensitive-marker'));
+      client.emit('error', new Error('synthetic-sensitive-marker'));
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith('Redis connection error; connection details withheld');
+    } finally { client.disconnect(); spy.mockRestore(); }
+  });
+});
