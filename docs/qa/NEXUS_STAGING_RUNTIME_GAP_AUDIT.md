@@ -11,18 +11,18 @@ S/I/U/D = SELECT/INSERT/UPDATE/DELETE. Candidate permissions include reads for R
 | password_reset_requests | SIUD | auth/password-reset.service.ts:95–210 | disposable regression added |
 | password_reset_rate_limits | SIUD | auth/password-reset.service.ts:51–78 | disposable regression added |
 | content_abuse_reports | SIU | content-reports/content-reports.service.ts:52–116 | disposable regression added; admin authorization not tested |
-| stories | SIU | stories/stories.service.ts:173–592; stories-cleanup.service.ts:35 | pending |
-| story_views | SI | stories/stories.service.ts:253–354 | pending |
-| story_reactions | SIU | stories/stories.service.ts:257–410 | pending |
-| user_strikes | I | stories/stories.service.ts:581 | pending |
-| waves | IU | interactions/interactions.service.ts | pending |
+| stories | SIU | stories/stories.service.ts:173–592; stories-cleanup.service.ts:35 | B/C regression added; CI pending |
+| story_views | SI | stories/stories.service.ts:253–354 | B/C regression added; CI pending |
+| story_reactions | SIU | stories/stories.service.ts:257–410 | B/C regression added; CI pending |
+| user_strikes | I | stories/stories.service.ts:581 | B/C regression added; CI pending |
+| waves | IU | interactions/interactions.service.ts | B/C regression added; CI pending |
 | alerts | I | alerts/alerts.service.ts:32 | pending |
-| gifts | IU | gifts/gifts.service.ts:80–205 | pending |
-| gift_catalog | S | gifts/gifts.service.ts:40–159 | pending |
-| user_gamification | IU | gamification/gamification.service.ts:88–132; gifts/gifts.service.ts:186–198 | pending |
-| user_achievements | I | achievements/achievements.service.ts:128 | pending |
-| xp_events | SI | gamification/gamification.service.ts:47–72 | pending |
-| challenge_progress | SIU | challenges/challenges.service.ts:42–93 | pending |
+| gifts | IU | gifts/gifts.service.ts:80–205 | B/C regression added; CI pending |
+| gift_catalog | S | gifts/gifts.service.ts:40–159 | B/C regression added; CI pending |
+| user_gamification | IU | gamification/gamification.service.ts:88–132; gifts/gifts.service.ts:186–198 | B/C regression added; CI pending |
+| user_achievements | I | achievements/achievements.service.ts:128 | B/C regression added; CI pending |
+| xp_events | SI | gamification/gamification.service.ts:47–72 | B/C regression added; CI pending |
+| challenge_progress | SIU | challenges/challenges.service.ts:42–93 | B/C regression added; CI pending |
 | geofences | IU | geofences/geofences.service.ts:40–43 | pending |
 | social_links | IUD | social/social.service.ts:216–240 | pending |
 | friend_suggestion_dismissals | SIU | friends/friends-suggestions.service.ts:67–275 | pending |
@@ -47,3 +47,11 @@ Reviewed additional service SQL: auth/auth, verification, analytics/analytics, c
 Actual disposable migrated schema, independent runtime login, three negative pre-grant reads, password reset allowance CTE and cooldown, challenge issuance, claim, attempts and deletion; user content report insert/lock/review; rollback and six boundary denials. Tests do not invoke email delivery, NestJS authorization, external moderation or deletion. CI pending. No new application migration, no remote writes, no merge/deployment.
 
 Next: finish file-by-file inventory including dynamic SQL and delegated calls; verify exact candidate permission set with actual source SQL and fixtures per module; keep account deletion and analytics worker separate. Do not activate runtime login until full acceptance and separate approval.
+
+## Batch A evidence and B/C extension
+
+Batch A passed at 2ba97258c2e5c0d170c716408585492743a1de76: run [46979572390](https://github.com/ValentinGanchevA1/general/actions/runs/46979572390), job 143816515287; 72 migrations, password reset ledger and claim, content report lifecycle, three pre-grant denials and six negative runtime checks. SonarCloud gate passed, zero new issues. This evidence predates B/C.
+
+B/C adds guarded disposable-only tests for six new relations (stories, story_views, story_reactions, gift_catalog, xp_events, challenge_progress) and five widened candidates (user_strikes, waves, gifts, user_gamification, user_achievements). Candidate relation total becomes 49 including the earlier column-only queue grant; not remote grants. Exercises story coarse-coordinate fixture, unique view receipts, reaction updates/counters, strikes, suspension, story report/hide and expiry, XP dedupe/summary, gift wallet debit under row lock and seen receipt, waves response, challenge completion and achievement dedupe. Six pre-grant denials and 17 negative runtime checks; API roles remain denied. All fixtures roll back. Tests use representative SQL and synthetic H3 labels; do not establish H3 correctness, real storage, moderation authorization, concurrent gift spending, XP ledger-to-summary atomicity across service calls, or complete runtime permissions. No application migration added. B/C CI pending.
+
+Remaining: alerts, geofences, social/dating, friend suggestions, event reviews/attendance, Pulse/Places, complete dynamic SQL/startup/worker review and separate account deletion. Runtime LOGIN remains NO-GO.
