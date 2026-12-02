@@ -68,7 +68,7 @@ describe('IdVerificationGateway admin authorization', () => {
   });
 
   it('disconnects authenticated users who are not admins', async () => {
-    verify.mockReturnValue({ sub: '22222222-2222-4222-8222-222222222222' });
+    verify.mockReturnValue({ sub: '22222222-2222-4222-8222-222222222222', exp: Math.floor(Date.now() / 1000) + 3600 });
     const { socket, join, disconnect } = createSocket('valid-token');
 
     await gateway.handleConnection(socket);
@@ -78,7 +78,7 @@ describe('IdVerificationGateway admin authorization', () => {
   });
 
   it('joins only configured admins to the admins room', async () => {
-    verify.mockReturnValue({ sub: '11111111-1111-4111-8111-111111111111' });
+    verify.mockReturnValue({ sub: '11111111-1111-4111-8111-111111111111', exp: Math.floor(Date.now() / 1000) + 3600 });
     const { socket, join, disconnect } = createSocket('valid-token');
 
     await gateway.handleConnection(socket);
@@ -90,7 +90,7 @@ describe('IdVerificationGateway admin authorization', () => {
   });
 
   it('rejects a revoked admin before joining the admin room', async () => {
-    verify.mockReturnValue({ sub: '11111111-1111-4111-8111-111111111111', auth_version: 2 });
+    verify.mockReturnValue({ sub: '11111111-1111-4111-8111-111111111111', auth_version: 2, exp: Math.floor(Date.now() / 1000) + 3600 });
     query.mockResolvedValueOnce([]);
     const { socket, join, disconnect } = createSocket('valid-token');
     await gateway.handleConnection(socket);
@@ -98,24 +98,42 @@ describe('IdVerificationGateway admin authorization', () => {
     expect(disconnect).toHaveBeenCalledWith(true);
   });
 
-  it('emits verification updates only to the admins room', () => {
-    const roomEmit = jest.fn();
-    const to = jest.fn().mockReturnValue({ emit: roomEmit });
-    const globalEmit = jest.fn();
-    gateway.server = { to, emit: globalEmit } as unknown as IdVerificationGateway['server'];
+  describe('verification update delivery', () => {
+    const subject = '11111111-1111-4111-8111-111111111111';
+    const update = { id: 'verification-1', userId: 'user-1', status: 'pending' } as const;
 
-    gateway.emitVerificationUpdate({
-      id: 'verification-1',
-      userId: 'user-1',
-      status: 'pending',
+    function recipient(version: number, expiresAt = Math.floor(Date.now() / 1000) + 60) {
+      return { data: { userId: subject, sessionEpoch: { subject, version, expiresAt } }, emit: jest.fn() };
+    }
+
+    it('sends only to room recipients whose individual session is current', async () => {
+      const current = recipient(3);
+      const stale = recipient(2);
+      const expired = recipient(3, 1);
+      const missing = { data: { userId: subject }, emit: jest.fn() };
+      const fetchSockets = jest.fn().mockResolvedValue([current, stale, expired, missing]);
+      const inRoom = jest.fn().mockReturnValue({ fetchSockets });
+      gateway.server = { in: inRoom } as unknown as IdVerificationGateway['server'];
+      query.mockResolvedValueOnce([{ id: subject, auth_version: 3 }]);
+
+      await gateway.emitVerificationUpdate(update);
+
+      expect(inRoom).toHaveBeenCalledWith('admins');
+      expect(current.emit).toHaveBeenCalledWith('verification:updated', update);
+      for (const socket of [stale, expired, missing]) expect(socket.emit).not.toHaveBeenCalled();
     });
 
-    expect(to).toHaveBeenCalledWith('admins');
-    expect(roomEmit).toHaveBeenCalledWith('verification:updated', {
-      id: 'verification-1',
-      userId: 'user-1',
-      status: 'pending',
+    it('drops delivery if the adapter or database is unavailable', async () => {
+      const current = recipient(3);
+      const fetchSockets = jest.fn().mockRejectedValueOnce(new Error('adapter')).mockResolvedValue([current]);
+      gateway.server = { in: () => ({ fetchSockets }) } as unknown as IdVerificationGateway['server'];
+      query.mockRejectedValueOnce(new Error('database'));
+
+      await gateway.emitVerificationUpdate(update);
+      await gateway.emitVerificationUpdate(update);
+
+      expect(current.emit).not.toHaveBeenCalled();
+      expect(query).toHaveBeenCalledTimes(1);
     });
-    expect(globalEmit).not.toHaveBeenCalled();
   });
 });

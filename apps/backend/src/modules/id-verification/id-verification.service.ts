@@ -186,7 +186,7 @@ export class IdVerificationService {
       throw error;
     }
 
-    this.verificationGateway.emitVerificationUpdate({
+    void this.verificationGateway.emitVerificationUpdate({
       id: verificationId,
       userId,
       status: 'pending',
@@ -320,7 +320,7 @@ export class IdVerificationService {
       dto.decision === 'rejected' ? trimmedReason : undefined,
     );
 
-    this.verificationGateway.emitVerificationUpdate({
+    void this.verificationGateway.emitVerificationUpdate({
       id: result,
       userId: targetUserId,
       status: newStatus as 'verified' | 'rejected',

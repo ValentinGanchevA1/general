@@ -1,46 +1,33 @@
-import type { JwtService } from '@nestjs/jwt';
-import type { DataSource } from 'typeorm';
 import { SocketEpochSweep, SOCKET_EPOCH_SWEEP_MS } from './socket-epoch-sweep';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 
-function fixture(id: string, token: string) {
-  return { handshake: { auth: { token } }, data: { userId: id }, disconnect: jest.fn() };
+const future = () => Math.floor(Date.now() / 1000) + 60;
+
+function fixture(id: string, version?: number, expiresAt = future(), subject = id) {
+  return { data: { userId: id, sessionEpoch: { subject, version, expiresAt } }, disconnect: jest.fn() };
 }
 
 function setup(sockets: ReturnType<typeof fixture>[], allowSubject?: (subject: string) => boolean) {
   const local = { fetchSockets: jest.fn().mockResolvedValue(sockets), disconnectSockets: jest.fn() };
   const query = jest.fn().mockResolvedValue([{ id: A, auth_version: 2 }]);
-  const future = Math.floor(Date.now() / 1000) + 60;
-  const verify = jest.fn((token: string): unknown => {
-    switch (token) {
-      case 'current': return { sub: A, auth_version: 2, exp: future };
-      case 'stale': return { sub: A, auth_version: 1, exp: future };
-      case 'legacy': return { sub: A, exp: future };
-      case 'other': return { sub: B, auth_version: 2, exp: future };
-      case 'expired': return { sub: A, auth_version: 2, exp: 1 };
-      case 'no-exp': return { sub: A, auth_version: 2 };
-      default: throw new Error('Invalid JWT');
-    }
-  });
   const failure = jest.fn();
-  const sweep = new SocketEpochSweep(local, { verify } as unknown as JwtService,
-    { query } as unknown as DataSource, failure, allowSubject);
-  return { sweep, local, query, verify, failure };
+  const sweep = new SocketEpochSweep(local, { query }, failure, allowSubject);
+  return { sweep, local, query, failure };
 }
 
 describe('SocketEpochSweep', () => {
   it('batches account checks and denies stale, missing, expired and mismatched recipients', async () => {
-    const current = fixture(A, 'current');
-    const duplicate = fixture(A, 'current');
-    const stale = fixture(A, 'stale');
-    const legacy = fixture(A, 'legacy');
-    const deleted = fixture(B, 'other');
-    const mismatch = fixture(B, 'current');
-    const expired = fixture(A, 'expired');
-    const noExpiry = fixture(A, 'no-exp');
-    const invalid = fixture(A, 'invalid');
+    const current = fixture(A, 2);
+    const duplicate = fixture(A, 2);
+    const stale = fixture(A, 1);
+    const legacy = fixture(A, 0);
+    const deleted = fixture(B, 2);
+    const mismatch = fixture(B, 2, future(), A);
+    const expired = fixture(A, 2, 1);
+    const noExpiry = fixture(A);
+    const invalid = fixture(A, -1);
     const { sweep, query } = setup([current, duplicate, stale, legacy, deleted, mismatch, expired, noExpiry, invalid]);
     await sweep.run();
     expect(query).toHaveBeenCalledTimes(1);
@@ -52,7 +39,7 @@ describe('SocketEpochSweep', () => {
   });
 
   it('keeps only epoch-zero legacy credentials when the account remains at zero', async () => {
-    const legacy = fixture(A, 'legacy');
+    const legacy = fixture(A, 0);
     const { sweep, query } = setup([legacy]);
     query.mockResolvedValueOnce([{ id: A, auth_version: 0 }]);
     await sweep.run();
@@ -60,7 +47,7 @@ describe('SocketEpochSweep', () => {
   });
 
   it('denies a removed admin without SQL', async () => {
-    const admin = fixture(A, 'current');
+    const admin = fixture(A, 2);
     const { sweep, query } = setup([admin], () => false);
     await sweep.run();
     expect(admin.disconnect).toHaveBeenCalledWith(true);
@@ -68,7 +55,7 @@ describe('SocketEpochSweep', () => {
   });
 
   it('disconnects the namespace locally when PostgreSQL or the adapter fails', async () => {
-    const { sweep, local, query, failure } = setup([fixture(A, 'current')]);
+    const { sweep, local, query, failure } = setup([fixture(A, 2)]);
     query.mockRejectedValueOnce(new Error('private database detail'));
     await sweep.run();
     local.fetchSockets.mockRejectedValueOnce(new Error('adapter failed'));
@@ -76,6 +63,24 @@ describe('SocketEpochSweep', () => {
     expect(local.disconnectSockets).toHaveBeenCalledTimes(2);
     expect(local.disconnectSockets).toHaveBeenCalledWith(true);
     expect(failure.mock.calls).toEqual([[], []]);
+  });
+
+  it('evicts sessions on both instances after the shared account epoch changes', async () => {
+    const first = fixture(A, 2);
+    const second = fixture(A, 2);
+    const refreshed = fixture(A, 3);
+    const nodeA = setup([first]);
+    const nodeB = setup([second, refreshed]);
+    const query = jest.fn().mockResolvedValue([{ id: A, auth_version: 3 }]);
+    const remoteSweep = new SocketEpochSweep(nodeB.local, { query }, nodeB.failure);
+    const localSweep = new SocketEpochSweep(nodeA.local, { query }, nodeA.failure);
+
+    await Promise.all([localSweep.run(), remoteSweep.run()]);
+
+    expect(first.disconnect).toHaveBeenCalledWith(true);
+    expect(second.disconnect).toHaveBeenCalledWith(true);
+    expect(refreshed.disconnect).not.toHaveBeenCalled();
+    expect(query).toHaveBeenCalledTimes(2);
   });
 
   it('does not query an empty namespace or overlap an in-flight reconciliation', async () => {
