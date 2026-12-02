@@ -5,7 +5,9 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { SecurityDataSources, securityDb } from '../../config/security-data-sources';
 import { DataSource } from 'typeorm';
 
 import type { IdVerificationStatus } from '@g88/shared';
@@ -90,6 +92,7 @@ export class IdVerificationService {
     private readonly notificationsService: NotificationsService,
     private readonly rekognitionService: RekognitionService,
     private readonly verificationGateway: IdVerificationGateway,
+    @Optional() private readonly security?: SecurityDataSources,
   ) {}
 
   async startVerification(userId: string) {
@@ -139,15 +142,15 @@ export class IdVerificationService {
         dto.idFront,
       );
 
-      verificationId = await this.db.transaction(async (manager) => {
+      verificationId = await (await securityDb(this.security, this.db, 'verification')).transaction(async (manager) => {
         const inserted = await manager.query<{ id: string }[]>(
           `INSERT INTO user_id_verifications (
-             user_id, selfie_url, id_front_url, id_back_url, status,
+             user_id, selfie_url, id_front_url, id_back_url,
              face_similarity, selfie_face_count, id_front_face_count,
              selfie_face_confidence, id_front_face_confidence,
              rekognition_status, rekognition_error, rekognition_at
            ) VALUES (
-             $1, $2, $3, $4, 'pending',
+             $1, $2, $3, $4,
              $5, $6, $7, $8, $9, $10, $11, now()
            )
            RETURNING id`,
@@ -259,7 +262,7 @@ export class IdVerificationService {
 
     // Atomic conditional update: prevents double-process race between two admins.
     // Notification stays outside the transaction (side-effect convention).
-    const result = await this.db.transaction(async (manager) => {
+    const result = await (await securityDb(this.security, this.db, 'reviewer')).transaction(async (manager) => {
       const updated = await manager.query<{ id: string }[]>(
         `UPDATE user_id_verifications
          SET status = $1::id_verification_status,
@@ -346,7 +349,7 @@ export class IdVerificationService {
     } catch (error) {
       if (!(error instanceof BadRequestException)) throw error;
 
-      const rows = await this.db.query<LatestDecisionRow[]>(
+      const rows = await (await securityDb(this.security, this.db, 'reviewer')).query<LatestDecisionRow[]>(
         `SELECT id, status FROM user_id_verifications
          WHERE user_id = $1
          ORDER BY created_at DESC
@@ -374,14 +377,14 @@ export class IdVerificationService {
     const offset = (page - 1) * limit;
 
     const [rows, countRows] = await Promise.all([
-      this.db.query<{ id: string; user_id: string; created_at: string }[]>(
+      (await securityDb(this.security, this.db, 'reviewer')).query<{ id: string; user_id: string; created_at: string }[]>(
         `SELECT id, user_id, created_at FROM user_id_verifications
          WHERE status = 'pending'
          ORDER BY created_at ASC
          LIMIT $1 OFFSET $2`,
         [limit, offset],
       ),
-      this.db.query<{ count: string }[]>(
+      (await securityDb(this.security, this.db, 'reviewer')).query<{ count: string }[]>(
         `SELECT COUNT(*) FROM user_id_verifications WHERE status = 'pending'`,
       ),
     ]);
@@ -401,7 +404,7 @@ export class IdVerificationService {
   async getVerificationDetail(
     targetUserId: string,
   ): Promise<AdminVerificationDetailDto> {
-    const rows = await this.db.query<VerificationRow[]>(
+    const rows = await (await securityDb(this.security, this.db, 'reviewer')).query<VerificationRow[]>(
       `SELECT id, user_id, status, selfie_url, id_front_url, id_back_url,
               created_at, reviewed_by, reviewed_at, rejection_reason,
               face_similarity, selfie_face_count, id_front_face_count,

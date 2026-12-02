@@ -10,6 +10,7 @@ import { RuntimeHttpDiagnosticsService } from './common/runtime-http-diagnostics
 import { BlocksModule } from './modules/blocks/blocks.module';
 import { FriendsModule } from './modules/friends/friends.module';
 import { RedisModule } from './config/redis.module';
+import { SecurityDataSourcesModule } from './config/security-data-sources';
 import { resolvePostgresConnection } from './config/postgres-ssl';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
@@ -75,6 +76,7 @@ import { WorldsModule } from './modules/worlds/worlds.module';
       getTracker: resolveRateLimitTracker,
     }),
     RedisModule,
+    SecurityDataSourcesModule,
     AuthModule,
     UsersModule,
     DiscoveryModule,
