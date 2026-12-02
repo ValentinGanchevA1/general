@@ -22,6 +22,30 @@ export function parseSocketSessionEpoch(payload: unknown): SocketSessionEpoch {
 
 const MAX_BATCH_SIZE = 256;
 
+type IndexedSession = { index: number; session: SocketSessionEpoch };
+
+function collectValidSessions(candidates: readonly unknown[]): IndexedSession[] {
+  const valid: IndexedSession[] = [];
+  for (const [index, candidate] of candidates.entries()) {
+    if (typeof candidate !== 'object' || candidate === null) continue;
+    const value = candidate as Record<string, unknown>;
+    // Unlike legacy signed JWTs, missing server-owned metadata is invalid.
+    if (value.version === undefined) continue;
+    try {
+      const session = parseSocketSessionEpoch({
+        sub: value.subject,
+        auth_version: value.version,
+        exp: value.expiresAt,
+      });
+      valid.push({ index, session });
+    } catch {
+      // Invalid or expired metadata never authorizes delivery.
+    }
+  }
+  return valid;
+}
+
+
 /**
  * Return allowed candidate indexes, not user IDs: two sockets for one user may
  * have different epochs. No positive cache and no authorization on DB failure.
@@ -32,19 +56,7 @@ export async function currentSocketSessionIndexes(
   candidates: readonly unknown[],
 ): Promise<Set<number>> {
   const allowed = new Set<number>();
-  const valid: Array<{ index: number; session: SocketSessionEpoch }> = [];
-  for (const [index, candidate] of candidates.entries()) {
-    if (typeof candidate !== 'object' || candidate === null) continue;
-    const value = candidate as Record<string, unknown>;
-    try {
-      const session = parseSocketSessionEpoch({ sub: value.subject, auth_version: value.version, exp: value.expiresAt });
-      // Unlike legacy signed JWTs, missing server-owned metadata is invalid.
-      if (value.version === undefined) continue;
-      valid.push({ index, session });
-    } catch {
-      // Invalid or expired metadata never authorizes delivery.
-    }
-  }
+  const valid = collectValidSessions(candidates);
   try {
     for (let offset = 0; offset < valid.length; offset += MAX_BATCH_SIZE) {
       const batch = valid.slice(offset, offset + MAX_BATCH_SIZE);
