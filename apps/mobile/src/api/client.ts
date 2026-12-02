@@ -153,6 +153,16 @@ async function refreshOnce(): Promise<RefreshOutcome> {
   return refreshInFlight;
 }
 
+/** Socket recovery uses the same rotation coordinator as HTTP requests. */
+export async function refreshSocketSession(): Promise<'refreshed' | 'revoked' | 'unavailable'> {
+  const outcome = await refreshOnce();
+  if (outcome.ok) return 'refreshed';
+  if (!outcome.authFailed) return 'unavailable';
+  await tokenStore.clear();
+  authEvents.emit('logout', 'refresh_failed');
+  return 'revoked';
+}
+
 function isAuthEndpoint(url?: string): boolean {
   if (!url) return false;
   return (
