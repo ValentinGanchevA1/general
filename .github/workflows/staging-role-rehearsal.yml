@@ -8,6 +8,7 @@ on:
       - 'apps/backend/scripts/qa-staging-runtime-extension.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-acl-expansion.cjs'
       - 'apps/backend/scripts/qa-staging-provider-acl.cjs'
+      - 'apps/backend/scripts/qa-staging-acl-fixtures.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-gap-audit.cjs'
       - 'apps/backend/scripts/qa-staging-stories-gamification-acl.cjs'
       - 'apps/backend/scripts/qa-staging-deletion-outbox.cjs'

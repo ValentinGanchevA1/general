@@ -2,22 +2,7 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 
-async function verifyFixture(client, role) {
-  assert.equal(process.env.GITHUB_ACTIONS, 'true');
-  assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL, '1');
-  assert.equal(client.connectionParameters.host, '127.0.0.1');
-  assert.equal(client.connectionParameters.port, 5432);
-  const { rows: [row] } = await client.query(
-    'SELECT current_database() AS db, current_user::text AS effective, session_user::text AS login');
-  assert.deepEqual(row, { db:'nexa_qa_bootstrap', effective:role, login:role });
-}
-
-async function fixtureUser(runtime) {
-  const {rows:[row]} = await runtime.query(
-    "INSERT INTO public.users(email,password_hash,display_name,visibility,date_of_birth) VALUES ($1,'qa-fixture','QA','private','1990-01-01') RETURNING id",
-    ['qa-'+randomUUID()+'@example.invalid']);
-  return row.id;
-}
+const {verifyFixture,fixtureUser,assertDenied,assertApiIsolation,withRollback}=require('./qa-staging-acl-fixtures.cjs');
 
 async function verifyStories(runtime, a, b) {
   const {rows:[story]}=await runtime.query(`
@@ -102,7 +87,7 @@ async function verifyChallenge(runtime,a) {
 }
 
 async function verifyBoundary(owner,runtime) {
-  for(const sql of [
+  await assertDenied(runtime, [
     'DELETE FROM public.stories WHERE false','TRUNCATE public.stories',
     'DELETE FROM public.story_views WHERE false','UPDATE public.story_views SET viewed_at=NOW() WHERE false',
     'DELETE FROM public.story_reactions WHERE false','UPDATE public.user_strikes SET weight=1 WHERE false',
@@ -114,28 +99,21 @@ async function verifyBoundary(owner,runtime) {
     'DELETE FROM public.users WHERE false','SET ROLE nexus_staging_migrator',
     'DELETE FROM public.user_achievements WHERE false',
     'SELECT filename FROM public.schema_migrations',
-  ]) await assert.rejects(runtime.query(sql),{code:'42501'});
-  const {rows:[acl]}=await owner.query(`
-    SELECT count(*)::int AS unexpected FROM pg_roles r CROSS JOIN pg_class c
-    WHERE r.rolname IN ('anon','authenticated','service_role')
-      AND c.relnamespace='public'::regnamespace
-      AND c.relname IN ('stories','story_views','story_reactions','user_strikes','waves','gift_catalog','gifts','xp_events','user_gamification','challenge_progress','user_achievements')
-      AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-        OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))`);
-  assert.equal(acl.unexpected,0);
+  ]);
+  await assertApiIsolation(owner, ['stories','story_views','story_reactions','user_strikes','waves','gift_catalog','gifts','xp_events','user_gamification','challenge_progress','user_achievements']);
 }
 
 async function verifyStoriesGamificationAcl(owner,runtime) {
   await verifyFixture(owner,'nexus_staging_migrator');
   await verifyFixture(runtime,'nexus_staging_runtime');
-  for(const sql of [
+  await assertDenied(runtime, [
     'SELECT id FROM public.stories LIMIT 0','SELECT story_id FROM public.story_views LIMIT 0',
     'SELECT story_id FROM public.story_reactions LIMIT 0','SELECT id FROM public.gift_catalog LIMIT 0',
     'SELECT id FROM public.xp_events LIMIT 0','SELECT user_id FROM public.challenge_progress LIMIT 0',
     'UPDATE public.waves SET responded_at=NOW() WHERE false',
     'UPDATE public.gifts SET seen_at=NOW() WHERE false',
     'UPDATE public.user_gamification SET total_xp=0 WHERE false',
-  ]) await assert.rejects(runtime.query(sql),{code:'42501'});
+  ]);
   await owner.query(`
     GRANT SELECT, INSERT, UPDATE ON public.stories,public.story_reactions,public.challenge_progress TO nexus_staging_runtime;
     GRANT SELECT, INSERT ON public.story_views,public.xp_events TO nexus_staging_runtime;
@@ -143,15 +121,14 @@ async function verifyStoriesGamificationAcl(owner,runtime) {
     GRANT INSERT ON public.user_strikes,public.user_achievements TO nexus_staging_runtime;
     GRANT INSERT, UPDATE ON public.waves,public.gifts,public.user_gamification TO nexus_staging_runtime;
   `);
-  await runtime.query('BEGIN');
-  try {
-    const a=await fixtureUser(runtime);
-    const b=await fixtureUser(runtime);
+  await withRollback(runtime, async () => {
+    const a=(await fixtureUser(runtime)).id;
+    const b=(await fixtureUser(runtime)).id;
     await verifyStories(runtime,a,b);
     await verifyXp(runtime,a);
     await verifyGiftsAndWaves(runtime,a,b);
     await verifyChallenge(runtime,a);
-  } finally { await runtime.query('ROLLBACK'); }
+  });
   await verifyBoundary(owner,runtime);
   process.stdout.write(JSON.stringify({
     storiesModeration:true,storyViewsReactions:true,storyExpiry:true,xpDedupe:true,xpSummary:true,
