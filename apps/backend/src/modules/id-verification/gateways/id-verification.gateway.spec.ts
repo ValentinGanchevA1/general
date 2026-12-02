@@ -16,6 +16,7 @@ function createSocket(token?: string): SocketHarness {
   const socket = {
     handshake: { auth: token ? { token } : {} },
     connected: true,
+    data: {},
     join,
     disconnect,
   } as unknown as Socket;
@@ -67,7 +68,7 @@ describe('IdVerificationGateway admin authorization', () => {
   });
 
   it('disconnects authenticated users who are not admins', async () => {
-    verify.mockReturnValue({ sub: '22222222-2222-4222-8222-222222222222' });
+    verify.mockReturnValue({ sub: '22222222-2222-4222-8222-222222222222', exp: Math.floor(Date.now() / 1000) + 3600 });
     const { socket, join, disconnect } = createSocket('valid-token');
 
     await gateway.handleConnection(socket);
@@ -77,7 +78,7 @@ describe('IdVerificationGateway admin authorization', () => {
   });
 
   it('joins only configured admins to the admins room', async () => {
-    verify.mockReturnValue({ sub: '11111111-1111-4111-8111-111111111111' });
+    verify.mockReturnValue({ sub: '11111111-1111-4111-8111-111111111111', exp: Math.floor(Date.now() / 1000) + 3600 });
     const { socket, join, disconnect } = createSocket('valid-token');
 
     await gateway.handleConnection(socket);
@@ -88,7 +89,7 @@ describe('IdVerificationGateway admin authorization', () => {
   });
 
   it('rejects a revoked admin before joining the admin room', async () => {
-    verify.mockReturnValue({ sub: '11111111-1111-4111-8111-111111111111', auth_version: 2 });
+    verify.mockReturnValue({ sub: '11111111-1111-4111-8111-111111111111', auth_version: 2, exp: Math.floor(Date.now() / 1000) + 3600 });
     query.mockResolvedValueOnce([]);
     const { socket, join, disconnect } = createSocket('valid-token');
     await gateway.handleConnection(socket);
