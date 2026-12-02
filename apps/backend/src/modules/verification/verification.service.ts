@@ -10,7 +10,6 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, QueryFailedError } from 'typeorm';
 import type Redis from 'ioredis';
-import { randomInt } from 'crypto';
 
 import type {
   IdVerificationStatus,
@@ -38,7 +37,6 @@ async function getTwilio(): Promise<TwilioClient | null> {
   return twilioClient;
 }
 
-const isProd = (): boolean => process.env.NODE_ENV === 'production';
 const DEV_CODE = '000000';
 const EMAIL_OTP_TTL_SEC = 10 * 60;
 const EMAIL_OTP_PREFIX = 'verify:email:';
@@ -53,19 +51,14 @@ function maskEmail(email: string): string {
   return `${head}***@${domain}`;
 }
 
-function maskPhone(phone: string): string {
-  if (phone.length < 6) return '***';
-  return `${phone.slice(0, 3)}***${phone.slice(-2)}`;
-}
-
 function otpCode(): string {
-  if (!isProd()) return process.env.DEV_OTP_CODE ?? DEV_CODE;
-  return String(randomInt(100_000, 999_999));
+  return process.env.DEV_OTP_CODE ?? DEV_CODE;
 }
 
 function allowDevOtp(): boolean {
-  // Development OTP shortcuts must never authorize production verification.
-  return !isProd();
+  // Unknown and public environments fail closed; local development is opt-in.
+  return process.env.NODE_ENV === 'test' ||
+    (process.env.NODE_ENV === 'development' && process.env.ALLOW_DEV_VERIFICATION === 'true');
 }
 
 /** Ladder rank — numeric so comparisons are never possibly-undefined under strictNullChecks. */
@@ -168,13 +161,11 @@ export class VerificationService {
   }
 
   /**
-   * Prefer Twilio Verify SMS. On missing config or API failure (trial unverified
-   * destination, channel disabled, etc.) fall back to Redis OTP — same pattern
-   * as email. Channel `dev` means the code is not delivered by SMS; non-prod and
-   * ALLOW_DEV_PHONE_OTP accept DEV_OTP_CODE; otherwise read the code from logs.
+   * Prefer Twilio Verify SMS. Only explicitly enabled local development or
+   * tests may fall back to a Redis OTP. Never log codes or recipients.
    */
   async startPhone(
-    userId: string,
+    _userId: string,
     phone: string,
   ): Promise<StartPhoneVerificationResponse> {
     const client = await getTwilio();
@@ -184,25 +175,22 @@ export class VerificationService {
           .services(process.env.TWILIO_VERIFY_SERVICE_SID as string)
           .verifications.create({ to: phone, channel: 'sms' });
         return { sent: true, channel: 'sms' };
-      } catch (e) {
-        this.logger.warn(
-          `[verify] Twilio SMS failed for ${maskPhone(phone)} (user ${userId}): ${String(e)}`,
-        );
+      } catch {
+        this.logger.warn('[verify] SMS verification provider failed');
       }
     }
 
-    if (isProd()) {
-      this.logger.error('[verify] SMS delivery unavailable; refusing undelivered OTP in production');
+    if (!allowDevOtp()) {
+      this.logger.error('[verify] SMS delivery unavailable; refusing undelivered OTP outside enabled development');
       throw new ServiceUnavailableException({
         code: 'verification.unavailable',
         message: 'Phone verification is temporarily unavailable',
       });
     }
-    return this.issuePhoneRedisOtp(userId, phone);
+    return this.issuePhoneRedisOtp(phone);
   }
 
   private async issuePhoneRedisOtp(
-    userId: string,
     phone: string,
   ): Promise<StartPhoneVerificationResponse> {
     const code = otpCode();
@@ -262,7 +250,7 @@ export class VerificationService {
       });
     }
     if (row.email_verified_at != null) {
-      return { sent: true, channel: 'dev', maskedEmail: maskEmail(row.email) };
+      return { sent: true, channel: allowDevOtp() ? 'dev' : 'email', maskedEmail: maskEmail(row.email) };
     }
 
     const client = await getTwilio();
@@ -271,15 +259,15 @@ export class VerificationService {
         await client.verify.v2
           .services(process.env.TWILIO_VERIFY_SERVICE_SID as string)
           .verifications.create({ to: row.email, channel: 'email' });
-        this.logger.log(`[verify] Twilio email OTP started for ${maskEmail(row.email)}`);
+        this.logger.log('[verify] Email verification provider accepted request');
         return { sent: true, channel: 'email', maskedEmail: maskEmail(row.email) };
-      } catch (e) {
-        this.logger.warn(`[verify] Twilio email channel failed: ${String(e)}`);
+      } catch {
+        this.logger.warn('[verify] Email verification provider failed');
       }
     }
 
-    if (isProd()) {
-      this.logger.error('[verify] Email delivery unavailable; refusing undelivered OTP in production');
+    if (!allowDevOtp()) {
+      this.logger.error('[verify] Email delivery unavailable; refusing undelivered OTP outside enabled development');
       throw new ServiceUnavailableException({
         code: 'verification.unavailable',
         message: 'Email verification is temporarily unavailable',
@@ -342,11 +330,11 @@ export class VerificationService {
   private async approvePhone(phone: string, code: string): Promise<boolean> {
     const trimmed = code.trim();
 
-    const stored = await this.redis.get(`${PHONE_OTP_PREFIX}${phone}`);
+    const stored = allowDevOtp() ? await this.redis.get(`${PHONE_OTP_PREFIX}${phone}`) : null;
     if (stored && stored === trimmed) return true;
 
     if (allowDevOtp() && trimmed === (process.env.DEV_OTP_CODE ?? DEV_CODE)) {
-      this.logger.warn(`[verify] non-prod OTP accepted for ${maskPhone(phone)}`);
+      this.logger.warn('[verify] Development phone OTP accepted');
       return true;
     }
 
@@ -360,7 +348,7 @@ export class VerificationService {
       } catch {
         // invalid / expired / trial
       }
-    } else if (isProd() && !stored) {
+    } else if (!allowDevOtp()) {
       throw new ServiceUnavailableException({
         code: 'verification.unavailable',
         message: 'Phone verification is temporarily unavailable',
@@ -377,13 +365,11 @@ export class VerificationService {
   ): Promise<boolean> {
     const trimmed = code.trim();
 
-    const stored = await this.redis.get(`${EMAIL_OTP_PREFIX}${userId}`);
+    const stored = allowDevOtp() ? await this.redis.get(`${EMAIL_OTP_PREFIX}${userId}`) : null;
     if (stored && stored === trimmed) return true;
 
     if (allowDevOtp() && trimmed === (process.env.DEV_OTP_CODE ?? DEV_CODE)) {
-      this.logger.warn(
-        `[verify] non-prod OTP accepted for ${maskEmail(email)} (user ${userId})`,
-      );
+      this.logger.warn('[verify] Development email OTP accepted');
       return true;
     }
 
