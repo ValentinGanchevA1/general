@@ -7,6 +7,8 @@ on:
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
       - 'apps/backend/scripts/qa-gate-2-4a1-*'
       - 'apps/backend/scripts/qa-gate-2-4a2-*'
+      - 'apps/backend/scripts/qa-gate-2-4a4-*'
+      - 'apps/backend/scripts/qa-postgis-3.3.7.Dockerfile'
       - 'apps/backend/src/config/security-data-sources*'
       - 'apps/backend/src/modules/content-reports/**'
       - 'apps/backend/src/modules/stories/**'
@@ -58,6 +60,7 @@ jobs:
           --health-cmd "redis-cli ping"
           --health-interval 5s --health-timeout 5s --health-retries 15
     env:
+      NEXUS_QA_EXPECT_POSTGIS: '3.7.0'
       NEXUS_DISPOSABLE_ROLE_REHEARSAL: '1'
       NEXUS_DISPOSABLE_DATABASE_URL: postgresql://nexa_qa:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_qa_bootstrap
     steps:
@@ -73,3 +76,47 @@ jobs:
         run: pnpm --filter @g88/shared build
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
         run: node apps/backend/scripts/qa-staging-role-rehearsal.cjs
+
+  exact-postgis-337:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ['127.0.0.1:6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    env:
+      NEXUS_QA_EXPECT_POSTGIS: '3.3.7'
+      NEXUS_DISPOSABLE_ROLE_REHEARSAL: '1'
+      NEXUS_DISPOSABLE_DATABASE_URL: postgresql://nexa_qa:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_qa_bootstrap
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - name: Build exact upstream PostGIS core for PostgreSQL 17
+        run: docker build --file apps/backend/scripts/qa-postgis-3.3.7.Dockerfile --tag nexus-qa-postgis:3.3.7 .
+      - name: Start disposable loopback PostgreSQL
+        env:
+          FIXTURE_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          docker run --detach --name nexus-qa-postgis-337 --publish 127.0.0.1:5432:5432 --env POSTGRES_USER=nexa_qa --env POSTGRES_DB=nexa_qa_bootstrap --env POSTGRES_PASSWORD="$FIXTURE_PASSWORD" nexus-qa-postgis:3.3.7
+          for i in $(seq 1 60); do
+            if docker exec nexus-qa-postgis-337 pg_isready -h 127.0.0.1 -U nexa_qa -d nexa_qa_bootstrap; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build shared contracts
+        run: pnpm --filter @g88/shared build
+      - name: Rehearse exact PostGIS core and integrated runtime
+        run: node apps/backend/scripts/qa-staging-role-rehearsal.cjs
+      - name: Remove disposable database container
+        if: always()
+        run: docker rm -f -v nexus-qa-postgis-337 || true

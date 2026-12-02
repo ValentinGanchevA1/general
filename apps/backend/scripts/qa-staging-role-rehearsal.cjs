@@ -14,6 +14,7 @@ const { verifyDeletionOutbox } = require('./qa-staging-deletion-outbox.cjs');
 const assert = require('node:assert/strict');
 const { verifyMigrationBytes, verifyGate23c } = require('./qa-gate-2-3c-runtime.cjs');
 const { verifyGate23d } = require('./qa-gate-2-3d-http.cjs');
+const { verifyPostgisVersion, verifySearchPath } = require('./qa-gate-2-4a4-parity.cjs');
 
 // The only credentials created here are ephemeral random hex fixture passwords.
 // The fixed role names and restricted alphabet keep DDL literal inputs safe.
@@ -201,6 +202,7 @@ async function verifyIndependentLogins(admin) {
     await migrator.query('SET search_path TO public, extensions, pg_catalog');
     await run(migrator);
     const count = await verifySchema(migrator);
+    await verifySearchPath(migrator);
     // Explicit representative grant only; no blanket application privileges.
     await migrator.query('GRANT SELECT ON public.users TO nexus_staging_runtime');
     await runtime.connect();
@@ -251,6 +253,7 @@ async function main() {
     await client.connect();
     await verifyFresh(client);
     await prepareRoles(client);
+    await verifyPostgisVersion(client);
     const count = await verifyIndependentLogins(client);
     process.stdout.write(JSON.stringify({
       migrationCount: count, migrationNamesMatch: true, ownerChecksPassed: true,
