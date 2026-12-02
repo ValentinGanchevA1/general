@@ -42,10 +42,13 @@ async function verifyStories(runtime, a, b) {
   await runtime.query("INSERT INTO public.user_strikes(user_id,reason,weight) VALUES ($1,'story_rate_limit',1)",[a]);
   assert.equal((await runtime.query('SELECT SUM(weight)::int AS points FROM public.user_strikes WHERE user_id=$1',[a])).rows[0].points,1);
   await runtime.query("UPDATE public.users SET story_suspended_until=NOW()+INTERVAL '7 days' WHERE id=$1",[a]);
+  assert.equal((await runtime.query('SELECT story_suspended_until > NOW() AS suspended FROM public.users WHERE id=$1',[a])).rows[0].suspended,true);
   const {rows:[report]}=await runtime.query("INSERT INTO public.content_abuse_reports(reporter_id,target_type,target_id,reason) VALUES ($1,'story',$2,'spam') RETURNING id",[b,story.id]);
   await runtime.query('UPDATE public.stories SET deleted_at=COALESCE(deleted_at,clock_timestamp()) WHERE id=$1',[story.id]);
   await runtime.query("UPDATE public.content_abuse_reports SET status='hidden',reviewed_at=clock_timestamp() WHERE id=$1",[report.id]);
   assert.equal((await runtime.query('SELECT id FROM public.stories WHERE id=$1 AND deleted_at IS NOT NULL',[story.id])).rowCount,1);
+  assert.equal((await runtime.query('SELECT id FROM public.stories WHERE id=$1 AND deleted_at IS NULL',[story.id])).rowCount,0);
+  assert.equal((await runtime.query('SELECT status FROM public.content_abuse_reports WHERE id=$1',[report.id])).rows[0].status,'hidden');
   const expired=await runtime.query(`INSERT INTO public.stories(author_id,media_url,media_type,location,
     location_h3_r4,location_h3_r5,location_h3_r6,location_h3_r7,location_h3_r8,location_h3_r9,location_h3_r10,approx_lat,approx_lng,expires_at)
     VALUES ($1,'https://example.invalid/expired.jpg','image',ST_SetSRID(ST_MakePoint(0,0),4326)::geography,
@@ -62,8 +65,11 @@ async function verifyXp(runtime,a) {
     VALUES ($1,$2,$2,1) ON CONFLICT(user_id) DO UPDATE SET
     total_xp=user_gamification.total_xp+EXCLUDED.total_xp,spendable_xp=user_gamification.spendable_xp+EXCLUDED.spendable_xp`;
   await runtime.query(upsert,[a,100]);
+  const secondKey=randomUUID();
+  assert.equal((await runtime.query("INSERT INTO public.xp_events(user_id,reason,amount,dedupe_key) VALUES ($1,'wave.reciprocated',10,$2) RETURNING id",[a,secondKey])).rowCount,1);
   await runtime.query(upsert,[a,10]);
-  assert.equal((await runtime.query('SELECT SUM(amount)::int AS xp FROM public.xp_events WHERE user_id=$1',[a])).rows[0].xp,100);
+  assert.deepEqual((await runtime.query('SELECT total_xp,spendable_xp FROM public.user_gamification WHERE user_id=$1',[a])).rows[0],{total_xp:110,spendable_xp:110});
+  assert.equal((await runtime.query('SELECT SUM(amount)::int AS xp FROM public.xp_events WHERE user_id=$1',[a])).rows[0].xp,110);
 }
 
 async function verifyGiftsAndWaves(runtime,a,b) {
@@ -72,7 +78,8 @@ async function verifyGiftsAndWaves(runtime,a,b) {
   const {rows:[before]}=await runtime.query('SELECT total_xp,spendable_xp FROM public.user_gamification WHERE user_id=$1 FOR UPDATE',[a]);
   assert.equal((await runtime.query('UPDATE public.user_gamification SET spendable_xp=spendable_xp-$2 WHERE user_id=$1 AND spendable_xp >= $2',[a,gift.cost_xp])).rowCount,1);
   const {rows:[sent]}=await runtime.query('INSERT INTO public.gifts(sender_id,recipient_id,gift_id,cost_xp) VALUES ($1,$2,$3,$4) RETURNING id',[a,b,gift.id,gift.cost_xp]);
-  await runtime.query('UPDATE public.gifts SET seen_at=NOW() WHERE id=$1 AND recipient_id=$2',[sent.id,b]);
+  assert.equal((await runtime.query('UPDATE public.gifts SET seen_at=NOW() WHERE id=$1 AND recipient_id=$2 AND seen_at IS NULL',[sent.id,b])).rowCount,1);
+  assert.equal((await runtime.query('UPDATE public.gifts SET seen_at=NOW() WHERE id=$1 AND recipient_id=$2 AND seen_at IS NULL',[sent.id,b])).rowCount,0);
   const {rows:[after]}=await runtime.query('SELECT total_xp,spendable_xp FROM public.user_gamification WHERE user_id=$1',[a]);
   assert.deepEqual(after,{total_xp:before.total_xp,spendable_xp:before.spendable_xp-gift.cost_xp});
   const {rows:[wave]}=await runtime.query("INSERT INTO public.waves(from_user_id,to_user_id,context) VALUES ($1,$2,'map') RETURNING id",[a,b]);
@@ -105,6 +112,8 @@ async function verifyBoundary(owner,runtime) {
     'DELETE FROM public.gifts WHERE false','DELETE FROM public.waves WHERE false',
     'DELETE FROM public.challenge_progress WHERE false','UPDATE public.user_achievements SET unlocked_value=1 WHERE false',
     'DELETE FROM public.users WHERE false','SET ROLE nexus_staging_migrator',
+    'DELETE FROM public.user_achievements WHERE false',
+    'SELECT filename FROM public.schema_migrations',
   ]) await assert.rejects(runtime.query(sql),{code:'42501'});
   const {rows:[acl]}=await owner.query(`
     SELECT count(*)::int AS unexpected FROM pg_roles r CROSS JOIN pg_class c
@@ -123,6 +132,9 @@ async function verifyStoriesGamificationAcl(owner,runtime) {
     'SELECT id FROM public.stories LIMIT 0','SELECT story_id FROM public.story_views LIMIT 0',
     'SELECT story_id FROM public.story_reactions LIMIT 0','SELECT id FROM public.gift_catalog LIMIT 0',
     'SELECT id FROM public.xp_events LIMIT 0','SELECT user_id FROM public.challenge_progress LIMIT 0',
+    'UPDATE public.waves SET responded_at=NOW() WHERE false',
+    'UPDATE public.gifts SET seen_at=NOW() WHERE false',
+    'UPDATE public.user_gamification SET total_xp=0 WHERE false',
   ]) await assert.rejects(runtime.query(sql),{code:'42501'});
   await owner.query(`
     GRANT SELECT, INSERT, UPDATE ON public.stories,public.story_reactions,public.challenge_progress TO nexus_staging_runtime;
@@ -144,7 +156,7 @@ async function verifyStoriesGamificationAcl(owner,runtime) {
   process.stdout.write(JSON.stringify({
     storiesModeration:true,storyViewsReactions:true,storyExpiry:true,xpDedupe:true,xpSummary:true,
     giftWalletLifecycle:true,waveLifecycle:true,challengeCompletion:true,achievementDedupe:true,
-    deniedBeforeGrant:6,negativeRuntimeChecks:17,apiRoleGrantsDenied:true,
+    deniedBeforeGrant:9,negativeRuntimeChecks:19,apiRoleGrantsDenied:true,
     disposition:'DISPOSABLE_BC_ACL_CANDIDATE_ONLY',
   })+'\n');
 }

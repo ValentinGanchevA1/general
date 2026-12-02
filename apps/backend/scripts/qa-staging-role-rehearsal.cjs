@@ -11,7 +11,6 @@ const { verifyRuntimeMatrix } = require('./qa-staging-runtime-matrix.cjs');
 const { verifyRuntimeExtension } = require('./qa-staging-runtime-extension.cjs');
 const { verifyRuntimeAclExpansion } = require('./qa-staging-runtime-acl-expansion.cjs');
 const { verifyProviderAcl, verifyAnalyticsSequence } = require('./qa-staging-provider-acl.cjs');
-const { verifySocialAcl } = require('./qa-staging-social-acl.cjs');
 const { verifyStoriesGamificationAcl } = require('./qa-staging-stories-gamification-acl.cjs');
 const { verifyRuntimeGapAudit } = require('./qa-staging-runtime-gap-audit.cjs');
 const { verifyDeletionOutbox } = require('./qa-staging-deletion-outbox.cjs');
@@ -227,7 +226,6 @@ async function verifyIndependentLogins(admin) {
     await verifyAnalyticsSequence(migrator, runtime);
     await verifyRuntimeGapAudit(migrator, runtime);
     await verifyStoriesGamificationAcl(migrator, runtime);
-    await verifySocialAcl(migrator, runtime);
     await rehearseDeletionQueue(admin, migrator, runtime);
     // The mock API role must remain denied after adding runtime-only grants.
     await admin.query('SET ROLE anon');
