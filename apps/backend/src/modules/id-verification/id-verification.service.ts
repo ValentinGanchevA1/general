@@ -263,8 +263,12 @@ export class IdVerificationService {
     // Atomic conditional update: prevents double-process race between two admins.
     // Notification stays outside the transaction (side-effect convention).
     const result = await (await securityDb(this.security, this.db, 'reviewer')).transaction(async (manager) => {
+      // TypeORM PostgreSQL raw UPDATE returns [rows, rowCount], even for zero rows.
+      // A top-level SELECT returns only rows, so a lost conditional update cannot
+      // accidentally advance users or emit a second decision.
       const updated = await manager.query<{ id: string }[]>(
-        `UPDATE user_id_verifications
+        `WITH changed AS (
+         UPDATE user_id_verifications
          SET status = $1::id_verification_status,
              reviewed_by = $2::uuid,
              reviewed_at = now(),
@@ -277,11 +281,12 @@ export class IdVerificationService {
              ORDER BY created_at DESC
              LIMIT 1
            )
-         RETURNING id`,
+         RETURNING id)
+         SELECT id FROM changed`,
         [newStatus, adminId, rejectionReason, targetUserId],
       );
 
-      if (!updated[0]) {
+      if (!updated[0]?.id) {
         const existing = await manager.query<{ id: string; status: string }[]>(
           `SELECT id, status FROM user_id_verifications
            WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,

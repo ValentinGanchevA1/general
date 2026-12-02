@@ -2,7 +2,7 @@
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { getDataSourceToken } from '@nestjs/typeorm';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 
 import { IdVerificationService } from './id-verification.service';
 import type { SubmitIdVerificationDto } from './dto/submit-id-verification.dto';
@@ -240,6 +240,8 @@ describe('IdVerificationService', () => {
 
       expect(res).toEqual({ status: 'verified', verificationId: 'v1' });
 
+      expect(query.mock.calls[0]![0]).toMatch(/WITH changed AS\s*\(/);
+      expect(query.mock.calls[0]![0]).toContain('SELECT id FROM changed');
       const reviewParams = query.mock.calls[0]![1] as unknown[];
       expect(reviewParams).toEqual(['verified', 'admin1', null, 'u1']);
 
@@ -274,6 +276,30 @@ describe('IdVerificationService', () => {
         userId: 'u1',
         status: 'rejected',
       });
+    });
+
+    it('returns the original result on retry without updating the user or notifying again', async () => {
+      query.mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 'v1', status: 'verified' }])
+        .mockResolvedValueOnce([{ id: 'v1', status: 'verified' }]);
+      await expect(service.decideVerificationIdempotent('admin1', 'u1', { decision: 'approved' }))
+        .resolves.toEqual({ status: 'verified', verificationId: 'v1' });
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(query.mock.calls.some(call => String(call[0]).includes('UPDATE users'))).toBe(false);
+      expect(notifyIdVerificationDecided).not.toHaveBeenCalled();
+      expect(emitVerificationUpdate).not.toHaveBeenCalled();
+    });
+
+    it('rejects a contradictory retry without mutating the user or notifying again', async () => {
+      query.mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 'v1', status: 'verified' }])
+        .mockResolvedValueOnce([{ id: 'v1', status: 'verified' }]);
+      await expect(service.decideVerificationIdempotent('admin1', 'u1', { decision: 'rejected', reason: 'synthetic' }))
+        .rejects.toBeInstanceOf(ConflictException);
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(query.mock.calls.some(call => String(call[0]).includes('UPDATE users'))).toBe(false);
+      expect(notifyIdVerificationDecided).not.toHaveBeenCalled();
+      expect(emitVerificationUpdate).not.toHaveBeenCalled();
     });
 
     it('throws BadRequest when concurrent decide already consumed the pending row', async () => {

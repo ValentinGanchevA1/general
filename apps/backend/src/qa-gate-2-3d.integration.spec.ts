@@ -436,9 +436,13 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await request('GET','/admin/verifications/pending/'+b.user.id,200,at);
     const decide='/admin/verifications/pending/'+b.user.id+'/decide';
     await request('POST',decide,403,bt,{decision:'approved'});
-    await request('POST',decide,201,at,{decision:'approved'});
-    await request('POST',decide,201,at,{decision:'approved'});
+    const approval=await request<{status:string;verificationId:string}>('POST',decide,201,at,{decision:'approved'});
+    expect(approval).toEqual({status:'verified',verificationId:verification.id});
+    const [approvedRow]=await reviewer.query<Array<{status:string;reviewed_at:Date;reviewed_by:string;rejection_reason:string|null}>>('SELECT status,reviewed_at,reviewed_by,rejection_reason FROM user_id_verifications WHERE id=$1',[verification.id]);
+    expect(approvedRow).toMatchObject({status:'verified',reviewed_by:a.user.id,rejection_reason:null});
+    expect(await request('POST',decide,201,at,{decision:'approved'})).toEqual(approval);
     await request('POST',decide,409,at,{decision:'rejected',reason:'synthetic'});
+    expect((await reviewer.query('SELECT status,reviewed_at,reviewed_by,rejection_reason FROM user_id_verifications WHERE id=$1',[verification.id]))[0]).toEqual(approvedRow);
     expect((await db.query('SELECT id_verification_status,verification_level FROM users WHERE id=$1',[b.user.id]))[0]).toEqual({id_verification_status:'verified',verification_level:'id'});
     const secondSubmission=await request<{verificationId:string}>('POST','/verification/id/submit',201,ct,media);
     await request('POST','/admin/verifications/pending/'+outsider.user.id+'/decide',201,at,{decision:'rejected',reason:'synthetic'});
