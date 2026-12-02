@@ -315,7 +315,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         { provide: FriendsService, useValue: friends },
         {
           provide: JwtService,
-          useValue: { verify: jest.fn((token: string) => ({ sub: token })) },
+          useValue: { verify: jest.fn((token: string) => ({ sub: token, exp: Math.floor(Date.now() / 1000) + 3600 })) },
         },
         { provide: getDataSourceToken(), useValue: { query: dbQuery } },
       ],
