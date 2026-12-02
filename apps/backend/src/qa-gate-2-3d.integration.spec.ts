@@ -311,7 +311,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const viewport={sw:{lat:43.17,lng:27.87},ne:{lat:43.23,lng:27.93}};
     const discovery={viewport,zoom:16,kinds:['event','listing']};
     const visible=await request<DiscoveryResponse>('POST','/discovery/nearby',200,bt,discovery);
-    expect(visible.points.map(p=>p.id)).toEqual(expect.arrayContaining([event.id,listing.id]));
+    expect(visible.points.filter(p=>p.kind!=='cluster').map(p=>p.id)).toEqual(expect.arrayContaining([event.id,listing.id]));
     // Seed a matched DM as a setup fixture; opening and sending use real endpoints.
     const [dm]=await db.query<Array<{id:string}>>("INSERT INTO conversations(participant_ids,status,initiated_by) VALUES($1::uuid[],'accepted',$2) RETURNING id",[[a.user.id,b.user.id].sort(),a.user.id]);
     expect(dm?.id).toBeTruthy();
