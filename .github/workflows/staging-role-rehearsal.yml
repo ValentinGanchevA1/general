@@ -5,6 +5,10 @@ on:
     paths:
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
+      - 'apps/backend/scripts/qa-gate-2-4a1-*'
+      - 'apps/backend/src/config/security-data-sources*'
+      - 'apps/backend/src/modules/content-reports/**'
+      - 'apps/backend/src/modules/stories/**'
       - 'apps/backend/src/qa-gate-2-3d.integration.spec.ts'
       - 'apps/backend/scripts/qa-staging-runtime-matrix.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-extension.cjs'
