@@ -22,7 +22,12 @@ describe('Redis startup safety', () => {
     const client = createRedisClient({ lazyConnect: true }, { REDIS_HOST: '127.0.0.1', REDIS_PORT: String(port) });
     try {
       await expect(connectRedisForStartup([client], 150)).rejects.toThrow('required dependency unavailable');
-      expect(['end', 'close']).toContain(client.status);
+      // disconnect() initiates socket closure asynchronously; wait for terminal state.
+      const deadline = Date.now() + 1_000;
+      while (client.status !== 'end' && Date.now() < deadline) {
+        await new Promise<void>(resolve => setTimeout(resolve, 10));
+      }
+      expect(client.status).toBe('end');
     } finally {
       client.disconnect();
       for (const socket of sockets) socket.destroy();
