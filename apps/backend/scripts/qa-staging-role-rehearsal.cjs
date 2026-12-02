@@ -10,6 +10,7 @@ const { run } = require('./migrate.js');
 const { verifyRuntimeMatrix } = require('./qa-staging-runtime-matrix.cjs');
 const { verifyRuntimeExtension } = require('./qa-staging-runtime-extension.cjs');
 const { verifyRuntimeAclExpansion } = require('./qa-staging-runtime-acl-expansion.cjs');
+const { verifyProviderAcl, verifyAnalyticsSequence } = require('./qa-staging-provider-acl.cjs');
 const { verifyDeletionOutbox } = require('./qa-staging-deletion-outbox.cjs');
 
 const assert = require('node:assert/strict');
@@ -77,9 +78,14 @@ async function verifyFresh(client) {
 
 async function prepareRoles(client) {
   await client.query(`
-    CREATE EXTENSION IF NOT EXISTS postgis;
-    CREATE EXTENSION IF NOT EXISTS pgcrypto;
-    CREATE EXTENSION IF NOT EXISTS citext;
+    -- Fresh, verified disposable database only. Reinstall image-provided
+    -- PostGIS in the provider-style schema, without CASCADE.
+    DROP EXTENSION IF EXISTS postgis_topology;
+    DROP EXTENSION IF EXISTS postgis;
+    CREATE SCHEMA extensions;
+    CREATE EXTENSION postgis WITH SCHEMA extensions;
+    CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+    CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA extensions;
     CREATE ROLE nexus_staging_migrator NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
     CREATE ROLE nexus_staging_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
     CREATE ROLE anon NOLOGIN;
@@ -87,6 +93,10 @@ async function prepareRoles(client) {
     CREATE ROLE service_role NOLOGIN;
     REVOKE CREATE ON SCHEMA public FROM PUBLIC;
     GRANT USAGE, CREATE ON SCHEMA public TO nexus_staging_migrator;
+    GRANT USAGE ON SCHEMA extensions TO nexus_staging_migrator;
+    REVOKE CREATE ON SCHEMA extensions FROM PUBLIC;
+    ALTER ROLE nexus_staging_migrator IN DATABASE nexa_qa_bootstrap SET search_path = public, extensions;
+    ALTER ROLE nexus_staging_runtime IN DATABASE nexa_qa_bootstrap SET search_path = public, extensions;
     GRANT USAGE ON SCHEMA public TO nexus_staging_runtime, anon, authenticated, service_role;
     -- Simulate provider-style explicit defaults, then apply the proposed policy.
     ALTER DEFAULT PRIVILEGES FOR ROLE nexus_staging_migrator IN SCHEMA public
@@ -187,7 +197,7 @@ async function verifyIndependentLogins(admin) {
   try {
     await migrator.connect();
     await verifyLogin(migrator, 'nexus_staging_migrator');
-    await migrator.query('SET search_path TO public, pg_catalog');
+    assert.equal((await migrator.query('SHOW search_path')).rows[0].search_path, 'public, extensions');
     await run(migrator);
     const count = await verifySchema(migrator);
     // Explicit representative grant only; no blanket application privileges.
@@ -207,9 +217,11 @@ async function verifyIndependentLogins(admin) {
     } finally {
       await admin.query('RESET ROLE');
     }
+    await verifyProviderAcl(admin, migrator, runtime);
     await verifyRuntimeMatrix(migrator, runtime);
     await verifyRuntimeExtension(migrator, runtime);
     await verifyRuntimeAclExpansion(migrator, runtime);
+    await verifyAnalyticsSequence(migrator, runtime);
     await rehearseDeletionQueue(admin, migrator, runtime);
     // The mock API role must remain denied after adding runtime-only grants.
     await admin.query('SET ROLE anon');
