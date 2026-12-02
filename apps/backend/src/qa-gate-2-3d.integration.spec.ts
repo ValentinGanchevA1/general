@@ -12,6 +12,7 @@ import type { LoginResponse, DiscoveryResponse, AckResult, WorldDefinition } fro
 import { REDIS_CLIENT } from './config/redis.provider';
 import { S3Service } from './common/s3.service';
 import { validateDeletionTarget } from './modules/users/account-deletion-worker';
+import { SecurityDataSources } from './config/security-data-sources';
 
 const NAMESPACE='/realtime';
 interface WireMessageEvent {
@@ -249,7 +250,11 @@ const safe=process.env.GITHUB_ACTIONS==='true' && optedIn
   && safeDb(process.env.DATABASE_URL,'nexus_staging_runtime')
   && safeDb(process.env.ACCOUNT_DELETION_DATABASE_URL,'nexus_staging_deletion_worker')
   && process.env.REDIS_URL==='redis://127.0.0.1:6379/15'
-  && process.env.ACCOUNT_DELETION_REQUIRE_WORKER==='true';
+  && process.env.ACCOUNT_DELETION_REQUIRE_WORKER==='true'
+  && process.env.NEXUS_REQUIRE_SCOPED_SECURITY_DB==='true'
+  && safeDb(process.env.MODERATION_DATABASE_URL,'nexus_staging_moderator')
+  && safeDb(process.env.ID_REVIEW_DATABASE_URL,'nexus_staging_id_reviewer')
+  && safeDb(process.env.VERIFICATION_DATABASE_URL,'nexus_staging_verification_worker');
 if(optedIn && !safe) throw new Error('Gate 2.3D refuses non-disposable configuration');
 const suite=safe?describe:describe.skip;
 jest.setTimeout(120000);
@@ -268,6 +273,7 @@ describe('account-deletion worker URL boundary (offline)',()=>{
 suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   let app:INestApplication|undefined;
   let db:DataSource;
+  let security:SecurityDataSources;
   let redis:Redis|undefined;
   const redisClients:Redis[]=[];
   let origin:string;
@@ -288,7 +294,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await redis.ping();
     const moduleRef=await Test.createTestingModule({imports:[AppModule]})
       .overrideProvider(REDIS_CLIENT).useValue(redis)
-      .overrideProvider(S3Service).useValue({deleteUserObjects:mediaCleanup,mediaReadUrl:jest.fn(async(url:string)=>url)})
+      .overrideProvider(S3Service).useValue({deleteUserObjects:mediaCleanup,mediaReadUrl:jest.fn(async(url:string)=>url),uploadVerificationBuffer:jest.fn(async(id:string,kind:string)=>'qa-fixture/'+id+'/'+kind),verificationReadUrl:jest.fn(async(key:string)=>'https://example.invalid/'+key),deleteObjectsByKeys:jest.fn(async()=>undefined)})
       .compile();
     app=moduleRef.createNestApplication();
     app.setGlobalPrefix('api/v1');
@@ -298,6 +304,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     if(!address||typeof address==='string')throw new Error('Expected loopback HTTP address');
     origin='http://127.0.0.1:'+address.port;
     db=moduleRef.get<DataSource>(getDataSourceToken());
+    security=moduleRef.get(SecurityDataSources);
     expect((await db.query("SELECT current_database() AS db,current_user::text AS role,session_user::text AS login"))[0]).toEqual({db:'nexa_qa_bootstrap',role:'nexus_staging_runtime',login:'nexus_staging_runtime'});
   });
   afterAll(async()=>{
@@ -308,6 +315,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
         for(const client of redisClients)client.disconnect();
         if(db?.isInitialized)await db.destroy();
       }
+      delete process.env.ADMIN_USER_IDS;
       await sleep(50);
       // Aggregate resource types only: never URLs, credentials or user data.
       process.stdout.write('Gate 2.3D teardown resources: '+JSON.stringify(process.getActiveResourcesInfo().sort())+'\n');
@@ -385,7 +393,28 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await Promise.all(clients.map(client => client.close()));
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
-    const [verification]=await db.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status,reviewed_by) VALUES($1,'qa-fixture','qa-fixture','verified',$2) RETURNING id",[b.user.id,a.user.id]);
+    process.env.ADMIN_USER_IDS=a.user.id;
+    const reviewer=await security.get(db,'reviewer');
+    const writer=await security.get(db,'verification');
+    expect((await reviewer.query("SELECT session_user::text AS login"))[0].login).toBe('nexus_staging_id_reviewer');
+    expect((await writer.query("SELECT session_user::text AS login"))[0].login).toBe('nexus_staging_verification_worker');
+    const media={selfie:'YQ==',selfieContentType:'image/jpeg',idFront:'Yg==',idFrontContentType:'image/jpeg'};
+    const submitted=await request<{status:string;verificationId:string}>('POST','/verification/id/submit',201,bt,media);
+    expect(submitted.status).toBe('pending');
+    const verification={id:submitted.verificationId};
+    expect((await reviewer.query('SELECT status,reviewed_by FROM user_id_verifications WHERE id=$1',[verification.id]))[0]).toEqual({status:'pending',reviewed_by:null});
+    await request('GET','/admin/verifications/pending',403,bt);
+    await request('GET','/admin/verifications/pending',200,at);
+    await request('GET','/admin/verifications/pending/'+b.user.id,200,at);
+    const decide='/admin/verifications/pending/'+b.user.id+'/decide';
+    await request('POST',decide,403,bt,{decision:'approved'});
+    await request('POST',decide,201,at,{decision:'approved'});
+    await request('POST',decide,201,at,{decision:'approved'});
+    await request('POST',decide,409,at,{decision:'rejected',reason:'synthetic'});
+    expect((await db.query('SELECT id_verification_status,verification_level FROM users WHERE id=$1',[b.user.id]))[0]).toEqual({id_verification_status:'verified',verification_level:'id'});
+    const secondSubmission=await request<{verificationId:string}>('POST','/verification/id/submit',201,ct,media);
+    await request('POST','/admin/verifications/pending/'+outsider.user.id+'/decide',201,at,{decision:'rejected',reason:'synthetic'});
+    expect((await reviewer.query('SELECT status,rejection_reason FROM user_id_verifications WHERE id=$1',[secondSubmission.verificationId]))[0]).toEqual({status:'rejected',rejection_reason:'synthetic'});
     // Chat records analytics asynchronously using the real HMAC subject.
     // Wait for that specific event and reuse the canonical subject, not a
     // competing synthetic primary key. Also exercise the actual ingest API.
@@ -413,7 +442,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect((await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).length).toBe(0);
     expect((await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).length).toBe(1);
     expect((await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).length).toBe(0);
-    expect((await db.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification!.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
+    expect((await reviewer.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
     expect((await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).length).toBe(0);
     expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(0);
     await request('GET','/worlds',401,at);
