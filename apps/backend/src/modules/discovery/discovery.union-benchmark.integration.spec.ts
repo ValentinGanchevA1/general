@@ -13,6 +13,7 @@ import { JwtModule, JwtService } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { getDataSourceToken } from '@nestjs/typeorm';
 import * as h3 from 'h3-js';
 import Redis from 'ioredis';
 import { DataSource } from 'typeorm';
@@ -130,7 +131,7 @@ suite('Discovery on actual 0063 user/event/listing UNION view', () => {
         id uuid PRIMARY KEY, display_name text NOT NULL, avatar_url text,
         verification_level text NOT NULL, id_verification_status text,
         visibility text NOT NULL, location geography(Point,4326),
-        ${h3Columns}, deleted_at timestamptz
+        ${h3Columns}, deleted_at timestamptz, auth_version integer NOT NULL DEFAULT 0
       );
       CREATE TABLE events (
         id uuid PRIMARY KEY, host_id uuid REFERENCES users(id),
@@ -998,6 +999,7 @@ suite('Discovery on actual 0063 user/event/listing UNION view', () => {
         controllers: [DiscoveryController],
         providers: [
           JwtStrategy,
+          { provide: getDataSourceToken(), useValue: db },
           { provide: DiscoveryService, useValue: live },
           { provide: PlaceMapDiscoveryService, useValue: { nearby: async () => ({}) } },
         ],
