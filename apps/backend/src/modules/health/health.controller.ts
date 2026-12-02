@@ -1,4 +1,5 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import { RedisReadinessService } from '../../config/redis-readiness.service';
 import { SkipThrottle } from '@nestjs/throttler';
 
 /**
@@ -11,6 +12,14 @@ import { SkipThrottle } from '@nestjs/throttler';
 @Controller('health')
 @SkipThrottle()
 export class HealthController {
+  constructor(private readonly redisReadiness: RedisReadinessService) {}
+
+  @Get('ready')
+  ready(): { status: 'ok' } {
+    if (!this.redisReadiness.isReady()) throw new ServiceUnavailableException('Redis not ready');
+    return { status: 'ok' };
+  }
+
   @Get()
   check(): { status: 'ok'; uptime: number; timestamp: string } {
     return {

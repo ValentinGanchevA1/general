@@ -50,6 +50,10 @@ export class RedisIoAdapter extends IoAdapter {
     }
   }
 
+  isRedisReady(): boolean {
+    return this.publisher?.status === 'ready' && this.subscriber?.status === 'ready';
+  }
+
   override createIOServer(
     port: Parameters<IoAdapter['createIOServer']>[0],
     options?: Parameters<IoAdapter['createIOServer']>[1],
