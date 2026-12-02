@@ -15,8 +15,8 @@ export class HealthController {
   constructor(private readonly redisReadiness: RedisReadinessService) {}
 
   @Get('ready')
-  ready(): { status: 'ok' } {
-    if (!this.redisReadiness.isReady()) throw new ServiceUnavailableException('Redis not ready');
+  async ready(): Promise<{ status: 'ok' }> {
+    if (!await this.redisReadiness.probe()) throw new ServiceUnavailableException('Redis not ready');
     return { status: 'ok' };
   }
 

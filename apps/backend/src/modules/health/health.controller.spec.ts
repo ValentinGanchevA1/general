@@ -4,10 +4,10 @@ import { RedisReadinessService } from '../../config/redis-readiness.service';
 
 describe('HealthController', () => {
   it('keeps liveness independent of Redis and readiness fail-closed', async () => {
-    const isReady = jest.fn().mockReturnValue(false);
+    const probe = jest.fn().mockResolvedValue(false);
     const module = await Test.createTestingModule({
       controllers: [HealthController],
-      providers: [{ provide: RedisReadinessService, useValue: { isReady } }],
+      providers: [{ provide: RedisReadinessService, useValue: { probe } }],
     }).compile();
     try {
       const controller = module.get(HealthController);
@@ -15,10 +15,10 @@ describe('HealthController', () => {
       expect(res.status).toBe('ok');
       expect(res.uptime).toBeGreaterThanOrEqual(0);
       expect(new Date(res.timestamp).toISOString()).toBe(res.timestamp);
-      expect(isReady).not.toHaveBeenCalled();
-      expect(() => controller.ready()).toThrow('Redis not ready');
-      isReady.mockReturnValue(true);
-      expect(controller.ready()).toEqual({ status: 'ok' });
+      expect(probe).not.toHaveBeenCalled();
+      await expect(controller.ready()).rejects.toThrow('Redis not ready');
+      probe.mockResolvedValue(true);
+      expect(await controller.ready()).toEqual({ status: 'ok' });
     } finally { await module.close(); }
   });
 });

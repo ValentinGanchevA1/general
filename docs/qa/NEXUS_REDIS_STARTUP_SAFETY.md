@@ -7,3 +7,7 @@ Factory and DI provider, Socket.IO publisher/subscriber audited. Production star
 ## REDIS-02 candidate
 
 Initial run e9dcc64: 6/7 workflows and SonarCloud passed; Backend failed because disconnect state transition is asynchronous. Await terminal state with a bounded assertion. Added loopback refused port and protocol-level AUTH rejection / invalid TLS peer tests, provider disconnect on application shutdown, Redis connection-state readiness via GET /api/v1/health/ready (liveness /health unchanged). Readiness is Redis-only, not an active PING or database health check; no Render health-check setting changed. Does not itself prevent all existing local Socket.IO delivery during post-start outage, which remains open pending privacy design and outage integration testing. No production recovery claimed.
+
+## REDIS-03 first batch
+
+REDIS-02 Main CI failed on stalled TCP cleanup (997 passed, 1 failed, 27 skipped). Force destroy the captured transport after disconnect on startup failure, and drain the loopback fixture's input. Correct RESP CRLF in AUTH fixture. Active primary Redis readiness PING bounded at 500 ms, sharing concurrent probes; add Nest shutdown regression. Readiness timeout does not cancel an in-flight Redis command; adapter state still connection-only. Mid-session transport isolation and two-node interruption tests remain open. No deployment or remote SQL.

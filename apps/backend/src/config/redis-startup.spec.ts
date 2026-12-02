@@ -31,8 +31,9 @@ describe('Redis startup safety', () => {
     const server = createServer(socket => {
       sockets.add(socket);
       socket.on('close', () => sockets.delete(socket));
+      socket.resume();
       socket.on('error', () => undefined);
-      socket.once('data', () => socket.end(mode === 'auth' ? '-WRONGPASS invalid credentials\\r\\n' : 'not a TLS record'));
+      socket.once('data', () => socket.end(mode === 'auth' ? '-WRONGPASS invalid credentials\r\n' : 'not a TLS record'));
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const port = (server.address() as AddressInfo).port;
