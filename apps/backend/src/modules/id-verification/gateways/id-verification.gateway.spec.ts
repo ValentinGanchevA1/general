@@ -97,24 +97,58 @@ describe('IdVerificationGateway admin authorization', () => {
     expect(disconnect).toHaveBeenCalledWith(true);
   });
 
-  it('emits verification updates only to the admins room', () => {
+  const update = { id: 'verification-1', userId: 'user-1', status: 'pending' as const };
+
+  function deliveryHarness() {
+    const subject = '11111111-1111-4111-8111-111111111111';
+    const sessionEpoch = { subject, version: 3, expiresAt: Math.floor(Date.now() / 1000) + 3600 };
+    const sockets = [
+      { id: 'current', data: { sessionEpoch }, disconnect: jest.fn() },
+      { id: 'stale', data: { sessionEpoch: { ...sessionEpoch, version: 2 } }, disconnect: jest.fn() },
+      { id: 'expired', data: { sessionEpoch: { ...sessionEpoch, expiresAt: 1 } }, disconnect: jest.fn() },
+      { id: 'missing', data: {}, disconnect: jest.fn() },
+    ];
+    query.mockResolvedValue([{ id: subject, auth_version: 3 }]);
     const roomEmit = jest.fn();
     const to = jest.fn().mockReturnValue({ emit: roomEmit });
-    const globalEmit = jest.fn();
-    gateway.server = { to, emit: globalEmit } as unknown as IdVerificationGateway['server'];
+    const room = { fetchSockets: jest.fn().mockResolvedValue(sockets), disconnectSockets: jest.fn() };
+    gateway.server = { to, in: jest.fn().mockReturnValue(room), local: { in: jest.fn().mockReturnValue(room) } } as unknown as IdVerificationGateway['server'];
+    return { sockets, to, roomEmit, room };
+  }
 
-    gateway.emitVerificationUpdate({
-      id: 'verification-1',
-      userId: 'user-1',
-      status: 'pending',
-    });
+  it('delivers only to current authorized admin sockets, not the broad room', async () => {
+    const { to, roomEmit } = deliveryHarness();
+    await gateway.deliverVerificationUpdate(update);
+    expect(to).toHaveBeenCalledTimes(1);
+    expect(to).toHaveBeenCalledWith('current');
+    expect(roomEmit).toHaveBeenCalledWith('verification:updated', update);
+  });
 
-    expect(to).toHaveBeenCalledWith('admins');
-    expect(roomEmit).toHaveBeenCalledWith('verification:updated', {
-      id: 'verification-1',
-      userId: 'user-1',
-      status: 'pending',
-    });
-    expect(globalEmit).not.toHaveBeenCalled();
+  it('denies delivery after admin allowlist removal', async () => {
+    const { to } = deliveryHarness();
+    process.env.ADMIN_USER_IDS = '';
+    await gateway.deliverVerificationUpdate(update);
+    expect(to).not.toHaveBeenCalled();
+  });
+
+  it('denies delivery when credential storage fails', async () => {
+    const { to } = deliveryHarness();
+    query.mockRejectedValueOnce(new Error('private database detail'));
+    await gateway.deliverVerificationUpdate(update);
+    expect(to).not.toHaveBeenCalled();
+  });
+
+  it('evicts stale, expired and missing admin sessions', async () => {
+    const { sockets } = deliveryHarness();
+    await gateway.sweepAdminSessions();
+    expect(sockets[0]!.disconnect).not.toHaveBeenCalled();
+    for (const socket of sockets.slice(1)) expect(socket.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('disconnects local admin room on credential lookup outage', async () => {
+    const { room } = deliveryHarness();
+    query.mockRejectedValueOnce(new Error('private database detail'));
+    await gateway.sweepAdminSessions();
+    expect(room.disconnectSockets).toHaveBeenCalledWith(true);
   });
 });
