@@ -11,7 +11,8 @@ import {
 import { Server, Socket } from 'socket.io';
 import type { VerificationUpdatedEvent } from '@g88/shared';
 import { corsOrigins } from '../../../common/cors-origins';
-import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../../auth/access-token-epoch';
+import { assertCurrentAccessTokenEpoch } from '../../auth/access-token-epoch';
+import { parseSocketSessionEpoch } from '../../../realtime/socket-session-epoch';
 import { isAdminUserId } from '../admin.guard';
 
 /**
@@ -52,7 +53,7 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
       const payload: unknown = this.jwt.verify(token, {
         secret: process.env.JWT_SECRET!,
       });
-      const epoch = parseAccessTokenEpoch(payload);
+      const epoch = parseSocketSessionEpoch(payload);
       if (!isAdminUserId(epoch.subject)) {
         this.rejectConnection(client, 'non-admin subject');
         return;
@@ -62,6 +63,12 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
       if (!client.connected) return;
       await client.join('admins');
       await assertCurrentAccessTokenEpoch(this.db, epoch);
+      if (!client.connected) return;
+      if (epoch.expiresAt <= Math.floor(Date.now() / 1000)) {
+        client.disconnect(true);
+        return;
+      }
+      client.data.sessionEpoch = epoch;
     } catch {
       this.rejectConnection(client, 'invalid token');
     }
