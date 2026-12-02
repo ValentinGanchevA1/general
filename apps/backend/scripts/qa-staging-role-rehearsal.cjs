@@ -96,7 +96,7 @@ async function prepareRoles(client) {
     GRANT USAGE ON SCHEMA extensions TO nexus_staging_migrator;
     REVOKE CREATE ON SCHEMA extensions FROM PUBLIC;
     ALTER ROLE nexus_staging_migrator IN DATABASE nexa_qa_bootstrap SET search_path = public, extensions;
-    ALTER ROLE nexus_staging_runtime IN DATABASE nexa_qa_bootstrap SET search_path = public, extensions;
+    ALTER ROLE nexus_staging_runtime IN DATABASE nexa_qa_bootstrap SET search_path = pg_catalog, public, extensions, pg_temp;
     GRANT USAGE ON SCHEMA public TO nexus_staging_runtime, anon, authenticated, service_role;
     -- Simulate provider-style explicit defaults, then apply the proposed policy.
     ALTER DEFAULT PRIVILEGES FOR ROLE nexus_staging_migrator IN SCHEMA public
