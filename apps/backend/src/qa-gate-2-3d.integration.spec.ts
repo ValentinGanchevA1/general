@@ -394,6 +394,19 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
     process.env.ADMIN_USER_IDS=a.user.id;
+    const moderator=await security.get(db,'moderator');
+    expect((await moderator.query("SELECT session_user::text AS login"))[0].login).toBe('nexus_staging_moderator');
+    await request('POST','/reports',201,bt,{targetType:'user',targetId:outsider.user.id,reason:'spam'});
+    await request('POST','/reports',201,bt,{targetType:'user',targetId:outsider.user.id,reason:'spam'});
+    await request('GET','/admin/content-reports',403,bt);
+    const queue=await request<{items:Array<{id:string;reporterId:string;targetId:string;status:string}>}>('GET','/admin/content-reports',200,at);
+    const reports=queue.items.filter(item=>item.reporterId===b.user.id&&item.targetId===outsider.user.id);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.status).toBe('open');
+    await request('POST','/admin/content-reports/'+reports[0]!.id+'/decide',403,bt,{decision:'dismiss'});
+    await request('POST','/admin/content-reports/'+reports[0]!.id+'/decide',201,at,{decision:'review',note:'synthetic review'});
+    await request('POST','/reports',201,bt,{targetType:'user',targetId:outsider.user.id,reason:'spam'});
+    expect((await moderator.query("SELECT status,reason FROM content_abuse_reports WHERE id=$1",[reports[0]!.id]))[0]).toEqual({status:'reviewed',reason:'spam'});
     const reviewer=await security.get(db,'reviewer');
     const writer=await security.get(db,'verification');
     expect((await reviewer.query("SELECT session_user::text AS login"))[0].login).toBe('nexus_staging_id_reviewer');
