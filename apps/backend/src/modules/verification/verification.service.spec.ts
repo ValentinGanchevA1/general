@@ -9,6 +9,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 
+import { Twilio } from 'twilio';
 import { VerificationService } from './verification.service';
 import { UsersService } from '../users/users.service';
 import { REDIS_CLIENT } from '../../config/redis.provider';
@@ -261,6 +262,17 @@ describe('VerificationService', () => {
       query.mockResolvedValueOnce([{ email: 'fixture@example.invalid', verification_level: 'none', email_verified_at: null }]);
     });
 
+    it('fails closed when the provider constructor throws before delivery', async () => {
+      const constructor = Twilio as unknown as jest.Mock;
+      constructor.mockImplementationOnce(() => { throw new Error('fixture-token initialization detail'); });
+      await expect(service.startEmail('fixture-user')).rejects.toMatchObject({
+        status: 503,
+        response: { code: 'verification.unavailable' },
+      });
+      expect(mockTwilioCreate).not.toHaveBeenCalled();
+      expect(redis.setex).not.toHaveBeenCalled();
+    });
+
     it('returns the email channel when the provider accepts the request', async () => {
       mockTwilioCreate.mockResolvedValueOnce({ status: 'pending' });
       await expect(service.startEmail('fixture-user')).resolves.toMatchObject({ sent: true, channel: 'email' });
@@ -313,7 +325,7 @@ describe('VerificationService', () => {
       process.env.ALLOW_DEV_VERIFICATION = 'true';
       query.mockResolvedValueOnce([{ email: 'fixture@example.invalid', verification_level: 'none', email_verified_at: null }]);
       redis.get.mockResolvedValueOnce('123456');
-      await expect(service.checkEmail('u1', '123456')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.checkEmail('u1', '123456')).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(redis.get).not.toHaveBeenCalled();
       expect(query).toHaveBeenCalledTimes(1);
     });
@@ -361,7 +373,7 @@ describe('VerificationService', () => {
       process.env.ALLOW_DEV_EMAIL_OTP = 'true';
       query.mockResolvedValueOnce([{ email: 'a@b.co', verification_level: 'none', email_verified_at: null }]);
       redis.get.mockResolvedValueOnce(null);
-      await expect(service.checkEmail('u1', '000000')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.checkEmail('u1', '000000')).rejects.toBeInstanceOf(ServiceUnavailableException);
     });
 
     it('rejects wrong code', async () => {
