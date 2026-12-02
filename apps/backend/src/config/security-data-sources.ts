@@ -36,10 +36,36 @@ export function validateSecurityTarget(runtimeRaw: string, scopedRaw: string, sc
   } catch { throw unavailable(); }
 }
 
-/** Opt-in compatibility only; a configured or required scope never falls back. */
+/** A partial or malformed configuration must never silently use the runtime. */
+function scopedMode(): boolean {
+  const flag = process.env.NEXUS_REQUIRE_SCOPED_SECURITY_DB;
+  if (flag !== undefined && flag !== 'true' && flag !== 'false') throw unavailable();
+  return flag === 'true' || Object.values(SCOPES).some(s => process.env[s.env] !== undefined);
+}
+
+function validateScopedConfiguration(): void {
+  if (!scopedMode()) return;
+  const passwords = new Set<string>();
+  for (const scope of Object.keys(SCOPES) as SecurityScope[]) {
+    const raw = process.env[SCOPES[scope].env]?.trim();
+    if (!raw) throw unavailable();
+    validateSecurityTarget(process.env.DATABASE_URL ?? '', raw, scope);
+    const password = decodeURIComponent(new URL(raw).password);
+    if (passwords.has(password)) throw unavailable();
+    passwords.add(password);
+  }
+  const deletion = process.env.ACCOUNT_DELETION_DATABASE_URL?.trim();
+  if (deletion) {
+    try {
+      if (passwords.has(decodeURIComponent(new URL(deletion).password))) throw unavailable();
+    } catch { throw unavailable(); }
+  }
+}
+
+/** Legacy compatibility only when no scoped configuration is present. */
 export async function securityDb(provider: SecurityDataSources | undefined, runtime: DataSource, scope: SecurityScope): Promise<DataSource> {
   if (provider) return provider.get(runtime, scope);
-  if (process.env.NEXUS_REQUIRE_SCOPED_SECURITY_DB === 'true' || process.env[SCOPES[scope].env]?.trim()) throw unavailable();
+  if (scopedMode()) throw unavailable();
   return runtime;
 }
 
@@ -48,6 +74,7 @@ export class SecurityDataSources implements OnModuleDestroy {
   private readonly connections = new Map<SecurityScope, Promise<DataSource>>();
 
   async get(runtime: DataSource, scope: SecurityScope): Promise<DataSource> {
+    validateScopedConfiguration();
     const raw = process.env[SCOPES[scope].env]?.trim();
     if (!raw) {
       if (process.env.NEXUS_REQUIRE_SCOPED_SECURITY_DB === 'true') throw unavailable();

@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {Client}=require('pg');
 const plan=require('./qa-gate-2-4a1-manifest.json');
+const {verifyGate24a2}=require('./qa-gate-2-4a2-security.cjs');
 const runtime='nexus_staging_runtime';
 const worker='nexus_staging_deletion_worker';
 const roleName=s=>'nexus_staging_'+s;
@@ -107,6 +108,7 @@ async function prepareGate24a1(admin,owner,runtimePassword,deletionPassword){
       [clients.deletion,'SELECT selfie_url FROM public.user_id_verifications LIMIT 0']
     ];
     for(const [c,q] of negative)await deny(c,q);
+    await verifyGate24a2(owner,clients);
     const {rows:[version]}=await admin.query("SELECT extversion FROM pg_extension WHERE extname='postgis'");
     process.stdout.write(JSON.stringify({gate:'2.4A.1',phase:'SQL',postgisVersion:version.extversion,publicTempParity:true,definerOverloadsDenied:3,negativePrivilegeChecks:negative.length,disposition:plan.disposition})+'\n');
   }finally{await Promise.allSettled(Object.values(clients).map(c=>c.end()));}

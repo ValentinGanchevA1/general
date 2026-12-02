@@ -47,7 +47,7 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
     }
 
     try {
-      const payload = this.jwt.verify<JwtPayload>(token, {
+      const payload = this.jwt.verify<JwtPayload & { exp?: number }>(token, {
         secret: process.env.JWT_SECRET!,
       });
       if (!hasAdminScope(payload.sub, 'reviewer')) {
@@ -57,7 +57,8 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
 
       const epoch = parseAccessTokenEpoch(payload);
       await assertCurrentAccessTokenEpoch(this.db, epoch);
-      client.data.reviewerToken = token;
+      if (!Number.isInteger(payload.exp) || payload.exp! <= Date.now() / 1000) throw new Error('invalid expiry');
+      client.data.reviewerSession = { sub: epoch.subject, auth_version: epoch.version, exp: payload.exp };
       await client.join('admins');
     } catch {
       this.rejectConnection(client, 'invalid token');
@@ -75,10 +76,11 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
       const sockets = await this.server.in('admins').fetchSockets();
       await Promise.all(sockets.map(async socket => {
         try {
-          const token: unknown = socket.data.reviewerToken;
-          if (typeof token !== 'string') throw new Error('missing token');
-          const payload = this.jwt.verify<JwtPayload>(token, { secret: process.env.JWT_SECRET! });
-          const epoch = parseAccessTokenEpoch(payload);
+          const session: unknown = socket.data.reviewerSession;
+          if (typeof session !== 'object' || session === null || !('exp' in session) ||
+              typeof session.exp !== 'number' || !Number.isInteger(session.exp) ||
+              session.exp <= Date.now() / 1000) throw new Error('invalid expiry');
+          const epoch = parseAccessTokenEpoch(session);
           if (!hasAdminScope(epoch.subject, 'reviewer')) throw new Error('scope removed');
           await assertCurrentAccessTokenEpoch(this.db, epoch);
           socket.emit('verification:updated', update);
