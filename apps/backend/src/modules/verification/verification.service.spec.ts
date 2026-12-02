@@ -3,6 +3,7 @@ import { DataSource, QueryFailedError } from 'typeorm';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import {
   BadRequestException,
+  Logger,
   ConflictException,
   NotFoundException,
   ServiceUnavailableException,
@@ -11,6 +12,18 @@ import {
 import { VerificationService } from './verification.service';
 import { UsersService } from '../users/users.service';
 import { REDIS_CLIENT } from '../../config/redis.provider';
+
+const mockTwilioCreate = jest.fn();
+const mockTwilioCheck = jest.fn();
+
+jest.mock('twilio', () => ({
+  Twilio: jest.fn().mockImplementation(() => ({
+    verify: { v2: { services: () => ({
+      verifications: { create: mockTwilioCreate },
+      verificationChecks: { create: mockTwilioCheck },
+    }) } },
+  })),
+}));
 
 const ORIGINAL_ENV = process.env;
 
@@ -30,6 +43,8 @@ describe('VerificationService', () => {
     delete process.env.ALLOW_DEV_EMAIL_OTP;
     delete process.env.ALLOW_DEV_PHONE_OTP;
 
+    mockTwilioCreate.mockReset();
+    mockTwilioCheck.mockReset();
     query = jest.fn().mockResolvedValue([]);
     getProfile = jest.fn().mockResolvedValue({ id: 'u1', verificationLevel: 'phone' });
     redis = {
@@ -234,6 +249,47 @@ describe('VerificationService', () => {
       const res = await service.startEmail('u1');
       expect(res.sent).toBe(true);
       expect(redis.setex).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Twilio email provider (isolated mock)', () => {
+    beforeEach(() => {
+      process.env.NODE_ENV = 'production';
+      process.env.TWILIO_ACCOUNT_SID = 'fixture-account';
+      process.env.TWILIO_AUTH_TOKEN = 'fixture-token';
+      process.env.TWILIO_VERIFY_SERVICE_SID = 'fixture-service';
+      query.mockResolvedValueOnce([{ email: 'fixture@example.invalid', verification_level: 'none', email_verified_at: null }]);
+    });
+
+    it('returns the email channel when the provider accepts the request', async () => {
+      mockTwilioCreate.mockResolvedValueOnce({ status: 'pending' });
+      await expect(service.startEmail('fixture-user')).resolves.toMatchObject({ sent: true, channel: 'email' });
+      expect(mockTwilioCreate).toHaveBeenCalledWith({ to: 'fixture@example.invalid', channel: 'email' });
+      expect(redis.setex).not.toHaveBeenCalled();
+    });
+
+    it('returns a generic 503 without leaking provider exception details or issuing an OTP', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      try {
+        mockTwilioCreate.mockRejectedValueOnce(new Error('fixture@example.invalid fixture-user fixture-token OTP=123456'));
+        await expect(service.startEmail('fixture-user')).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'verification.unavailable', message: 'Email verification is temporarily unavailable' },
+        });
+        expect(mockTwilioCreate).toHaveBeenCalledTimes(1);
+        expect(redis.setex).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith('[verify] Email verification provider failed');
+        const captured = JSON.stringify([warn.mock.calls, error.mock.calls, log.mock.calls]);
+        for (const secret of ['fixture@example.invalid', 'fixture-user', 'fixture-token', '123456']) {
+          expect(captured).not.toContain(secret);
+        }
+      } finally {
+        warn.mockRestore();
+        error.mockRestore();
+        log.mockRestore();
+      }
     });
   });
 
