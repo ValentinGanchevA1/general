@@ -1,5 +1,6 @@
 import axios, {
   type AxiosInstance,
+  type AxiosResponse,
   type AxiosRequestConfig,
   type InternalAxiosRequestConfig,
 } from 'axios';
@@ -100,44 +101,45 @@ api.interceptors.response.use(
       !isAuthEndpoint(original.url)
     ) {
       original._retry = true;
-      const generation = original._sessionGeneration;
-      if (generation === undefined || tokenStore.getGeneration() !== generation) {
-        return Promise.reject(toClientError({ statusCode: 0, code: 'session_changed', message: 'Session changed.' }));
-      }
-      const outcome = await refreshOnce(generation);
-      if (tokenStore.getGeneration() !== generation) {
-        return Promise.reject(toClientError({ statusCode: 0, code: 'session_changed', message: 'Session changed.' }));
-      }
-      if (outcome.ok) {
-        if (original.headers) {
-          original.headers.Authorization = `Bearer ${outcome.tokens.accessToken}`;
-        }
-        return api.request(original);
-      }
-      if (outcome.authFailed) {
-        // Refresh token is genuinely invalid → end the session.
-        // Await clear so any listener reading tokens after the event sees null.
-        if (await tokenStore.clearIfCurrent(generation)) authEvents.emit('logout', 'refresh_failed');
-        const normalized = normalizeError(err);
-        reportDiscoveryApiFailure(original.url, normalized);
-        return Promise.reject(toClientError(normalized));
-      }
-      // Transient refresh failure (timeout / offline / 5xx cold-start): keep the
-      // tokens and surface a network-style error so callers (e.g. restoreSession)
-      // don't mistake the original 401 for an auth failure and wipe the session.
-      const transient: ApiError = {
-        statusCode: 0,
-        code: 'refresh_unavailable',
-        message: 'Could not reach the server to refresh your session. Please try again.',
-      };
-      reportDiscoveryApiFailure(original.url, transient);
-      return Promise.reject(toClientError(transient));
+      return retryAfterRefresh(original, err);
     }
     const normalized = normalizeError(err);
     reportDiscoveryApiFailure(original?.url, normalized, axios.isCancel(err));
-    return Promise.reject(toClientError(normalized));
+    throw toClientError(normalized);
   },
 );
+
+async function retryAfterRefresh(original: SessionRequest, err: unknown): Promise<AxiosResponse> {
+  const generation = original._sessionGeneration;
+  if (generation === undefined || tokenStore.getGeneration() !== generation) {
+    throw toClientError({ statusCode: 0, code: 'session_changed', message: 'Session changed.' });
+  }
+  const outcome = await refreshOnce(generation);
+  if (tokenStore.getGeneration() !== generation) {
+    throw toClientError({ statusCode: 0, code: 'session_changed', message: 'Session changed.' });
+  }
+  if (outcome.ok) {
+    if (original.headers) {
+      original.headers.Authorization = `Bearer ${outcome.tokens.accessToken}`;
+    }
+    return api.request(original);
+  }
+  if (outcome.authFailed) {
+    // Only the session that initiated this refresh may be cleared.
+    if (await tokenStore.clearIfCurrent(generation)) authEvents.emit('logout', 'refresh_failed');
+    const normalized = normalizeError(err);
+    reportDiscoveryApiFailure(original.url, normalized);
+    throw toClientError(normalized);
+  }
+  // Preserve credentials on transient failures.
+  const transient: ApiError = {
+    statusCode: 0,
+    code: 'refresh_unavailable',
+    message: 'Could not reach the server to refresh your session. Please try again.',
+  };
+  reportDiscoveryApiFailure(original.url, transient);
+  throw toClientError(transient);
+}
 
 function toClientError(api: ApiError): ApiClientError {
   return new ApiClientError(api);
