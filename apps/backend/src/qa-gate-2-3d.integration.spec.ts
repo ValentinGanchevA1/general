@@ -101,7 +101,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       })
       .overrideProvider(RekognitionService).useValue({analyzeVerification})
       .compile();
-    app=moduleRef.createNestApplication();
+    app=moduleRef.createNestApplication({rawBody:true});
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(new ValidationPipe({whitelist:true,transform:true,forbidNonWhitelisted:true}));
     await app.listen(0,'127.0.0.1');
@@ -133,12 +133,12 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     }
   });
 
-  async function request<T>(method:string,path:string,status:number,token?:string,body?:object):Promise<T>{
+  async function request<T>(method:string,path:string,status:number,token?:string,body?:object,headers:Record<string,string>={}):Promise<T>{
     // Use an explicitly non-pooled local HTTP connection, so test-owned
     // keep-alive sockets cannot keep the Jest child alive after app.close().
     const payload=body?JSON.stringify(body):undefined;
     const response=await new Promise<{status:number;body:string}>((resolve,reject)=>{
-      const req=httpRequest(origin+'/api/v1'+path,{method,agent:false,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{}),...(payload?{'content-length':Buffer.byteLength(payload)}:{})}},res=>{
+      const req=httpRequest(origin+'/api/v1'+path,{method,agent:false,headers:{'content-type':'application/json',...headers,...(token?{authorization:'Bearer '+token}:{}),...(payload?{'content-length':Buffer.byteLength(payload)}:{})}},res=>{
         let text='';
         res.setEncoding('utf8');
         res.on('data',(chunk:string)=>{text+=chunk;});
@@ -238,6 +238,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const billingDb=await billing.get();
     for (const statement of [
       "UPDATE users SET subscription_tier='premium' WHERE false",
+      "INSERT INTO users(subscription_tier) SELECT 'premium' WHERE false",
       "UPDATE users SET stripe_customer_id='fixture' WHERE false",
       "UPDATE users SET stripe_subscription_id='fixture' WHERE false",
       'SELECT stripe_customer_id FROM users WHERE false',
@@ -252,9 +253,42 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       'SELECT public.nexus_expire_stories()',
     ]) await expect(billingDb.query(statement)).rejects.toMatchObject({code:'42501'});
     await billingDb.query("UPDATE users SET stripe_customer_id='cus_disposable' WHERE id=$1",[a.user.id]);
-    await billingDb.query("UPDATE users SET subscription_tier='premium', stripe_subscription_id='sub_disposable', updated_at=now() WHERE stripe_customer_id='cus_disposable' AND deleted_at IS NULL");
-    expect(await db.query('SELECT subscription_tier FROM users WHERE id=$1',[a.user.id]))
-      .toEqual([{subscription_tier:'premium'}]);
+    const webhook = { type:'customer.subscription.updated', data:{ object:{
+      id:'sub_disposable', customer:'cus_disposable', status:'active',
+      items:{ data:[{ price:{ id:'price_disposable' } }] },
+    } } };
+    const previousStripeEnv = {
+      STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
+      STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
+      STRIPE_PRICE_PREMIUM: process.env.STRIPE_PRICE_PREMIUM,
+    };
+    try {
+      process.env.STRIPE_SECRET_KEY='sk_test_disposable_fixture';
+      process.env.STRIPE_WEBHOOK_SECRET='whsec_disposable_fixture';
+      process.env.STRIPE_PRICE_PREMIUM='price_disposable';
+      const timestamp=Math.floor(Date.now()/1000);
+      const digest=createHmac('sha256',process.env.STRIPE_WEBHOOK_SECRET)
+        .update(timestamp+'.'+JSON.stringify(webhook)).digest('hex');
+      const path='/subscriptions/webhook';
+      const signed={'stripe-signature':'t='+timestamp+',v1='+digest};
+      await request('POST',path,400,undefined,webhook,{'stripe-signature':'t='+timestamp+',v1=invalid'});
+      try {
+        process.env.BILLING_DATABASE_URL=process.env.DATABASE_URL!;
+        await request('POST',path,503,undefined,webhook,signed);
+      } finally {
+        process.env.BILLING_DATABASE_URL=billingUrl;
+      }
+      expect(await db.query('SELECT subscription_tier FROM users WHERE id=$1',[a.user.id]))
+        .toEqual([{subscription_tier:'free'}]);
+      expect(await request('POST',path,200,undefined,webhook,signed)).toEqual({received:true});
+      expect(await db.query('SELECT subscription_tier FROM users WHERE id=$1',[a.user.id]))
+        .toEqual([{subscription_tier:'premium'}]);
+    } finally {
+      for (const [key,value] of Object.entries(previousStripeEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key]=value;
+      }
+    }
     const seedStory = async (interval: string) => {
       const [story] = await db.query<Array<{id:string}>>(
         `INSERT INTO stories(author_id,media_url,media_type,location,expires_at,

@@ -10,11 +10,27 @@ This is a draft overlay for the disposable rehearsal. The 71 baseline migrations
 | Story expiry timer | Function reads stories.expires_at and deleted_at, writes deleted_at and returns id and media_url. | Database time gates expiration. Active and expired rows are checked under the operations role. The operations role has no direct story UPDATE. |
 | Story moderation | Moderation transaction reads report target_type, target_id and status by id with a row lock, updates stories.moderated_at by id, and its BEFORE trigger sets deleted_at, and writes report status, reviewed_by, reviewed_at and review_note. | Admin HTTP report-to-hide path and runtime denial are covered. Existing 2.3E moderation grants remain. |
 | Billing checkout and portal | users.id and deleted_at select the live user. Checkout reads email and display_name, and reads or updates stripe_customer_id. | Mocked Stripe tests cover provider calls. The billing connection verifies login, effective role and restricted role attributes. |
-| Stripe webhook | Signature verification precedes mutation. users.stripe_customer_id and deleted_at select eligible accounts. The write sets subscription_tier, stripe_subscription_id and updated_at. | Stripe fixtures prove signature gating. Disposable PostgreSQL tests prove the billing write and reject runtime Stripe reads, writes and role changes. The runtime keeps subscription_tier for the user profile. The billing role cannot read password_hash or write verification_level. |
+| Stripe webhook | Signature verification precedes mutation. users.stripe_customer_id and deleted_at select eligible accounts. The write sets subscription_tier, stripe_subscription_id and updated_at. | A synthetic signed event exercises the real NestJS webhook, including invalid-signature and misconfigured-identity denials. Disposable PostgreSQL tests prove the billing write and reject runtime Stripe reads, writes and role changes. The runtime keeps subscription_tier for the user profile. The billing role cannot read password_hash or write verification_level. |
 | Account deletion and cleanup | Deletion role inserts jobs.user_id. Worker claim reads user_id, available_at, lease_until and attempts. Retry/ack match user_id, lease_token and lease_until. Snapshot uses available_at, lease_until, attempts and enqueued_at. | Transactional enqueue, rollback, retry, lease recovery and stale acknowledgement tests are preserved. Snapshot emits aggregate counts and age only. |
 | Socket.IO and HTTP paths reused from Gate 2.3D | Real register/login, discovery, event RSVP, marketplace, chat, blocking, admin and account deletion exercise baseline query grants. | Existing integration assertions stay in place. These paths are runtime regression evidence, not an exhaustive column allowlist. |
 
 The runtime retains existing users SELECT privileges for columns present when the overlay is applied, except for Stripe linkage columns. This preserves current query compatibility while preventing implicit access to future columns. Other table-wide grants remain wherever the query inventory has insufficient column-level proof.
+
+### Static query inventory
+
+A TypeScript syntax-tree pass counted direct query, createQueryBuilder and getRepository calls in backend application sources. It identified 415 literal and 21 nonliteral sites across 30 areas. The inventory includes worker and realtime calls whose SQL does not appear directly in controllers. Counts describe call sites, so a call can cover multiple statements or share SQL with other call sites.
+
+| Nonliteral source area | Sites | Review scope |
+| --- | ---: | --- |
+| Chat | 3 | Group summary SQL composition and optional selectors |
+| Discovery | 5 | View projections, selectors and composable privacy predicates |
+| Events | 4 | Browse predicates, updates and optional projections |
+| Friends | 1 | Composed query branch |
+| Listings | 3 | Marketplace filters and selected listing columns |
+| Stories | 2 | Shared reading clauses and optional expiry conditions |
+| Users | 3 | Profile projections and optional update columns |
+
+The source pass cannot enumerate branches rendered from SQL fragments, prove which queries are reached in production, or discover database-side access implicit in predicates, triggers or foreign keys. Unproven surfaces below keep the audit open.
 
 ### Unproven paths and schema dependencies
 
