@@ -851,7 +851,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   private async notifyFriendsPresence(userId: string, online: boolean): Promise<void> {
     try {
-      if (online && !(await this.friends.friendsSeeOnlineStatus(userId))) {
+      if (!(await this.friends.friendsSeeOnlineStatus(userId))) {
         return;
       }
       const friendIds = await this.friends.listFriendIds(userId);

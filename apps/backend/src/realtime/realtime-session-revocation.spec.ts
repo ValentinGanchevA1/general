@@ -299,6 +299,26 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     expect(h.to).not.toHaveBeenCalled();
   });
 
+  it('does not disclose offline presence after a privacy opt-out', async () => {
+    const h = setup();
+    h.client.data.friendPresenceAnnounced = true;
+    await h.gateway.handleDisconnect(h.socket);
+    await Promise.resolve();
+    expect(h.markOffline).toHaveBeenCalledWith(subject);
+    expect(h.friendsSeeOnlineStatus).toHaveBeenCalledWith(subject);
+    expect(h.listFriendIds).not.toHaveBeenCalled();
+    expect(h.to).not.toHaveBeenCalled();
+  });
+
+  it('announces offline presence to current friends only when privacy allows it', async () => {
+    const h = setup();
+    h.friendsSeeOnlineStatus.mockResolvedValueOnce(true);
+    const notify = (h.gateway as unknown as { notifyFriendsPresence(id: string, online: boolean): Promise<void> }).notifyFriendsPresence.bind(h.gateway);
+    await notify(subject, false);
+    expect(h.to.mock.calls).toEqual([['user:' + peer]]);
+    expect(h.emit).toHaveBeenCalledWith('friend:presence', { userId: subject, online: false });
+  });
+
   it('fails closed when the friend privacy lookup fails', async () => {
     const h = setup();
     h.friendsSeeOnlineStatus.mockRejectedValueOnce(new Error('privacy lookup failed'));
@@ -345,7 +365,7 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
   it('rejects chat before persistence without the conversation subscription', async () => {
     const h = setup();
     h.client.rooms.clear();
-    expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture' })).toMatchObject({ ok: false, code: 'chat.forbidden' });
+    expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture', clientMessageId: 'fixture-message' })).toMatchObject({ ok: false, code: 'chat.forbidden' });
     expect(h.persist).not.toHaveBeenCalled();
     expect(h.to).not.toHaveBeenCalled();
   });
@@ -353,7 +373,7 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
   it('delivers persisted chat only to fresh recipients and never to stale conversation rooms', async () => {
     const h = setup();
     h.getRecipientIds.mockResolvedValueOnce([peer]).mockResolvedValueOnce([]);
-    expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture' })).toMatchObject({ ok: true });
+    expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture', clientMessageId: 'fixture-message' })).toMatchObject({ ok: true });
     expect(h.persist).toHaveBeenCalledWith(conversationId, subject, 'fixture');
     expect(h.to.mock.calls).toEqual([['user:' + peer]]);
     expect(h.emit).toHaveBeenCalledWith('chat:message', h.message);
@@ -363,7 +383,7 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
   it('does not fall back to chat broadcast or push on failed recipient lookup', async () => {
     const h = setup();
     h.getRecipientIds.mockRejectedValueOnce(new Error('recipient lookup failed'));
-    expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture' })).toMatchObject({ ok: false });
+    expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture', clientMessageId: 'fixture-message' })).toMatchObject({ ok: false });
     expect(h.to).not.toHaveBeenCalled();
     expect(h.notifyMessageFrom).not.toHaveBeenCalled();
   });
