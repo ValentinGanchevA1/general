@@ -3,6 +3,13 @@ name: Staging Role Disposable Rehearsal
 on:
   pull_request:
     paths:
+      - 'apps/admin/e2e/**'
+      - 'apps/admin/src/features/verification/**'
+      - 'apps/admin/src/lib/api-client.ts'
+      - 'apps/admin/src/lib/auth-storage.ts'
+      - 'apps/admin/package.json'
+      - 'apps/admin/tsconfig.json'
+      - 'web/e2e/chrome-cdp.mjs'
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
       - 'apps/backend/scripts/qa-staging-outbox-upgrade.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
@@ -123,3 +130,8 @@ jobs:
         run: pnpm --filter @g88/backend exec jest --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.gateway.socket-integration.spec.ts src/modules/id-verification/gateways/id-verification.gateway.socket-integration.spec.ts
       - name: Run recent authentication and deletion unit regressions
         run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/recent-auth.spec.ts src/modules/auth/jwt.strategy.spec.ts src/modules/auth/password-reset.service.spec.ts src/modules/auth/session-revocation-notifier.spec.ts src/modules/users/users.service.spec.ts src/realtime/ws-jwt.guard.spec.ts src/realtime/realtime-age-handshake.spec.ts src/realtime/realtime-adult-revocation.spec.ts src/realtime/realtime-session-revocation.spec.ts src/modules/id-verification/gateways/id-verification.gateway.spec.ts
+
+      - name: Admin browser refresh lifecycle regression (loopback fixture)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: node apps/admin/e2e/verification-socket.e2e.mjs
