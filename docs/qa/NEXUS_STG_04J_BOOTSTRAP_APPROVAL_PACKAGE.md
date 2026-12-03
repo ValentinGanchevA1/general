@@ -511,3 +511,22 @@ The table below identifies the differences to review against Gate 2.3C. Column c
 | `xp_events` | `SELECT`, `INSERT` | — | 12 | 0 |
 
 Add the missing extension-schema and analytics-sequence USAGE to the review. Stage the `0077` upgrade, worker grant setup, and worker enablement as distinct checkpoints. The isolated CI rehearsal established dependency ordering and recovery. The managed target still requires the protected export and restore proof before write authorization.
+
+## STG-04J-C5 protected staging logical archive capture — 2026-12-03
+
+[#1228](https://github.com/ValentinGanchevA1/general/pull/1228) at `224c7f4ecad1bf398c0762d69990c9ddfa14dee4` contains the [operator archive helper](https://github.com/ValentinGanchevA1/general/blob/224c7f4ecad1bf398c0762d69990c9ddfa14dee4/apps/backend/scripts/staging-logical-archive.cjs). All four workflows passed. The [disposable rehearsal](https://github.com/ValentinGanchevA1/general/actions/runs/47145808320/job/144393378956) passed all four archive guard tests, 86 Jest tests, and restore and replay after 0077. The guard tests exercised the independently pinned 72-file manifest and the mocked read-only source checks. The disposable backup replay uses its own CI harness.
+
+For an approved WSL or Linux runner with backend dependencies installed, PostgreSQL 17 client tools and a private output directory, inject the exact staging credential through the approved secret store as `NEXUS_STAGING_DATABASE_URL`. Supply the downloaded Supabase server CA by absolute path in `NEXUS_STAGING_TLS_CA_FILE`. The staging URL uses port 5432, database `postgres`, and the project's direct or session pooler identity. Enter connection material privately. [Supabase SSL setup](https://supabase.com/docs/guides/database/psql)
+
+Run from the root of the candidate checkout. Set `NEXUS_PRIVATE_EVIDENCE_DIR` to an existing absolute private directory outside the repository.
+
+```bash
+node apps/backend/scripts/staging-migration-manifest.cjs 224c7f4ecad1bf398c0762d69990c9ddfa14dee4 \
+  > "$NEXUS_PRIVATE_EVIDENCE_DIR/staging-manifest.json" &&
+node apps/backend/scripts/staging-logical-archive.cjs \
+  "$NEXUS_PRIVATE_EVIDENCE_DIR/staging-manifest.json" "$NEXUS_PRIVATE_EVIDENCE_DIR"
+```
+
+The helper verifies the pinned manifest, host and certificate, login and effective role, the 71 tracker names in order and the absence of the outbox. The archive uses the same exported PostgreSQL snapshot as the catalog and tracker checks. It writes one custom-format `public` archive and an evidence JSON with SHA-256, tracker and aggregate Auth and Storage counts. The archive scope is application schema and data. Role provisioning and provider-managed schemas and objects remain separate recovery inputs. Keep the archive and detailed evidence in the approved private location. Record the digest and isolated restore result in this package.
+
+**Decision. The archive procedure is ready for an approved runner.** The current environment does not have the protected PostgreSQL connection or an authorized archive. Managed capture and restore, application runtime login and host-verified TLS, and owner execution approval remain open. STG-05 remains blocked.
