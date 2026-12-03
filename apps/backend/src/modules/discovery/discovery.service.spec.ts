@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { getDataSourceToken } from '@nestjs/typeorm';
@@ -48,7 +49,11 @@ describe('DiscoveryService', () => {
   let redisGet: jest.Mock;
   let redisSet: jest.Mock;
 
+  const originalEnv = process.env;
+  afterEach(() => { process.env = originalEnv; });
+
   beforeEach(async () => {
+    process.env = { ...originalEnv, NEXUS_DATING_ENABLED: 'true', NEXUS_DATING_RC1_APPROVED: 'true' };
     (h3ResolutionForZoom as jest.Mock).mockReturnValue(8);
     (isEntityZoom as jest.Mock).mockReturnValue(true);
     (cellsForViewport as jest.Mock).mockReturnValue(['c1']);
@@ -80,6 +85,12 @@ describe('DiscoveryService', () => {
     service.nearby({ viewport: VIEWPORT, zoom: 16, requesterId: 'me', ...over });
 
   describe('guards', () => {
+    it('rejects Dating discovery while disabled before any database access', async () => {
+      delete process.env.NEXUS_DATING_ENABLED;
+      delete process.env.NEXUS_DATING_RC1_APPROVED;
+      await expect(call({ datingOnly: true })).rejects.toBeInstanceOf(NotFoundException);
+      expect(query).not.toHaveBeenCalled();
+    });
     it('returns empty (no DB hit) when the viewport produces no cells', async () => {
       (cellsForViewport as jest.Mock).mockReturnValue([]);
       const res = await call();

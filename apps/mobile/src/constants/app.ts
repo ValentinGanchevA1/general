@@ -5,6 +5,9 @@
 /** App version shown in the UI and used for Sentry release metadata. */
 export const APP_VERSION = '1.0.1';
 
+/** Dating is not part of the first public NEXUS release. */
+export const DATING_ENABLED = false;
+
 /** Support + data-request contact. Mirrors the privacy policy's contact email. */
 export const SUPPORT_EMAIL = 'vganchev6@gmail.com';
 

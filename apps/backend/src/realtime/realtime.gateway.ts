@@ -71,6 +71,7 @@ import { currentSocketSessionIndexes, parseSocketSessionEpoch } from './socket-s
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
 import { UgcTermsAcceptanceService, ugcTermsAcceptanceEnabled } from '../modules/auth/ugc-terms-acceptance.service';
 import { corsOrigins } from '../common/cors-origins';
+import { datingFeatureEnabled } from '../modules/dating/dating-feature';
 
 type G88Server = Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
 type G88Socket = Socket<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
@@ -765,6 +766,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       createdAt: string;
     },
   ): Promise<void> {
+    if (!datingFeatureEnabled()) return;
     this.server.to(this.userRoom(toUserId)).emit('dating:match_created', evt);
   }
 
@@ -780,6 +782,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       createdAt: string;
     },
   ): Promise<void> {
+    if (!datingFeatureEnabled()) return;
     this.server.to(this.userRoom(toUserId)).emit('dating:like_received', evt);
   }
 
