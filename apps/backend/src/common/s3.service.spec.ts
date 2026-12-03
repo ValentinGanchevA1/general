@@ -104,7 +104,15 @@ describe('S3Service mediaReadUrl', () => {
     expect(client.send).toHaveBeenNthCalledWith(2, {
       input: { Bucket: bucket, Delete: { Objects: [{ Key: key, VersionId: 'v1' }], Quiet: true } },
     }, { abortSignal: signal });
+
+    client.send.mockClear().mockResolvedValue({})
+      .mockResolvedValueOnce({ Versions: [{ Key: key, VersionId: 'v1' }] });
+    await expect(service.deleteUserObjects(ownerId, signal)).resolves.toBe(1);
+    expect(client.send).toHaveBeenNthCalledWith(2, {
+      input: { Bucket: bucket, Delete: { Objects: [{ Key: key, VersionId: 'v1' }], Quiet: true } },
+    }, { abortSignal: signal });
   });
+
   it('paginates through versions and markers, then confirms an idempotent retry', async () => {
     const service = new S3Service();
     const { send } = jest.mocked(S3Client).mock.results[0]!.value as { send: jest.Mock };

@@ -275,7 +275,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const expiredStory=await seedStory('-1 minute');
     expect(await operations.query('SELECT id FROM public.nexus_expire_stories()'))
       .toContainEqual({id:expiredStory});
-    expect(await new AccountCleanupQueue(cleanup, mediaCleanup).snapshot())
+    expect(await new AccountCleanupQueue(cleanup, async id => { await mediaCleanup(id); }).snapshot())
       .toEqual({pending:0,ready:0,expiredLeases:0,retried:0,oldestSeconds:0});
     await request('GET','/worlds',401);
     const worlds=await request<WorldDefinition[]>('GET','/worlds',200,at);
