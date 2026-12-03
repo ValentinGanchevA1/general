@@ -1,0 +1,128 @@
+# NEXUS STG-04J — Bootstrap Approval Package
+
+**2026-12-03 EET | Review only | Remote bootstrap NO-GO.** This package is evidence and proposed acceptance criteria, not permission to execute SQL, activate logins, merge, or deploy. It supplements the existing fresh bootstrap gate.
+
+## 1. Pinned evidence snapshot
+
+- master: `c7e0d161f83b931ab573d4eb9832081cc180f447`.
+- #1214: `5c238c2c20a62457ab8e3f4812838b8bbf168376`, draft, unmerged, mergeable at this observation; 4 ahead / 1 behind master. Six workflows passed, Sonar Quality Gate passed (one new issue, zero measured new-code coverage). Disposable run [46964408188](https://github.com/ValentinGanchevA1/general/actions/runs/46964408188), job 143761149846: 71 migrations, location lifecycle, DM insert trigger, analytics trigger rollback, discovery routine, eight denied operations and API role grant denial. Scoped STG-04I accepted; not complete runtime privilege approval.
+- #1217: `cbb683d64a9f5bd13f2dd116febb187d9733fa77`, draft, unmerged, mergeable at observation, 9 ahead / 1 behind master; stacked on draft #1215 (`090cc988bd15518335edd2f21d0e1e9266768e09`). [Run 46982298811](https://github.com/ValentinGanchevA1/general/actions/runs/46982298811), job 143826437139: 71 migrations, 2 Jest suites / 4 tests passed, HTTP/Socket.IO marker true. Only one workflow observed at this head; Sonar Quality Gate failed (29% duplication, limit 3%). Do not sign off.
+- Bidirectional GitHub Compare shows no migration file changes. Master-only changes: Android release workflow, Render build regression workflow, bcrypt runtime probe, Render build script and test. Both PR stacks modify qa-staging-role-rehearsal.cjs; individual mergeability does not establish integration compatibility. Recheck on final candidate; no merge performed.
+
+## 2. Migration identity evidence
+
+Compared GitHub Contents API directory inventories at all four full refs above (including historical master `b5dbe1c0890aba2eda72804a7855aec65c8ec091`): all 71 entries match by filename, Git blob SHA and byte size. This is committed Git object identity evidence, not independent per-file SHA-256 recomputation. Historical run [46947497060](https://github.com/ValentinGanchevA1/general/actions/runs/46947497060) has unexpired manifest artifact 15642201844 and security-review artifact 15642881067. Archive contents were not independently read in this audit. Aggregate SHA-256 remains UNVERIFIED; do not substitute a Git SHA-1 or historical digest.
+
+Before authorization run the existing offline manifest helper at the final full commit on trusted Linux/WSL or CI; retain JSON, compare all blob IDs, sizes, per-file SHA-256 and ordered aggregate against disposable rehearsal checkout. Repeat on any changed candidate. No remote DB connection is required. Historical production tracker of 85 names is not a staging baseline.
+
+### Verified Git blob inventory (all four refs)
+
+| Filename | Git blob SHA | Bytes |
+|---|---|---:|
+| 0001_initial.sql | 3b5abf7240c8065fb79f60962f4b7b32a76375a3 | 10826 |
+| 0002_profile_fields.sql | b4ce6240fda4bfd65434153c42bea1404b870c60 | 170 |
+| 0003_refresh_tokens.sql | 99798212baa5800b93ae546a56a00583de8cebcd | 748 |
+| 0004_oauth.sql | be2d95d037242d4c0b1e745722e22b528b6f66e6 | 375 |
+| 0005_h3_not_null_backfill.sql | a77249d1ccee402db6a52330c2a43bdddb47ce57 | 3760 |
+| 0006_user_goals.sql | ea1b7ec39f4bcb1c7a432acacda1cfd65c65a2b4 | 253 |
+| 0007_alerts.sql | 7aa8f4e57ac7f20eb6235a5a2d3474c6f1596978 | 1311 |
+| 0008_geofences.sql | 24456d6a7d4fcdefd24f7f6ddf7ed0c54f50c21c | 1307 |
+| 0009_apple_oauth.sql | b42d208f77bc629bdd988f95639251574b14ba1c | 268 |
+| 0010_gamification.sql | c43a00e8640b3bde50b6b3eedfda93b6e5312f61 | 1812 |
+| 0011_challenges.sql | d8dfb58c513427fb56aefb127d6c2f21659dd7c5 | 1187 |
+| 0012_profile_expansion.sql | b98fa461232119f1facafa99efea326fa2a9311d | 2059 |
+| 0013_phone_unique.sql | 704032629d92de780fb6e189bbd9892564071d4a | 489 |
+| 0014_stripe_subscription.sql | 2b9f9412a756e7e2c043ca685722168643976175 | 729 |
+| 0015_achievements.sql | 139bd1e7f559a7354adec0db837b563a7ba42977 | 2092 |
+| 0016_drop_vip_tier.sql | 6f210ed6d04ebacedeb2a530710a19f19c252fd7 | 605 |
+| 0017_message_requests.sql | 727cb596332c305da92b86bddb9aa3bc0f8a8734 | 1154 |
+| 0018_gifts.sql | 0a8e986d758fa04f7cfcb5efbeda00fc3daab4aa | 2748 |
+| 0019_drop_apple_oauth.sql | 4839502f0ca6c8145b176f4d920f89c694bced94 | 451 |
+| 0020_id_verification.sql | 8f768a885c27f630fdb128a7a0ba8898804e38c3 | 885 |
+| 0021_discovery_verified_badge.sql | 1214a646b26973a0d0eb75e73c48228e2e8a937b | 1775 |
+| 0022_events.sql | 4a1ebb946fbca648a7a9d6206afb862b3b232cfe | 4364 |
+| 0023_slugify.sql | 3e05baf6bf71b3eb185bf3734ce707fb437a2cc0 | 1299 |
+| 0024_trading.sql | 1dafe19e2db7dc40ff731f9f2f321d99a816b5f7 | 2375 |
+| 0025_notification_prefs.sql | 02048998e59b62d7422cae4b73b1012783941442 | 939 |
+| 0026_blocks.sql | d29c9028c555f7b38a0cfd490524926bb92d62c3 | 913 |
+| 0027_id_verification_review.sql | 85052abad1e1abebc247baa51773edfeb028d890 | 327 |
+| 0028_id_verification_rekognition.sql | 41b654a32daca0890b284722736a6f641f8a8e2c | 608 |
+| 0029_stories.sql | 9fd42755e19d8d5848160ee23829dbf6263fa947 | 3617 |
+| 0030_chat_location_share.sql | c81452e3dc0ef65e6dd2833b4e1c888c02577ccf | 2447 |
+| 0031_profile_origin.sql | a1c209e649caf06dfa6159a662c71bf09ba4cfa7 | 867 |
+| 0032_friends.sql | 85cde6f76b5b72699052f7253fadeab67f845ad6 | 1968 |
+| 0033_friends_see_online_status.sql | 1072238cb77b408146df55380632bfa9d3658793 | 410 |
+| 0034_id_verification_pending_unique_and_reviewer.sql | 0645fd6e7641fd4727f71c40302558481d90e2da | 1904 |
+| 0035_conversation_reads.sql | bf3b1b028778f3b54e24a5a1ba824395e4f011ee | 464 |
+| 0036_listing_mode.sql | 120dabece7af38ce93d3c366bd4cf8292dc31319 | 2310 |
+| 0037_profile_cover.sql | 7007e434223e8f1ddd7b7870e507bada9e9fe72f | 298 |
+| 0038_conversation_kind_members.sql | d6b3cd1836a5aac1eba8f5df10de651b49c37df9 | 1575 |
+| 0039_user_strikes.sql | ee066f41158e2c380a2bcbb15a7b82f9a8b8f8ec | 989 |
+| 0040_trade_offer_counter.sql | 1c03d5498cc5dc26d3f1aeb4129d5ed25f8bae66 | 478 |
+| 0041_listing_seller_meta.sql | 5410c27ef7c38240a6bba8a8bd760e9dfbea2511 | 2141 |
+| 0042_event_host_meta.sql | bdba2b50a86d3d3f5fe121612df9c438812ae38d | 2199 |
+| 0043_friend_suggestion_dismissals.sql | e5833c28e3331064c4b66a249837ddcf6828e4e1 | 895 |
+| 0044_listing_expires_bump.sql | d94d04d45ffd1b21ed3edfec8266ba023916d475 | 2780 |
+| 0045_profile_identity.sql | c7600be8cf4d2b7b8264c7bb6ac332be01d1c8d8 | 1553 |
+| 0046_dating_preferences.sql | 769afccc1c1a7cd3fec440fce5a85bf66ef34cc5 | 777 |
+| 0047_dating_likes.sql | 02e2c140b95387b85961046b57bcd3e466505b6b | 2401 |
+| 0048_email_phone_verified_at.sql | 7a36601cfd1f8cc476475f87fbd326874ad5175b | 815 |
+| 0049_personal_activity_notifications.sql | fc1444167ec78fce3c6dbf5d4fb6a8f4470c2b1a | 1362 |
+| 0050_product_analytics.sql | 5ebc4859d33a03ca11fa1c63bf9ce9797bac86f5 | 1813 |
+| 0051_password_reset.sql | 49821845675e240a7b4704d423dc956cbd1999cf | 1068 |
+| 0052_event_reviews.sql | 07b61d5cf19421381354fda51c5c9450f6fe89da | 3329 |
+| 0053_profile_occupation.sql | 99b1b669895ac7811f7f9fb468eeefa4218291b1 | 646 |
+| 0054_social_link_provider_identity.sql | 42c7c84e79ddfe991ebbc7d260c29951c75ea5bd | 602 |
+| 0055_pulse_check_ins.sql | f0881715e85329e2e5184638e2a65b8e12eaa260 | 989 |
+| 0056_event_join_pulse_share.sql | c78e9a31135705834cf28a8742000795a12aac25 | 904 |
+| 0057_pulse_place_trends.sql | 63768d91cc90c1a2d72f34649beff84ae6a8c833 | 971 |
+| 0058_pulse_place_identity.sql | 4c43145b1afc5501a2006f6ba5d0588fda87f307 | 2326 |
+| 0059_nexa_places_catalog.sql | 183f7723b4ee82a07e3112a70a8da3905e6e288f | 2636 |
+| 0060_nexa_place_saves.sql | eb830aca1b99a34a1b7634b2a304ff2a776eda59 | 702 |
+| 0061_nexa_place_check_ins.sql | f85d55dfa1e42b1ad739cfd15e84b2e4e959faf9 | 762 |
+| 0062_posthog_deletion_queue.sql | f094ca033680ec799b099741e5bf2be409398ee4 | 2484 |
+| 0063_marketplace_kind.sql | 72550a062a7b2479b6627e43d6420cdd4fb4766f | 3947 |
+| 0064_password_reset_rate_limits.sql | 548b1091b86fb4bbd2d45ece079c02f4bb3cafe2 | 974 |
+| 0065_notification_frequency_caps.sql | d9bf9b6e01054404e8b9fc3e701ac077e7654b98 | 1032 |
+| 0066_dm_conversation_membership_sync.sql | dab8268a650ff954ef2442c203e63b39683dace0 | 2393 |
+| 0067_group_conversation_legacy_participant_isolation.sql | 54c78aa4f7ba6acc419fc7738ef893e618700812 | 759 |
+| 0068_group_conversation_creation_key.sql | 42c49102ea6ccbdbef167cbf5d7740e555740d04 | 521 |
+| 0070_content_abuse_reports.sql | 0731fed0b919f432311313751609fdd58d299dc8 | 998 |
+| 0071_coarsen_story_geography.sql | 2f50f75633cce4cd8dc295a369db576ffc0708e5 | 578 |
+| 0076_child_safety_report_reason.sql | e6618f99d54e5f15e5af7f63f112448c3a7a2b5d | 899 |
+
+## 3. ACL and deletion review
+
+| Boundary | Evidence | Required closure |
+|---|---|---|
+| Migration owner/runtime | independent restricted disposable logins; 71 migrations | verify actual provider TLS, identity, ownership, effective role inheritance and defaults; no postgres runtime |
+| Location | SQL start/update/stop/expiry and denial | endpoint authorization, timeout/block/closed-conversation and cross-user tests |
+| DM | insert membership synchronization | update participants, stale member removal/rejoin, preserve metadata |
+| Analytics deletion trigger | insert/rollback under temporary column SELECT | prove trigger and committed queue under final ACL without temporary SELECT; test duplicate/conflict and retry boundaries; do not broaden runtime grants to make tests pass |
+| Discovery | slugify denied before grant, allowed after; view query executes | assert actual synthetic result and viewer isolation |
+| Gate 2.3C | 61-relation upper-bound candidate, eight narrowed relations per source doc | full source-to-column mapping, effective table/column/sequence/function/type/default grants, admin split |
+| Gate 2.3D | deletion FK ordering and restricted separate DB pool, actual HTTP/socket fixture tests | Sonar and full CI; verify fail-closed worker config, cross-target rejection, concurrency, group ownership and remaining FKs; same-process DB role is not process isolation |
+| External cleanup | synthetic outbox protocol only; cleanup follows commit in #1217 | durable external cleanup, crash/retry/idempotency and separate worker design; no provider credentials in CI |
+| API roles | disposable denial | actual Supabase Data API/exposed schema, PUBLIC EXECUTE, role inheritance, managed schema and extension ACL review |
+
+No fixture GRANTs are authorized for a remote provider. Do not copy test ACLs blindly. Do not treat successful HTTP/Socket.IO fixtures as full domain/device acceptance.
+
+## 4. Target and recovery gates (historical observations, not refreshed live)
+
+Supabase NEXUS-STAGING project `dvpgvchvackudnjyosag`; previous read-only inventory found zero application relations, auth users, storage buckets/objects and no tracker; pgcrypto/PostGIS present, citext not listed. Data API disabled by operator attestation only; exposed schemas unknown; previously observed default ACL exposure risk. Recheck actual staging only using read-only preflight with verified TLS, including other schemas, role inventory, defaults and effective permissions. Preflight intentionally exits 2 and never authorizes execution.
+
+Render staging API `nexus-staging-api-mp3g.onrender.com`; later historical inspection showed not suspended and auto-deploy off, superseding older suspended observation in gate doc. Current live configuration not independently checked in this audit. Dedicated Upstash Redis configured by operator, endpoint isolation/TLS not independently verified. Require staging-only Redis, DB, JWT secret, CORS, provider sandbox/no side effects; never use production Redis or credentials.
+
+Recovery: require verified restorable empty baseline or disposable replacement strategy; rehearse failure after a committed migration, preserve applied filename set and logs; stop on mismatch or failure, no blind rerun, no tracker stamping, no production restore. Decide and approve recovery before execution.
+
+## 5. Approval checklist
+
+- [x] STG-04I scoped acceptance and four-ref Git blob inventory.
+- [ ] Resolve #1217 Sonar duplication and full CI; review #1215 dependency and combined rehearsal conflicts.
+- [ ] Close ACL and deletion gaps above; classify remaining Sonar finding on #1214.
+- [ ] Pin integrated final candidate and independently recompute exact SHA-256 manifest; rerun disposable tests on same checkout.
+- [ ] Verify actual staging provider isolation, TLS, empty inventory, effective ACL and Data API settings; review exact staged change set.
+- [ ] Verify separate Redis/Render configuration and recovery rehearsal.
+- [ ] Obtain explicit owner approval for exact target, roles, change set, source SHA, manifest, recovery and execution window.
+
+**Decision: STG-04J-A audit evidence prepared; STG-04J approval remains blocked. STG-05 remote bootstrap NO-GO.** No remote SQL writes, merge, deployment, provider changes or credentials in this package. This PR is documentation only; it does not modify either implementation stack.
