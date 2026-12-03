@@ -207,6 +207,17 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const [group]=await db.query<Array<{id:string}>>("INSERT INTO conversations(participant_ids,status,kind,title,created_by) VALUES(ARRAY[]::uuid[],'accepted','group','QA deletion group',$1) RETURNING id",[a.user.id]);
     expect(group).toBeDefined();
     await db.query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,'owner'),($1,$3,'admin'),($1,$4,'member')",[group!.id,a.user.id,b.user.id,outsider.user.id]);
+    await db.query("UPDATE users SET display_name='QA Rollback Fault' WHERE id=$1",[a.user.id]);
+    await request('DELETE','/users/me',500,at,{confirm:'DELETE',password});
+    expect(mediaCleanup).not.toHaveBeenCalled();
+    expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toEqual([{id:a.user.id}]);
+    expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
+    expect(await db.query('SELECT user_id,role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[group!.id,a.user.id])).toEqual([{user_id:a.user.id,role:'owner'}]);
+    expect(await db.query('SELECT user_id,role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[group!.id,b.user.id])).toEqual([{user_id:b.user.id,role:'admin'}]);
+    expect(await db.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id])).toEqual([{reviewed_by:a.user.id}]);
+    expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(1);
+    await request('GET','/worlds',200,at);
+    await db.query("UPDATE users SET display_name='QA Alpha' WHERE id=$1",[a.user.id]);
     await request('DELETE','/users/me',204,at,{confirm:'DELETE',password});
     expect(await db.query('SELECT kind,participant_ids,created_by FROM conversations WHERE id=$1',[group!.id])).toEqual([{kind:'group',participant_ids:[],created_by:null}]);
     expect(await db.query('SELECT user_id,role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[group!.id,b.user.id])).toEqual([{user_id:b.user.id,role:'owner'}]);
