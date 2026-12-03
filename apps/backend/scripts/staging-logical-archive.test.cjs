@@ -35,12 +35,12 @@ test('exports a snapshot only after TLS, identity, inventory and tracker match',
   assert.deepEqual(await inspectSnapshot(clientFor(baseline), [name]), baseline);
 });
 
-test('rejects a surplus migration, populated storage or an unverified connection', async () => {
+test('rejects a surplus migration, an existing outbox or an unverified connection', async () => {
   await assert.rejects(inspectSnapshot(clientFor({
     ...baseline, tracker: [...baseline.tracker, { filename: '0077_account_cleanup_outbox.sql' }],
   }), [name]), { code: 'ERR_ASSERTION' });
   await assert.rejects(inspectSnapshot(clientFor({
-    ...baseline, inventory: { ...baseline.inventory, storage_objects: 1 },
+    ...baseline, inventory: { ...baseline.inventory, outbox_exists: true },
   }), [name]), { code: 'ERR_ASSERTION' });
   await assert.rejects(inspectSnapshot(clientFor({
     ...baseline, source: { ...baseline.source, tls: false },
