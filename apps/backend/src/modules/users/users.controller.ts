@@ -182,8 +182,9 @@ export class UsersController {
   async deleteAccount(
     @CurrentUser('id') userId: string,
     @Body() dto: DeleteAccountDto,
+    @CurrentUser('authenticatedAt') authenticatedAt?: number,
   ): Promise<void> {
-    await this.users.deleteAccount(userId, dto.confirm, dto.password);
+    await this.users.deleteAccount(userId, dto.confirm, dto.password, authenticatedAt);
   }
 
   @Post('me/avatar/presigned-url')
