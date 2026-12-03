@@ -441,6 +441,42 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       .toContain(listing.id);
     expect(await filteredIds({listingMode:'buy',marketplaceKind:'for_sale'})).not.toContain(listing.id);
 
+    const {computeH3Cells}=await import('@g88/shared');
+    const cells=computeH3Cells(location.lat,location.lng);
+    await db.query(
+      `UPDATE users SET visibility='public', location=ST_SetSRID(ST_MakePoint($1,$2),4326)::geography,
+        location_h3_r4=$3,location_h3_r5=$4,location_h3_r6=$5,location_h3_r7=$6,
+        location_h3_r8=$7,location_h3_r9=$8,location_h3_r10=$9,
+        open_to_dating=true, gender=CASE WHEN id=$10 THEN 'woman' ELSE 'man' END,
+        seeking_genders=CASE WHEN id=$10 THEN ARRAY['man'] WHEN id=$11 THEN ARRAY['woman']
+          ELSE ARRAY['non_binary'] END
+       WHERE id=ANY($12::uuid[])`,
+      [location.lng,location.lat,cells.r4,cells.r5,cells.r6,cells.r7,cells.r8,cells.r9,cells.r10,
+        a.user.id,b.user.id,[a.user.id,b.user.id,outsider.user.id]],
+    );
+    expect(await filteredIds({datingOnly:true})).toEqual([a.user.id]);
+    expect(await filteredIds({datingOnly:true,rankBy:'distance'})).toEqual([a.user.id]);
+    const friendPair=[a.user.id,b.user.id].sort();
+    await db.query('INSERT INTO friendships(user_low_id,user_high_id) VALUES($1,$2)',friendPair);
+    try {
+      expect(await filteredIds({friendsOnly:true,datingOnly:true})).toEqual([a.user.id]);
+      const clustered=await request<DiscoveryResponse>('POST','/discovery/nearby',200,bt,
+        {...discovery,zoom:13,friendsOnly:true});
+      expect(clustered.points).toHaveLength(1);
+      expect(clustered.points[0]).toMatchObject({kind:'cluster'});
+      process.env.DISCOVERY_SQL_TOPK='1';
+      expect(await filteredIds({friendsOnly:true})).toEqual([a.user.id]);
+      process.env.DISCOVERY_THIN_SQL_TOPK='1';
+      process.env.DISCOVERY_THIN_INLINE_CANDIDATES='1';
+      expect(await filteredIds({friendsOnly:true})).toEqual([a.user.id]);
+      expect(await filteredIds({topic:'qa-event',listingMode:'sell',marketplaceKind:'for_sale'}))
+        .toContain(event.id);
+    } finally {
+      delete process.env.DISCOVERY_SQL_TOPK;
+      delete process.env.DISCOVERY_THIN_SQL_TOPK;
+      delete process.env.DISCOVERY_THIN_INLINE_CANDIDATES;
+      await db.query('DELETE FROM friendships WHERE user_low_id=$1 AND user_high_id=$2',friendPair);
+    }
     // Seed only eligibility-independent fixture data. Reporting and hiding
     // use their actual NestJS routes and the restricted database grants.
     const [review]=await db.query<Array<{id:string}>>(

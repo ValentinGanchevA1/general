@@ -35,7 +35,7 @@ Apply in this order, only after the staging database change approval.
 1. Reconcile pre-existing owners, schema privileges, defaults and baseline runtime ACL to the separately reviewed staging manifest. Compare Gate 2.3C's manifest and the reviewed runtime extension/deletion grants to the actual catalog. The disposable stages are reference inputs. Stop if staging does not match the reviewed starting state.
 2. Apply `gate-2-3e-account-cleanup.sql` as approved owner. Verify schema ownership and job privileges.
 3. Apply `gate-2-3e-story-moderation.sql`, then `gate-2-3e-runtime-acl.sql`. Verify story trigger behavior and role boundaries.
-4. Apply `gate-2-3f-privileges.sql`, then `nexus-final-security.sql` from the exact candidate. Verify story routine signatures, ownership and execute ACL, cleanup and analytics queue privileges, billing column permissions, the discovery view invoker option, and effective view access at table and column level.
+4. Apply `gate-2-3f-privileges.sql`, then `nexus-final-security.sql` from the exact candidate. Verify story routine signatures, ownership and execute ACL, cleanup and analytics queue privileges, billing column permissions, the discovery view invoker option, effective view access at table and column level, and the notification token, preference and cap column grants.
 5. Verify the effective catalog before introducing application traffic. Require exact expected role attributes, no drift, no PUBLIC/Data API access to protected objects, and runtime negative privilege checks.
 
 The last two scripts contain their own transaction delimiters. Review the earlier scripts in explicit independent transaction bundles and execute each with fail-on-error. The scripts are forward-only and assume they have never run. Failed uncommitted transactions can roll back. After a commit, use the reviewed object and ACL reversal manifest or the recovery procedure. Preserve queued cleanup obligations across rollback. Never drop pending queue state as a routine reversal.
@@ -58,7 +58,7 @@ Confirm exact artifact digest, candidate SHA and recorded successful checks. Sta
 
 ## 8. Approve synthetic staging QA
 
-Approve the named fixture accounts, storage prefixes, Redis keys, test webhook events and bounded writes. Verify authenticated and negative HTTP/Socket.IO paths, billing role isolation, moderation, account-delete atomic enqueue, lost leases, post-window uploads and final reconciliation, exact version/delete-marker behavior, and cleanup alert routing. Acknowledge irreversible fixture version deletion explicitly. Require a separate signoff to expand traffic or activate scheduled cleanup after QA.
+Approve the named fixture accounts, storage prefixes, Redis keys, test webhook events and bounded writes. Verify authenticated and negative HTTP/Socket.IO paths, billing role isolation, moderation, account-delete atomic enqueue, lost leases, post-window uploads and final reconciliation, exact version/delete-marker behavior, and cleanup alert routing. Include a scoped digest QA approval before enabling the schedule. Verify that only authorized synthetic recipients receive a digest and that failed or skipped delivery contributes zero to the sent count. Acknowledge irreversible fixture version deletion explicitly. Require a separate signoff to expand traffic or activate scheduled cleanup after QA.
 
 ## Abort and rollback
 
