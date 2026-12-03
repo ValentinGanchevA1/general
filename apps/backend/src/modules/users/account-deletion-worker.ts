@@ -53,7 +53,7 @@ function unavailable(): ServiceUnavailableException {
 }
 
 /** Only an explicitly configured distinct, same-target connection is accepted. */
-export function validateDeletionTarget(runtimeRaw: string, workerRaw: string): string {
+export function validateDeletionTarget(runtimeRaw: string, workerRaw: string, expectedRole = ROLE): string {
   try {
     const runtime = new URL(runtimeRaw);
     const worker = new URL(workerRaw);
@@ -65,10 +65,10 @@ export function validateDeletionTarget(runtimeRaw: string, workerRaw: string): s
         worker.protocol !== runtime.protocol || worker.hostname !== runtime.hostname ||
         (worker.port || '5432') !== (runtime.port || '5432') || worker.pathname !== runtime.pathname ||
         worker.hash || runtime.hash || !worker.password || worker.password === runtime.password ||
-        user !== ROLE + suffix || user === runtimeUser ||
+        user !== expectedRole + suffix || user === runtimeUser ||
         (pooler && !/^[a-z0-9]{20}$/.test(suffix.slice(1))) ||
         [...worker.searchParams.keys()].some(key => key !== 'sslmode')) throw unavailable();
-    return ROLE;
+    return expectedRole;
   } catch { throw unavailable(); }
 }
 
