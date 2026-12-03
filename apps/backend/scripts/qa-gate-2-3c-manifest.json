@@ -286,9 +286,18 @@
     {
       "filename": "0076_child_safety_report_reason.sql",
       "gitBlob": "e6618f99d54e5f15e5af7f63f112448c3a7a2b5d"
+    },
+    {
+      "filename": "0077_account_cleanup_outbox.sql",
+      "gitBlob": "a9163f2746ada5664663c5a6939e4d1efd53031f"
     }
   ],
   "relations": [
+    {
+      "relation": "account_cleanup_outbox",
+      "baseline": [],
+      "additions": []
+    },
     {
       "relation": "alerts",
       "baseline": [
