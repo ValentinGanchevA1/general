@@ -191,6 +191,18 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const discovery={viewport,zoom:16,kinds:['event','listing']};
     const visible=await request<DiscoveryResponse>('POST','/discovery/nearby',200,bt,discovery);
     expect(visible.points.filter(p=>p.kind!=='cluster').map(p=>p.id)).toEqual(expect.arrayContaining([event.id,listing.id]));
+    // Seed only eligibility-independent fixture data. Reporting and hiding
+    // use their actual NestJS routes and the restricted database grants.
+    const [review]=await db.query<Array<{id:string}>>(
+      'INSERT INTO event_reviews(event_id,user_id,rating) VALUES($1,$2,5) RETURNING id',[event.id,b.user.id]);
+    expect(review?.id).toBeTruthy();
+    const eventReport='/events/'+event.id+'/reviews/'+review!.id+'/report';
+    expect(await request('POST',eventReport,201,ct,{reason:'abuse'})).toEqual({reported:true});
+    await request('GET','/admin/event-reviews/reports',403,ct);
+    const reviewQueue=await request<{items:Array<{reviewId:string}>}>('GET','/admin/event-reviews/reports',200,at);
+    expect(reviewQueue.items.map(item=>item.reviewId)).toContain(review!.id);
+    expect(await request('POST','/admin/event-reviews/'+event.id+'/'+review!.id+'/hide',201,at)).toEqual({hidden:true});
+    await request('POST',eventReport,404,ct,{reason:'abuse'});
     // Seed a matched DM as a setup fixture; opening and sending use real endpoints.
     const [dm]=await db.query<Array<{id:string}>>("INSERT INTO conversations(participant_ids,status,initiated_by) VALUES($1::uuid[],'accepted',$2) RETURNING id",[[a.user.id,b.user.id].sort(),a.user.id]);
     expect(dm?.id).toBeTruthy();
@@ -269,7 +281,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
     expect(await moderator.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification.id]))
       .toEqual([{reviewed_by:a.user.id}]);
-    await request('DELETE','/users/me',500,at,{confirm:'DELETE',password});
+    expect(await request('DELETE','/users/me',503,at,{confirm:'DELETE',password}))
+      .toMatchObject({code:'account.deletion_unavailable'});
     expect(await cleanup.query('SELECT user_id FROM account_cleanup.jobs WHERE user_id=$1',[a.user.id])).toEqual([]);
     expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toEqual([{id:a.user.id}]);
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);

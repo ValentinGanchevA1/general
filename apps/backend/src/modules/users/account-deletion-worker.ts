@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { HttpException, Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { resolvePostgresConnection } from '../../config/postgres-ssl';
@@ -78,7 +78,12 @@ export class AccountDeletionWorker implements OnModuleDestroy {
       }),
     };
     const worker = await this.connection.database;
-    await deleteAccountTransaction(worker, userId, snapshot, true);
+    try {
+      await deleteAccountTransaction(worker, userId, snapshot, true);
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw unavailable();
+    }
     return true;
   }
 
