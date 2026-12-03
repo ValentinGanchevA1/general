@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const {join}=require('node:path');
+const {readFileSync}=require('node:fs');
 async function verifyGate23d(admin,owner,runtimePassword) {
   assert.equal(process.env.GITHUB_ACTIONS,'true');
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL,'1');
@@ -20,11 +21,25 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await owner.query('GRANT SELECT(conversation_id), UPDATE(conversation_id) ON public.waves TO nexus_staging_deletion_worker');
   await owner.query('GRANT SELECT(reviewed_by), UPDATE(reviewed_by) ON public.user_id_verifications TO nexus_staging_deletion_worker');
   await owner.query('GRANT INSERT(provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_staging_deletion_worker');
+  const rolePasswords = {};
+  for (const role of ['nexus_staging_moderation', 'nexus_staging_account_cleanup']) {
+    const password = randomBytes(32).toString('hex');
+    await admin.query(`CREATE ROLE ${role} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${password}'`);
+    await admin.query(`GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO ${role}`);
+    rolePasswords[role] = password;
+  }
+  await admin.query('GRANT CREATE ON DATABASE nexa_qa_bootstrap TO nexus_staging_migrator');
+  for (const file of ['gate-2-3e-account-cleanup.sql', 'gate-2-3e-runtime-acl.sql']) {
+    await owner.query(readFileSync(join(__dirname, '../proposed-migrations', file), 'utf8'));
+  }
+  await admin.query('REVOKE CREATE ON DATABASE nexa_qa_bootstrap FROM nexus_staging_migrator');
   const db=(user,password)=>'postgresql://'+user+':'+password+'@127.0.0.1:5432/nexa_qa_bootstrap';
   // Whitelist environment: no inherited provider/production secrets or endpoints.
   const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
     NEXUS_GATE_23D_DISPOSABLE:'1',DATABASE_URL:db('nexus_staging_runtime',runtimePassword),
     ACCOUNT_DELETION_DATABASE_URL:db('nexus_staging_deletion_worker',pw),ACCOUNT_DELETION_REQUIRE_WORKER:'true',
+    MODERATION_DATABASE_URL:db('nexus_staging_moderation',rolePasswords.nexus_staging_moderation),
+    ACCOUNT_CLEANUP_DATABASE_URL:db('nexus_staging_account_cleanup',rolePasswords.nexus_staging_account_cleanup),
     REDIS_URL:'redis://127.0.0.1:6379/15',JWT_SECRET:randomBytes(48).toString('hex'),
     ANALYTICS_HMAC_KEY:randomBytes(32).toString('hex'),NEXUS_REQUIRE_ADULT_AGE:'true',
     POSTHOG_ENABLED:'false',POSTHOG_PRIVACY_ENABLED:'false',SOCKET_IO_REDIS_ADAPTER:'false'};
@@ -33,6 +48,6 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     process.stderr.write('Gate 2.3D child exit: '+JSON.stringify({status:result.status,signal:result.signal,errorCode:result.error?.code??null})+'\n');
     throw new Error('Gate 2.3D HTTP/socket rehearsal failed');
   }
-  process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true})+'\n');
+  process.stdout.write(JSON.stringify({gate:'2.3E',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true})+'\n');
 }
 module.exports={verifyGate23d};

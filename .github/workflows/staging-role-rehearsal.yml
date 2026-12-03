@@ -30,6 +30,12 @@ on:
       - 'apps/backend/scripts/qa-empty-db-bootstrap.cjs'
       - 'apps/backend/scripts/migrate.js'
       - 'apps/backend/migrations/**'
+      - 'apps/backend/proposed-migrations/**'
+      - 'apps/backend/src/config/**'
+      - 'apps/backend/src/modules/content-reports/**'
+      - 'apps/backend/src/modules/id-verification/**'
+      - 'apps/backend/src/account-cleanup-main.ts'
+      - 'apps/backend/src/common/s3.service.ts'
       - '.github/workflows/staging-role-rehearsal.yml'
 
 permissions:

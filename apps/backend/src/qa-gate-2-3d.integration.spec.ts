@@ -1,3 +1,5 @@
+import { AccountCleanupQueue } from './modules/users/account-cleanup-queue';
+import { ModerationDatabase } from './config/moderation-database';
 /** Real AppModule + HTTP + Socket.IO on the existing restricted disposable DB. */
 import type { AddressInfo } from 'node:net';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -28,6 +30,8 @@ const optedIn=process.env.NEXUS_GATE_23D_DISPOSABLE==='1';
 const safe=process.env.GITHUB_ACTIONS==='true' && optedIn
   && safeDb(process.env.DATABASE_URL,'nexus_staging_runtime')
   && safeDb(process.env.ACCOUNT_DELETION_DATABASE_URL,'nexus_staging_deletion_worker')
+  && safeDb(process.env.MODERATION_DATABASE_URL,'nexus_staging_moderation')
+  && safeDb(process.env.ACCOUNT_CLEANUP_DATABASE_URL,'nexus_staging_account_cleanup')
   && process.env.REDIS_URL==='redis://127.0.0.1:6379/15'
   && process.env.ACCOUNT_DELETION_REQUIRE_WORKER==='true';
 if(optedIn && !safe) throw new Error('Gate 2.3D refuses non-disposable configuration');
@@ -48,11 +52,13 @@ describe('account-deletion worker URL boundary (offline)',()=>{
 suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   let app:INestApplication|undefined;
   let db:DataSource;
+  let moderation:ModerationDatabase;
+  let cleanup:DataSource;
   let redis:Redis|undefined;
   const redisClients:Redis[]=[];
   let origin:string;
   const clients:SocketIoWireClient[]=[];
-  const mediaCleanup=jest.fn(async()=>0);
+  const mediaCleanup=jest.fn(async(_userId:string)=>0);
   beforeAll(async()=>{
     // Dynamic import after the guarded fixture environment has been checked.
     const {AppModule}=await import('./app.module');
@@ -78,6 +84,9 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     if(!address||typeof address==='string')throw new Error('Expected loopback HTTP address');
     origin='http://127.0.0.1:'+address.port;
     db=moduleRef.get<DataSource>(getDataSourceToken());
+    moderation=moduleRef.get(ModerationDatabase);
+    cleanup=new DataSource({type:'postgres',url:process.env.ACCOUNT_CLEANUP_DATABASE_URL});
+    await cleanup.initialize();
     expect((await db.query("SELECT current_database() AS db,current_user::text AS role,session_user::text AS login"))[0]).toEqual({db:'nexa_qa_bootstrap',role:'nexus_staging_runtime',login:'nexus_staging_runtime'});
   });
   afterAll(async()=>{
@@ -86,6 +95,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     } finally {
       try { if(app)await app.close(); } finally {
         for(const client of redisClients)client.disconnect();
+        if(cleanup?.isInitialized)await cleanup.destroy();
         if(db?.isInitialized)await db.destroy();
       }
       await sleep(50);
@@ -123,6 +133,31 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const login=await request<LoginResponse>('POST','/auth/login',200,undefined,{email:emailA,password});
     expect(login.user.id).toBe(a.user.id);
     const at=login.tokens.accessToken,bt=b.tokens.accessToken,ct=outsider.tokens.accessToken;
+    await request('POST','/reports',201,ct,{targetType:'user',targetId:b.user.id,reason:'spam'});
+    await request('POST','/reports',201,ct,{targetType:'user',targetId:b.user.id,reason:'child_safety'});
+    await request('GET','/admin/content-reports',403,ct);
+    process.env.ADMIN_USER_IDS=a.user.id;
+    const moderationUrl=process.env.MODERATION_DATABASE_URL!;
+    try {
+      delete process.env.MODERATION_DATABASE_URL;
+      await request('GET','/admin/content-reports',503,at);
+      process.env.MODERATION_DATABASE_URL=process.env.DATABASE_URL!;
+      await request('GET','/admin/content-reports',503,at);
+    } finally {
+      process.env.MODERATION_DATABASE_URL=moderationUrl;
+    }
+    const reports=await request<{items:Array<{id:string; targetId:string; reason:string}>}>('GET','/admin/content-reports',200,at);
+    const report=reports.items.find(item=>item.targetId===b.user.id);
+    expect(report?.reason).toBe('child_safety');
+    expect(await request('POST','/admin/content-reports/'+report!.id+'/decide',201,at,{decision:'dismiss'}))
+      .toEqual({status:'dismissed'});
+    await expect(db.query("UPDATE content_abuse_reports SET status='dismissed' WHERE false")).rejects.toMatchObject({code:'42501'});
+    await expect(db.query('UPDATE event_reviews SET hidden_at=now() WHERE false')).rejects.toMatchObject({code:'42501'});
+    await expect(db.query('SELECT selfie_url FROM user_id_verifications')).rejects.toMatchObject({code:'42501'});
+    await expect(db.query('UPDATE users SET id_verified_at=now() WHERE false')).rejects.toMatchObject({code:'42501'});
+    await expect(db.query('SET ROLE nexus_staging_moderation')).rejects.toMatchObject({code:'42501'});
+    await expect(db.query('SELECT user_id FROM account_cleanup.jobs')).rejects.toMatchObject({code:'42501'});
+    await expect(cleanup.query('SELECT id FROM public.users')).rejects.toMatchObject({code:'42501'});
     await request('GET','/worlds',401);
     const worlds=await request<WorldDefinition[]>('GET','/worlds',200,at);
     expect(worlds.map(w=>w.id)).toEqual(['nexus','noir','profiler','pathfinder','nocturne','diplomat','architect','bazaar','vanguard','sanctuary']);
@@ -165,7 +200,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await Promise.all(clients.map(client => client.close()));
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
-    const [verification]=await db.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status,reviewed_by) VALUES($1,'qa-fixture','qa-fixture','verified',$2) RETURNING id",[b.user.id,a.user.id]);
+    const moderator=await moderation.get();
+    const [verification]=await moderator.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status,reviewed_by) VALUES($1,'qa-fixture','qa-fixture','verified',$2) RETURNING id",[b.user.id,a.user.id]);
     // Chat records analytics asynchronously using the real HMAC subject.
     // Wait for that specific event and reuse the canonical subject, not a
     // competing synthetic primary key. Also exercise the actual ingest API.
@@ -202,17 +238,35 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(mediaCleanup).not.toHaveBeenCalled();
     await request('GET','/worlds',200,at);
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
-    expect(await db.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id]))
+    expect(await moderator.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id]))
       .toEqual([{reviewed_by:a.user.id}]);
     await request('DELETE','/users/me',204,at,{confirm:'DELETE',password});
-    expect(mediaCleanup).toHaveBeenCalledTimes(1);
-    expect(mediaCleanup).toHaveBeenCalledWith(a.user.id);
+    expect(mediaCleanup).not.toHaveBeenCalled();
     expect((await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).length).toBe(0);
     expect((await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).length).toBe(1);
     expect((await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).length).toBe(0);
-    expect((await db.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification!.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
+    expect((await moderator.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification!.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
     expect((await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).length).toBe(0);
     expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(0);
+    const state=()=>cleanup.query<Array<{user_id:string; attempts:number}>>(
+      'SELECT user_id,attempts FROM account_cleanup.jobs WHERE user_id=$1',[a.user.id]);
+    expect(await state()).toEqual([{user_id:a.user.id,attempts:0}]);
+    const queue=new AccountCleanupQueue(cleanup,async id=>{ await mediaCleanup(id); });
+    expect(await queue.runOnce()).toBe('idle');
+    const due=()=>cleanup.query("UPDATE account_cleanup.jobs SET available_at=now() WHERE user_id=$1",[a.user.id]);
+    await due();
+    mediaCleanup.mockRejectedValueOnce(new Error('Mock provider outage'));
+    expect(await queue.runOnce()).toBe('retry');
+    expect(await state()).toEqual([{user_id:a.user.id,attempts:1}]);
+    expect(await queue.runOnce()).toBe('idle');
+    await due();
+    await cleanup.query("UPDATE account_cleanup.jobs SET lease_token=$2,lease_until=now()+interval '1 minute' WHERE user_id=$1",[a.user.id,randomUUID()]);
+    expect(await queue.runOnce()).toBe('idle');
+    await cleanup.query("UPDATE account_cleanup.jobs SET lease_until=now()-interval '1 second' WHERE user_id=$1",[a.user.id]);
+    expect(await queue.runOnce()).toBe('complete');
+    expect(await state()).toEqual([]);
+    expect(await queue.runOnce()).toBe('idle');
+    expect(mediaCleanup.mock.calls).toEqual([[a.user.id],[a.user.id]]);
     await request('GET','/worlds',401,at);
   });
 });
