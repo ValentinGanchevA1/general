@@ -20,6 +20,7 @@ interface AdminEvents {
 }
 interface AdminInterServerEvents {
   'auth:session-changed': (subject: string) => void;
+  'admin:verification-update': (update: VerificationUpdatedEvent) => void;
 }
 type AdminNamespace = Namespace<Record<string, never>, AdminEvents, AdminInterServerEvents, AdminData>;
 type AdminSocket = Socket<Record<string, never>, AdminEvents, AdminInterServerEvents, AdminData>;
@@ -38,6 +39,7 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
   private unsubscribe?: () => void;
   private running = false;
   private stopped = false;
+  private deliveriesInFlight = 0;
 
   constructor(
     private readonly jwt: JwtService,
@@ -55,6 +57,7 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
       );
     });
     this.server.on('auth:session-changed', this.onRemoteRevocation);
+    this.server.on('admin:verification-update', this.onRemoteUpdate);
     this.unsubscribe = this.revocations.subscribe(subject => {
       this.onRemoteRevocation(subject);
       try {
@@ -82,6 +85,7 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.server?.off('auth:session-changed', this.onRemoteRevocation);
+    this.server?.off('admin:verification-update', this.onRemoteUpdate);
   }
 
   async authorizeHandshake(client: AdminSocket): Promise<void> {
@@ -155,8 +159,64 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
     }
   }
 
+  private readonly onRemoteUpdate = (update: VerificationUpdatedEvent): void => {
+    void this.deliverLocalUpdate(update);
+  };
+
+  private async deliverLocalUpdate(update: VerificationUpdatedEvent): Promise<void> {
+    if (!this.server || this.stopped) return;
+    if (this.deliveriesInFlight >= 8) {
+      // Fail closed on overload; reconnect forces the client to reload the queue.
+      this.server.local.disconnectSockets(true);
+      return;
+    }
+    this.deliveriesInFlight += 1;
+    let timedOut = false;
+    const watchdog = setTimeout(() => {
+      timedOut = true;
+      if (!this.stopped) this.server.local.disconnectSockets(true);
+    }, 2_000);
+    watchdog.unref?.();
+    try {
+      const eligible = [...this.server.sockets.values()].filter(socket => {
+        if (!socket.rooms.has('admins')) return false;
+        if (this.isEligible(socket.data)) return true;
+        socket.disconnect(true);
+        return false;
+      });
+      if (!eligible.length) return;
+      const ids = [...new Set(eligible.map(socket => socket.data.subject))];
+      const rows = await this.db.query<Array<{ id: string; auth_version: number }>>(
+        'SELECT id, auth_version FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
+        [ids],
+      );
+      if (timedOut || this.stopped) return;
+      const versions = new Map(rows.map(row => [row.id, row.auth_version]));
+      for (const socket of eligible) {
+        if (!socket.connected || !socket.rooms.has('admins')) continue;
+        if (!this.isEligible(socket.data) || versions.get(socket.data.subject) !== socket.data.version) {
+          socket.disconnect(true);
+          continue;
+        }
+        // Direct local socket emission, not a Redis-backed room broadcast.
+        socket.emit('verification:updated', update);
+      }
+    } catch {
+      this.logger.warn('Admin event authorization failed; dropping update');
+      if (!this.stopped) this.server.local.disconnectSockets(true);
+    } finally {
+      clearTimeout(watchdog);
+      this.deliveriesInFlight -= 1;
+    }
+  }
+
   emitVerificationUpdate(update: VerificationUpdatedEvent): void {
     if (!this.server || this.stopped) return;
-    this.server.to('admins').emit('verification:updated', update);
+    void this.deliverLocalUpdate(update);
+    try {
+      if (shouldUseSocketIoRedisAdapter()) this.server.serverSideEmit('admin:verification-update', update);
+    } catch {
+      this.logger.warn('Admin event fanout unavailable');
+    }
   }
 }

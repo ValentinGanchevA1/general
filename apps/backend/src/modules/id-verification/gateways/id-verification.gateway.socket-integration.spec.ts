@@ -95,13 +95,18 @@ describe('Admin namespace real Redis Socket.IO revocation', () => {
       epochs.set(subject, 1);
       renewed.on<VerificationUpdatedEvent>('verification:updated', event => renewedEvents.push(event));
       await renewed.connect(sign(subject, 1));
+      await waitFor(async () => (await b.gateway.server.local.in('admins').fetchSockets()).length === 3);
+      // Before any revocation hint, both nodes must independently reject stale recipients.
+      a.gateway.emitVerificationUpdate(update);
+      await waitFor(async () => received.length === 2 && renewedEvents.length === 1);
+      expect(revoked).toHaveLength(1);
       a.app.get(SessionRevocationNotifier).notify(subject);
       await waitFor(async () => (await a.gateway.server.local.in('admins').fetchSockets()).length === 0
         && (await b.gateway.server.local.in('admins').fetchSockets()).length === 2);
       await expect(client(a.url).connect(oldToken)).rejects.toThrow('namespace connect failed');
       a.gateway.emitVerificationUpdate(update);
-      await waitFor(async () => received.length === 2 && renewedEvents.length === 1);
-      expect(renewedEvents).toEqual([update]);
+      await waitFor(async () => received.length === 3 && renewedEvents.length === 2);
+      expect(renewedEvents).toEqual([update, update]);
       expect(revoked).toHaveLength(1);
       const ended = once(b.subscriber, 'end');
       b.subscriber.disconnect();
@@ -125,11 +130,11 @@ describe('Admin namespace real Redis Socket.IO revocation', () => {
       // updates, while both revoked epochs remain excluded.
       const postReconnectUpdate = { id: randomUUID(), userId: subject, status: 'pending' } as const;
       b.gateway.emitVerificationUpdate(postReconnectUpdate);
-      await waitFor(async () => received.length === 3 && reconnectedEvents.length === 1);
+      await waitFor(async () => received.length === 4 && reconnectedEvents.length === 1);
       expect(reconnectedEvents).toEqual([postReconnectUpdate]);
-      expect(received[2]).toEqual(postReconnectUpdate);
+      expect(received[3]).toEqual(postReconnectUpdate);
       expect(revoked).toHaveLength(1);
-      expect(renewedEvents).toEqual([update]);
+      expect(renewedEvents).toEqual([update, update]);
     } finally {
       await Promise.allSettled(clients.map(c => c.close()));
       for (const app of apps.reverse()) await app.close();

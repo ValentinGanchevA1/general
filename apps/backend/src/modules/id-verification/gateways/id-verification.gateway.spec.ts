@@ -14,8 +14,9 @@ describe('IdVerificationGateway admin session security', () => {
   let gateway: IdVerificationGateway;
   let notifier: SessionRevocationNotifier;
   const exp = () => Math.floor(Date.now() / 1000) + 60;
+  let nextSocketId = 0;
   function client(token: unknown = 'token') {
-    const raw = { handshake: { auth: { token } }, data: {}, join: jest.fn(), disconnect: jest.fn() };
+    const raw = { id: String(nextSocketId++), connected: true, rooms: new Set(['admins']), emit: jest.fn(), handshake: { auth: { token } }, data: {}, join: jest.fn(), disconnect: jest.fn() };
     return { raw, socket: raw as unknown as Client };
   }
   function server(sockets: Client[] = []) {
@@ -26,7 +27,7 @@ describe('IdVerificationGateway admin session security', () => {
     const on = jest.fn();
     const off = jest.fn();
     gateway.server = { local: { fetchSockets: jest.fn().mockResolvedValue(sockets), disconnectSockets },
-      to, use, on, off, serverSideEmit: jest.fn() } as unknown as IdVerificationGateway['server'];
+      sockets: new Map(sockets.map(socket => [socket.id, socket])), to, use, on, off, serverSideEmit: jest.fn() } as unknown as IdVerificationGateway['server'];
     return { disconnectSockets, emit, to, use, on, off };
   }
   beforeEach(() => {
@@ -135,11 +136,59 @@ describe('IdVerificationGateway admin session security', () => {
     gateway.onModuleDestroy();
     expect(off).toHaveBeenCalledWith('auth:session-changed', expect.any(Function));
   });
-  it('broadcasts only to the admins room', () => {
-    const {to, emit} = server();
+  it('revalidates each recipient before delivery and rejects stale epochs', async () => {
+    const old = client(), fresh = client();
+    await gateway.authorizeHandshake(old.socket);
+    verify.mockReturnValue({ sub: subject, auth_version: 3, exp: exp() });
+    await gateway.authorizeHandshake(fresh.socket);
+    const {to} = server([old.socket, fresh.socket]);
+    query.mockResolvedValue([{ id: subject, auth_version: 3 }]);
     const update = { id: 'verification-1', userId: subject, status: 'pending' } as const;
     gateway.emitVerificationUpdate(update);
-    expect(to).toHaveBeenCalledWith('admins');
-    expect(emit).toHaveBeenCalledWith('verification:updated', update);
+    await Promise.resolve();
+    expect(old.raw.disconnect).toHaveBeenCalledWith(true);
+    expect(old.raw.emit).not.toHaveBeenCalled();
+    expect(fresh.raw.emit).toHaveBeenCalledWith('verification:updated', update);
+    expect(to).not.toHaveBeenCalled();
+  });
+
+  it('drops updates when recipient database validation fails', async () => {
+    const {raw, socket} = client();
+    await gateway.authorizeHandshake(socket);
+    const {disconnectSockets} = server([socket]);
+    query.mockRejectedValue(new Error('offline'));
+    gateway.emitVerificationUpdate({ id: 'verification-1', userId: subject, status: 'pending' });
+    await Promise.resolve();
+    expect(raw.emit).not.toHaveBeenCalled();
+    expect(disconnectSockets).toHaveBeenCalledWith(true);
+  });
+
+  it('does not deliver to an expired or non-room recipient', async () => {
+    const expired = client(), outside = client();
+    await gateway.authorizeHandshake(expired.socket);
+    await gateway.authorizeHandshake(outside.socket);
+    expired.socket.data.expiresAt = 1;
+    outside.raw.rooms.clear();
+    server([expired.socket, outside.socket]);
+    gateway.emitVerificationUpdate({ id: 'verification-1', userId: subject, status: 'pending' });
+    await Promise.resolve();
+    expect(expired.raw.disconnect).toHaveBeenCalledWith(true);
+    expect(expired.raw.emit).not.toHaveBeenCalled();
+    expect(outside.raw.emit).not.toHaveBeenCalled();
+  });
+
+  it('drops a broadcast after the authorization watchdog expires', async () => {
+    jest.useFakeTimers();
+    const {raw, socket} = client();
+    await gateway.authorizeHandshake(socket);
+    const {disconnectSockets} = server([socket]);
+    let resolve!: (rows: Array<{id: string; auth_version: number}>) => void;
+    query.mockReturnValue(new Promise(res => { resolve = res; }));
+    gateway.emitVerificationUpdate({ id: 'verification-1', userId: subject, status: 'pending' });
+    jest.advanceTimersByTime(2000);
+    expect(disconnectSockets).toHaveBeenCalledWith(true);
+    resolve([{id: subject, auth_version: 2}]);
+    await Promise.resolve();
+    expect(raw.emit).not.toHaveBeenCalled();
   });
 });
