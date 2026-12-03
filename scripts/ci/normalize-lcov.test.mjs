@@ -40,3 +40,14 @@ test('rejects empty, zero-hit, duplicate and incomplete reports', t => {
     assert.throws(() => normalizeLcov(text, root, component));
   }
 });
+
+test('accepts a declared zero-line type-only module but rejects inconsistent totals', t => {
+  const { root, component, src } = fixture(t);
+  fs.writeFileSync(path.join(src, 'types.ts'), 'export type T = string;\n');
+  const empty = 'SF:src/types.ts\nLF:0\nLH:0\nend_of_record\n';
+  const result = normalizeLcov(record('src/sample.ts') + empty, root, component);
+  assert.equal(result.zeroLineRecords, 1);
+  assert.equal(result.lines, 1);
+  assert.equal(result.records, 2);
+  assert.throws(() => normalizeLcov(record('src/sample.ts') + empty.replace('LF:0', 'LF:1'), root, component));
+});
