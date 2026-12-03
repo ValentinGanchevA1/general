@@ -602,6 +602,10 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const state=()=>cleanup.query<Array<{user_id:string; attempts:number}>>(
       'SELECT user_id,attempts FROM account_cleanup.jobs WHERE user_id=$1',[a.user.id]);
     expect(await state()).toEqual([{user_id:a.user.id,attempts:0}]);
+    const {PresenceService}=await import('./modules/presence/presence.service');
+    const presence=app!.get(PresenceService);
+    await expect(presence.heartbeat(a.user.id,location)).rejects.toThrow('Presence account unavailable');
+    await presence.markOffline(a.user.id);
     const presenceKey='presence:user:'+a.user.id;
     const cellKey='presence:user_cell:'+a.user.id;
     const seenKey='presence:last_seen:'+a.user.id;
@@ -623,6 +627,20 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(await state()).toEqual([{user_id:a.user.id,attempts:1}]);
     expect(await redis!.mget(presenceKey,cellKey,seenKey)).toEqual([null,null,null]);
     expect(await redis!.zscore(membership,a.user.id)).toBeNull();
+    const fenceKey='presence:deleted:'+a.user.id;
+    expect(await redis!.get(fenceKey)).toBe('1');
+    expect(await redis!.ttl(fenceKey)).toBeGreaterThan(24*60*60);
+    // Model a heartbeat and disconnect that passed their DB check before deletion.
+    // The production Redis scripts still run on the real server.
+    const preDeletionRead=jest.spyOn(db,'query').mockResolvedValueOnce([{id:a.user.id}])
+      .mockResolvedValueOnce([{id:a.user.id}]);
+    try {
+      await expect(presence.heartbeat(a.user.id,location)).rejects.toThrow('Presence account unavailable');
+      await presence.markOffline(a.user.id);
+    } finally {
+      preDeletionRead.mockRestore();
+    }
+    expect(await redis!.mget(presenceKey,cellKey,seenKey)).toEqual([null,null,null]);
     expect(await queue.runOnce()).toBe('idle');
     await due();
 

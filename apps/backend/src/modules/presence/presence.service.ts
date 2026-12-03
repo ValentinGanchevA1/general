@@ -6,6 +6,31 @@ import type Redis from 'ioredis';
 import { computeH3Cells, fuzzLocation, type LatLng } from '@g88/shared';
 
 import { REDIS_CLIENT } from '../../config/redis.provider';
+import { deletedAccountPresenceKey, purgeAccountPresence } from '../users/purge-account-presence';
+
+const RECORD_HEARTBEAT = `
+  if redis.call('EXISTS', KEYS[4]) == 1 then return {0, ''} end
+  local previous = redis.call('GET', KEYS[1])
+  redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[4])
+  redis.call('SET', KEYS[2], '1', 'EX', ARGV[4])
+  redis.call('SET', KEYS[3], ARGV[3], 'EX', ARGV[5])
+  redis.call('ZADD', KEYS[5], ARGV[3], ARGV[1])
+  redis.call('EXPIRE', KEYS[5], ARGV[4])
+  if previous and previous ~= ARGV[2] then
+    redis.call('ZREM', 'presence:cell:' .. previous, ARGV[1])
+    return {1, previous}
+  end
+  return {1, ''}
+`;
+
+const RECORD_OFFLINE = `
+  if redis.call('EXISTS', KEYS[4]) == 1 then return 0 end
+  local cell = redis.call('GET', KEYS[1])
+  if cell then redis.call('ZREM', 'presence:cell:' .. cell, ARGV[1]) end
+  redis.call('DEL', KEYS[1], KEYS[2])
+  redis.call('SET', KEYS[3], ARGV[2], 'EX', ARGV[3])
+  return 1
+`;
 
 /**
  * Presence model
@@ -53,82 +78,68 @@ export class PresenceService {
     const fuzzed = fuzzLocation(location, 10);
     const cells = computeH3Cells(fuzzed.lat, fuzzed.lng);
     const cellId = cells.r8; // r8 is the presence fan-out resolution
-    const now = Date.now();
+    const previous = await this.redis.get(`presence:user_cell:${userId}`);
+    const active = previous === cellId
+      ? await this.isActive(userId)
+      : await this.persistLocation(userId, fuzzed, cells);
+    if (!active) throw new Error('Presence account unavailable');
 
-    const prevCellKey = `presence:user_cell:${userId}`;
-    const prevCellId = await this.redis.get(prevCellKey);
+    const [recorded, prevCellId] = (await this.redis.eval(
+      RECORD_HEARTBEAT, 5, ...this.writeKeys(userId), `presence:cell:${cellId}`,
+      userId, cellId, Date.now(), PresenceService.TTL_SECONDS, PresenceService.LAST_SEEN_TTL_SECONDS,
+    )) as [number, string];
+    if (recorded !== 1) throw new Error('Presence account unavailable');
+    return { cellId, prevCellId: prevCellId || null, lat: fuzzed.lat, lng: fuzzed.lng };
+  }
 
-    const pipe = this.redis.pipeline();
-    pipe.set(`presence:user:${userId}`, '1', 'EX', PresenceService.TTL_SECONDS);
-    pipe.set(
-      `presence:last_seen:${userId}`,
-      String(now),
-      'EX',
-      PresenceService.LAST_SEEN_TTL_SECONDS,
+  private async isActive(userId: string): Promise<boolean> {
+    const [user] = await this.db.query<Array<{ id: string }>>(
+      'SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL', [userId],
     );
-    pipe.set(prevCellKey, cellId, 'EX', PresenceService.TTL_SECONDS);
-    pipe.zadd(`presence:cell:${cellId}`, now, userId);
-    pipe.expire(`presence:cell:${cellId}`, PresenceService.TTL_SECONDS);
-
-    if (prevCellId && prevCellId !== cellId) {
-      pipe.zrem(`presence:cell:${prevCellId}`, userId);
-    }
-
-    // Discovery resolution reads the persisted Postgres location. Keep this
-    // write in the heartbeat's ordering boundary whenever the canonical r8
-    // location changes; returning earlier can publish the new movement against
-    // the previous database coordinates.
-    if (!prevCellId || prevCellId !== cellId) {
-      await this.persistLocation(userId, fuzzed, cells);
-    }
-
-    await pipe.exec();
-
-    return {
-      cellId,
-      prevCellId: prevCellId && prevCellId !== cellId ? prevCellId : null,
-      lat: fuzzed.lat,
-      lng: fuzzed.lng,
-    };
+    return user !== undefined;
   }
 
   private async persistLocation(
     userId: string,
     fuzzed: LatLng,
     cells: ReturnType<typeof computeH3Cells>,
-  ): Promise<void> {
-    await this.db.query(
-      `UPDATE users
-          SET location        = ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography,
-              location_h3_r4  = $4,
-              location_h3_r5  = $5,
-              location_h3_r6  = $6,
-              location_h3_r7  = $7,
-              location_h3_r8  = $8,
-              location_h3_r9  = $9,
-              location_h3_r10 = $10
-        WHERE id = $1
-          AND deleted_at IS NULL`,
+  ): Promise<boolean> {
+    const [user] = await this.db.query<Array<{ id: string }>>(
+      `WITH updated AS (
+         UPDATE users
+            SET location        = ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography,
+                location_h3_r4  = $4,
+                location_h3_r5  = $5,
+                location_h3_r6  = $6,
+                location_h3_r7  = $7,
+                location_h3_r8  = $8,
+                location_h3_r9  = $9,
+                location_h3_r10 = $10
+          WHERE id = $1 AND deleted_at IS NULL
+          RETURNING id
+       ) SELECT id FROM updated`,
       [userId, fuzzed.lng, fuzzed.lat, cells.r4, cells.r5, cells.r6, cells.r7, cells.r8, cells.r9, cells.r10],
+    );
+    return user !== undefined;
+  }
+
+  /** Mark a live account offline immediately (called on socket disconnect). */
+  async markOffline(userId: string): Promise<void> {
+    if (!await this.isActive(userId)) return;
+    await this.redis.eval(
+      RECORD_OFFLINE, 4, ...this.writeKeys(userId), userId, Date.now(), PresenceService.LAST_SEEN_TTL_SECONDS,
     );
   }
 
-  /** Mark a user offline immediately (called on socket disconnect). */
-  async markOffline(userId: string): Promise<void> {
-    const cellKey = `presence:user_cell:${userId}`;
-    const cellId = await this.redis.get(cellKey);
-    const now = Date.now();
-    const pipe = this.redis.pipeline();
-    pipe.del(`presence:user:${userId}`);
-    pipe.set(
-      `presence:last_seen:${userId}`,
-      String(now),
-      'EX',
-      PresenceService.LAST_SEEN_TTL_SECONDS,
-    );
-    pipe.del(cellKey);
-    if (cellId) pipe.zrem(`presence:cell:${cellId}`, userId);
-    await pipe.exec();
+  async purgeDeletedAccount(userId: string): Promise<void> {
+    await purgeAccountPresence(this.redis, userId);
+  }
+
+  private writeKeys(userId: string): [string, string, string, string] {
+    return [
+      `presence:user_cell:${userId}`, `presence:user:${userId}`,
+      `presence:last_seen:${userId}`, deletedAccountPresenceKey(userId),
+    ];
   }
 
   /** Given a candidate list, return only those currently online. */

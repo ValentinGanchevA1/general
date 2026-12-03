@@ -12,26 +12,17 @@ describe('PresenceService', () => {
   let redis: {
     get: jest.Mock;
     mget: jest.Mock;
-    pipeline: jest.Mock;
+    eval: jest.Mock;
     zrevrange: jest.Mock;
     zremrangebyscore: jest.Mock;
   };
-  let pipe: Record<string, jest.Mock>;
 
   beforeEach(async () => {
-    query = jest.fn().mockResolvedValue([]);
-    pipe = {
-      set: jest.fn().mockReturnThis(),
-      zadd: jest.fn().mockReturnThis(),
-      expire: jest.fn().mockReturnThis(),
-      zrem: jest.fn().mockReturnThis(),
-      del: jest.fn().mockReturnThis(),
-      exec: jest.fn().mockResolvedValue([]),
-    };
+    query = jest.fn().mockResolvedValue([{ id: 'u1' }]);
     redis = {
       get: jest.fn().mockResolvedValue(null),
       mget: jest.fn().mockResolvedValue([]),
-      pipeline: jest.fn(() => pipe),
+      eval: jest.fn().mockResolvedValue([1, '']),
       zrevrange: jest.fn().mockResolvedValue([]),
       zremrangebyscore: jest.fn().mockResolvedValue(0),
     };
@@ -56,22 +47,21 @@ describe('PresenceService', () => {
       expect(res.prevCellId).toBeNull();
       expect(res.lat).toBeCloseTo(expected.lat, 5);
       expect(res.lng).toBeCloseTo(expected.lng, 5);
-      expect(pipe.set).toHaveBeenCalledWith('presence:user:u1', '1', 'EX', 120);
-      expect(pipe.set).toHaveBeenCalledWith(
-        'presence:last_seen:u1',
-        expect.any(String),
-        'EX',
-        30 * 24 * 60 * 60,
+      expect(redis.eval).toHaveBeenCalledWith(
+        expect.any(String), 5, 'presence:user_cell:u1', 'presence:user:u1',
+        'presence:last_seen:u1', 'presence:deleted:u1', `presence:cell:${res.cellId}`,
+        'u1', res.cellId, expect.any(Number), 120, 30 * 24 * 60 * 60,
       );
-      expect(pipe.exec).toHaveBeenCalled();
       expect(query).toHaveBeenCalledTimes(1); // persistLocation ran (cell changed from null)
     });
 
     it('removes the user from the previous cell on a boundary crossing', async () => {
       redis.get.mockResolvedValue('old-cell'); // different from the new cell
+      redis.eval.mockResolvedValueOnce([1, 'old-cell']);
       const res = await service.heartbeat('u1', loc);
       expect(res.prevCellId).toBe('old-cell');
-      expect(pipe.zrem).toHaveBeenCalledWith('presence:cell:old-cell', 'u1');
+      expect(redis.eval.mock.calls[0]?.[0]).toContain("redis.call('ZREM', 'presence:cell:' .. previous");
+
     });
 
     it('waits for canonical Postgres location persistence before completing the heartbeat', async () => {
@@ -90,21 +80,27 @@ describe('PresenceService', () => {
       await Promise.resolve();
 
       expect(query).toHaveBeenCalledTimes(1);
-      expect(pipe.exec).not.toHaveBeenCalled();
+      expect(redis.eval).not.toHaveBeenCalled();
       expect(settled).toBe(false);
 
-      resolvePersistence([]);
+      resolvePersistence([{ id: 'u1' }]);
       await heartbeat;
 
-      expect(pipe.exec).toHaveBeenCalledTimes(1);
+      expect(redis.eval).toHaveBeenCalledTimes(1);
       expect(settled).toBe(true);
+    });
+
+    it('denies a heartbeat when the account has disappeared', async () => {
+      query.mockResolvedValueOnce([]);
+      await expect(service.heartbeat('u1', loc)).rejects.toThrow('Presence account unavailable');
+      expect(redis.eval).not.toHaveBeenCalled();
     });
 
     it('rejects when canonical location persistence fails instead of exposing stale coordinates', async () => {
       query.mockRejectedValueOnce(new Error('database unavailable'));
 
       await expect(service.heartbeat('u1', loc)).rejects.toThrow('database unavailable');
-      expect(pipe.exec).not.toHaveBeenCalled();
+      expect(redis.eval).not.toHaveBeenCalled();
     });
   });
 
@@ -122,17 +118,19 @@ describe('PresenceService', () => {
   });
 
   describe('markOffline', () => {
-    it('deletes presence keys, stamps last_seen, and drops the user from their cell set', async () => {
-      redis.get.mockResolvedValue('cell-x');
+    it('updates offline state atomically for a live account', async () => {
       await service.markOffline('u1');
-      expect(pipe.del).toHaveBeenCalledWith('presence:user:u1');
-      expect(pipe.set).toHaveBeenCalledWith(
-        'presence:last_seen:u1',
-        expect.any(String),
-        'EX',
-        30 * 24 * 60 * 60,
+      expect(redis.eval).toHaveBeenCalledWith(
+        expect.stringContaining("redis.call('ZREM', 'presence:cell:' .. cell"),
+        4, 'presence:user_cell:u1', 'presence:user:u1', 'presence:last_seen:u1', 'presence:deleted:u1',
+        'u1', expect.any(Number), 30 * 24 * 60 * 60,
       );
-      expect(pipe.zrem).toHaveBeenCalledWith('presence:cell:cell-x', 'u1');
+    });
+
+    it('avoids recreating last-seen state for a deleted account', async () => {
+      query.mockResolvedValueOnce([]);
+      await service.markOffline('u1');
+      expect(redis.eval).not.toHaveBeenCalled();
     });
   });
 

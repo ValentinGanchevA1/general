@@ -193,7 +193,7 @@ export class UsersService {
     // Do not remove media or external presence before the database commit.
     // Cleanup remains best-effort until the durable deletion outbox is implemented.
     try {
-      await this.presence.markOffline(userId);
+      await this.presence.purgeDeletedAccount(userId);
     } catch {
       /* presence is TTL'd */
     }
