@@ -112,10 +112,11 @@ export class AuthService {
     const hash = sha256(rawToken);
 
     const claimed = await this.db.query<RefreshTokenRow[]>(
-      `UPDATE refresh_tokens
+      `WITH claimed AS (UPDATE refresh_tokens
           SET revoked_at = NOW()
         WHERE token_hash = $1 AND expires_at > NOW() AND revoked_at IS NULL
-        RETURNING id, user_id, family, revoked_at, auth_version`,
+        RETURNING id, user_id, family, revoked_at, auth_version
+      ) SELECT id, user_id, family, revoked_at, auth_version FROM claimed`,
       [hash],
     );
     const stored = claimed[0];

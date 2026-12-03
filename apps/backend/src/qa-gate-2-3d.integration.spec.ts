@@ -145,6 +145,16 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const outsider=await request<LoginResponse>('POST','/auth/register',201,undefined,{email:'qa-'+randomUUID()+'@example.invalid',password,displayName:'QA Outsider',dateOfBirth:'1990-01-01'});
     const login=await request<LoginResponse>('POST','/auth/login',200,undefined,{email:emailA,password});
     expect(login.user.id).toBe(a.user.id);
+    const rotated=await request<{refreshToken:string}>('POST','/auth/refresh',200,undefined,
+      {refreshToken:login.tokens.refreshToken});
+    expect(rotated.refreshToken).toBeTruthy();
+    expect(rotated.refreshToken).not.toBe(login.tokens.refreshToken);
+    await request('POST','/auth/refresh',401,undefined,{refreshToken:login.tokens.refreshToken});
+    await request('POST','/auth/refresh',401,undefined,{refreshToken:rotated.refreshToken});
+    await expect(db.query('UPDATE refresh_tokens SET expires_at=now() WHERE false'))
+      .rejects.toMatchObject({code:'42501'});
+    await expect(db.query('SELECT created_at FROM refresh_tokens LIMIT 0'))
+      .rejects.toMatchObject({code:'42501'});
     const at=login.tokens.accessToken,bt=b.tokens.accessToken,ct=outsider.tokens.accessToken;
     await expect(db.query("UPDATE users SET verification_level='id' WHERE id=$1",[a.user.id]))
       .rejects.toMatchObject({code:'42501'});

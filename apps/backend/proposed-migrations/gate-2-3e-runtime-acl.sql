@@ -12,6 +12,10 @@ GRANT UPDATE (google_id, verification_level, email_verified_at, updated_at, date
   story_suspended_until, subscription_tier, stripe_subscription_id, stripe_customer_id)
   ON public.users TO nexus_staging_runtime;
 
+REVOKE SELECT, INSERT, UPDATE ON public.refresh_tokens FROM nexus_staging_runtime;
+GRANT SELECT (id, user_id, token_hash, family, expires_at, revoked_at, auth_version),
+  INSERT (user_id, token_hash, family, expires_at, auth_version), UPDATE (revoked_at)
+  ON public.refresh_tokens TO nexus_staging_runtime;
 REVOKE SELECT, INSERT, UPDATE ON public.content_abuse_reports, public.user_id_verifications
   FROM nexus_staging_runtime;
 GRANT INSERT (reporter_id, target_type, target_id, reason),
