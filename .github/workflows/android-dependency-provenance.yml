@@ -29,13 +29,6 @@ jobs:
           node-version-file: '.nvmrc'
       - name: Set fresh Gradle home
         run: echo "GRADLE_USER_HOME=$RUNNER_TEMP/gradle-provenance" >> "$GITHUB_ENV"
-      - name: Obtain official replacement wrapper evidence (never execute downloaded JAR)
-        run: |
-          set -euo pipefail
-          sha256sum apps/mobile/android/gradle/wrapper/gradle-wrapper.jar
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/official-wrapper.jar" https://raw.githubusercontent.com/gradle/gradle/v8.13.0/gradle/wrapper/gradle-wrapper.jar
-          echo "81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  $RUNNER_TEMP/official-wrapper.jar" | sha256sum -c -
-          base64 -w 120 "$RUNNER_TEMP/official-wrapper.jar" | sed 's/^/OFFICIAL_WRAPPER_B64 /'
       - name: Validate wrapper and regression checks
         run: |
           node --test scripts/ci/gradle-provenance.test.cjs
