@@ -413,3 +413,13 @@ This demonstrates logical restore and replay on disposable PostgreSQL. It uses r
 [Initial run 47133762086](https://github.com/ValentinGanchevA1/general/actions/runs/47133762086/job/144350174222) emitted `postCommitRestoreAndReplayVerified=true`. The [exact-head code-scanning check](https://github.com/ValentinGanchevA1/general/runs/144351362021) flagged command lookup via PATH. Commit `0974b9298` pins the Ubuntu CI runner command to `/usr/bin/docker`.
 
 [Final run 47134583081](https://github.com/ValentinGanchevA1/general/actions/runs/47134583081/job/144353079553) passed at `0974b92984de6e047e5db02d19de68176147d0a7`. The rehearsal confirmed `postCommitRestoreAndReplayVerified=true`, both application rollback markers and 86 Jest passes. The 72-file manifest independently reproduced SHA-256 `20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a` on checkout `67200dbec00ec85828cf8672667f3acf4275ae4e`. Offline isolation, build regression and Web Preview CI passed at the same head. [Exact-head SonarCloud code scanning](https://github.com/ValentinGanchevA1/general/runs/144352865217) returned zero new alerts.
+
+### Managed NEXUS-STAGING recovery evidence
+
+The exact [NEXUS-STAGING project](https://supabase.com/dashboard/project/dvpgvchvackudnjyosag) was healthy and its organization was on Supabase Free when checked on 2026-12-03. Supabase recommends logical exports for Free projects. The provider's database backup guidance excludes Storage object bodies and documents credential handling for custom roles. The disposable restore uses roles already present in the same PostgreSQL cluster. [Supabase backup guidance](https://supabase.com/docs/guides/platform/backups)
+
+1. Record a verified TLS connection to the exact staging ref and a secure logical export with its timestamp, SHA-256, and schema and role scope. Confirm the snapshot has the expected 71 tracker rows and record aggregate Storage and Auth inventory separately.
+2. Restore the export into an isolated recovery target before shifting application traffic. Verify tracker rows and timestamps, representative data parity, required extensions, ownership, effective grants and fresh role authentication. Record elapsed recovery time for comparison with the agreed recovery window.
+3. Review how to reconcile changes and external cleanup jobs created after the snapshot. Verify the worker and routing state before traffic or cleanup resumes. Any managed restore, migration or routing action requires a separate owner decision.
+
+**Decision. The disposable post-commit restore and replay passed. Managed staging recovery evidence remains open. STG-05 remains blocked.**
