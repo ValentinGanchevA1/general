@@ -3,6 +3,7 @@
 /** Actual migrated-schema ACL regression; disposable CI only. */
 const assert = require('node:assert/strict');
 const { randomUUID, createHash } = require('node:crypto');
+const { latLngToCell } = require('h3-js');
 
 async function verifyIdentity(client, role) {
   // Docker port forwarding can expose a container address to PostgreSQL.
