@@ -1,6 +1,11 @@
 name: Synthetic Monitor
 
 on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/synthetic-monitor.yml'
+      - 'scripts/synthetic-monitor*.mjs'
   schedule:
     - cron: '*/5 * * * *'   # every 5 minutes
   workflow_dispatch:         # manual trigger for first-run / debugging
@@ -12,24 +17,38 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  offline-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+      - run: node --check scripts/synthetic-monitor.mjs
+      - run: node --test scripts/synthetic-monitor-security.test.mjs
+
   monitor:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     name: P1 critical path
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '20'
+          node-version-file: '.nvmrc'
+          cache: pnpm
 
-      - name: Install socket.io-client
-        run: npm install --no-save --ignore-scripts socket.io-client@4
+      - name: Install locked monitor dependencies
+        run: pnpm --filter @g88/mobile... install --frozen-lockfile --ignore-scripts
 
       - name: Run synthetic monitor
         run: node scripts/synthetic-monitor.mjs
         env:
+          MONITOR_ALLOW_PRODUCTION: ${{ vars.MONITOR_ALLOW_PRODUCTION }}
           MONITOR_API_URL:          ${{ vars.MONITOR_API_URL }}
           MONITOR_USER_A_EMAIL:     ${{ secrets.MONITOR_USER_A_EMAIL }}
           MONITOR_USER_A_PASSWORD:  ${{ secrets.MONITOR_USER_A_PASSWORD }}
