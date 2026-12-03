@@ -92,7 +92,7 @@ export class RedisIoAdapter extends IoAdapter {
       psubscribe: subscriber.psubscribe.bind(subscriber),
       unsubscribe: (channels: string[]) => {
         if (!this.closing) {
-          void subscriber.unsubscribe(channels).catch(() => this.redisLogger.warn('Socket.IO Redis unsubscribe failed'));
+          void subscriber.unsubscribe(...channels).catch(() => this.redisLogger.warn('Socket.IO Redis unsubscribe failed'));
         }
       },
       punsubscribe: (pattern: string) => {
