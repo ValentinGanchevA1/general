@@ -64,7 +64,7 @@ describe('AuthService', () => {
         { code: '23505' },
       );
       db.query.mockRejectedValueOnce(err);
-      await expect(service.register('taken@x.com', 'pw', 'Name')).rejects.toBeInstanceOf(
+      await expect(service.register('taken@x.com', 'pw', 'Name', '1990-01-01')).rejects.toBeInstanceOf(
         ConflictException,
       );
     });
