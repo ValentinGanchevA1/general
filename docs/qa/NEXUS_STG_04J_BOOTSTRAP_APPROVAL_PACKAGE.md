@@ -372,3 +372,18 @@ Read-only provider queries against [NEXUS-STAGING](https://supabase.com/dashboar
 | Remaining checks | Verify the actual runtime login and role mapping over the application connection with verified TLS, review the final per-object ACL and worker identities, and attest the provider Data API settings and recovery path. |
 
 **Decision. STG-05 remains blocked.** The observed tracker supports review of an existing-staging upgrade with `0077` as the sole pending manifest entry. Fresh bootstrap is out of scope for this target. No migration, grant, role activation, configuration change or deployment was performed.
+
+## STG-04J-C5 disposable upgrade and rollback at migration 0077 — 2026-12-03
+
+[#1228](https://github.com/ValentinGanchevA1/general/pull/1228) at `dcc92935fb66a48e4b7bed84829a6587414cdc42`. The [disposable rehearsal](https://github.com/ValentinGanchevA1/general/actions/runs/47111276342/job/144270388719) tested checkout `33abe5edd78910cc9aaf497fe7bc1b9feb6e0cf5` and independently verified the same 72-file SHA-256 manifest `20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a`.
+
+| C5 evidence | Verified on disposable PostgreSQL |
+| --- | --- |
+| Existing-schema baseline | The normal migration runner committed the same 71 filenames observed in staging, then stopped before `0077`. The rehearsal inserted a synthetic account. |
+| Failure before COMMIT | The harness forced a PostgreSQL error after the outbox table, two indexes, three routines and tracker row were present in the transaction. The runner rolled back all six DDL objects and the new tracker row. All 71 previous tracker timestamps and the synthetic account were preserved. |
+| Retry and repeat run | A clean retry appended only `0077` and retained the previous tracker rows and account. A second run left the 72-row tracker and account unchanged. The existing account deletion transaction and outbox recovery checks passed again. |
+| Exact-head CI | Four workflows passed, with 86 Jest passes, 34 baseline denied SQL probes and 1,503 column privilege checks. [SonarCloud](https://github.com/ValentinGanchevA1/general/runs/144271074400) passed with five findings and zero security hotspots. |
+
+The verified rollback is the migration runner's rollback before COMMIT. Recovery after COMMIT on the managed target, provider backup and restore, actual login and role mapping over verified TLS, and the final provider ACL review remain open. The rehearsal ran only on the GitHub-hosted disposable database.
+
+**Decision. The existing-schema upgrade and pre-commit rollback have scoped disposable verification. Overall approval remains open and STG-05 remains blocked.**
