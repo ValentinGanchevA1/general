@@ -237,8 +237,19 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     for(const accessToken of [at,bt,ct]){
       await request('POST','/notifications/device-token',204,accessToken,{token:randomUUID(),platform:'ios'});
     }
+    const extraToken={token:randomUUID(),platform:'android'};
+    await request('POST','/notifications/device-token',401,undefined,extraToken);
+    await request('POST','/notifications/device-token',204,bt,extraToken);
+    await request('POST','/notifications/device-token',204,bt,extraToken);
+    const extraTokenOwners=()=>db.query('SELECT user_id FROM device_tokens WHERE token=$1',[extraToken.token]);
+    expect(await extraTokenOwners()).toEqual([{user_id:b.user.id}]);
+    await request('DELETE','/notifications/device-token',204,ct,{token:extraToken.token});
+    expect(await extraTokenOwners()).toEqual([{user_id:b.user.id}]);
+    await request('DELETE','/notifications/device-token',204,bt,{token:extraToken.token});
+    expect(await extraTokenOwners()).toEqual([]);
     expect(await request('PATCH','/notifications/preferences',200,bt,{preferences:{digest:false}}))
       .toMatchObject({digest:false});
+    expect(await request('GET','/notifications/preferences',200,ct)).toMatchObject({digest:true});
     await db.query(
       "INSERT INTO waves(from_user_id,to_user_id) VALUES($1,$2),($3,$1)",
       [b.user.id,a.user.id,outsider.user.id],
