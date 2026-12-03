@@ -79,6 +79,43 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     `, [role]);
     assert.deepEqual(acl, {cleanup_schema:false, story_remove:false, story_expire:false, discovery_read:false, cleanup_read:false, id_read:false, moderate:false});
   }
+  // Check restrictive inbound edges across the full deletion cascade, not just
+  // direct references to users and conversations.
+  const { rows: restrictiveFks } = await owner.query(`
+    WITH RECURSIVE targets(oid) AS (
+      SELECT unnest(ARRAY['public.users'::regclass, 'public.conversations'::regclass])::oid
+      UNION
+      SELECT fk.conrelid FROM pg_catalog.pg_constraint AS fk
+      JOIN targets ON targets.oid = fk.confrelid
+      WHERE fk.contype = 'f' AND fk.confdeltype = 'c'
+    )
+    SELECT fk.conname AS name, fk.confdeltype AS action, fk.convalidated AS validated
+    FROM pg_catalog.pg_constraint AS fk
+    JOIN targets ON targets.oid = fk.confrelid
+    WHERE fk.contype = 'f' AND fk.confdeltype NOT IN ('c', 'n')
+    ORDER BY fk.conname
+  `);
+  assert.deepEqual(restrictiveFks, [
+    {name:'user_id_verifications_reviewed_by_fkey', action:'a', validated:true},
+    {name:'waves_conversation_id_fkey', action:'a', validated:true},
+  ]);
+  const { rows: triggers } = await owner.query(`
+    SELECT t.tgname AS name, t.tgenabled = 'O' AS enabled,
+      NOT p.prosecdef AS invoker, p.proowner = 'nexus_staging_migrator'::regrole AS expected_owner
+    FROM pg_catalog.pg_trigger AS t
+    JOIN pg_catalog.pg_class AS c ON c.oid = t.tgrelid
+    JOIN pg_catalog.pg_proc AS p ON p.oid = t.tgfoid
+    WHERE NOT t.tgisinternal AND c.relnamespace = 'public'::regnamespace
+    ORDER BY t.tgname
+  `);
+  assert.deepEqual(triggers, [
+    'analytics_subjects_queue_posthog_delete',
+    'event_attendees_clear_pulse_share',
+    'event_review_write',
+    'gate23e_protect_verification_level',
+    'mark_story_deleted_on_moderation',
+    'trg_sync_dm_conversation_members',
+  ].map(name => ({name, enabled:true, invoker:true, expected_owner:true})));
   // Sequence increments survive rollback, so the first real enqueue fails exactly once.
   await owner.query(`
     CREATE SEQUENCE account_cleanup.qa_enqueue_attempt;

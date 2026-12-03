@@ -68,4 +68,15 @@ GRANT SELECT (id, provider, kind, subject_hash, cutoff_at, status, next_attempt_
     submitted_at, completed_at, last_error)
   ON public.analytics_external_deletion_requests TO nexus_staging_analytics_privacy;
 
+REVOKE SELECT, INSERT, UPDATE ON public.device_tokens, public.notification_preferences,
+  public.notification_frequency_caps FROM nexus_staging_runtime;
+GRANT SELECT (user_id, token, last_seen_at), INSERT (user_id, platform, token, last_seen_at),
+  UPDATE (last_seen_at) ON public.device_tokens TO nexus_staging_runtime;
+GRANT SELECT (user_id, channel, enabled), INSERT (user_id, channel, enabled, updated_at),
+  UPDATE (enabled, updated_at) ON public.notification_preferences TO nexus_staging_runtime;
+GRANT SELECT (user_id, channel, window_bucket, send_count, expires_at),
+  INSERT (user_id, channel, window_bucket, send_count, expires_at, updated_at),
+  UPDATE (send_count, expires_at, updated_at)
+  ON public.notification_frequency_caps TO nexus_staging_runtime;
+
 COMMIT;

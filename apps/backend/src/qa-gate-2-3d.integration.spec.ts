@@ -44,7 +44,8 @@ const safe=process.env.GITHUB_ACTIONS==='true' && optedIn
   && safeDb(process.env.BILLING_DATABASE_URL,'nexus_staging_billing')
   && safeDb(process.env.ACCOUNT_CLEANUP_DATABASE_URL,'nexus_staging_account_cleanup')
   && process.env.REDIS_URL==='redis://127.0.0.1:6379/15'
-  && process.env.ACCOUNT_DELETION_REQUIRE_WORKER==='true';
+  && process.env.ACCOUNT_DELETION_REQUIRE_WORKER==='true'
+  && !process.env.FIREBASE_CREDENTIALS;
 if(optedIn && !safe) throw new Error('Gate 2.3D refuses non-disposable configuration');
 const suite=safe?describe:describe.skip;
 jest.setTimeout(120000);
@@ -231,6 +232,40 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await expect(db.query('SELECT created_at FROM refresh_tokens LIMIT 0'))
       .rejects.toMatchObject({code:'42501'});
     const at=login.tokens.accessToken,bt=b.tokens.accessToken,ct=outsider.tokens.accessToken;
+    const digestPath='/notifications/digest/run';
+    await request('POST',digestPath,403,at);
+    for(const accessToken of [at,bt,ct]){
+      await request('POST','/notifications/device-token',204,accessToken,{token:randomUUID(),platform:'ios'});
+    }
+    expect(await request('PATCH','/notifications/preferences',200,bt,{preferences:{digest:false}}))
+      .toMatchObject({digest:false});
+    await db.query(
+      "INSERT INTO waves(from_user_id,to_user_id) VALUES($1,$2),($3,$1)",
+      [b.user.id,a.user.id,outsider.user.id],
+    );
+    await db.query(
+      `INSERT INTO notification_frequency_caps(user_id,channel,window_bucket,send_count,expires_at)
+       VALUES($1,'digest',0,1,now()-interval '1 minute')`,[a.user.id],
+    );
+    for(const sql of [
+      'SELECT id FROM device_tokens LIMIT 0',
+      'UPDATE device_tokens SET platform=platform WHERE false',
+      'UPDATE notification_preferences SET channel=channel WHERE false',
+      'UPDATE notification_frequency_caps SET window_bucket=window_bucket WHERE false',
+    ]) await expect(db.query(sql)).rejects.toMatchObject({code:'42501'});
+    const digestSecret=randomUUID();
+    process.env.NOTIFICATIONS_DIGEST_SECRET=digestSecret;
+    try {
+      await request('POST',digestPath,403,at,undefined,{'x-digest-secret':randomUUID()});
+      for(let attempt=0;attempt<2;attempt++){
+        expect(await request('POST',digestPath,201,undefined,undefined,{'x-digest-secret':digestSecret}))
+          .toEqual({candidates:2,sent:0});
+      }
+    } finally {
+      delete process.env.NOTIFICATIONS_DIGEST_SECRET;
+    }
+    expect(await db.query("SELECT user_id,send_count FROM notification_frequency_caps WHERE channel='digest'"))
+      .toEqual([{user_id:a.user.id,send_count:2}]);
     await expect(db.query("UPDATE users SET verification_level='id' WHERE id=$1",[a.user.id]))
       .rejects.toMatchObject({code:'42501'});
     await request('POST','/reports',201,ct,{targetType:'user',targetId:b.user.id,reason:'spam'});
@@ -508,6 +543,10 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await request('DELETE','/users/me',204,at,{confirm:'DELETE',password});
     expect(mediaCleanup).not.toHaveBeenCalled();
     expect((await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).length).toBe(0);
+    expect(await db.query('SELECT user_id FROM device_tokens WHERE user_id=$1',[a.user.id])).toEqual([]);
+    expect(await db.query('SELECT user_id FROM device_tokens WHERE user_id=$1',[b.user.id]))
+      .toEqual([{user_id:b.user.id}]);
+    expect(await db.query('SELECT user_id FROM notification_frequency_caps WHERE user_id=$1',[a.user.id])).toEqual([]);
     expect((await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).length).toBe(1);
     expect((await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).length).toBe(0);
     expect((await moderator.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification.id]))[0]).toEqual({reviewed_by:null,status:'verified'});

@@ -374,12 +374,12 @@ export class NotificationsService {
       const tokens = await this.getTokens(row.user_id);
       if (!tokens.length) continue;
 
-      await this.sendMulticast(
+      const delivered = await this.sendMulticast(
         tokens,
         nexaLockScreenCopy('discovery.daily-recap'),
         buildNexaPushData('discovery.daily-recap'),
       );
-      sent++;
+      if (delivered) sent++;
     }
     return { candidates: rows.length, sent };
   }
@@ -397,19 +397,21 @@ export class NotificationsService {
     tokens: string[],
     notification: { title: string; body: string },
     data: Record<string, string>,
-  ): Promise<void> {
-    const messaging = await getMessaging();
-    if (!messaging) {
-      this.logger.debug('FCM not configured — skipping push');
-      return;
-    }
+  ): Promise<boolean> {
     try {
-      const res = await messaging.sendEachForMulticast({ tokens, notification, data });
-      if (res.failureCount > 0) {
-        await this.pruneInvalidTokens(tokens, res.responses);
+      const messaging = await getMessaging();
+      if (!messaging) {
+        this.logger.debug('FCM not configured — skipping push');
+        return false;
       }
-    } catch (err) {
-      this.logger.error(`FCM sendEachForMulticast failed: ${err}`);
+      const result = await messaging.sendEachForMulticast({ tokens, notification, data });
+      if (result.failureCount > 0) {
+        await this.pruneInvalidTokens(tokens, result.responses);
+      }
+      return result.successCount > 0;
+    } catch {
+      this.logger.error('FCM multicast failed');
+      return false;
     }
   }
 
