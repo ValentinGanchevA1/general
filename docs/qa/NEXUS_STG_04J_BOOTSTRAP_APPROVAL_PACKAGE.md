@@ -284,3 +284,13 @@ The [subscriber-loss test](https://github.com/ValentinGanchevA1/general/actions/
 The [separate SonarCloud code-scanning check](https://github.com/ValentinGanchevA1/general/runs/144229735531) reported zero new code-scanning alerts on `15c1a95a`. The six Code Analysis annotations concern maintainability. Any edit to migration 0077 for the repeated literals would require a new pinned manifest and replay. The Jest assertion and `UsersService` complexity remain open for disposition.
 
 **Decision. STG-05 remains blocked. STG-04J-C2 has scoped disposable verification. Overall approval and C3–C6 remain open.**
+
+## STG-04J-C2 ID verification HTTP and Redis shutdown — 2026-12-03
+
+Commit `667968e9` adds a disposable HTTP test using the real ID verification controller, service and restricted PostgreSQL runtime. It checks unauthenticated status denial, eligible start, submission of three synthetic payloads, the persisted pending state, and repeat-submission rejection before any new uploads. S3 and Rekognition are in-process fixtures. The existing column denial probes continue to cover evidence mutation and explicit reviewer attribution on insert.
+
+The Redis outage test closes a NestJS node with an active socket while both dedicated Redis clients remain disconnected. It also checks that the node does not mark the user offline when cluster presence is unknown. [Run 47102596907](https://github.com/ValentinGanchevA1/general/actions/runs/47102596907/job/144239923675) failed to compile because ioredis expects variadic unsubscribe channel arguments. Commit `b3144bd6` passes the channels through the typed API.
+
+[Run 47102866465](https://github.com/ValentinGanchevA1/general/actions/runs/47102866465/job/144240871844) passed at `b3144bd6169abbeac981c9f3e0b8523f56b000b3`, including the ID verification HTTP scenario and the Redis shutdown regression. The job reports 84 tests across six suites, 1,503 column checks and 34 negative SQL checks. Both rollback markers and all seven outbox markers passed. The 72-file manifest independently reproduced SHA-256 `20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a` on checkout `dff7dadb7ce78ba8c9f197f221f7dfbf1d05c9d6`. Offline isolation, build regression and Web Preview CI passed at the same head. [SonarCloud Quality Gate](https://github.com/ValentinGanchevA1/general/runs/144241651374) passed with six annotations, and the [code-scanning check](https://github.com/ValentinGanchevA1/general/runs/144241661005) reported zero new alerts.
+
+**Decision.** The disposable applicant HTTP flow and shutdown with disconnected Redis adapter clients are verified. Admin moderation HTTP coverage, the moderation role split, provider ACL evidence and C3–C6 remain open. STG-05 remains blocked.
