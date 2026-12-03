@@ -519,7 +519,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         expect(httpServer?.listening).toBe(false);
         await reportSignalFixture('shutdown complete');
       });
-      httpServer = node.app.getHttpServer<HttpServer>();
+      httpServer = node.app.getHttpServer() as HttpServer;
       node.app.enableShutdownHooks();
       const client = new SocketIoWireClient(node.url);
       await client.connect(peerId);
