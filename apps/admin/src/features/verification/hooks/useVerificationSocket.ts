@@ -25,8 +25,8 @@ function resolveAdminWsUrl(): string {
   } catch {
     // fall through
   }
-  if (typeof window !== 'undefined' && window.location?.hostname) {
-    return `${window.location.protocol}//${window.location.hostname}:3001/admin`;
+  if (typeof globalThis.location !== 'undefined' && globalThis.location?.hostname) {
+    return `${globalThis.location.protocol}//${globalThis.location.hostname}:3001/admin`;
   }
   return 'http://127.0.0.1:3001/admin';
 }
@@ -77,8 +77,8 @@ export function useVerificationSocket() {
         recovering = false;
       }
     };
-    window.addEventListener(AUTH_CHANGED_EVENT, syncAuth);
-    window.addEventListener('storage', syncAuth);
+    globalThis.addEventListener(AUTH_CHANGED_EVENT, syncAuth);
+    globalThis.addEventListener('storage', syncAuth);
     socket.on('connect', () => {
       recoveryAttempted = false;
       setIsConnected(true);
@@ -125,8 +125,8 @@ export function useVerificationSocket() {
 
     return () => {
       disposed = true;
-      window.removeEventListener(AUTH_CHANGED_EVENT, syncAuth);
-      window.removeEventListener('storage', syncAuth);
+      globalThis.removeEventListener(AUTH_CHANGED_EVENT, syncAuth);
+      globalThis.removeEventListener('storage', syncAuth);
       socket.disconnect();
     };
   }, [queryClient]);

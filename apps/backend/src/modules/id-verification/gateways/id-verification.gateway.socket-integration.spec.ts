@@ -14,8 +14,8 @@ import { IdVerificationGateway } from './id-verification.gateway';
 
 const clusterTest = process.env.NEXUS_DISPOSABLE_SOCKET_REHEARSAL === '1' ? it : it.skip;
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-async function waitFor(check: () => Promise<boolean>): Promise<void> {
-  const end = Date.now() + 3000;
+async function waitFor(check: () => Promise<boolean>, timeoutMs = 3000): Promise<void> {
+  const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     if (await check()) return;
     await sleep(25);
@@ -24,10 +24,10 @@ async function waitFor(check: () => Promise<boolean>): Promise<void> {
 }
 
 describe('Admin namespace real Redis Socket.IO revocation', () => {
-  jest.setTimeout(25_000);
+  jest.setTimeout(40_000);
   clusterTest('revokes both nodes, preserves renewed sessions and falls back when a Redis hint is lost', async () => {
     const subject = randomUUID(), other = randomUUID();
-    const epochs = new Map([[subject, 0], [other, 0]]);
+    const epochs = new Map<string, number>([[subject, 0], [other, 0]]);
     const channel = 'nexus-qa-admin-' + randomUUID();
     const previous = { ADMIN_USER_IDS: process.env.ADMIN_USER_IDS, JWT_SECRET: process.env.JWT_SECRET,
       SOCKET_IO_REDIS_ADAPTER: process.env.SOCKET_IO_REDIS_ADAPTER };
@@ -107,11 +107,13 @@ describe('Admin namespace real Redis Socket.IO revocation', () => {
       a.app.get(SessionRevocationNotifier).notify(subject);
       // The lost hint must not be confused with a successful remote eviction.
       await expect(b.gateway.server.local.in('admins').fetchSockets()).resolves.toHaveLength(2);
-      await b.gateway.sweepSessions();
-      await expect(b.gateway.server.local.in('admins').fetchSockets()).resolves.toHaveLength(1);
+      const fallbackStartedAt = Date.now();
+      // Do not call sweepSessions: prove the production interval runs without a hint.
+      await waitFor(async () => (await b.gateway.server.local.in('admins').fetchSockets()).length === 1, 12_500);
+      expect(Date.now() - fallbackStartedAt).toBeLessThanOrEqual(12_500);
       await expect(client(b.url).connect(sign(subject, 1))).rejects.toThrow('namespace connect failed');
       await client(b.url).connect(sign(subject, 2));
-      await expect(b.gateway.server.local.in('admins').fetchSockets()).resolves.toHaveLength(2);
+      await waitFor(async () => (await b.gateway.server.local.in('admins').fetchSockets()).length === 2);
     } finally {
       await Promise.allSettled(clients.map(c => c.close()));
       for (const app of apps.reverse()) await app.close();

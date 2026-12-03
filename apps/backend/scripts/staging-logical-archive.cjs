@@ -29,7 +29,7 @@ function baselineFromManifest(manifest) {
 
 function pgpassField(value) {
   assert.ok(!/[\r\n\0]/.test(String(value)));
-  return String(value).replace(/[\\:]/g, '\\$&');
+  return String(value).replace(/[\\:]/g, String.raw`\String(value).replace(/[\\:]/g, '\\$&')`);
 }
 
 async function archiveSha256(path) {

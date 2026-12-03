@@ -1,6 +1,7 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import type { AuthTokens } from '@g88/shared';
 import {
+  AUTH_CHANGED_EVENT,
   clearSession,
   getAccessToken,
   getRefreshToken,
@@ -42,7 +43,7 @@ async function performRefresh(): Promise<string | null> {
     } else {
       localStorage.setItem('adminToken', data.accessToken);
       localStorage.setItem('adminRefreshToken', data.refreshToken);
-      window.dispatchEvent(new Event('admin:auth-changed'));
+      globalThis.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
     }
     return data.accessToken;
   } catch {

@@ -56,7 +56,10 @@ async function main() {
       await report('shutdown complete');
     }
   }
-  class FixtureModule {}
+  const FixtureModule = class {
+    // Nest requires a distinct module metatype for the shutdown fixture.
+    static fixture = 'socket-sigterm';
+  };
   Module({ providers: [FixtureGateway, ShutdownWitness] })(FixtureModule);
 
   const app = await NestFactory.create(FixtureModule, { logger: false });
