@@ -90,6 +90,11 @@ jobs:
           critical.sort(key=lambda d:(-severity_order.get(d['severity'],0),d['path'],d['line'] or 0))
           out('CRITICAL_CANDIDATES_COUNT',len(critical))
           for d in critical[:120]: out('CANDIDATE',d)
+          for d in details:
+              if d['severity']=='BLOCKER' or any(q=='SECURITY' for q,s in d['impacts']): out('SECURITY_OR_BLOCKER',d)
+          out('HIGH_MAINTAINABILITY_RULES',collections.Counter(d['rule'] for d in details if ('MAINTAINABILITY','HIGH') in d['impacts']).most_common())
+          out('TOP_FILES',collections.Counter(d['path'] for d in details).most_common(25))
+          out('RELIABILITY_LOW',[d for d in details if ('RELIABILITY','LOW') in d['impacts']])
           pathlib.Path('sonar-master-issues.json').write_text(json.dumps({'project':project,'branch':'master','total':first,'issues':details},indent=2))
           optional('ANALYSIS_AFTER','/api/project_analyses/search',{'project':project,'branch':'master','ps':1})
           PY
