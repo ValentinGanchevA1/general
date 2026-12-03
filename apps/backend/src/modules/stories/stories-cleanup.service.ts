@@ -1,6 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { StoryOperationsDatabase } from '../../config/story-operations-database';
 import { randomInt } from 'node:crypto';
 
 import { S3Service } from '../../common/s3.service';
@@ -16,7 +15,7 @@ export class StoriesCleanupService implements OnModuleInit, OnModuleDestroy {
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
-    @InjectDataSource() private readonly db: DataSource,
+    private readonly operations: StoryOperationsDatabase,
     private readonly s3: S3Service,
   ) {}
 
@@ -43,12 +42,8 @@ export class StoriesCleanupService implements OnModuleInit, OnModuleDestroy {
 
   async sweep(): Promise<void> {
     try {
-      const expired = (await this.db.query(
-        `UPDATE stories
-            SET deleted_at = NOW()
-          WHERE deleted_at IS NULL
-            AND expires_at < NOW()
-          RETURNING id, media_url`,
+      const expired = (await (await this.operations.get()).query(
+        `SELECT id, media_url FROM public.nexus_expire_stories()`,
       )) as Array<{ id: string; media_url: string }>;
 
       if (expired.length === 0) return;

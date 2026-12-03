@@ -3,6 +3,8 @@ import { PasswordResetDeliveryError, PasswordResetMailer } from './modules/auth/
 import { RekognitionService } from './modules/id-verification/rekognition.service';
 import { purgeAccountPresence } from './modules/users/purge-account-presence';
 import { AccountCleanupQueue } from './modules/users/account-cleanup-queue';
+import { StoryOperationsDatabase } from './config/story-operations-database';
+import { BillingDatabase } from './config/billing-database';
 import { ModerationDatabase } from './config/moderation-database';
 /** Real AppModule + HTTP + Socket.IO on the existing restricted disposable DB. */
 import type { AddressInfo } from 'node:net';
@@ -35,6 +37,8 @@ const safe=process.env.GITHUB_ACTIONS==='true' && optedIn
   && safeDb(process.env.DATABASE_URL,'nexus_staging_runtime')
   && safeDb(process.env.ACCOUNT_DELETION_DATABASE_URL,'nexus_staging_deletion_worker')
   && safeDb(process.env.MODERATION_DATABASE_URL,'nexus_staging_moderation')
+  && safeDb(process.env.STORY_OPERATIONS_DATABASE_URL,'nexus_staging_story_operations')
+  && safeDb(process.env.BILLING_DATABASE_URL,'nexus_staging_billing')
   && safeDb(process.env.ACCOUNT_CLEANUP_DATABASE_URL,'nexus_staging_account_cleanup')
   && process.env.REDIS_URL==='redis://127.0.0.1:6379/15'
   && process.env.ACCOUNT_DELETION_REQUIRE_WORKER==='true';
@@ -57,6 +61,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   let app:INestApplication|undefined;
   let db:DataSource;
   let moderation:ModerationDatabase;
+  let billing:BillingDatabase;
   let cleanup:DataSource;
   let passwordReset:PasswordResetService;
   const sendRecoveryCode=jest.fn<Promise<void>,[string,string]>().mockResolvedValue(undefined);
@@ -108,6 +113,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     origin='http://127.0.0.1:'+address.port;
     db=moduleRef.get<DataSource>(getDataSourceToken());
     moderation=moduleRef.get(ModerationDatabase);
+    billing=moduleRef.get(BillingDatabase);
     cleanup=new DataSource({type:'postgres',url:process.env.ACCOUNT_CLEANUP_DATABASE_URL});
     await cleanup.initialize();
     expect((await db.query("SELECT current_database() AS db,current_user::text AS role,session_user::text AS login"))[0]).toEqual({db:'nexa_qa_bootstrap',role:'nexus_staging_runtime',login:'nexus_staging_runtime'});
@@ -216,10 +222,61 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await expect(db.query('SELECT location FROM stories WHERE id=$1',[storyId]))
       .rejects.toMatchObject({code:'42501'});
     await expect(db.query('UPDATE stories SET deleted_at=NULL WHERE id=$1',[storyId]))
-      .rejects.toMatchObject({code:'23514',constraint:'stories_moderated_stays_deleted'});
+      .rejects.toMatchObject({code:'42501'});
     await request('DELETE','/stories/'+authorStoryId,404,ct);
     await request('DELETE','/stories/'+authorStoryId,204,bt);
     await request('GET','/stories/'+authorStoryId,404,ct);
+    const billingUrl=process.env.BILLING_DATABASE_URL!;
+    try {
+      delete process.env.BILLING_DATABASE_URL;
+      await expect(billing.get()).rejects.toMatchObject({status:503});
+      process.env.BILLING_DATABASE_URL=process.env.DATABASE_URL!;
+      await expect(billing.get()).rejects.toMatchObject({status:503});
+    } finally {
+      process.env.BILLING_DATABASE_URL=billingUrl;
+    }
+    const billingDb=await billing.get();
+    for (const statement of [
+      "UPDATE users SET subscription_tier='premium' WHERE false",
+      "UPDATE users SET stripe_customer_id='fixture' WHERE false",
+      "UPDATE users SET stripe_subscription_id='fixture' WHERE false",
+      'SELECT stripe_customer_id FROM users WHERE false',
+      'SET ROLE nexus_staging_billing',
+      'UPDATE stories SET deleted_at=now() WHERE false',
+      'SELECT public.nexus_expire_stories()',
+      'SELECT public.nexus_remove_owned_story(NULL,NULL)',
+    ]) await expect(db.query(statement)).rejects.toMatchObject({code:'42501'});
+    for (const statement of [
+      'SELECT password_hash FROM public.users WHERE false',
+      'UPDATE users SET verification_level=verification_level WHERE false',
+      'SELECT public.nexus_expire_stories()',
+    ]) await expect(billingDb.query(statement)).rejects.toMatchObject({code:'42501'});
+    await billingDb.query("UPDATE users SET stripe_customer_id='cus_disposable' WHERE id=$1",[a.user.id]);
+    await billingDb.query("UPDATE users SET subscription_tier='premium', stripe_subscription_id='sub_disposable', updated_at=now() WHERE stripe_customer_id='cus_disposable' AND deleted_at IS NULL");
+    expect(await db.query('SELECT subscription_tier FROM users WHERE id=$1',[a.user.id]))
+      .toEqual([{subscription_tier:'premium'}]);
+    const seedStory = async (interval: string) => {
+      const [story] = await db.query<Array<{id:string}>>(
+        `INSERT INTO stories(author_id,media_url,media_type,location,expires_at,
+          location_h3_r4,location_h3_r5,location_h3_r6,location_h3_r7,location_h3_r8,
+          location_h3_r9,location_h3_r10,approx_lat,approx_lng)
+         VALUES($1,'https://mock.invalid/story','image',ST_SetSRID(ST_MakePoint(0,0),4326)::geography,
+           now()+$2::interval,'r4','r5','r6','r7','r8','r9','r10',0,0) RETURNING id`,
+        [a.user.id,interval]);
+      return story!.id;
+    };
+    const ownedStory=await seedStory('1 hour');
+    await request('DELETE','/stories/'+ownedStory,404,bt);
+    const operations=await app!.get(StoryOperationsDatabase).get();
+    await expect(operations.query('UPDATE stories SET deleted_at=now() WHERE false')).rejects.toMatchObject({code:'42501'});
+    expect(await operations.query('SELECT id FROM public.nexus_expire_stories()'))
+      .not.toContainEqual({id:ownedStory});
+    await request('DELETE','/stories/'+ownedStory,204,at);
+    const expiredStory=await seedStory('-1 minute');
+    expect(await operations.query('SELECT id FROM public.nexus_expire_stories()'))
+      .toContainEqual({id:expiredStory});
+    expect(await new AccountCleanupQueue(cleanup, mediaCleanup).snapshot())
+      .toEqual({pending:0,ready:0,expiredLeases:0,retried:0,oldestSeconds:0});
     await request('GET','/worlds',401);
     const worlds=await request<WorldDefinition[]>('GET','/worlds',200,at);
     expect(worlds.map(w=>w.id)).toEqual(['nexus','noir','profiler','pathfinder','nocturne','diplomat','architect','bazaar','vanguard','sanctuary']);
@@ -359,6 +416,9 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       await mediaCleanup(id);
     });
     expect(await queue.runOnce()).toBe('idle');
+    expect(await queue.snapshot()).toEqual({
+      pending:1,ready:0,expiredLeases:0,retried:0,oldestSeconds:expect.any(Number),
+    });
     const due=()=>cleanup.query("UPDATE account_cleanup.jobs SET available_at=now() WHERE user_id=$1",[a.user.id]);
     await due();
     mediaCleanup.mockRejectedValueOnce(new Error('Mock provider outage'));
@@ -383,6 +443,9 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       await Promise.race([entered,stale.then(()=>{throw new Error('Expected first lease claim');})]);
       expect(await queue.runOnce()).toBe('idle');
       await cleanup.query("UPDATE account_cleanup.jobs SET lease_until=now()-interval '1 second' WHERE user_id=$1",[a.user.id]);
+      expect(await queue.snapshot()).toEqual({
+        pending:1,ready:1,expiredLeases:1,retried:1,oldestSeconds:expect.any(Number),
+      });
       expect(await queue.runOnce()).toBe('complete');
     } finally {
       release();

@@ -22,7 +22,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await owner.query('GRANT SELECT(reviewed_by), UPDATE(reviewed_by) ON public.user_id_verifications TO nexus_staging_deletion_worker');
   await owner.query('GRANT INSERT(provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_staging_deletion_worker');
   const rolePasswords = {};
-  for (const role of ['nexus_staging_moderation', 'nexus_staging_account_cleanup']) {
+  for (const role of ['nexus_staging_moderation', 'nexus_staging_account_cleanup', 'nexus_staging_billing', 'nexus_staging_story_operations']) {
     const password = randomBytes(32).toString('hex');
     await admin.query(`CREATE ROLE ${role} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${password}'`);
     await admin.query(`GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO ${role}`);
@@ -36,6 +36,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   }
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-story-moderation.sql'), 'utf8'));
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-runtime-acl.sql'), 'utf8'));
+  await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3f-privileges.sql'), 'utf8'));
   for (const role of ['anon', 'authenticated', 'service_role']) {
     const { rows: [acl] } = await admin.query(`
       SELECT has_schema_privilege($1, 'account_cleanup', 'USAGE') AS cleanup_schema,
@@ -68,16 +69,18 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     ACCOUNT_DELETION_DATABASE_URL:db('nexus_staging_deletion_worker',pw),ACCOUNT_DELETION_REQUIRE_WORKER:'true',
     MODERATION_DATABASE_URL:db('nexus_staging_moderation',rolePasswords.nexus_staging_moderation),
     ACCOUNT_CLEANUP_DATABASE_URL:db('nexus_staging_account_cleanup',rolePasswords.nexus_staging_account_cleanup),
+    BILLING_DATABASE_URL:db('nexus_staging_billing',rolePasswords.nexus_staging_billing),
+    STORY_OPERATIONS_DATABASE_URL:db('nexus_staging_story_operations',rolePasswords.nexus_staging_story_operations),
     REDIS_URL:'redis://127.0.0.1:6379/15',JWT_SECRET:randomBytes(48).toString('hex'),
     ANALYTICS_HMAC_KEY:randomBytes(32).toString('hex'),NEXUS_REQUIRE_ADULT_AGE:'true',
     SENDGRID_API_KEY:'synthetic-fixture',SENDGRID_FROM_EMAIL:'nexus@example.invalid',
     PASSWORD_RESET_SECRET:randomBytes(32).toString('hex'),
     POSTHOG_ENABLED:'false',POSTHOG_PRIVACY_ENABLED:'false',SOCKET_IO_REDIS_ADAPTER:'false'};
-  const result=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/qa-gate-2-3d.integration.spec.ts','src/modules/stories/stories-cleanup.service.spec.ts','src/common/s3.service.spec.ts','src/config/postgres-ssl.spec.ts','src/modules/auth/auth.service.spec.ts','src/modules/content-reports/content-reports.service.spec.ts'],{cwd:join(__dirname,'..'),env,stdio:'inherit',timeout:240000});
+  const result=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/qa-gate-2-3d.integration.spec.ts','src/modules/stories/stories-cleanup.service.spec.ts','src/common/s3.service.spec.ts','src/config/postgres-ssl.spec.ts','src/modules/auth/auth.service.spec.ts','src/modules/content-reports/content-reports.service.spec.ts','src/config/account-cleanup-target.spec.ts','src/modules/subscriptions/subscriptions.service.spec.ts'],{cwd:join(__dirname,'..'),env,stdio:'inherit',timeout:240000});
   if(result.error||result.status!==0) {
     process.stderr.write('Gate 2.3D child exit: '+JSON.stringify({status:result.status,signal:result.signal,errorCode:result.error?.code??null})+'\n');
     throw new Error('Gate 2.3D HTTP/socket rehearsal failed');
   }
-  process.stdout.write(JSON.stringify({gate:'2.3E',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true})+'\n');
+  process.stdout.write(JSON.stringify({gate:'2.3F',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true})+'\n');
 }
 module.exports={verifyGate23d};

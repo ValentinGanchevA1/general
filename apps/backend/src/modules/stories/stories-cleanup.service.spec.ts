@@ -1,4 +1,4 @@
-import type { DataSource } from 'typeorm';
+import type { StoryOperationsDatabase } from '../../config/story-operations-database';
 import type { S3Service } from '../../common/s3.service';
 import { StoriesCleanupService } from './stories-cleanup.service';
 
@@ -9,9 +9,9 @@ describe('StoriesCleanupService lifecycle', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     query = jest.fn().mockResolvedValue([]);
-    const db = { query } as unknown as DataSource;
+    const operations = { get: async () => ({ query }) } as unknown as StoryOperationsDatabase;
     const s3 = { deleteObjectsByKeys: jest.fn().mockResolvedValue(undefined) } as unknown as S3Service;
-    service = new StoriesCleanupService(db, s3);
+    service = new StoriesCleanupService(operations, s3);
   });
 
   afterEach(() => {

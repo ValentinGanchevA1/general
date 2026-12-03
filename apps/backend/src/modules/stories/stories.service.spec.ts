@@ -1,3 +1,4 @@
+import { StoryOperationsDatabase } from '../../config/story-operations-database';
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import {
@@ -89,6 +90,7 @@ describe('StoriesService', () => {
     const mod = await Test.createTestingModule({
       providers: [
         StoriesService,
+        { provide: StoryOperationsDatabase, useValue: { get: async () => ({ query }) } },
         {
           provide: getDataSourceToken(),
           useValue: { query } as unknown as DataSource,

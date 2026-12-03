@@ -1,3 +1,4 @@
+import { StoryOperationsDatabase } from '../../config/story-operations-database';
 import {
   BadRequestException,
   ForbiddenException,
@@ -62,6 +63,7 @@ export class StoriesService {
     private readonly s3: S3Service,
     private readonly realtime: RealtimeGateway,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    private readonly operations: StoryOperationsDatabase,
   ) {}
 
   async presign(
@@ -414,10 +416,8 @@ export class StoriesService {
   }
 
   async remove(userId: string, storyId: string): Promise<void> {
-    const result = (await this.db.query(
-      `WITH removed AS (UPDATE stories SET deleted_at = NOW()
-        WHERE id = $1 AND author_id = $2 AND deleted_at IS NULL
-        RETURNING id) SELECT id FROM removed`,
+    const result = (await (await this.operations.get()).query(
+      `SELECT id FROM public.nexus_remove_owned_story($1, $2)`,
       [storyId, userId],
     )) as Array<{ id: string }>;
     if (result.length === 0) {

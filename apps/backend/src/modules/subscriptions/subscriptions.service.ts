@@ -2,11 +2,9 @@ import {
   BadRequestException,
   Injectable,
   InternalServerErrorException,
-  Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { BillingDatabase } from '../../config/billing-database';
 
 import type { PaidTier, SubscriptionTier } from '@g88/shared';
 
@@ -33,9 +31,7 @@ const PRICE_ENV: Record<PaidTier, string> = {
 
 @Injectable()
 export class SubscriptionsService {
-  private readonly logger = new Logger(SubscriptionsService.name);
-
-  constructor(@InjectDataSource() private readonly db: DataSource) {}
+  constructor(private readonly billing: BillingDatabase) {}
 
   /** Create (or reuse) a hosted Checkout session for a paid tier. */
   async createCheckout(userId: string, tier: PaidTier): Promise<string> {
@@ -97,8 +93,7 @@ export class SubscriptionsService {
     let event: import('stripe').Stripe.Event;
     try {
       event = client.webhooks.constructEvent(rawBody, signature, secret);
-    } catch (e) {
-      this.logger.warn(`[stripe] bad webhook signature: ${(e as Error).message}`);
+    } catch {
       throw new BadRequestException({ code: 'subscription.bad_signature', message: 'Invalid signature' });
     }
 
@@ -106,6 +101,7 @@ export class SubscriptionsService {
       case 'checkout.session.completed': {
         const session = event.data.object;
         if (session.subscription && typeof session.subscription === 'string') {
+          await this.billing.get();
           const sub = await client.subscriptions.retrieve(session.subscription);
           await this.applySubscription(sub);
         }
@@ -129,14 +125,12 @@ export class SubscriptionsService {
     const tier: SubscriptionTier = active ? this.tierForPrice(priceId) : 'free';
     const subscriptionId = tier === 'free' ? null : sub.id;
 
-    const result = await this.db.query(
+    await (await this.billing.get()).query(
       `UPDATE users
           SET subscription_tier = $2, stripe_subscription_id = $3, updated_at = NOW()
         WHERE stripe_customer_id = $1 AND deleted_at IS NULL`,
       [customerId, tier, subscriptionId],
     );
-    this.logger.log(`[stripe] customer=${customerId} → tier=${tier} status=${sub.status}`);
-    void result;
   }
 
   private tierForPrice(priceId: string | undefined): SubscriptionTier {
@@ -148,7 +142,7 @@ export class SubscriptionsService {
   }
 
   private async getCustomerId(userId: string): Promise<string | null> {
-    const rows = await this.db.query<Array<{ stripe_customer_id: string | null }>>(
+    const rows = await (await this.billing.get()).query<Array<{ stripe_customer_id: string | null }>>(
       `SELECT stripe_customer_id FROM users WHERE id = $1 AND deleted_at IS NULL`,
       [userId],
     );
@@ -159,7 +153,7 @@ export class SubscriptionsService {
     const existing = await this.getCustomerId(userId);
     if (existing) return existing;
 
-    const rows = await this.db.query<Array<{ email: string; display_name: string }>>(
+    const rows = await (await this.billing.get()).query<Array<{ email: string; display_name: string }>>(
       `SELECT email, display_name FROM users WHERE id = $1 AND deleted_at IS NULL`,
       [userId],
     );
@@ -172,7 +166,7 @@ export class SubscriptionsService {
       name: rows[0].display_name,
       metadata: { userId },
     });
-    await this.db.query(`UPDATE users SET stripe_customer_id = $2 WHERE id = $1`, [userId, customer.id]);
+    await (await this.billing.get()).query(`UPDATE users SET stripe_customer_id = $2 WHERE id = $1`, [userId, customer.id]);
     return customer.id;
   }
 

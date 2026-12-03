@@ -1,7 +1,6 @@
 // apps/backend/src/modules/subscriptions/subscriptions.service.spec.ts
 import { Test } from '@nestjs/testing';
-import { DataSource } from 'typeorm';
-import { getDataSourceToken } from '@nestjs/typeorm';
+import { BillingDatabase } from '../../config/billing-database';
 import {
   BadRequestException,
   InternalServerErrorException,
@@ -64,7 +63,7 @@ describe('SubscriptionsService', () => {
     const mod = await Test.createTestingModule({
       providers: [
         SubscriptionsService,
-        { provide: getDataSourceToken(), useValue: { query } as unknown as DataSource },
+        { provide: BillingDatabase, useValue: { get: async () => ({ query }) } },
       ],
     }).compile();
     service = mod.get(SubscriptionsService);

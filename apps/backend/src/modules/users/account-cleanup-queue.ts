@@ -7,6 +7,28 @@ export class AccountCleanupQueue {
     private readonly cleanup: (id: string) => Promise<void>,
   ) {}
 
+  async snapshot() {
+    const [metrics] = await this.db.query<Array<{
+      pending: number;
+      ready: number;
+      expiredLeases: number;
+      retried: number;
+      oldestSeconds: number;
+    }>>(
+      `SELECT count(*)::int AS pending,
+        count(*) FILTER (WHERE available_at <= snapshot.at
+          AND (lease_until IS NULL OR lease_until <= snapshot.at))::int AS ready,
+        count(*) FILTER (WHERE lease_until <= snapshot.at)::int AS "expiredLeases",
+        count(*) FILTER (WHERE attempts > 1)::int AS retried,
+        COALESCE(GREATEST(0, floor(extract(epoch FROM snapshot.at - min(enqueued_at)))), 0)::int
+          AS "oldestSeconds"
+      FROM account_cleanup.jobs
+      CROSS JOIN (SELECT statement_timestamp() AS at) AS snapshot
+      GROUP BY snapshot.at`,
+    );
+    return metrics ?? { pending: 0, ready: 0, expiredLeases: 0, retried: 0, oldestSeconds: 0 };
+  }
+
   async runOnce(): Promise<'idle' | 'complete' | 'retry' | 'lease_lost'> {
     const token = randomUUID();
     const [job] = await this.db.query<Array<{ user_id: string }>>(
