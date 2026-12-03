@@ -1,4 +1,4 @@
-import { Inject, Injectable, ServiceUnavailableException, UnauthorizedException, TooManyRequestsException } from '@nestjs/common';
+import { Inject, Injectable, ServiceUnavailableException, UnauthorizedException, HttpException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import type Redis from 'ioredis';
@@ -67,7 +67,7 @@ export class DeletionChallengeService {
 
   async consume(userId: string, epoch: number, id: string, code: string): Promise<boolean> {
     const account = await this.account(userId);
-    if (account.auth_version !== epoch || !/^\\d{8}$/.test(code)) return false;
+    if (account.auth_version !== epoch || !/^\d{8}$/.test(code)) return false;
     const digest = this.mailer.digest('account-delete:'+userId+':'+epoch+':'+id+':'+code);
     return await this.redis.eval(CONSUME,1,this.keys(userId)[0]!,id,digest,String(epoch)) === 1;
   }
