@@ -135,6 +135,24 @@ describe('S3Service mediaReadUrl', () => {
     );
   });
 
+  it('checks the pinned bucket before I/O and sends the expected owner on each request', async () => {
+    const service = new S3Service();
+    const { send } = jest.mocked(S3Client).mock.results[0]!.value as { send: jest.Mock };
+    const signal = new AbortController().signal;
+    const target = { bucket, expectedBucketOwner: '123456789012' };
+    await expect(service.deleteUserObjects(ownerId, signal, { ...target, bucket: 'other-fixture' }))
+      .rejects.toThrow('Object cleanup storage target changed');
+    expect(send).not.toHaveBeenCalled();
+
+    const Key = `avatars/${ownerId}/avatar.jpg`;
+    send.mockResolvedValue({}).mockResolvedValueOnce({ Versions: [{ Key, VersionId: 'v1' }] });
+    await expect(service.deleteUserObjects(ownerId, signal, target)).resolves.toBe(1);
+    expect(send.mock.calls.length).toBeGreaterThan(2);
+    for (const [command] of send.mock.calls) {
+      expect(command.input).toMatchObject({ Bucket: bucket, ExpectedBucketOwner: target.expectedBucketOwner });
+    }
+  });
+
   it('rejects a provider listing outside the exact owner prefix before deleting', async () => {
     const service = new S3Service();
     const { send } = jest.mocked(S3Client).mock.results[0]!.value as { send: jest.Mock };

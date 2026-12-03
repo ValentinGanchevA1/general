@@ -5,14 +5,17 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { DataSource } from 'typeorm';
 import { S3Service } from './common/s3.service';
 import { createRedisClient } from './config/redis-client';
-import { ACCOUNT_CLEANUP_ROLE, resolveAccountCleanupTarget } from './config/account-cleanup-target';
+import { ACCOUNT_CLEANUP_ROLE, resolveAccountCleanupStorageTarget, resolveAccountCleanupTarget } from './config/account-cleanup-target';
 import { AccountCleanupQueue } from './modules/users/account-cleanup-queue';
 
 async function main(): Promise<void> {
   const raw = process.env.ACCOUNT_CLEANUP_DATABASE_URL;
-  if (!raw || !process.env.REDIS_URL?.trim() || !process.env.AWS_S3_BUCKET?.trim()) {
+  if (!raw || !process.env.REDIS_URL?.trim()) {
     throw new Error('Missing account cleanup configuration');
   }
+  const storageTarget = resolveAccountCleanupStorageTarget(process.env);
+  // Also ignore endpoint URLs from SDK shared configuration profiles.
+  process.env.AWS_IGNORE_CONFIGURED_ENDPOINT_URLS = 'true';
   const db = new DataSource({ type: 'postgres', ...resolveAccountCleanupTarget(raw, process.env),
     synchronize: false, extra: { max: 1, connectionTimeoutMillis: 5000, statement_timeout: 5000 } });
   const stop = new AbortController();
@@ -26,7 +29,7 @@ async function main(): Promise<void> {
     try {
       const queue = new AccountCleanupQueue(db, async id => {
         await purgeAccountPresence(redis, id);
-        await media.deleteUserObjects(id, AbortSignal.timeout(240_000));
+        await media.deleteUserObjects(id, AbortSignal.timeout(240_000), storageTarget);
       });
       let nextSnapshot = 0;
       while (!stop.signal.aborted) {

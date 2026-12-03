@@ -612,6 +612,50 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const membership='presence:cell:qa-cleanup';
     await redis!.mset(presenceKey,'1',cellKey,'qa-cleanup',seenKey,'1');
     await redis!.zadd(membership,1,a.user.id);
+    const bucket='nexa-cleanup-ci-fixture';
+    const target={bucket,expectedBucketOwner:'123456789012'};
+    const previousBucket=process.env.AWS_S3_BUCKET;
+    process.env.AWS_S3_BUCKET=bucket;
+    let storage:S3Service;
+    try {
+      storage=new S3Service();
+    } finally {
+      if(previousBucket===undefined)delete process.env.AWS_S3_BUCKET;
+      else process.env.AWS_S3_BUCKET=previousBucket;
+    }
+    const {S3Client,ListObjectVersionsCommand,DeleteObjectsCommand}=await import('@aws-sdk/client-s3');
+    const storageKey=`avatars/${a.user.id}/fixture.jpg`;
+    const versions=new Set(['before-first-sweep']);
+    const markers=new Set<string>();
+    const deletedVersions:string[]=[];
+    const mockedStorageSweep=async(id:string)=>{
+      // Intercept the SDK transport locally. These are command and queue checks.
+      const send=jest.spyOn(S3Client.prototype,'send').mockImplementation(async (command:unknown)=>{
+        if(command instanceof ListObjectVersionsCommand){
+          expect(command.input).toMatchObject({Bucket:bucket,ExpectedBucketOwner:target.expectedBucketOwner});
+          if(command.input.Prefix!==`avatars/${id}/`)return {};
+          return {
+            Versions:[...versions].map(VersionId=>({Key:storageKey,VersionId})),
+            DeleteMarkers:[...markers].map(VersionId=>({Key:storageKey,VersionId})),
+          };
+        }
+        if(!(command instanceof DeleteObjectsCommand))throw new Error('Unexpected cleanup command');
+        expect(command.input).toMatchObject({Bucket:bucket,ExpectedBucketOwner:target.expectedBucketOwner});
+        for(const object of command.input.Delete?.Objects??[]){
+          expect(object.Key).toBe(storageKey);
+          if(!object.VersionId)throw new Error('Expected explicit version ID');
+          versions.delete(object.VersionId);
+          markers.delete(object.VersionId);
+          deletedVersions.push(object.VersionId);
+        }
+        return {};
+      });
+      try {
+        return await storage.deleteUserObjects(id,AbortSignal.timeout(5000),target);
+      } finally {
+        send.mockRestore();
+      }
+    };
     const queue=new AccountCleanupQueue(cleanup,async id=>{
       await purgeAccountPresence(redis!,id);
       await mediaCleanup(id);
@@ -661,23 +705,30 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       expect(await queue.snapshot()).toEqual({
         pending:1,ready:1,expiredLeases:1,retried:1,oldestSeconds:expect.any(Number),
       });
+      mediaCleanup.mockImplementationOnce(mockedStorageSweep);
       expect(await queue.runOnce()).toBe('reconcile');
+      expect(deletedVersions).toEqual(['before-first-sweep']);
     } finally {
       release();
     }
     expect(await stale).toBe('lease_lost');
     expect(await state()).toEqual([{user_id:a.user.id,attempts:3}]);
     expect(await queue.runOnce()).toBe('idle');
+    versions.add('after-first-sweep');
+    markers.add('after-first-marker');
     await redis!.mset(presenceKey,'late',cellKey,'qa-cleanup',seenKey,'late');
     await redis!.zadd(membership,1,a.user.id);
     await cleanup.query(
       "UPDATE account_cleanup.jobs SET first_sweep_at=now()-interval '25 hours', available_at=now() WHERE user_id=$1",
       [a.user.id],
     );
+    mediaCleanup.mockImplementationOnce(mockedStorageSweep);
     expect(await new AccountCleanupQueue(cleanup,async id=>{
       await purgeAccountPresence(redis!,id);
       await mediaCleanup(id);
     }).runOnce()).toBe('complete');
+    expect(deletedVersions).toEqual(['before-first-sweep','after-first-sweep','after-first-marker']);
+    expect(versions.size+markers.size).toBe(0);
     expect(await redis!.mget(presenceKey,cellKey,seenKey)).toEqual([null,null,null]);
     expect(await redis!.zscore(membership,a.user.id)).toBeNull();
     expect(await state()).toEqual([]);

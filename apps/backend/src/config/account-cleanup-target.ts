@@ -22,3 +22,17 @@ export function resolveAccountCleanupTarget(raw: string, env: NodeJS.ProcessEnv)
     throw new Error('Rejected account cleanup target (details redacted)');
   }
 }
+
+/** Bind destructive storage requests to the separately inventoried staging bucket. */
+export function resolveAccountCleanupStorageTarget(env: NodeJS.ProcessEnv) {
+  const bucket = env.AWS_S3_BUCKET;
+  const expectedBucket = env.ACCOUNT_CLEANUP_EXPECTED_S3_BUCKET;
+  const expectedBucketOwner = env.ACCOUNT_CLEANUP_EXPECTED_S3_OWNER;
+  if (!bucket || bucket !== expectedBucket ||
+      !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket) ||
+      !expectedBucketOwner || !/^\d{12}$/.test(expectedBucketOwner) ||
+      env.AWS_ENDPOINT_URL?.trim() || env.AWS_ENDPOINT_URL_S3?.trim()) {
+    throw new Error('Rejected account cleanup storage target (details redacted)');
+  }
+  return { bucket, expectedBucketOwner };
+}

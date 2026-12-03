@@ -259,8 +259,13 @@ export class S3Service {
   async deleteUserObjects(
     userId: string,
     abortSignal: AbortSignal = AbortSignal.timeout(240_000),
+    target?: { bucket: string; expectedBucketOwner: string },
   ): Promise<number> {
     if (!this.bucket) throw new Error('Object cleanup bucket missing');
+    if (target && (target.bucket !== this.bucket || !/^\d{12}$/.test(target.expectedBucketOwner))) {
+      throw new Error('Object cleanup storage target changed');
+    }
+    const owner = target ? { ExpectedBucketOwner: target.expectedBucketOwner } : {};
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(userId)) {
       throw new Error('Invalid object cleanup owner');
     }
@@ -280,6 +285,7 @@ export class S3Service {
           abortSignal.throwIfAborted();
           const listed = await this.client.send(new ListObjectVersionsCommand({
             Bucket: this.bucket,
+            ...owner,
             Prefix: ownerPrefix,
             KeyMarker: keyMarker,
             VersionIdMarker: versionIdMarker,
@@ -296,6 +302,7 @@ export class S3Service {
           if (objects.length > 0) {
             const result = await this.client.send(new DeleteObjectsCommand({
               Bucket: this.bucket,
+              ...owner,
               Delete: { Objects: objects, Quiet: true },
             }), { abortSignal });
             if (result.Errors?.length) throw new Error('Object cleanup incomplete');
