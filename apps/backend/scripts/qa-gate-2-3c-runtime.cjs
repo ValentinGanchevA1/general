@@ -10,7 +10,8 @@ const { latLngToCell } = require('h3-js');
 const h3Cells = Array.from({length:7},(_,i)=>latLngToCell(0,0,i+4));
 
 const role = 'nexus_staging_runtime';
-const permitted = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
+const permitted = new Set(['SELECT', 'INSERT', 'UPDATE', 'DELETE']);
+const compareNames = (a, b) => a.localeCompare(b, 'en');
 const quote = (s) => {
   assert.match(s, /^[a-z][a-z0-9_]*$/);
   return '"' + s + '"';
@@ -20,14 +21,14 @@ const relationSql = (s) => 'public.' + quote(s);
 function verifyMigrationBytes() {
   assert.equal(review.status, 'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION');
   const dir = join(__dirname, '..', 'migrations');
-  const names = readdirSync(dir).filter((s) => s.endsWith('.sql')).sort();
+  const names = readdirSync(dir).filter((s) => s.endsWith('.sql')).sort(compareNames);
   assert.equal(names.length, 71);
-  assert.deepEqual(names, review.migrations.map((m) => m.filename).sort());
+  assert.deepEqual(names, review.migrations.map((m) => m.filename).sort(compareNames));
   for (const entry of review.migrations) {
     assert.match(entry.filename, /^\d{4}_[a-z0-9_]+\.sql$/);
     const bytes = readFileSync(join(dir, entry.filename));
-    const hash = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-    assert.equal(hash, entry.gitBlob, 'Migration bytes differ: ' + entry.filename);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    assert.equal(hash, entry.sha256, 'Migration bytes differ: ' + entry.filename);
   }
   assert.equal(review.relations.length, 61);
   assert.equal(new Set(review.relations.map((r) => r.relation)).size, 61);
@@ -66,7 +67,7 @@ async function applyManifest(owner) {
     // Reset only the enumerated fixture objects; no global/remote grant.
     await owner.query('REVOKE ALL ON ' + rel + ' FROM ' + role);
     for (const op of [...r.baseline, ...r.additions]) {
-      assert.ok(permitted.includes(op));
+      assert.ok(permitted.has(op));
       const cols = review.columnOverrides[r.relation]?.[op];
       const privilege = cols ? op + ' (' + cols.map(quote).join(', ') + ')' : op;
       await owner.query('GRANT ' + privilege + ' ON ' + rel + ' TO ' + role);
@@ -76,9 +77,19 @@ async function applyManifest(owner) {
   await owner.query('GRANT EXECUTE ON FUNCTION public.g88_slugify(text) TO nexus_staging_runtime');
 }
 
+function verifyColumnAcl(relation, matching, op, granted, colList) {
+  assert.ok(matching.length);
+  for (const c of matching) {
+    assert.equal(c[op[0].toLowerCase()], granted && (!colList || colList.includes(c.col)), relation + '.' + c.col + ':' + op);
+  }
+  for (const col of colList ?? []) {
+    assert.ok(matching.some((c) => c.col === col), 'Unknown column ' + col);
+  }
+}
+
 async function verifyCatalog(owner) {
   const { rows } = await owner.query("SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p','v') AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e') ORDER BY c.relname");
-  assert.deepEqual(rows.map((r) => r.name), review.relations.map((r) => r.relation).sort());
+  assert.deepEqual(rows.map((r) => r.name).sort(compareNames), review.relations.map((r) => r.relation).sort(compareNames));
   const { rows: cols } = await owner.query("SELECT c.relname AS name,a.attname AS col,has_column_privilege($1,c.oid,a.attnum,'SELECT') AS s,has_column_privilege($1,c.oid,a.attnum,'INSERT') AS i,has_column_privilege($1,c.oid,a.attnum,'UPDATE') AS u FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid WHERE n.nspname='public' AND c.relkind IN ('r','p','v') AND a.attnum>0 AND NOT a.attisdropped", [role]);
   const { rows: acl } = await owner.query("SELECT c.relname AS name,has_table_privilege($1,c.oid,'SELECT') AS s,has_table_privilege($1,c.oid,'INSERT') AS i,has_table_privilege($1,c.oid,'UPDATE') AS u,has_table_privilege($1,c.oid,'DELETE') AS d,has_table_privilege($1,c.oid,'TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') AS extra FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p','v')", [role]);
   let columnChecks = 0;
@@ -87,17 +98,13 @@ async function verifyCatalog(owner) {
     const row = acl.find((x) => x.name === r.relation);
     assert.ok(row);
     assert.equal(row.extra, false, r.relation + ': elevated table ACL');
+    const matching = cols.filter((c) => c.name === r.relation);
     for (const op of permitted) {
       const colList = review.columnOverrides[r.relation]?.[op];
       assert.equal(row[op[0].toLowerCase()], expected.has(op) && !colList, r.relation + ':' + op);
       if (op === 'DELETE') continue;
-      const matching = cols.filter((c) => c.name === r.relation);
-      assert.ok(matching.length);
-      for (const c of matching) {
-        assert.equal(c[op[0].toLowerCase()], expected.has(op) && (!colList || colList.includes(c.col)), r.relation + '.' + c.col + ':' + op);
-        columnChecks++;
-      }
-      if (colList) for (const col of colList) assert.ok(matching.some((c) => c.col === col), 'Unknown column ' + col);
+      verifyColumnAcl(r.relation, matching, op, expected.has(op), colList);
+      columnChecks += matching.length;
     }
   }
   const { rows: api } = await owner.query("SELECT count(*)::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN pg_roles r WHERE n.nspname='public' AND c.relkind IN ('r','p','v') AND r.rolname IN ('anon','authenticated','service_role') AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE') OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE'))");
@@ -117,7 +124,7 @@ async function fixtureUser(runtime, name) {
 }
 
 async function fixtureDm(runtime, a, b) {
-  const ids = [a,b].sort();
+  const ids = [a,b].sort(compareNames);
   const { rows: [c] } = await runtime.query("INSERT INTO conversations(participant_ids,status,initiated_by) VALUES ($1::uuid[],'accepted',$2) RETURNING id",[ids,a]);
   assert.ok(c?.id);
   const { rows } = await runtime.query('SELECT user_id FROM conversation_members WHERE conversation_id=$1 AND left_at IS NULL ORDER BY user_id',[c.id]);
