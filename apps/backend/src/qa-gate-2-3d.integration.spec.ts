@@ -14,6 +14,7 @@ import { REDIS_CLIENT } from './config/redis.provider';
 import { PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { DeletionChallengeService } from './modules/users/deletion-challenge.service';
 import { ContentReportsService } from './modules/content-reports/content-reports.service';
+import { RekognitionService } from './modules/id-verification/rekognition.service';
 import { S3Service } from './common/s3.service';
 import { validateDeletionTarget } from './modules/users/account-deletion-worker';
 
@@ -60,6 +61,11 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   const mediaCleanup=jest.fn(async()=>0);
   const deliveredCodes = new Map<string,string>();
   const sendDeletionEmail = jest.fn(async(email:string,code:string,purpose:string)=>{ if(purpose !== 'account-deletion') throw new Error('Unexpected mail purpose'); deliveredCodes.set(email,code); });
+  const uploadVerificationBuffer = jest.fn(async (_userId: string, kind: string) => 'qa-verification/' + kind);
+  const analyzeVerification = jest.fn(async () => ({
+    faceSimilarity: null, selfieFaceCount: null, idFrontFaceCount: null,
+    selfieFaceConfidence: null, idFrontFaceConfidence: null, status: 'skipped', error: null,
+  }));
   let challengeService:DeletionChallengeService;
   beforeAll(async()=>{
     // Dynamic import after the guarded fixture environment has been checked.
@@ -77,7 +83,11 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const moduleRef=await Test.createTestingModule({imports:[AppModule]})
       .overrideProvider(REDIS_CLIENT).useValue(redis)
       .overrideProvider(PasswordResetMailer).useValue({assertConfigured:()=>undefined,digest:(value:string)=>createHmac('sha256','disposable-deletion-test-secret').update(value).digest('hex'),send:sendDeletionEmail})
-      .overrideProvider(S3Service).useValue({deleteUserObjects:mediaCleanup,mediaReadUrl:jest.fn(async(url:string)=>url)})
+      .overrideProvider(S3Service).useValue({
+        deleteUserObjects: mediaCleanup, mediaReadUrl: jest.fn(async (url: string) => url),
+        uploadVerificationBuffer, deleteObjectsByKeys: jest.fn(async () => undefined),
+      })
+      .overrideProvider(RekognitionService).useValue({ analyzeVerification })
       .compile();
     challengeService=moduleRef.get(DeletionChallengeService);
     app=moduleRef.createNestApplication();
@@ -123,6 +133,42 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect({path,status:response.status}).toEqual({path,status});
     return (status===204?undefined:JSON.parse(response.body)) as T;
   }
+
+  it('starts and submits synthetic ID verification through HTTP with the restricted runtime', async () => {
+    const path = '/verification/id';
+    const account = await request<LoginResponse>('POST', '/auth/register', 201, undefined, {
+      email: 'qa-' + randomUUID() + '@example.invalid',
+      password: 'QaFixture-' + randomUUID(),
+      displayName: 'QA Verification',
+      dateOfBirth: '1990-01-01',
+    });
+    const token = account.tokens.accessToken;
+    await request('GET', path + '/status', 401);
+    expect(await request('POST', path + '/start', 201, token)).toEqual({ status: 'none' });
+
+    const image = Buffer.from('synthetic verification fixture').toString('base64');
+    const submission = {
+      selfie: image, selfieContentType: 'image/jpeg',
+      idFront: image, idFrontContentType: 'image/jpeg',
+      idBack: image, idBackContentType: 'image/jpeg',
+    };
+    const result = await request<{ status: string; verificationId: string }>(
+      'POST', path + '/submit', 201, token, submission,
+    );
+    expect(result).toEqual({ status: 'pending', verificationId: expect.any(String) });
+    expect(await request('GET', path + '/status', 200, token)).toEqual({ status: 'pending', verifiedAt: null });
+    await request('POST', path + '/submit', 400, token, submission);
+    expect(uploadVerificationBuffer.mock.calls.map(([, kind]) => kind)).toEqual(['selfie', 'id-front', 'id-back']);
+    expect(analyzeVerification).toHaveBeenCalledTimes(1);
+
+    expect(await db.query(
+      'SELECT user_id, status, id_back_url, reviewed_by, rekognition_status FROM user_id_verifications WHERE id=$1',
+      [result.verificationId],
+    )).toEqual([{
+      user_id: account.user.id, status: 'pending', id_back_url: 'qa-verification/id-back',
+      reviewed_by: null, rekognition_status: 'skipped',
+    }]);
+  });
 
   it('registers, logs in, discovers, chats, RSVPs, trades, blocks and deletes via the worker',async()=>{
     const password='QaFixture-'+randomUUID();
