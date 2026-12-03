@@ -12,7 +12,6 @@ jobs:
     env:
       COREPACK_NPM_REGISTRY: https://registry.npmjs.org
       COREPACK_DEFAULT_TO_LATEST: '0'
-      COREPACK_HOME: ${{ runner.temp }}/nexus-corepack-clean
       CANDIDATE_SHA512: c85357fe17ca12dd23dd7071822666dfd7e3cb76fe214e3370b5ea2fb34f2a231185509b63e717f3cd0acb38dd3f8d82bcd5e8172400ae678b70ea4fbed0896d
     steps:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -48,6 +47,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export COREPACK_HOME="$RUNNER_TEMP/nexus-corepack-clean"
           unset COREPACK_INTEGRITY_KEYS COREPACK_ENABLE_PROJECT_SPEC COREPACK_ENABLE_STRICT
           export COREPACK_ENABLE_PROJECT_SPEC=1 COREPACK_ENABLE_STRICT=1
           npm install --prefix "$RUNNER_TEMP/corepack-tool" --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund corepack@0.34.2
