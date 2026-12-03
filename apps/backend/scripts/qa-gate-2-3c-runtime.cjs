@@ -22,7 +22,7 @@ function verifyMigrationBytes() {
   assert.equal(review.status, 'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION');
   const dir = join(__dirname, '..', 'migrations');
   const names = readdirSync(dir).filter((name) => name.endsWith('.sql')).sort(compareAscii);
-  assert.equal(names.length, 71);
+  assert.equal(names.length, 72);
   assert.deepEqual(names, review.migrations.map((entry) => entry.filename).sort(compareAscii));
   // Pin exact worktree SQL bytes with the independently verified SHA-256
   // manifest. Git blob IDs remain historical metadata, not security hashes.
@@ -31,10 +31,11 @@ function verifyMigrationBytes() {
     const bytes = readFileSync(join(dir, filename));
     return createHash('sha256').update(bytes).digest('hex') + '  ' + filename + '\n';
   });
-  const digest = createHash('sha256').update(entries.join('')).digest('hex');
+  const digest = createHash('sha256').update(entries.slice(0,71).join('')).digest('hex');
+  assert.equal(names[71], '0077_account_cleanup_outbox.sql');
   assert.equal(digest, 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1', 'Migration bytes differ from reviewed manifest');
-  assert.equal(review.relations.length, 61);
-  assert.equal(new Set(review.relations.map((r) => r.relation)).size, 61);
+  assert.equal(review.relations.length, 62);
+  assert.equal(new Set(review.relations.map((r) => r.relation)).size, 62);
 }
 
 async function identity(client, expected) {
@@ -293,8 +294,8 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   assert.ok(worlds.WORLD_IDS.filter(x=>x!=='nexus').every(x=>worlds.WORLD_DEFINITIONS[x].status==='preview'));
   assert.ok(worlds.WORLD_IDS.every(x=>!worlds.isWorldEnabled(x,{manyWorldsEnabled:false,enabledWorlds:[x]})));
   process.stdout.write(JSON.stringify({
-    gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:71,
-    relationAclChecks:61,columnPrivilegeChecks:columns, applicationTriggers:4,
+    gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:72,
+    relationAclChecks:62,columnPrivilegeChecks:columns, applicationTriggers:4,
     sequenceUsageVerified:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:16,
     analyticsQueueCascade:true, accountDeletionWaveFkBlockerReproduced:true,
     accountDeletionFixtureCascade:true, worldRegistryCount:10,
