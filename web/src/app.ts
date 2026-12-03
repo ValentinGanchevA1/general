@@ -159,7 +159,7 @@ function presenceClock(): PresenceClock {
 }
 function clearPresenceLease(): void {
   connectionsPresenceLease = null;
-  if (presenceExpiryTimer !== null) window.clearTimeout(presenceExpiryTimer);
+  if (presenceExpiryTimer !== null) globalThis.clearTimeout(presenceExpiryTimer);
   presenceExpiryTimer = null;
 }
 function expireConnectionPresence(): void {
@@ -171,9 +171,9 @@ function expireConnectionPresence(): void {
   }
 }
 function schedulePresenceExpiry(): void {
-  if (presenceExpiryTimer !== null) window.clearTimeout(presenceExpiryTimer);
+  if (presenceExpiryTimer !== null) globalThis.clearTimeout(presenceExpiryTimer);
   const remaining = remainingPresenceLease(connectionsPresenceLease, presenceClock());
-  presenceExpiryTimer = remaining > 0 ? window.setTimeout(() => {
+  presenceExpiryTimer = remaining > 0 ? globalThis.setTimeout(() => {
     presenceExpiryTimer = null;
     expireConnectionPresence();
     if (connectionsPresenceLease) schedulePresenceExpiry();
@@ -401,6 +401,24 @@ async function loadFeed(): Promise<void> {
   }
   render();
 }
+function applyConnectionsSnapshot(inbox: InboxResponse, conversations: ConversationSummary[], started: PresenceClock): void {
+  state.inbox = inbox.items;
+  clearPresenceLease();
+  const presenceValid = document.visibilityState === 'visible' && remainingPresenceLease(started, presenceClock()) > 0;
+  state.conversations = presenceValid ? conversations : invalidateConversationPresence(conversations, () => true);
+  if (presenceValid) {
+    connectionsPresenceLease = started;
+    schedulePresenceExpiry();
+  }
+  if (
+    state.activeConversationId &&
+    !conversations.some((conversation) => conversation.id === state.activeConversationId)
+  ) {
+    state.activeConversationId = null;
+    state.messages = [];
+    state.conversationJoined = false;
+  }
+}
 async function loadConnections(): Promise<void> {
   const request = connectionsGate.begin();
   const started = presenceClock();
@@ -421,22 +439,7 @@ async function loadConnections(): Promise<void> {
       api<ConversationSummary[]>('/conversations'),
     ]);
     if (!isCurrent()) return;
-    state.inbox = inbox.items;
-    clearPresenceLease();
-    const presenceValid = document.visibilityState === 'visible' && remainingPresenceLease(started, presenceClock()) > 0;
-    state.conversations = presenceValid ? conversations : invalidateConversationPresence(conversations, () => true);
-    if (presenceValid) {
-      connectionsPresenceLease = started;
-      schedulePresenceExpiry();
-    }
-    if (
-      state.activeConversationId &&
-      !conversations.some((conversation) => conversation.id === state.activeConversationId)
-    ) {
-      state.activeConversationId = null;
-      state.messages = [];
-      state.conversationJoined = false;
-    }
+    applyConnectionsSnapshot(inbox, conversations, started);
   } catch (error: unknown) {
     if (isCurrent()) notice(error instanceof Error ? `Connections unavailable: ${error.message}` : 'Connections unavailable.');
   } finally {

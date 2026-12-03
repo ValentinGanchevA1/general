@@ -1,14 +1,14 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
-import type {
-  FriendCard,
-  FriendPendingCount,
-  FriendRequestCard,
-  FriendRequestsPage,
-  FriendsPage,
+import {
+  remainingPresenceLease,
+  type PresenceClock,
+  type FriendCard,
+  type FriendPendingCount,
+  type FriendRequestCard,
+  type FriendRequestsPage,
+  type FriendsPage,
 } from '@g88/shared';
-
-import { remainingPresenceLease, type PresenceClock } from '@g88/shared';
 import { deleteJson, getJson, postJson } from '@/api/client';
 import { logout } from '@/features/auth/authSlice';
 import { extractMessage } from '@/utils/extractMessage';
