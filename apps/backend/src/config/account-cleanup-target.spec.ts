@@ -38,6 +38,13 @@ describe('standalone cleanup storage target', () => {
     });
   });
 
+  it('accepts a DNS-compatible dotted bucket when both identifiers match', () => {
+    const bucket = 'staging.media.fixture';
+    expect(resolveAccountCleanupStorageTarget({
+      ...valid, AWS_S3_BUCKET: bucket, ACCOUNT_CLEANUP_EXPECTED_S3_BUCKET: bucket,
+    }).bucket).toBe(bucket);
+  });
+
   it.each([
     { AWS_S3_BUCKET: 'different-bucket' },
     { AWS_S3_BUCKET: 'staging-media-fixture ' },

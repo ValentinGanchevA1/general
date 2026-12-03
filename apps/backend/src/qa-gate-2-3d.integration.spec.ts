@@ -508,6 +508,11 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const first=new SocketIoWireClient(socketUrl),second=new SocketIoWireClient(socketUrl),third=new SocketIoWireClient(socketUrl);
     clients.push(first,second,third);
     await Promise.all([first.connect(at),second.connect(bt),third.connect(ct)]);
+    for(let beat=0;beat<2;beat++){
+      expect(await first.emitWithAck<AckResult<{cellId:string}>>('presence:update',{location}))
+        .toEqual({ok:true,data:{cellId:expect.any(String)}});
+    }
+    expect(await redis!.get('presence:user:'+a.user.id)).toBe('1');
     const payload={conversationId:dm!.id};
     expect((await first.emitWithAck<AckResult<unknown>>('conversation:join',payload)).ok).toBe(true);
     expect((await second.emitWithAck<AckResult<unknown>>('conversation:join',payload)).ok).toBe(true);

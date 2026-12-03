@@ -29,7 +29,8 @@ export function resolveAccountCleanupStorageTarget(env: NodeJS.ProcessEnv) {
   const expectedBucket = env.ACCOUNT_CLEANUP_EXPECTED_S3_BUCKET;
   const expectedBucketOwner = env.ACCOUNT_CLEANUP_EXPECTED_S3_OWNER;
   if (!bucket || bucket !== expectedBucket ||
-      !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket) ||
+      !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) ||
+      bucket.includes('..') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(bucket) ||
       !expectedBucketOwner || !/^\d{12}$/.test(expectedBucketOwner) ||
       env.AWS_ENDPOINT_URL?.trim() || env.AWS_ENDPOINT_URL_S3?.trim()) {
     throw new Error('Rejected account cleanup storage target (details redacted)');
