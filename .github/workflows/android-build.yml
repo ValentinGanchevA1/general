@@ -41,6 +41,8 @@ env:
 
 jobs:
   build:
+    # SONAR-05 uses a separate credential-free dependency evidence job.
+    if: github.event_name != 'pull_request' || github.head_ref != 'build/sonar-05-android-dependency-verification'
     name: Release APK (sideload)
     runs-on: ubuntu-latest
     defaults:
