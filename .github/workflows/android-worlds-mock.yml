@@ -58,10 +58,15 @@ jobs:
             echo "::error::Mock APK must remove INTERNET permission and Firebase auto-initialization"
             exit 1
           fi
-          cert="$("$apksigner" verify --print-certs "$apk")"
-          actual="$(awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ {print $2}' <<< "$cert")"
-          expected="$(keytool -exportcert -keystore apps/mobile/android/app/debug.keystore -storepass android -alias androiddebugkey | sha256sum | cut -d ' ' -f1)"
-          test "$actual" = "$expected"
+          cert="$("$apksigner" verify --verbose --print-certs "$apk")"
+          actual="$(sed -nE 's/^Signer #1 certificate SHA-256 digest:[[:space:]]*//Ip' <<< "$cert" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
+          expected="$(keytool -exportcert -keystore apps/mobile/android/app/debug.keystore -storepass android -alias androiddebugkey | sha256sum | awk '{print $1}')"
+          if [[ ! "$actual" =~ ^[0-9a-f]{64}$ || "$actual" != "$expected" ]]; then
+            echo "::error::Mock APK signing certificate does not match the repository QA debug key"
+            printf '%s\n' "$cert"
+            printf 'Expected SHA-256: %s\n' "$expected"
+            exit 1
+          fi
           mkdir -p mock-apk
           cp "$apk" mock-apk/many-worlds-mock.apk
           (cd mock-apk && sha256sum many-worlds-mock.apk > SHA256SUMS)
