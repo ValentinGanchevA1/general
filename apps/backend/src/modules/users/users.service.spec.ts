@@ -415,7 +415,7 @@ describe('UsersService — public profile trust fields', () => {
   });
 });
 
-describe('UsersService — profile createdAt', () => {
+describe('UsersService — own profile', () => {
   let service: UsersService;
   let query: jest.Mock;
 
@@ -477,6 +477,31 @@ describe('UsersService — profile createdAt', () => {
     // Must not throw and must be a parseable ISO timestamp.
     expect(Number.isNaN(Date.parse(profile.createdAt))).toBe(false);
   });
+
+  it.each([
+    { approval: 'false', set: 'bio = $2, updated_at', params: [USER, 'Updated bio'] },
+    {
+      approval: 'true',
+      set: 'bio = $2, open_to_dating = $3, seeking_genders = $4, updated_at',
+      params: [USER, 'Updated bio', false, []],
+    },
+  ])('writes dating fields on profile edits only with approval $approval', async ({ approval, set, params }) => {
+    const previousEnv = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      NEXUS_DATING_ENABLED: 'true',
+      NEXUS_DATING_RC1_APPROVED: approval,
+    });
+    try {
+      query.mockResolvedValueOnce([]);
+      mockProfileReads(null);
+
+      await service.updateProfile(USER, { bio: 'Updated bio', openToDating: false, seekingGenders: [] });
+
+      expect(query.mock.calls[0]).toEqual([expect.stringContaining(`UPDATE users SET ${set}`), params]);
+    } finally {
+      previousEnv.restore();
+    }
+  });
 });
 
 describe('UsersService — deleteAccount', () => {
@@ -485,19 +510,26 @@ describe('UsersService — deleteAccount', () => {
   let runnerQuery: jest.Mock;
   let markOffline: jest.Mock;
   let deleteUserObjects: jest.Mock;
+  let commitTransaction: jest.Mock;
+  let rollbackTransaction: jest.Mock;
+  let release: jest.Mock;
 
   beforeEach(async () => {
     query = jest.fn().mockResolvedValue([]);
-    runnerQuery = jest.fn().mockResolvedValue([]);
+    runnerQuery = jest.fn().mockResolvedValue([]).mockResolvedValueOnce([{ password_hash: null, auth_version: 1 }]);
     markOffline = jest.fn().mockResolvedValue(undefined);
     deleteUserObjects = jest.fn().mockResolvedValue(0);
+    commitTransaction = jest.fn().mockResolvedValue(undefined);
+    rollbackTransaction = jest.fn().mockResolvedValue(undefined);
+    release = jest.fn().mockResolvedValue(undefined);
     const createQueryRunner = jest.fn().mockReturnValue({
       connect: jest.fn().mockResolvedValue(undefined),
       startTransaction: jest.fn().mockResolvedValue(undefined),
-      commitTransaction: jest.fn().mockResolvedValue(undefined),
-      rollbackTransaction: jest.fn().mockResolvedValue(undefined),
-      release: jest.fn().mockResolvedValue(undefined),
+      commitTransaction,
+      rollbackTransaction,
+      release,
       query: runnerQuery,
+      manager: { query: runnerQuery },
     });
     const mod = await Test.createTestingModule({
       providers: [
@@ -522,23 +554,108 @@ describe('UsersService — deleteAccount', () => {
   });
 
   it('deletes an OAuth-only account (null hash) — purges external state + cascades', async () => {
-    query.mockResolvedValueOnce([{ id: USER, password_hash: null }]); // SELECT user
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]); // SELECT user
     await service.deleteAccount(USER, 'DELETE');
 
     expect(markOffline).toHaveBeenCalledWith(USER);
     expect(deleteUserObjects).toHaveBeenCalledWith(USER);
+    expect(commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(markOffline.mock.invocationCallOrder[0]!);
+    expect(commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(deleteUserObjects.mock.invocationCallOrder[0]!);
     // conversations cleared (array isn't an FK) then the user row (cascades the rest).
     expect(runnerQuery.mock.calls.some((c) => /DELETE FROM conversations/.test(c[0]))).toBe(true);
     expect(runnerQuery.mock.calls.some((c) => /DELETE FROM users/.test(c[0]))).toBe(true);
   });
 
+  it('does not remove external state when a database DELETE is denied', async () => {
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
+    const denied = new Error('permission denied');
+    runnerQuery.mockResolvedValueOnce([]).mockRejectedValueOnce(denied);
+    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBe(denied);
+    expect(rollbackTransaction).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(commitTransaction).not.toHaveBeenCalled();
+    expect(markOffline).not.toHaveBeenCalled();
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+  });
+
+  it('does not remove external state when commit fails', async () => {
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
+    const failure = new Error('commit failed');
+    commitTransaction.mockRejectedValueOnce(failure);
+    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBe(failure);
+    expect(rollbackTransaction).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(markOffline).not.toHaveBeenCalled();
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { password_hash: null, auth_version: 2 },
+    { password_hash: 'changed-credential-hash', auth_version: 1 },
+  ])('rejects changed credentials after initial verification', async (current) => {
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
+    runnerQuery.mockReset().mockResolvedValueOnce([current]);
+    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toMatchObject({
+      response: { code: 'account.credentials_changed' },
+    });
+    expect(runnerQuery).toHaveBeenCalledTimes(1);
+    expect(runnerQuery).toHaveBeenCalledWith(expect.stringContaining('FOR UPDATE'), [USER]);
+    expect(rollbackTransaction).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(commitTransaction).not.toHaveBeenCalled();
+    expect(markOffline).not.toHaveBeenCalled();
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+  });
+
+  it('rejects an account removed before the lock is acquired', async () => {
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
+    runnerQuery.mockReset().mockResolvedValueOnce([]);
+    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBeInstanceOf(NotFoundException);
+    expect(runnerQuery).toHaveBeenCalledTimes(1);
+    expect(rollbackTransaction).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(commitTransaction).not.toHaveBeenCalled();
+    expect(markOffline).not.toHaveBeenCalled();
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+  });
+
   it('rejects a password account when the password is wrong', async () => {
     // bcrypt hash of 'correct-pw'; 'wrong-pw' will not match.
     const hash = '$2b$10$N9qo8uLOickgx2ZMRZoMy.Mrq4n0Z5Q1l8t9xq1Z5Q1l8t9xq1Zu';
-    query.mockResolvedValueOnce([{ id: USER, password_hash: hash }]);
+    query.mockResolvedValueOnce([{ id: USER, password_hash: hash, auth_version: 1 }]);
     await expect(service.deleteAccount(USER, 'DELETE', 'wrong-pw')).rejects.toMatchObject({
       response: { code: 'account.password_mismatch' },
     });
     expect(runnerQuery).not.toHaveBeenCalled();
   });
 });
+
+
+describe('UsersService — private S3 media delivery', () => {
+  it('returns a signed URL for a photo owned by the requested user', async () => {
+    const userId = '11111111-1111-4111-8111-111111111111';
+    const mediaUrl = 'https://g88-uploads-dev.s3.eu-north-1.amazonaws.com/photos/11111111-1111-4111-8111-111111111111/photo.jpg';
+    const signedUrl = 'https://signed.example/read';
+    const query = jest.fn().mockResolvedValue([
+      { id: 'photo-1', url: mediaUrl, position: 0, created_at: new Date().toISOString() },
+    ]);
+    const mediaReadUrl = jest.fn().mockResolvedValue(signedUrl);
+    const mod = await Test.createTestingModule({
+      providers: [
+        UsersService,
+        { provide: getDataSourceToken(), useValue: { query } as unknown as DataSource },
+        { provide: PresenceService, useValue: {} },
+        { provide: MessagingService, useValue: {} },
+        { provide: S3Service, useValue: { mediaReadUrl } },
+        { provide: BlocksService, useValue: {} },
+      ],
+    }).compile();
+    const service = mod.get(UsersService);
+
+    const photos = await service.listPhotos(userId);
+
+    expect(photos[0]?.url).toBe(signedUrl);
+    expect(mediaReadUrl).toHaveBeenCalledWith(mediaUrl, userId);
+  });
+});
+

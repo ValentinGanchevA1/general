@@ -8,33 +8,29 @@ const { spawnSync } = require('node:child_process');
 const { auditMigrationHistory, readOwnerSnapshot, HISTORICAL } =
   require('./migration-reconciliation-report.cjs');
 const { assertMigrationHistoryCompatible } = require('./migration-history-guard');
+const TERMS_MIGRATION = '0079_user_ugc_terms_acceptances.sql';
+const PRIVACY_MIGRATION = '0078_users_visibility_private_default.sql';
 
 const localFiles = fs.readdirSync(path.join(__dirname, '..', 'migrations'))
   .filter((filename) => filename.endsWith('.sql'));
 const appliedFiles = readOwnerSnapshot(
   path.join(__dirname, 'fixtures', 'migration-history-owner-20261110.txt'),
 );
-// A newly staged migration is not an applied historical filename. It must
-// remain explicitly visible as not-applied, never silently whitelisted.
-const stagedPrivateDefault = '0078_users_visibility_private_default.sql';
-const expectedNotApplied = localFiles.includes(stagedPrivateDefault)
-  ? [stagedPrivateDefault]
-  : [];
 
-test('85 applied / 70 baseline plus optional 0078 stage / 15 historical drift remain blocked', () => {
+test('owner history stays unchanged and the new acceptance migration is surfaced as unrecorded', () => {
   const report = auditMigrationHistory(appliedFiles, localFiles);
   assert.equal(report.appliedCount, 85);
-  assert.equal(report.checkoutCount, 70 + expectedNotApplied.length);
-  assert.equal(report.missingFromCheckoutCount, 15);
+  assert.equal(report.checkoutCount, 73);
+  assert.equal(report.missingFromCheckoutCount, 14);
   assert.deepEqual(
     report.missingFromCheckout.map(({ filename }) => filename),
     Object.keys(HISTORICAL).sort(),
   );
-  assert.deepEqual(report.checkoutFilesNotRecorded, expectedNotApplied);
+  assert.deepEqual(report.checkoutFilesNotRecorded, [PRIVACY_MIGRATION, TERMS_MIGRATION]);
   assert.deepEqual(report.duplicatePrefixes, [
     '0036', '0037', '0038', '0051', '0054', '0072', '0073',
   ]);
-  assert.equal(report.matchesOwnerSnapshot, expectedNotApplied.length === 0);
+  assert.equal(report.matchesOwnerSnapshot, false);
   assert.equal(report.disposition, 'BLOCKED_RECONCILIATION_REVIEW_REQUIRED');
   assert.equal(report.auditReadsDatabase, false);
   assert.ok(!Object.hasOwn(report, 'migrationRunnerUnchanged'));
@@ -52,7 +48,7 @@ test('five apparent renames do not authorize migration runner or claim SQL execu
 
 test('unknown new migration fails inventory match, never silently gets whitelisted', () => {
   const report = auditMigrationHistory([...appliedFiles, '0099_surprise_draft.sql'], localFiles);
-  assert.equal(report.missingFromCheckoutCount, 16);
+  assert.equal(report.missingFromCheckoutCount, 15);
   assert.equal(report.matchesOwnerSnapshot, false);
   assert.equal(
     report.missingFromCheckout.find((row) => row.filename === '0099_surprise_draft.sql').kind,
@@ -68,7 +64,10 @@ test('changed checkout breaks snapshot match; not-applied migration is surfaced'
   );
   assert.equal(report.matchesOwnerSnapshot, false);
   assert.deepEqual(report.checkoutFilesNotRecorded, [
-    '0001_initial.sql', '0078_new_schema.sql', ...expectedNotApplied,
+    '0001_initial.sql',
+    '0078_new_schema.sql',
+    PRIVACY_MIGRATION,
+    TERMS_MIGRATION,
   ]);
 });
 
@@ -81,7 +80,7 @@ test('invalid filenames and duplicated metadata fail instead of being interprete
   assert.throws(() => auditMigrationHistory(appliedFiles, [...localFiles, 'not-a-migration']), /invalid/);
 });
 
-test('actual production migration guard still refuses all 15 mismatches before writes', async () => {
+test('actual migration guard still refuses all 14 remaining mismatches before writes', async () => {
   const queries = [];
   const db = {
     async query(sql) {
@@ -101,21 +100,23 @@ test('actual production migration guard still refuses all 15 mismatches before w
       '0047_personal_activity_notifications.sql',
       '0048_personal_activity_notifications.sql',
     ]),
-    (err) => err.code === 'MIGRATION_HISTORY_DRIFT' && /15 applied/.test(err.message),
+    (err) => err.code === 'MIGRATION_HISTORY_DRIFT' && /14 applied/.test(err.message),
   );
   assert.equal(queries.length, 2);
   assert.ok(queries.every((sql) => sql.startsWith('SELECT ')));
 });
 
-test('offline CLI always exits nonzero and reports BLOCKED with unapplied stage', () => {
+test('offline CLI exits nonzero and reports the unrecorded migration as BLOCKED', () => {
   const cli = spawnSync(process.execPath, [
     path.join(__dirname, 'migration-reconciliation-report.cjs'),
   ], { encoding: 'utf8', timeout: 5000, env: {} });
   assert.equal(cli.status, 2);
   assert.equal(cli.stderr, '');
   const report = JSON.parse(cli.stdout);
-  assert.equal(report.matchesOwnerSnapshot, expectedNotApplied.length === 0);
-  assert.equal(report.missingFromCheckoutCount, 15);
+  assert.equal(report.matchesOwnerSnapshot, false);
+  assert.equal(report.checkoutCount, 73);
+  assert.equal(report.missingFromCheckoutCount, 14);
+  assert.deepEqual(report.checkoutFilesNotRecorded, [PRIVACY_MIGRATION, TERMS_MIGRATION]);
   assert.equal(report.disposition, 'BLOCKED_RECONCILIATION_REVIEW_REQUIRED');
   assert.equal(report.auditReadsDatabase, false);
 });

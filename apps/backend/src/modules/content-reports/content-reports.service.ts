@@ -46,10 +46,16 @@ export class ContentReportsService {
       throw new NotFoundException({ code: 'report.target_unavailable', message: 'Content is no longer available.' });
     }
 
-    // One report per reporter and target, including after reattempts. No raw content retained.
+    // Promote an open report if the reporter later raises a child safety concern.
+    // Retries keep one report per target and preserve completed moderation decisions.
     await this.db.query(
-      `INSERT INTO content_abuse_reports (reporter_id, target_type, target_id, reason)
-       VALUES ($1,$2,$3,$4) ON CONFLICT (reporter_id,target_type,target_id) DO NOTHING`,
+      `INSERT INTO content_abuse_reports AS existing (reporter_id, target_type, target_id, reason)
+       VALUES ($1,$2,$3,$4)
+       ON CONFLICT (reporter_id,target_type,target_id)
+       DO UPDATE SET reason = EXCLUDED.reason
+       WHERE existing.status = 'open'
+         AND EXCLUDED.reason = 'child_safety'
+         AND existing.reason <> EXCLUDED.reason`,
       [reporterId, dto.targetType, dto.targetId, dto.reason],
     );
     return { reported: true };
@@ -62,13 +68,15 @@ export class ContentReportsService {
       `SELECT r.id, r.reporter_id, r.target_type, r.target_id, r.reason, r.status,
          r.created_at, r.reviewed_at,
          COALESCE(tu.display_name, au.display_name) AS target_display_name,
-         s.caption AS target_caption, s.media_url AS target_media_url
+         CASE WHEN r.reason = 'child_safety' THEN NULL ELSE s.caption END AS target_caption,
+         CASE WHEN r.reason = 'child_safety' THEN NULL ELSE s.media_url END AS target_media_url
        FROM content_abuse_reports r
        LEFT JOIN users tu ON r.target_type = 'user' AND tu.id = r.target_id
        LEFT JOIN stories s ON r.target_type = 'story' AND s.id = r.target_id
        LEFT JOIN users au ON au.id = s.author_id
        WHERE r.status = $1
-       ORDER BY r.created_at DESC, r.id DESC LIMIT $2 OFFSET $3`,
+       ORDER BY CASE WHEN r.reason = 'child_safety' THEN 0 ELSE 1 END,
+                r.created_at DESC, r.id DESC LIMIT $2 OFFSET $3`,
       [dto.status ?? 'open', limit + 1, offset],
     );
     return {

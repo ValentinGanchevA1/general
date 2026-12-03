@@ -51,3 +51,9 @@ ALTER TABLE public.users ALTER COLUMN visibility SET DEFAULT 'private';
 - Supabase Data API is disabled by owner decision. Broad anon/authenticated table/sequence SQL grants were revoked and checked in #1098, independently of this private-default migration.
 - This PR has been reconciled with latest master via merge ancestry, preserving the latest disposable Postgres guard tests and without deploying its 0078 SQL to the live database.
 - Production default remains **public** until an approved, isolated-staging-tested, forward-only deployment plan is ready.
+
+## 2026-12-03 reconciliation (supersedes historical counts above)
+
+- Master `79906618` contains 72 migration files, including unrecorded Terms migration 0079; the historical 85-filename fixture now has 14 missing names. This is checkout/fixture evidence, not a live database inventory.
+- Proposed 0078 does not collide with a current master prefix. The draft adds one unapplied file: 73 checkout files, 14 missing historical names, and 0078/0079 explicitly unrecorded. Existing fail-closed runner and historical metadata remain unchanged.
+- Retain the explicit HOLD / NO-GO for merge and remote migration. No target, role, backup, lock window or runtime is attested by this branch.

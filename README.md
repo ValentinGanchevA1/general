@@ -1,58 +1,60 @@
 # NEXUS
 
-Map-first, real-time social platform for discovering nearby people, events, local activity, and listings — then connecting through lightweight interactions, chat, events, and local trade.
+NEXUS is a map-first social app for finding people, events, and marketplace listings nearby. Pan to a neighborhood and open a pin to send a wave, RSVP to an event, or make an offer on a listing. The initial focus is Varna, Bulgaria.
 
-| App | Path | Role |
-|-----|------|------|
-| Mobile | `apps/mobile` | React Native 0.83 client |
-| Backend | `apps/backend` | NestJS REST + Socket.IO `/realtime` |
-| Admin | `apps/admin` | Vite ID-verification queue (`http://127.0.0.1:5173`) |
-| Shared | `packages/shared` | DTOs, socket events, geo helpers |
+**Experiences** filters the map to events. **Opportunities** shows local listings. Switching between them keeps the same map area in view. **Connections** brings together waves, friend requests, and one-to-one or group chats. **Identity** holds your profile, verification, and privacy settings.
 
-## Quick start
+People appear at approximate locations on the discovery map. The backend stores ordinary discovery positions at the center of an H3 cell. Sharing a more precise live location is a separate, time-limited action in a one-to-one chat.
 
-```bash
-pnpm install
-docker compose up -d          # Postgres + Redis
-pnpm --filter @g88/backend migration:run
-pnpm --filter @g88/backend start:dev
-pnpm --filter @g88/mobile start
-pnpm --filter @g88/admin dev  # optional — admin queue
+## Try the map in a browser
+
+The local preview opens with sample activity around Varna. You can pan, zoom, and switch between events and listings without an account. Sign in against a running backend to use live discovery and your own conversations.
+
+From a fresh checkout, use a current Node.js 22.x release and pnpm 11.1.3. Run these commands from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec tsc -p web/tsconfig.json
+node web/build.mjs
+node web/serve.mjs
 ```
 
-- API: `http://localhost:3001/api/v1`
-- Realtime: `ws://localhost:3001/realtime`
-- Admin: `http://127.0.0.1:5173` (add to backend `CORS_ORIGINS`)
+Open [the local map](http://127.0.0.1:4174). Try **Experiences**, then **Opportunities** in the same neighborhood. For map provider configuration and browser authentication, see the [web client guide](web/README.md).
 
-## Docs (authority order)
+## Run the local backend
 
-| Doc | Purpose |
-|-----|---------|
-| `docs/STATUS_CURRENT.md` | Live implementation state, current gates and migration baseline |
-| `ROADMAP.md` | Phase sequence and gates; reconcile older snapshot prose against current status before treating it as live |
-| `ARCHITECTURE.md` | System design and invariants; code/shared contracts win if older snapshot details drift |
-| `SPECIFICATION.md` | Feature contracts; `packages/shared` and shipped code are field-level truth |
-| `PRODUCT.md` | What / why / launch market |
-| `CLAUDE.md` | Agent + contributor conventions |
-| `STATUS.md` | Historical progress log; not the live status authority |
-| `DEPLOY.md` | Render / Play / env (if present) |
+With workspace dependencies installed, create a root `.env` from [.env.example](.env.example). Set a local `JWT_SECRET` of at least 32 characters and check that `DATABASE_URL` points to your local Compose database before running migrations. Docker Compose starts PostgreSQL with PostGIS and H3 support, plus Redis.
 
-**Current phase:** see `docs/STATUS_CURRENT.md` for the live implementation state and migration baseline.  
-Privacy: locations are privacy-coarsened to H3 r10 (~120 m) before persistence — see `ARCHITECTURE.md §3.3`.
+```sh
+docker compose up -d --wait
+pnpm --filter @g88/shared build
+pnpm --filter @g88/backend migration:run
+pnpm --filter @g88/backend dev
+```
 
-## Monorepo
+Keep the backend running. Open [the health endpoint](http://127.0.0.1:3001/health) and look for `"status":"ok"` to confirm that the API process is responding. REST routes use `/api/v1` and Socket.IO uses the `/realtime` namespace.
 
-pnpm workspaces. Import contracts only from `@g88/shared`. Never import from `legacy/`.
+## Repository layout
 
-### Compatibility identifiers
+| Workspace | Purpose | Local entry point |
+| --- | --- | --- |
+| [Mobile](apps/mobile) | React Native and Redux Toolkit app for Android and iOS | Start Metro with `pnpm --filter @g88/mobile start`. In another terminal, run `pnpm --filter @g88/mobile android` or `pnpm --filter @g88/mobile ios` with the native toolchain configured. |
+| [Web](web) | TypeScript browser client for map discovery and messaging | Follow the [local preview steps](#try-the-map-in-a-browser). |
+| [Admin](apps/admin) | React and Vite queue for reviewing identity submissions | Run `pnpm --filter @g88/admin dev` and open [the local admin app](http://127.0.0.1:5173). |
+| [Backend](apps/backend) | NestJS REST API and Socket.IO gateway | Follow the [backend setup](#run-the-local-backend). |
+| [Shared](packages/shared) | TypeScript API types, socket events, and geospatial helpers | Import shared contracts from `@g88/shared`. |
 
-NEXUS is the public product identity. Existing technical identifiers such as `@g88/*`, Android package/application ID `com.g88`, storage keys, and legacy infrastructure host names are intentionally retained until/unless they receive a separately planned compatibility migration. Do not mechanically rename them as branding cleanup.
+For local mobile development, the Android emulator reaches the backend at `10.0.2.2` and the iOS simulator uses `localhost`. Physical devices need a reachable host. See the [mobile environment example](apps/mobile/.env.example) for Wi-Fi and USB setup.
 
-## License / ops
+## Project references
 
-Proprietary product. Copyright © 2026 Valentin Ganchev. All rights reserved.
-See [NOTICE.md](NOTICE.md). No open-source license is granted for original NEXUS
-code owned by the rights holder; third-party dependencies retain their own
-licenses.
+- [Product](PRODUCT.md) and [navigation](docs/IA_NAVIGATION.md) explain the intended experience.
+- [Architecture](ARCHITECTURE.md) and [specification](SPECIFICATION.md) describe the system and feature contracts.
+- [Engineering status](docs/STATUS_CURRENT.md), [roadmap](ROADMAP.md), and [Android release readiness](docs/RELEASE_READINESS_V1.md) track implementation and release checks.
+- [Contributor guidance](AGENTS.md) covers repository conventions. NEXUS is the public name. Workspace packages use `@g88/*` and the Android application ID is `com.g88`.
 
-Canonical public privacy policy: `https://g88-legal.onrender.com/privacy` (legacy-compatible infrastructure URL; hosted content is NEXUS-branded).
+## Privacy and license
+
+[Public privacy policy](https://g88-legal.onrender.com/privacy) · [Copyright and proprietary software notice](NOTICE.md)
+
+Copyright © 2026 Valentin Ganchev. All rights reserved. Third-party components retain their respective licenses.

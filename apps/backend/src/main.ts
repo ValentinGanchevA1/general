@@ -11,18 +11,15 @@ import { scrubSentryPayload } from '@g88/shared';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { DiscoveryHttpDiagnosticsService } from './common/discovery-http-diagnostics.service';
 import { assertProductionCorsOrigins, corsOrigins } from './common/cors-origins';
+import { RedisReadinessService } from './config/redis-readiness.service';
 import { RedisIoAdapter } from './realtime/redis-io.adapter';
 import { shouldUseSocketIoRedisAdapter } from './realtime/socket-io-redis.config';
-import { resolveDatabaseUrl } from '../scripts/preview-db-guard';
+import { configureDatabaseUrl } from '../scripts/preview-db-guard';
 
 loadEnv({ path: join(process.cwd(), '../../.env') });
 // Render service previews inherit the parent's DATABASE_URL by default. Fail
 // closed unless an explicitly separate preview DB has been configured.
-const startupDatabaseUrl = resolveDatabaseUrl(process.env);
-if (process.env.IS_PULL_REQUEST === 'true') {
-  if (!startupDatabaseUrl) throw new Error('Preview database URL is required');
-  process.env.DATABASE_URL = startupDatabaseUrl;
-}
+configureDatabaseUrl(process.env);
 assertProductionCorsOrigins();
 
 Sentry.init({
@@ -61,6 +58,7 @@ async function bootstrap(): Promise<void> {
     const redisIoAdapter = new RedisIoAdapter(app);
     await redisIoAdapter.connectToRedis();
     app.useWebSocketAdapter(redisIoAdapter);
+    app.get(RedisReadinessService).setAdapterProbe(() => redisIoAdapter.isRedisReady());
     logger.log('Socket.IO Redis adapter enabled');
   } else {
     const message = 'Socket.IO Redis adapter disabled; realtime rooms are process-local';

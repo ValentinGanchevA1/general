@@ -12,20 +12,17 @@ the production database **if a preview inherits production DATABASE_URL**.
 We have not been able to inspect the preview secrets, so whether this happened
 is unknown. Source: https://render.com/docs/service-previews.
 
-## Fail-closed behavior in this PR
+## Fail-closed behavior
 
-- Both `apps/backend/scripts/migrate.js` and NestJS `src/main.ts` call
-  `resolveDatabaseUrl(process.env)` before connecting or bootstrapping.
-- When Render reports `IS_PULL_REQUEST=true`, both operations **require**
-  `NEXUS_PREVIEW_DATABASE_URL`. No fallback to inherited `DATABASE_URL`.
-- The guard rejects a missing/invalid preview URL, or a preview URL pointing to
-  the **same hostname/port/database name** as the inherited URL, even if the
-  username, password or query flags are different.
-- On previews, NestJS uses the dedicated preview DB URL for the entire app.
-  The migration runner uses the same explicit preview DB.
-- Production (`IS_PULL_REQUEST=false` or unset) keeps its existing
-  `DATABASE_URL` behavior unchanged.
-- Errors do not print DB credentials or connection strings.
+- NestJS startup and the migration runner use the same database resolver
+  before initializing their connections.
+- Render previews identified by `IS_PULL_REQUEST=true` or a preview service
+  name require `NEXUS_PREVIEW_DATABASE_URL`.
+- The dedicated URL must specify a distinct database host, name and user.
+  Put database identity in the URL itself and use query options for settings
+  such as TLS.
+- Standard backend services use their configured `DATABASE_URL`.
+- Validation errors use a fixed message with setup guidance.
 
 **Important:** Comparing URLs is necessary but not proof of DB isolation.
 DNS aliases/connection proxies can conceal the same database. A new database

@@ -9,6 +9,7 @@ import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 
 import { S3Service } from '../../common/s3.service';
+import { datingFeatureEnabled } from '../dating/dating-feature';
 
 import type {
   AuthenticatedUser,
@@ -160,8 +161,8 @@ export class UsersService {
       });
     }
 
-    const rows = await this.db.query<{ id: string; password_hash: string | null }[]>(
-      `SELECT id, password_hash FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+    const rows = await this.db.query<{ id: string; password_hash: string | null; auth_version: number }[]>(
+      `SELECT id, password_hash, auth_version FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
       [userId],
     );
     const user = rows[0];
@@ -177,21 +178,27 @@ export class UsersService {
       }
     }
 
-    try {
-      await this.presence.markOffline(userId);
-    } catch {
-      /* presence is TTL'd */
-    }
-    try {
-      await this.s3.deleteUserObjects(userId);
-    } catch {
-      /* swept later */
-    }
-
     const runner = this.db.createQueryRunner();
     await runner.connect();
     await runner.startTransaction();
     try {
+      // Password reset takes the same user-row lock before changing credentials.
+      // Compare the verified snapshot under lock, not a second unlocked lookup.
+      const locked = await runner.manager.query<Array<{ password_hash: string | null; auth_version: number }>>(
+        `SELECT password_hash, auth_version FROM users
+         WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+        [userId],
+      );
+      const current = locked[0];
+      if (!current) {
+        throw new NotFoundException({ code: 'account.not_found', message: 'Account not found' });
+      }
+      if (current.auth_version !== user.auth_version || current.password_hash !== user.password_hash) {
+        throw new UnauthorizedException({
+          code: 'account.credentials_changed',
+          message: 'Account credentials changed. Please authenticate again before deleting your account.',
+        });
+      }
       await runner.query(`DELETE FROM conversations WHERE $1 = ANY(participant_ids)`, [userId]);
       await runner.query(`DELETE FROM users WHERE id = $1`, [userId]);
       await runner.commitTransaction();
@@ -200,6 +207,19 @@ export class UsersService {
       throw err;
     } finally {
       await runner.release();
+    }
+
+    // Do not remove media or external presence before the database commit.
+    // Cleanup remains best-effort until the durable deletion outbox is implemented.
+    try {
+      await this.presence.markOffline(userId);
+    } catch {
+      /* presence is TTL'd */
+    }
+    try {
+      await this.s3.deleteUserObjects(userId);
+    } catch {
+      /* durable cleanup/retry is a separate release gate */
     }
   }
 
@@ -210,7 +230,8 @@ export class UsersService {
       [id],
     );
     if (!rows[0]) return null;
-    return this.toPublic(rows[0]);
+    const avatarUrl = await this.signMediaUrl(rows[0].avatar_url, id);
+    return this.toPublic({ ...rows[0], avatar_url: avatarUrl });
   }
 
   async getProfile(userId: string): Promise<UserProfile> {
@@ -230,7 +251,16 @@ export class UsersService {
         [userId],
       ),
     ]);
-    return this.toProfile(rows[0], photoUrls, socialLinks, strikeRows[0]?.pts ?? 0);
+    const [avatarUrl, coverUrl] = await Promise.all([
+      this.signMediaUrl(rows[0].avatar_url, userId),
+      this.signMediaUrl(rows[0].cover_url, userId),
+    ]);
+    return this.toProfile(
+      { ...rows[0], avatar_url: avatarUrl, cover_url: coverUrl },
+      photoUrls,
+      socialLinks,
+      strikeRows[0]?.pts ?? 0,
+    );
   }
 
   async getPublicProfile(userId: string, viewerId?: string): Promise<PublicUserProfile> {
@@ -293,12 +323,16 @@ export class UsersService {
       this.listPhotos(r.id),
     ]);
     const photoUrls = photos.map((ph) => ph.url);
+    const [avatarUrl, coverUrl] = await Promise.all([
+      this.signMediaUrl(r.avatar_url, r.id),
+      this.signMediaUrl(r.cover_url, r.id),
+    ]);
 
     return {
       id: r.id,
       displayName: r.display_name,
-      avatarUrl: r.avatar_url,
-      coverUrl: r.cover_url,
+      avatarUrl,
+      coverUrl,
       bio: r.bio,
       verification: r.verification_level as PublicUserProfile['verification'],
       verificationScore: SCORE[r.verification_level as VerificationLevel] ?? 0,
@@ -589,13 +623,15 @@ export class UsersService {
       params.push(req.showNationality);
       setClauses.push(`show_nationality = $${params.length}`);
     }
-    if (req.openToDating !== undefined) {
-      params.push(req.openToDating);
-      setClauses.push(`open_to_dating = $${params.length}`);
-    }
-    if (req.seekingGenders !== undefined) {
-      params.push(req.seekingGenders);
-      setClauses.push(`seeking_genders = $${params.length}`);
+    if (datingFeatureEnabled()) {
+      if (req.openToDating !== undefined) {
+        params.push(req.openToDating);
+        setClauses.push(`open_to_dating = $${params.length}`);
+      }
+      if (req.seekingGenders !== undefined) {
+        params.push(req.seekingGenders);
+        setClauses.push(`seeking_genders = $${params.length}`);
+      }
     }
     if (req.friendsSeeOnlineStatus !== undefined) {
       params.push(req.friendsSeeOnlineStatus);
@@ -631,12 +667,12 @@ export class UsersService {
       `SELECT id, url, position, created_at FROM user_photos WHERE user_id = $1 ORDER BY position ASC`,
       [userId],
     );
-    return rows.map((r) => ({
+    return Promise.all(rows.map(async (r) => ({
       id: r.id,
-      url: r.url,
+      url: (await this.signMediaUrl(r.url, userId)) ?? r.url,
       position: r.position,
       createdAt: toIsoOrNow(r.created_at),
-    }));
+    })));
   }
 
   async addPhoto(userId: string, url: string): Promise<UserPhoto[]> {
@@ -713,7 +749,18 @@ export class UsersService {
       `SELECT url FROM user_photos WHERE user_id = $1 ORDER BY position ASC LIMIT $2`,
       [userId, MAX_PHOTOS],
     );
-    return rows.map((r) => r.url);
+    return Promise.all(rows.map(async (r) => (await this.signMediaUrl(r.url, userId)) ?? r.url));
+  }
+
+  /**
+   * Sign only media URLs belonging to the configured private S3 bucket.
+   * Test doubles that omit the S3 helper retain their original URL behavior.
+   */
+  private async signMediaUrl(url: string | null, ownerId: string): Promise<string | null> {
+    if (url == null) return null;
+    const signer = this.s3.mediaReadUrl;
+    if (typeof signer !== 'function') return url;
+    return signer.call(this.s3, url, ownerId);
   }
 
   private async getSocialLinks(userId: string): Promise<SocialLink[]> {

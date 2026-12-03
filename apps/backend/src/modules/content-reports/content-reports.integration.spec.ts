@@ -52,6 +52,10 @@ suite('content reports migration and moderation PostgreSQL integration', () => {
       join(__dirname, '../../..', 'migrations/0070_content_abuse_reports.sql'), 'utf8',
     );
     await db.query(migration);
+    const childSafetyMigration = readFileSync(
+      join(__dirname, '../../..', 'migrations/0076_child_safety_report_reason.sql'), 'utf8',
+    );
+    await db.query(childSafetyMigration);
     // Migration retries must not recreate, truncate or lose pending reports.
     await db.query(migration);
     reports = new ContentReportsService(db);
@@ -93,11 +97,11 @@ suite('content reports migration and moderation PostgreSQL integration', () => {
     // Replaying a report never resets an existing moderation decision.
     const [report] = await db.query<Array<{ id: string }>>('SELECT id FROM content_abuse_reports');
     await reports.decide(moderatorId, report!.id, { decision: 'review' });
-    await reports.submit(reporterId, { targetType: 'user', targetId: authorId, reason: 'privacy' });
-    const [unchanged] = await db.query<Array<{ status: string }>>(
-      'SELECT status FROM content_abuse_reports',
+    await reports.submit(reporterId, { targetType: 'user', targetId: authorId, reason: 'child_safety' });
+    const [unchanged] = await db.query<Array<{ reason: string; status: string; reviewed_by: string }>>(
+      'SELECT reason, status, reviewed_by FROM content_abuse_reports',
     );
-    expect(unchanged?.status).toBe('reviewed');
+    expect(unchanged).toEqual({ reason: rows[0]?.reason, status: 'reviewed', reviewed_by: moderatorId });
   });
 
   it('presents story context to moderators and hides story atomically', async () => {
@@ -122,6 +126,36 @@ suite('content reports migration and moderation PostgreSQL integration', () => {
     await expect(reports.decide(moderatorId, reportId, {
       decision: 'dismiss',
     })).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('accepts child safety reasons, prioritizes them, and withholds story content from the standard queue', async () => {
+    await reports.submit(reporterId, { targetType: 'user', targetId: authorId, reason: 'spam' });
+    await reports.submit(reporterId, { targetType: 'story', targetId: storyId, reason: 'child_safety' });
+    const page = await reports.list({ status: 'open', limit: 10 });
+    expect(page.items.map(item => item.reason)).toEqual(['child_safety', 'spam']);
+    expect(page.items[0]).toMatchObject({
+      targetType: 'story', reason: 'child_safety',
+      targetCaption: null, targetMediaUrl: null,
+    });
+  });
+
+  it('prioritizes an open report when the same reporter raises a child safety concern', async () => {
+    await reports.submit(reporterId, { targetType: 'story', targetId: storyId, reason: 'spam' });
+    const [original] = (await reports.list({ status: 'open' })).items;
+
+    await reports.submit(reporterId, { targetType: 'user', targetId: authorId, reason: 'spam' });
+    await Promise.all([
+      reports.submit(reporterId, { targetType: 'story', targetId: storyId, reason: 'child_safety' }),
+      reports.submit(reporterId, { targetType: 'story', targetId: storyId, reason: 'privacy' }),
+    ]);
+    await reports.submit(reporterId, { targetType: 'story', targetId: storyId, reason: 'child_safety' });
+
+    const page = await reports.list({ status: 'open' });
+    expect(page.items.map(item => item.reason)).toEqual(['child_safety', 'spam']);
+    expect(page.items[0]).toMatchObject({
+      id: original?.id, createdAt: original?.createdAt, targetId: storyId,
+      targetCaption: null, targetMediaUrl: null,
+    });
   });
 
   it('permits reporting after an author blocks the reporter or a story expires', async () => {

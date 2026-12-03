@@ -5,5 +5,5 @@
 -- This migration intentionally does not change existing visibility values,
 -- public opt-in, DOB, account eligibility, or the schema_migrations tracker.
 -- Never manually apply to the unverified production database; first restore a
--- verified backup in isolated staging and reconcile 15 history mismatches.
+-- verified backup in isolated staging and reconcile the remaining historical drift against the verified target.
 ALTER TABLE public.users ALTER COLUMN visibility SET DEFAULT 'private';
