@@ -11,6 +11,12 @@ on:
       - 'apps/backend/scripts/staging-migration-manifest.cjs'
       - 'apps/backend/scripts/staging-logical-archive*'
       - 'packages/shared/src/api.ts'
+      - 'packages/shared/src/events.ts'
+      - 'apps/backend/src/realtime/ws-jwt.guard.ts'
+      - 'apps/backend/src/realtime/ws-jwt.guard.spec.ts'
+      - 'apps/backend/src/realtime/realtime-age-handshake.spec.ts'
+      - 'apps/backend/src/realtime/realtime-adult-revocation.spec.ts'
+      - 'apps/backend/src/realtime/realtime-session-revocation.spec.ts'
       - 'apps/backend/src/realtime/socket-io-wire-test-client.ts'
       - 'apps/backend/src/realtime/realtime.gateway.socket-integration.spec.ts'
       - 'apps/backend/src/realtime/realtime.gateway.ts'
@@ -116,4 +122,4 @@ jobs:
           NEXUS_DISPOSABLE_SOCKET_REHEARSAL: '1'
         run: pnpm --filter @g88/backend exec jest --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.gateway.socket-integration.spec.ts
       - name: Run recent authentication and deletion unit regressions
-        run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/recent-auth.spec.ts src/modules/auth/jwt.strategy.spec.ts src/modules/users/users.service.spec.ts
+        run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/recent-auth.spec.ts src/modules/auth/jwt.strategy.spec.ts src/modules/users/users.service.spec.ts src/realtime/ws-jwt.guard.spec.ts src/realtime/realtime-age-handshake.spec.ts src/realtime/realtime-adult-revocation.spec.ts src/realtime/realtime-session-revocation.spec.ts

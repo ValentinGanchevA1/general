@@ -19,6 +19,7 @@ import { S3Service } from './common/s3.service';
 import { validateDeletionTarget } from './modules/users/account-deletion-worker';
 
 import { SocketIoWireClient } from './realtime/socket-io-wire-test-client';
+import { RealtimeGateway } from './realtime/realtime.gateway';
 
 
 
@@ -416,6 +417,34 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     );
     return { ...account, email, token };
   }
+
+  it('rejects stale realtime credentials and evicts idle sockets after a real restricted-runtime epoch change', async () => {
+    const account = await passwordlessFixture();
+    const socketUrl = origin.replace('http:', 'ws:') + '/socket.io/?EIO=4&transport=websocket';
+    const old = new SocketIoWireClient(socketUrl);
+    const staleReconnect = new SocketIoWireClient(socketUrl);
+    const current = new SocketIoWireClient(socketUrl);
+    const gateway = app!.get(RealtimeGateway);
+    const room = `user:${account.id}`;
+    try {
+      await old.connect(account.token);
+      expect(await gateway.server.local.in(room).fetchSockets()).toHaveLength(1);
+      await db.query('UPDATE users SET auth_version=auth_version+1 WHERE id=$1', [account.id]);
+      await expect(staleReconnect.connect(account.token)).rejects.toThrow('namespace connect failed');
+      await gateway.sweepSessionSockets();
+      expect(await gateway.server.local.in(room).fetchSockets()).toHaveLength(0);
+      const newToken = new JwtService().sign(
+        { sub: account.id, email: account.email, auth_version: account.auth_version + 1 },
+        { secret: process.env.JWT_SECRET!, expiresIn: '10m' },
+      );
+      await current.connect(newToken);
+      await gateway.sweepSessionSockets();
+      expect(await gateway.server.local.in(room).fetchSockets()).toHaveLength(1);
+    } finally {
+      await Promise.all([old, staleReconnect, current].map(client => client.close()));
+    }
+  });
+
 
   function fixtureCode(email: string): string {
     const code = deliveredCodes.get(email);

@@ -50,6 +50,8 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   let blocks: BlocksService;
   let socketUrl: string;
   let blocked = false;
+  const epochByUser = new Map<string, number>();
+  let sessionDbUnavailable = false;
   let locationUpdate: jest.Mock;
   let getRecipientIds: jest.Mock<Promise<string[]>, [string, boolean?]>;
   const clients: SocketIoWireClient[] = [];
@@ -62,7 +64,16 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     ): Promise<string[]> => blocked ? [] : [sharerId, peerId]);
     const dbQuery = jest.fn(async (sql: string, params?: readonly unknown[]): Promise<unknown[]> => {
       if (sql.includes('FROM users WHERE id = $1 AND deleted_at IS NULL AND auth_version = $2')) {
-        return typeof params?.[0] === 'string' && params?.[1] === 0 ? [{ id: params[0] }] : [];
+        if (sessionDbUnavailable) throw new Error('Fixture session DB unavailable');
+        const id = params?.[0];
+        return typeof id === 'string' && params?.[1] === (epochByUser.get(id) ?? 0) ? [{ id }] : [];
+      }
+      if (sql.includes('SELECT id, auth_version FROM users WHERE id = ANY')) {
+        if (sessionDbUnavailable) throw new Error('Fixture session DB unavailable');
+        const ids = params?.[0];
+        if (!Array.isArray(ids)) throw new Error('Expected fixture subjects');
+        return ids.filter((id): id is string => typeof id === 'string')
+          .map(id => ({ id, auth_version: epochByUser.get(id) ?? 0 }));
       }
       if (sql.includes('INSERT INTO user_blocks')) {
         blocked = true;
@@ -118,7 +129,10 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         { provide: FriendsService, useValue: friends },
         {
           provide: JwtService,
-          useValue: { verify: jest.fn((token: string) => ({ sub: token })) },
+          useValue: { verify: jest.fn((token: string) => {
+            const [sub, version] = token.split(':');
+            return { sub, auth_version: version === undefined ? 0 : Number(version), exp: Math.floor(Date.now() / 1000) + 60 };
+          }) },
         },
         { provide: getDataSourceToken(), useValue: { query: dbQuery } },
       ],
@@ -361,6 +375,66 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   });
 
   const clusterTest = process.env.NEXUS_DISPOSABLE_SOCKET_REHEARSAL === '1' ? it : it.skip;
+  clusterTest('rejects stale session handshakes and evicts idle sockets on two nodes without Redis delivery', async () => {
+    const subject = randomUUID();
+    const otherSubject = randomUUID();
+    const channel = 'nexus-qa-socket-' + randomUUID();
+    const first = await createNode(channel);
+    try {
+      const second = await createNodeWithRedisClients(channel);
+      const oldA = new SocketIoWireClient(first.url);
+      const oldB = new SocketIoWireClient(second.url);
+      const oldInbound = new SocketIoWireClient(second.url);
+      const unaffected = new SocketIoWireClient(second.url);
+      const reconnect = new SocketIoWireClient(first.url);
+      const renewed = new SocketIoWireClient(first.url);
+      const outbound: LocationShareUpdateEvent[] = [];
+      const removeListener = oldB.on<LocationShareUpdateEvent>('location:share:update', event => outbound.push(event));
+      try {
+        await Promise.all([oldA.connect(subject), oldB.connect(subject), oldInbound.connect(subject), unaffected.connect(otherSubject)]);
+        await expect(roomUserIds(first.gateway, `user:${subject}`)).resolves.toEqual([subject, subject, subject]);
+
+        const subscriberEnded = once(second.subscriber, 'end');
+        second.subscriber.disconnect();
+        await subscriberEnded;
+        // Simulate the committed DB credential change; no Redis notification is needed for fallback.
+        epochByUser.set(subject, 1);
+        await expect(oldInbound.emitWithAck('event:join', { eventId: randomUUID() })).rejects.toThrow();
+        await expect(reconnect.connect(subject)).rejects.toThrow('namespace connect failed');
+
+        await renewed.connect(`${subject}:1`);
+        await Promise.all([first.gateway.sweepSessionSockets(), second.gateway.sweepSessionSockets()]);
+        await expect(first.gateway.server.local.in(`user:${subject}`).fetchSockets()).resolves.toHaveLength(1);
+        await expect(second.gateway.server.local.in(`user:${subject}`).fetchSockets()).resolves.toHaveLength(0);
+        await expect(second.gateway.server.local.in(`user:${otherSubject}`).fetchSockets()).resolves.toHaveLength(1);
+
+        second.gateway.server.local.to(`user:${subject}`).emit('location:share:update', { sessionId, conversationId, location, updatedAt });
+        await sleep(100);
+        expect(outbound).toEqual([]);
+
+        await second.subscriber.connect();
+        await expect(renewed.emitWithAck('event:join', { eventId: randomUUID() })).resolves.toEqual({ ok: true, data: { joined: true } });
+
+        sessionDbUnavailable = true;
+        await Promise.all([first.gateway.sweepSessionSockets(), second.gateway.sweepSessionSockets()]);
+        await expect(first.gateway.server.local.fetchSockets()).resolves.toHaveLength(0);
+        await expect(second.gateway.server.local.fetchSockets()).resolves.toHaveLength(0);
+      } finally {
+        sessionDbUnavailable = false;
+        epochByUser.delete(subject);
+        removeListener();
+        try {
+          await Promise.all([oldA, oldB, oldInbound, unaffected, reconnect, renewed].map(client => client.close()));
+          await sleep(50);
+        } finally {
+          await second.app.close();
+        }
+      }
+    } finally {
+      await first.app.close();
+    }
+  });
+
   clusterTest('evicts a peer connected to the second Redis-backed Socket.IO node after a block', async () => {
     blocked = false;
     const channel = 'nexus-qa-socket-' + randomUUID();

@@ -11,6 +11,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { DataSource } from 'typeorm';
 import {
   ConnectedSocket,
   MessageBody,
@@ -65,6 +66,7 @@ import { NotificationsService } from '../modules/notifications/notifications.ser
 import { ChallengesService } from '../modules/challenges/challenges.service';
 import { FriendsService } from '../modules/friends/friends.service';
 import type { JwtPayload } from '../modules/auth/jwt.strategy';
+import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../modules/auth/access-token-epoch';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
 import { corsOrigins } from '../common/cors-origins';
 
@@ -115,6 +117,14 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private static readonly AGE_SWEEP_MS = 10_000;
   private ageSweepTimer: ReturnType<typeof setInterval> | null = null;
   private ageSweepRunning = false;
+  private static readonly SESSION_SWEEP_MS = 10_000;
+  private static readonly SESSION_SWEEP_DEADLINE_MS = 2_000;
+  private sessionSweepTimer: ReturnType<typeof setInterval> | null = null;
+  private sessionSweepWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private sessionSweepRunning = false;
+
+  @Inject(DataSource)
+  private readonly db!: DataSource;
 
   // Property injection preserves the existing gateway constructor contract.
   @Inject(AdultEligibilityService)
@@ -135,18 +145,41 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   ) {}
 
   afterInit(): void {
-    if (!adultAgeGateEnabled() || this.ageSweepTimer !== null) return;
+    if (this.sessionSweepTimer === null) {
+      // Namespace middleware completes before Socket.IO accepts a connection.
+      // No user room or inbound handler can be reached by an unverified epoch.
+      this.server.use((client, next) => {
+        void this.authorizeHandshake(client).then(
+          () => next(),
+          () => next(new Error('Unauthorized')),
+        );
+      });
+      this.sessionSweepTimer = setInterval(() => {
+        void this.sweepSessionSockets();
+      }, RealtimeGateway.SESSION_SWEEP_MS);
+      this.sessionSweepTimer.unref?.();
+    }
 
-    this.ageSweepTimer = setInterval(() => {
-      void this.sweepAdultSockets();
-    }, RealtimeGateway.AGE_SWEEP_MS);
-    this.ageSweepTimer.unref?.();
+    if (adultAgeGateEnabled() && this.ageSweepTimer === null) {
+      this.ageSweepTimer = setInterval(() => {
+        void this.sweepAdultSockets();
+      }, RealtimeGateway.AGE_SWEEP_MS);
+      this.ageSweepTimer.unref?.();
+    }
   }
 
   onModuleDestroy(): void {
     if (this.ageSweepTimer !== null) {
       clearInterval(this.ageSweepTimer);
       this.ageSweepTimer = null;
+    }
+    if (this.sessionSweepTimer !== null) {
+      clearInterval(this.sessionSweepTimer);
+      this.sessionSweepTimer = null;
+    }
+    if (this.sessionSweepWatchdog !== null) {
+      clearTimeout(this.sessionSweepWatchdog);
+      this.sessionSweepWatchdog = null;
     }
   }
 
@@ -179,34 +212,94 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
-  async handleConnection(client: G88Socket): Promise<void> {
-    const token = client.handshake.auth?.['token'] as string | undefined;
-    if (!token) {
-      client.disconnect(true);
-      return;
-    }
-    try {
-      const payload = this.jwt.verify<JwtPayload>(token, { secret: process.env.JWT_SECRET! });
-      client.data.userId = payload.sub;
-    } catch {
-      client.disconnect(true);
-      return;
-    }
+  private hasUnexpiredCredential(data: SocketData): boolean {
+    return typeof data.userId === 'string' && data.userId.length > 0
+      && typeof data.credentialVersion === 'number' && Number.isInteger(data.credentialVersion)
+      && data.credentialVersion >= 0
+      && typeof data.credentialExpiresAt === 'number' && Number.isSafeInteger(data.credentialExpiresAt)
+      && data.credentialExpiresAt > Date.now() / 1000;
+  }
 
-    const userId = client.data.userId;
-    if (adultAgeGateEnabled()) {
-      try {
-        // No user/cell/conversation room is joined before eligibility succeeds.
-        await this.adultEligibility.assertEligible(userId);
-      } catch {
-        client.disconnect(true);
-        return;
-      }
+  /** Authenticate the signed credential before the namespace sends its connect ACK. */
+  async authorizeHandshake(client: G88Socket): Promise<void> {
+    const token: unknown = client.handshake.auth?.['token'];
+    if (typeof token !== 'string' || token.length === 0) throw new Error('Unauthorized');
+    const payload = this.jwt.verify<JwtPayload & { exp?: unknown }>(token, { secret: process.env.JWT_SECRET! });
+    const epoch = parseAccessTokenEpoch(payload);
+    const expiresAt = payload.exp;
+    if (typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() / 1000) {
+      throw new Error('Unauthorized');
     }
+    await assertCurrentAccessTokenEpoch(this.db, epoch);
+    if (adultAgeGateEnabled()) await this.adultEligibility.assertEligible(epoch.subject);
+    if (expiresAt <= Date.now() / 1000) throw new Error('Unauthorized');
+    client.data.userId = epoch.subject;
+    client.data.credentialVersion = epoch.version;
+    client.data.credentialExpiresAt = expiresAt;
     client.data.rooms = new Set();
     client.data.friendPresenceAnnounced = false;
-    client.join(this.userRoom(userId));
+  }
+
+  handleConnection(client: G88Socket): void {
+    if (!this.hasUnexpiredCredential(client.data)) {
+      client.disconnect(true);
+      return;
+    }
+    const userId = client.data.userId;
+    void client.join(this.userRoom(userId));
     this.logger.log(`socket connected: user=${userId} sid=${client.id}`);
+  }
+
+  private disconnectUnverifiedLocalSessions(): void {
+    this.logger.warn('Socket session verification unavailable; disconnecting local sockets');
+    this.server.local.disconnectSockets(true);
+  }
+
+  /**
+   * PostgreSQL remains authoritative even if Redis pub/sub is unavailable.
+   * Check idle outbound recipients independently on every node, with one batch
+   * read per sweep. A hung check disconnects local sockets at the deadline;
+   * never start overlapping database checks while that query remains pending.
+   */
+  async sweepSessionSockets(): Promise<void> {
+    if (!this.server) return;
+    if (this.sessionSweepRunning) {
+      this.disconnectUnverifiedLocalSessions();
+      return;
+    }
+    this.sessionSweepRunning = true;
+    const watchdog = setTimeout(() => {
+      this.disconnectUnverifiedLocalSessions();
+    }, RealtimeGateway.SESSION_SWEEP_DEADLINE_MS);
+    this.sessionSweepWatchdog = watchdog;
+    watchdog.unref?.();
+    try {
+      const sockets = await this.server.local.fetchSockets();
+      const candidates = sockets.filter(socket => {
+        if (this.hasUnexpiredCredential(socket.data)) return true;
+        socket.disconnect(true);
+        return false;
+      });
+      if (candidates.length === 0) return;
+      const ids = [...new Set(candidates.map(socket => socket.data.userId))];
+      const rows = await this.db.query<Array<{ id: string; auth_version: number }>>(
+        'SELECT id, auth_version FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
+        [ids],
+      );
+      const current = new Map(rows.map(row => [row.id, row.auth_version]));
+      for (const socket of candidates) {
+        if (!this.hasUnexpiredCredential(socket.data)
+          || current.get(socket.data.userId) !== socket.data.credentialVersion) {
+          socket.disconnect(true);
+        }
+      }
+    } catch {
+      this.disconnectUnverifiedLocalSessions();
+    } finally {
+      clearTimeout(watchdog);
+      this.sessionSweepWatchdog = null;
+      this.sessionSweepRunning = false;
+    }
   }
 
   async handleDisconnect(client: G88Socket): Promise<void> {
