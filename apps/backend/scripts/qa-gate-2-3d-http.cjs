@@ -29,10 +29,21 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     rolePasswords[role] = password;
   }
   await admin.query('GRANT CREATE ON DATABASE nexa_qa_bootstrap TO nexus_staging_migrator');
-  for (const file of ['gate-2-3e-account-cleanup.sql', 'gate-2-3e-runtime-acl.sql']) {
-    await owner.query(readFileSync(join(__dirname, '../proposed-migrations', file), 'utf8'));
+  try {
+    await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-account-cleanup.sql'), 'utf8'));
+  } finally {
+    await admin.query('REVOKE CREATE ON DATABASE nexa_qa_bootstrap FROM nexus_staging_migrator');
   }
-  await admin.query('REVOKE CREATE ON DATABASE nexa_qa_bootstrap FROM nexus_staging_migrator');
+  await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-runtime-acl.sql'), 'utf8'));
+  for (const role of ['anon', 'authenticated', 'service_role']) {
+    const { rows: [acl] } = await admin.query(`
+      SELECT has_schema_privilege($1, 'account_cleanup', 'USAGE') AS cleanup_schema,
+        has_table_privilege($1, 'account_cleanup.jobs', 'SELECT') AS cleanup_read,
+        has_column_privilege($1, 'public.user_id_verifications', 'selfie_url', 'SELECT') AS id_read,
+        has_column_privilege($1, 'public.content_abuse_reports', 'status', 'UPDATE') AS moderate
+    `, [role]);
+    assert.deepEqual(acl, {cleanup_schema:false, cleanup_read:false, id_read:false, moderate:false});
+  }
   // Sequence increments survive rollback, so the first real enqueue fails exactly once.
   await owner.query(`
     CREATE SEQUENCE account_cleanup.qa_enqueue_attempt;

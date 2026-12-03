@@ -225,8 +225,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(uploadVerification).toHaveBeenCalledTimes(2);
     expect(analyzeVerification).toHaveBeenCalledWith(image,image);
     const verification={id:pending.verificationId};
-    const detail=await request<{rekognition:{status:string}}>('GET','/admin/verifications/pending/'+b.user.id,200,at);
-    expect(detail.rekognition.status).toBe('error');
+    const detail=await request<{rekognitionStatus:string}>('GET','/admin/verifications/pending/'+b.user.id,200,at);
+    expect(detail.rekognitionStatus).toBe('error');
     const decisionPath='/admin/verifications/pending/'+b.user.id+'/decide';
     await request('POST',decisionPath,403,ct,{decision:'approved'});
     expect(await request('POST',decisionPath,201,at,{decision:'approved'}))
