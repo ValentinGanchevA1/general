@@ -125,7 +125,8 @@ async function verifyRuntimeAclExpansion(owner, runtime) {
       const b = await fixtureUser(runtime);
       const conversation = await verifyDm(runtime,a,b);
       await verifyLocation(runtime,conversation,a);
-      const title = 'QA Topic ' + randomUUID();
+      // Keep the unique fixture below g88_slugify's 30-character truncation limit.
+      const title = 'QA Topic ' + randomUUID().replaceAll('-', '').slice(0,20);
       const h3Cells = Array.from({length:7},(_,i)=>latLngToCell(0,0,i+4));
       const {rows:[event]} = await runtime.query(
         "INSERT INTO public.events (host_id,title,starts_at,location,location_h3_r4,location_h3_r5,location_h3_r6,location_h3_r7,location_h3_r8,location_h3_r9,location_h3_r10) VALUES ($1,$2,NOW()+interval '1 hour',ST_SetSRID(ST_MakePoint(0,0),4326)::geography,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
