@@ -9,6 +9,7 @@ const review = require('./qa-gate-2-3c-manifest.json');
 const { latLngToCell } = require('h3-js');
 const h3Cells = Array.from({length:7},(_,i)=>latLngToCell(0,0,i+4));
 
+const compareAscii = (left, right) => left < right ? -1 : left > right ? 1 : 0;
 const role = 'nexus_staging_runtime';
 const permitted = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
 const quote = (s) => {
@@ -20,15 +21,18 @@ const relationSql = (s) => 'public.' + quote(s);
 function verifyMigrationBytes() {
   assert.equal(review.status, 'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION');
   const dir = join(__dirname, '..', 'migrations');
-  const names = readdirSync(dir).filter((s) => s.endsWith('.sql')).sort();
+  const names = readdirSync(dir).filter((name) => name.endsWith('.sql')).sort(compareAscii);
   assert.equal(names.length, 71);
-  assert.deepEqual(names, review.migrations.map((m) => m.filename).sort());
-  for (const entry of review.migrations) {
-    assert.match(entry.filename, /^\d{4}_[a-z0-9_]+\.sql$/);
-    const bytes = readFileSync(join(dir, entry.filename));
-    const hash = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-    assert.equal(hash, entry.gitBlob, 'Migration bytes differ: ' + entry.filename);
-  }
+  assert.deepEqual(names, review.migrations.map((entry) => entry.filename).sort(compareAscii));
+  // Pin exact worktree SQL bytes with the independently verified SHA-256
+  // manifest. Git blob IDs remain historical metadata, not security hashes.
+  const entries = names.map((filename) => {
+    assert.match(filename, /^\d{4}_[a-z0-9_]+\.sql$/);
+    const bytes = readFileSync(join(dir, filename));
+    return createHash('sha256').update(bytes).digest('hex') + '  ' + filename + '\n';
+  });
+  const digest = createHash('sha256').update(entries.join('')).digest('hex');
+  assert.equal(digest, 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1', 'Migration bytes differ from reviewed manifest');
   assert.equal(review.relations.length, 61);
   assert.equal(new Set(review.relations.map((r) => r.relation)).size, 61);
 }
@@ -78,7 +82,7 @@ async function applyManifest(owner) {
 
 async function verifyCatalog(owner) {
   const { rows } = await owner.query("SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p','v') AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e') ORDER BY c.relname");
-  assert.deepEqual(rows.map((r) => r.name), review.relations.map((r) => r.relation).sort());
+  assert.deepEqual(rows.map((r) => r.name), review.relations.map((r) => r.relation).sort(compareAscii));
   const { rows: cols } = await owner.query("SELECT c.relname AS name,a.attname AS col,has_column_privilege($1,c.oid,a.attnum,'SELECT') AS s,has_column_privilege($1,c.oid,a.attnum,'INSERT') AS i,has_column_privilege($1,c.oid,a.attnum,'UPDATE') AS u FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid WHERE n.nspname='public' AND c.relkind IN ('r','p','v') AND a.attnum>0 AND NOT a.attisdropped", [role]);
   const { rows: acl } = await owner.query("SELECT c.relname AS name,has_table_privilege($1,c.oid,'SELECT') AS s,has_table_privilege($1,c.oid,'INSERT') AS i,has_table_privilege($1,c.oid,'UPDATE') AS u,has_table_privilege($1,c.oid,'DELETE') AS d,has_table_privilege($1,c.oid,'TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') AS extra FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p','v')", [role]);
   let columnChecks = 0;
@@ -117,7 +121,7 @@ async function fixtureUser(runtime, name) {
 }
 
 async function fixtureDm(runtime, a, b) {
-  const ids = [a,b].sort();
+  const ids = [a,b].sort(compareAscii);
   const { rows: [c] } = await runtime.query("INSERT INTO conversations(participant_ids,status,initiated_by) VALUES ($1::uuid[],'accepted',$2) RETURNING id",[ids,a]);
   assert.ok(c?.id);
   const { rows } = await runtime.query('SELECT user_id FROM conversation_members WHERE conversation_id=$1 AND left_at IS NULL ORDER BY user_id',[c.id]);
