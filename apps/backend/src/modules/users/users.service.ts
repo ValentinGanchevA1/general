@@ -1,3 +1,4 @@
+import { DeletionChallengeService } from './deletion-challenge.service';
 import { recentAuthenticationTime } from '../auth/recent-auth';
 import {
   BadRequestException,
@@ -154,9 +155,10 @@ export class UsersService {
     private readonly s3: S3Service,
     private readonly blocks: BlocksService,
     @Optional() private readonly deletionWorker?: AccountDeletionWorker,
+    @Optional() private readonly deletionChallenge?: DeletionChallengeService,
   ) {}
 
-  async deleteAccount(userId: string, confirm: string, password?: string, authenticatedAt?: number): Promise<void> {
+  async deleteAccount(userId: string, confirm: string, password?: string, authenticatedAt?: number, challengeId?: string, deletionCode?: string): Promise<void> {
     if (confirm !== 'DELETE') {
       throw new BadRequestException({
         code: 'account.confirm_required',
@@ -182,7 +184,8 @@ export class UsersService {
     }
 
     if (!user.password_hash && recentAuthenticationTime(authenticatedAt) === undefined) {
-      throw new UnauthorizedException({ code: 'account.recent_auth_required', message: 'Authenticate again before deleting your account.' });
+      const approved = challengeId && deletionCode && this.deletionChallenge && await this.deletionChallenge.consume(userId, user.auth_version, challengeId, deletionCode);
+      if (!approved) throw new UnauthorizedException({ code: 'account.recent_auth_required', message: 'Authenticate again before deleting your account.' });
     }
 
     if (this.deletionWorker) {
