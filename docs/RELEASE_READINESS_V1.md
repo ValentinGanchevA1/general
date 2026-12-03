@@ -1,4 +1,4 @@
-# NEXA Release Readiness v1
+# NEXUS Release Readiness v1
 
 Scope: Android closed/internal testing readiness. This document distinguishes code-level readiness from external Play Console, legal, credential, and physical-device gates.
 
@@ -8,7 +8,7 @@ Scope: Android closed/internal testing readiness. This document distinguishes co
 
 - [x] Package/namespace is `com.g88`.
 - [x] Android `versionName` is `1.0.0`.
-- [x] CI supplies a monotonically changing `versionCode` via `github.run_number`.
+- [x] The AAB workflow accepts an explicit `versionCode` and otherwise uses `github.run_number`. Verify the selected code exceeds the highest Play upload.
 - [x] Signed AAB workflow exists for Play distribution.
 - [x] Release workflow injects the upload keystore from GitHub secrets.
 - [x] Release workflow rejects a debug-signed AAB.
@@ -41,7 +41,7 @@ There is no `ACCESS_BACKGROUND_LOCATION` permission in the application manifest.
 - [x] Sentry is disabled in development and enabled only when a production DSN is configured.
 - [x] `sendDefaultPii=false`.
 - [x] events and breadcrumbs pass through the shared scrubber.
-- [x] navigation tracing and NEXA launch performance spans are wired.
+- [x] navigation tracing and NEXUS launch performance spans are wired.
 - [x] Sentry release identity is aligned to Android `1.0.0` and CI `versionCode`.
 - [ ] Source-map/native-symbol upload hooks are not yet wired. `SENTRY_AUTH_TOKEN` alone is not proof of symbolication.
 
@@ -59,8 +59,8 @@ There is no `ACCESS_BACKGROUND_LOCATION` permission in the application manifest.
 ### Legal release guard
 
 - [x] Privacy Policy has a dedicated HTTPS URL.
-- [x] CI blocks the `production` Play track while Terms of Service resolves to the Privacy Policy.
-- [ ] Dedicated legal-reviewed NEXA Terms of Service remains issue #592.
+- [x] The [production legal gate](../apps/mobile/scripts/check-production-legal-urls.mjs) checks the separate URLs and verifies published Terms against the expected version and SHA-256.
+- [ ] Record approval and hosted-content verification for issue #592. The mobile app already points to separate `/terms/` and `/privacy/` paths.
 
 Closed/internal testing may continue while #592 is open. Public production remains NO-GO until the dedicated Terms document is reviewed, published, reachable without authentication, and wired in the app.
 
@@ -71,7 +71,7 @@ Closed/internal testing may continue while #592 is open. Public production remai
 Android currently exposes only the launcher intent filter. Do not add a broad `https://g88.app/*` app-link filter until all of the following exist:
 
 1. canonical public URL patterns for people/events/listings/chat-safe destinations;
-2. an allow-listed URL parser that maps those URLs to typed NEXA navigation intents;
+2. an allow-listed URL parser that maps those URLs to typed NEXUS navigation intents;
 3. `https://g88.app/.well-known/assetlinks.json` containing the Play App Signing SHA-256 certificate;
 4. cold-start, warm-start, signed-out and deleted/private-entity fallback tests.
 
@@ -120,3 +120,4 @@ These cannot be proven by repository code alone:
 Closed/internal Android testing is **GO** when all code-level checks above are green and every item under “External gates before Play closed testing” that applies to the selected track has been manually verified.
 
 Public production is **NO-GO** while any Production-only gate required for launch scope remains unresolved.
+

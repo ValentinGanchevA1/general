@@ -41,9 +41,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@f520eceda224fe1a4aed5a2a27a194379a409996 # v6
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
@@ -52,7 +52,7 @@ jobs:
       # macOS runner defaults. The pnpm/CocoaPods null-byte bug is still
       # intermittent across Ruby/CocoaPods versions, so the install step below
       # retries only that exact known transient failure.
-      - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
         with:
           ruby-version: '3.3.3'
 
@@ -165,7 +165,7 @@ jobs:
 
           sleep 5
           if ! xcrun simctl spawn "$SIM_UDID" ps -p "$PID" -o pid= >/dev/null 2>&1; then
-            echo "NEXA exited during the launch smoke window." >&2
+            echo "NEXUS exited during the launch smoke window." >&2
             xcrun simctl spawn "$SIM_UDID" log show \
               --last 2m \
               --style compact \
@@ -173,7 +173,7 @@ jobs:
             exit 1
           fi
 
-          echo "NEXA launch smoke passed with pid=$PID."
+          echo "NEXUS launch smoke passed with pid=$PID."
 
       - name: Rebuild with CI-only MapLibre smoke entry
         env:

@@ -1,18 +1,18 @@
-# NEXA Web Client v1 — implementation contract
+# NEXUS Web Client v1 — implementation contract
 
 ## Decision
 
-Ship a small browser slice first without creating a new pnpm workspace importer. The goal is to validate browser-specific risk—CORS, auth storage, map behavior and realtime lifecycle—before committing to the full web runtime architecture.
+The browser client is the `@g88/web` pnpm workspace. Its [manifest](../web/package.json) declares the map and realtime clients. The [web guide](../web/README.md) covers local startup and deployment configuration.
 
 ## Canonical IA
 
 | Surface | Web role |
 |---|---|
 | Map | Primary spatial state; people, events, listings and contextual creation |
-| Discover | Navigation hub into focused discovery lanes; never a duplicate ranked feed |
-| Pulse | Local activity interpretation; events, alerts and listings |
+| Experiences | Show events in the current map viewport |
+| Opportunities | Show marketplace listings in the same viewport |
 | Connections | Private interactions inbox, conversations and realtime 1:1 chat |
-| You | Identity, verification, map presence, privacy and settings |
+| Identity | Identity, verification, map presence, privacy and settings |
 
 ## API reuse
 
@@ -43,14 +43,14 @@ No backend schema, PostGIS query or persistence change is introduced.
 ## CORS / edge contract
 
 - Development explicitly allows the admin origins plus `http://127.0.0.1:4174` and `http://localhost:4174` for the browser preview.
-- Production has no implicit localhost fallback and must provide at least one explicit HTTPS `CORS_ORIGINS` entry.
+- Production has no implicit localhost fallback and must provide at least one explicit HTTPS origin via `CORS_ORIGINS` or `PUBLIC_WEB_ORIGIN`.
 - Origins are normalized as bare HTTP(S) origins only.
 - REST and Socket.IO use the same configured origin source.
 - Production edge routing must expose both `/api/v1` and `/socket.io` on the web origin. `/socket.io` transports the bundled browser client's `/realtime` namespace; no runtime script is loaded from the backend.
 
 ## Map / viewport contract
 
-- Web v1 renders a real interactive slippy map with Web Mercator raster tiles; no third-party JavaScript map SDK or workspace dependency is introduced in this draft.
+- Loopback preview uses Web Mercator raster tiles. Non-loopback deployment uses MapLibre GL JS with build-time MapTiler configuration, bundled CSS and a same-origin worker.
 - Default camera opens on Varna as product context only. The map does **not** request device geolocation and does not label viewport center as the user.
 - Pan, wheel zoom, zoom controls and keyboard navigation update the in-memory camera.
 - After 220 ms of settled interaction, current NE/SW bounds + integer zoom become authoritative for `POST /discovery/nearby`.
@@ -58,7 +58,7 @@ No backend schema, PostGIS query or persistence change is introduced.
 - Entity-kind filters reuse the current viewport and query only for authenticated sessions.
 - Demo mode keeps the interactive map but issues no discovery requests.
 - Preview tiles are requested only for the visible viewport from `https://tile.openstreetmap.org/{z}/{x}/{y}.png`; no prefetch, offline download or background tile crawl is implemented.
-- OpenStreetMap attribution remains visible. Standard OSM tiles are preview-only; public NEXA requires a production provider or self-hosted/vector-tile stack with explicit SLA, privacy, caching and usage terms.
+- OpenStreetMap attribution remains visible. Standard OSM tiles are preview-only; public NEXUS requires a production provider or self-hosted/vector-tile stack with explicit SLA, privacy, caching and usage terms.
 
 ## Connections / realtime contract
 
@@ -70,7 +70,7 @@ No backend schema, PostGIS query or persistence change is introduced.
 - Incoming `chat:message` events are deduplicated by message id; background conversation events coalesce into a short delayed Connections refresh rather than triggering a request storm.
 - Friend presence updates only the existing privacy-gated `peerOnline` field returned for friend conversations.
 - Browser Connections does **not** emit `presence:update` or request device location. Realtime use here is limited to user-room, friend, wave and chat events.
-- The preview bundles `socket.io-client` at build time from the already locked `apps/admin` workspace dependency. There is no runtime CDN/backend script inclusion and no new web lockfile importer.
+- The build bundles `socket.io-client` from the web workspace.
 - When the access token rotates, the socket reconnects with the new handshake token because guarded gateway events re-verify `handshake.auth.token`. Any active conversation is then rejoined.
 - Location/location-session chat messages display a generic sharing label in the list; raw coordinates are not rendered by this Connections slice.
 - Realtime/backend error details are not surfaced verbatim in the Connections UI; user-visible failures are generic while server-side diagnostics remain authoritative.
@@ -98,17 +98,17 @@ No backend schema, PostGIS query or persistence change is introduced.
 
 - Keep discovery coordinates under the server's existing privacy/fuzzing policy; the web client must not infer or persist higher precision.
 - Map interaction is not equivalent to device location permission.
-- Discover and Connections must not request fresh device location on their own.
+- The map lenses and Connections must not request fresh device location on their own.
 - No vanity badges/counts in primary navigation.
-- `You` renders factual verification state and does not calculate a public numeric trust score.
+- `Identity` renders factual verification state and does not calculate a public numeric trust score.
 
 ## Acceptance criteria
 
-- Primary navigation is exactly `Map / Discover / Pulse / Connections / You`.
+- Primary navigation is exactly `Map / Experiences / Opportunities / Connections / Identity`.
 - Demo mode works without backend connectivity and identifies itself as demo.
 - Map supports pan, zoom controls, wheel zoom and keyboard navigation.
 - Settled viewport bounds + zoom drive authenticated nearby discovery queries; superseded requests are aborted.
-- No implicit geolocation request occurs when Map, Discover or Connections opens.
+- No implicit geolocation request occurs when Map, either map lens or Connections opens.
 - OSM attribution is visible in the preview and no tile prefetch/offline path exists.
 - Connections loads the authenticated inbox + conversations and supports friend-request actions, wave-back and realtime 1:1 chat.
 - Conversation sending is blocked until room join succeeds and survives access-token rotation via socket reconnect + room rejoin.
@@ -119,16 +119,16 @@ No backend schema, PostGIS query or persistence change is introduced.
 - No user-editable API/socket host exists.
 - No runtime executable script is fetched from an HTTP backend/CDN; the realtime client is part of the built web bundle.
 - Dynamic app-shell DOM insertion passes through the allowlist sanitizer; map dynamic nodes use safe DOM APIs.
-- `You` exposes no synthetic trust score.
+- `Identity` exposes no synthetic trust score.
 - Theme follows system by default and supports explicit dark/light overrides.
 - At <=760px the desktop rail becomes a five-item bottom navigation.
-- Existing workspace definition and lockfile remain untouched.
+- A frozen workspace install resolves the dependencies declared by `@g88/web`.
 
 ## Remaining release blockers
 
 1. **Production hosting:** choose the final web hostname/deployment policy, expose same-origin `/api/v1` + `/socket.io`, and configure the exact HTTPS browser origin in the backend allowlist without weakening the current fail-closed CORS policy.
 2. **Supported-browser policy:** define the production browser matrix and validate the Web Locks/BroadcastChannel session contract on every supported engine; the current automated browser gate is Chrome/Chromium only.
-3. **Production map stack:** replace preview-only OSM standard raster tiles with an approved provider or self-hosted/vector-tile stack and document SLA, attribution, caching, CSP, privacy and usage terms.
+3. **Production map validation** — verify the configured MapTiler style, domain restrictions, attribution, CSP and worker loading on the final HTTPS origin. See the [map stack decision](WEB_MAP_STACK_ADR.md).
 4. **Deployed end-to-end validation:** run the browser auth cookie, REST proxy and Socket.IO upgrade flows against the final HTTPS preview/production topology, including login/refresh/logout and reconnect behavior.
 
 The core Chromium browser interaction gaps originally tracked for multi-tab auth, realtime reconnect/room rejoin, friend/wave/chat actions and viewport stale-response races are covered by merged real-browser E2E tests (#594, #595, #596, #638).

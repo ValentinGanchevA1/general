@@ -21,6 +21,7 @@ import { useAppDispatch, useAppSelector } from '@/hooks/redux';
 import { deleteAccount, logout } from '@/features/auth/authSlice';
 import { fetchProfile, updateProfile } from '@/features/profile/profileSlice';
 import { ListRow } from '@/components/ListRow';
+import { WORLD_MODES_ENABLED } from '@/features/worldModes/worldModes';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { APP_VERSION, TERMS_OF_SERVICE_URL } from '@/constants/app';
 import { resolveNexaTrustActionLabel } from '@/product/nexaActionLanguage';
@@ -249,7 +250,7 @@ export function SettingsScreen(): React.JSX.Element {
               const selected = mode === option.mode;
               const handlePress = (): void => {
                 if (locked) {
-                  navigation.navigate('Subscription');
+                  appAlert('Coming later', 'Paid plans are disabled during NEXUS early access.');
                   return;
                 }
                 setMode(option.mode);
@@ -262,8 +263,8 @@ export function SettingsScreen(): React.JSX.Element {
                   onPress={handlePress}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: selected }}
-                  accessibilityLabel={locked ? `${option.label} appearance. Premium membership required.` : `${option.label} appearance`}
-                  accessibilityHint={locked ? 'Opens Premium membership options' : undefined}
+                  accessibilityLabel={locked ? `${option.label} appearance. Not available during early access.` : `${option.label} appearance`}
+                  accessibilityHint={locked ? 'Not available in this version' : undefined}
                 >
                   <View style={styles.appearanceCopy}>
                     <Text style={[styles.appearanceLabel, isNexus ? styles.nexusLabel : undefined]}>{option.label}</Text>
@@ -288,6 +289,14 @@ export function SettingsScreen(): React.JSX.Element {
               );
             })}
           </View>
+          {WORLD_MODES_ENABLED ? (
+            <ListRow
+              style={styles.rowSpaced}
+              title="World Modes"
+              subtitle="Preview and choose from 10 NEXUS worlds"
+              onPress={() => navigation.navigate('WorldModes')}
+            />
+          ) : null}
         </View>
 
         <View style={styles.section}>
@@ -354,7 +363,7 @@ export function SettingsScreen(): React.JSX.Element {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Account</Text>
           <ListRow title="Privacy" subtitle="Policy and how we handle your data" onPress={() => navigation.navigate('Privacy')} />
-          <ListRow style={styles.rowSpaced} title="Terms of Service" subtitle="Rules for using NEXA" onPress={() => void Linking.openURL(TERMS_OF_SERVICE_URL)} />
+          <ListRow style={styles.rowSpaced} title="Terms of Service" subtitle="Rules for using NEXUS" onPress={() => void Linking.openURL(TERMS_OF_SERVICE_URL)} />
           <ListRow style={styles.rowSpaced} title="Help & Support" subtitle="FAQ and contact" onPress={() => navigation.navigate('Help')} />
           <ListRow style={styles.rowSpaced} title="About" subtitle="Version and product overview" onPress={() => navigation.navigate('About')} />
 

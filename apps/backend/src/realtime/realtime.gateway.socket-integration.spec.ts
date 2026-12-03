@@ -4,12 +4,14 @@ import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import type { AddressInfo } from 'node:net';
 
-import type { AckResult, LocationShareUpdateEvent } from '@g88/shared';
+import type { AckResult, EventPollDelta, LocationShareUpdateEvent } from '@g88/shared';
 
 import { RealtimeGateway } from './realtime.gateway';
 import { EventRoomAccessService } from './event-room-access.service';
 import { RealtimeEmitterService } from './realtime-emitter.service';
 import { WsJwtGuard } from './ws-jwt.guard';
+import { AdultEligibilityService } from '../modules/auth/adult-eligibility.service';
+import { UgcTermsAcceptanceService } from '../modules/auth/ugc-terms-acceptance.service';
 import { DiscoveryPresencePublisher } from './discovery-presence.publisher';
 import { PresenceService } from '../modules/presence/presence.service';
 import { ChatService } from '../modules/chat/chat.service';
@@ -248,12 +250,18 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   let blocks: BlocksService;
   let socketUrl: string;
   let blocked = false;
+  let locationStart: jest.Mock;
   let locationUpdate: jest.Mock;
+  let locationStop: jest.Mock;
+  let termsAcceptance: jest.Mock<Promise<boolean>, [string]>;
   let getRecipientIds: jest.Mock<Promise<string[]>, [string, boolean?]>;
   const clients: SocketIoWireClient[] = [];
 
   beforeAll(async () => {
+    locationStart = jest.fn();
     locationUpdate = jest.fn(async () => ({ conversationId, updatedAt }));
+    locationStop = jest.fn(async () => ({ conversationId, endedAt: updatedAt }));
+    termsAcceptance = jest.fn(async (_userId: string): Promise<boolean> => true);
     getRecipientIds = jest.fn(async (
       _conversationId: string,
       _dmOnly?: boolean,
@@ -278,9 +286,21 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         RealtimeGateway,
-        { provide: EventRoomAccessService, useValue: { canView: jest.fn(async () => true) } },
+        {
+          provide: EventRoomAccessService,
+          useValue: {
+            canView: jest.fn(async () => true),
+            // Simulate a block/visibility revocation after both clients joined.
+            authorizedViewerIds: jest.fn(async (
+              _eventId: string,
+              viewers: readonly string[],
+            ): Promise<Set<string>> => new Set(viewers.filter((id) => id === sharerId))),
+          },
+        },
         RealtimeEmitterService,
         WsJwtGuard,
+        { provide: AdultEligibilityService, useValue: { assertEligible: jest.fn(async () => undefined) } },
+        { provide: UgcTermsAcceptanceService, useValue: { hasCurrentAcceptance: termsAcceptance } },
         BlocksService,
         {
           provide: PresenceService,
@@ -296,7 +316,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
           provide: GroupConversationsService,
           useValue: { leaveSharedGroupsForBlock: jest.fn(async (): Promise<string[]> => []) },
         },
-        { provide: LocationShareService, useValue: { update: locationUpdate } },
+        { provide: LocationShareService, useValue: { start: locationStart, update: locationUpdate, stop: locationStop } },
         { provide: NotificationsService, useValue: {} },
         { provide: ChallengesService, useValue: { increment: jest.fn(async () => undefined) } },
         { provide: FriendsService, useValue: friends },
@@ -326,6 +346,121 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     await sleep(25);
     await app.close();
   });
+
+  it('sends an event poll only to currently authorized sockets, not stale event room members', async () => {
+    const eventId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    // Use a distinct viewer from the conversation revocation tests below.
+    const eventViewerId = '11111111-1111-4111-8111-111111111111';
+    const host = new SocketIoWireClient(socketUrl);
+    const revokedViewer = new SocketIoWireClient(socketUrl);
+    clients.push(host, revokedViewer);
+    await Promise.all([host.connect(sharerId), revokedViewer.connect(eventViewerId)]);
+
+    await expect(host.emitWithAck<AckResult<{ joined: true }>>(
+      'event:join', { eventId },
+    )).resolves.toEqual({ ok: true, data: { joined: true } });
+    await expect(revokedViewer.emitWithAck<AckResult<{ joined: true }>>(
+      'event:join', { eventId },
+    )).resolves.toEqual({ ok: true, data: { joined: true } });
+
+    const room = `event:${eventId}`;
+    await expect(roomUserIds(gateway, room))
+      .resolves.toEqual(expect.arrayContaining([sharerId, eventViewerId]));
+
+    const hostPolls: EventPollDelta[] = [];
+    const revokedPolls: EventPollDelta[] = [];
+    const offHost = host.on<EventPollDelta>('event:poll', (event) => hostPolls.push(event));
+    const offRevoked = revokedViewer.on<EventPollDelta>(
+      'event:poll', (event) => revokedPolls.push(event),
+    );
+
+    const poll: EventPollDelta = {
+      id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      eventId,
+      question: 'Where should we meet?',
+      options: [],
+      totalVotes: 0,
+      closedAt: null,
+    };
+
+    try {
+      await gateway.emitEventPoll(poll);
+      await sleep(70);
+      expect(hostPolls).toEqual([poll]);
+      expect(revokedPolls).toEqual([]);
+      // The revoked viewer remains in the room to prove the receiver filter,
+      // not room eviction, prevented the forbidden delivery.
+      await expect(roomUserIds(gateway, room)).resolves.toContain(eventViewerId);
+    } finally {
+      offHost();
+      offRevoked();
+      host.close();
+      revokedViewer.close();
+      await sleep(40);
+    }
+  });
+
+  it.each(['missing', 'unavailable'] as const)(
+    'denies live location start/update when Terms are %s, but permits stop',
+    async (scenario) => {
+      const previous = process.env.NEXUS_REQUIRE_UGC_TERMS;
+      process.env.NEXUS_REQUIRE_UGC_TERMS = 'true';
+      blocked = false;
+      locationStart.mockClear();
+      locationUpdate.mockClear();
+      locationStop.mockClear();
+      termsAcceptance.mockClear();
+      if (scenario === 'missing') {
+        termsAcceptance.mockResolvedValue(false);
+      } else {
+        termsAcceptance.mockRejectedValue(new Error('Terms lookup unavailable'));
+      }
+      const sharer = new SocketIoWireClient(socketUrl);
+      const peer = new SocketIoWireClient(socketUrl);
+      clients.push(sharer, peer);
+      const deliveries: unknown[] = [];
+      const offStarted = peer.on('location:share:started', (event) => deliveries.push(event));
+      const offUpdated = peer.on('location:share:update', (event) => deliveries.push(event));
+      const offChat = peer.on('chat:message', (event) => deliveries.push(event));
+      try {
+        await Promise.all([sharer.connect(sharerId), peer.connect(peerId)]);
+        await expect(sharer.emitWithAck('conversation:join', { conversationId }))
+          .resolves.toEqual({ ok: true, data: { joined: true } });
+        const code = scenario === 'missing'
+          ? 'legal.terms_acceptance_required'
+          : 'legal.terms_acceptance_unavailable';
+        await expect(sharer.emitWithAck('location:share:start', {
+          conversationId, duration: '15m', location,
+        })).resolves.toMatchObject({ ok: false, code });
+        await expect(sharer.emitWithAck('location:share:update', {
+          sessionId, location,
+        })).resolves.toMatchObject({ ok: false, code });
+        expect(locationStart).not.toHaveBeenCalled();
+        expect(locationUpdate).not.toHaveBeenCalled();
+        expect(termsAcceptance.mock.calls).toEqual([[sharerId], [sharerId]]);
+        await expect(sharer.emitWithAck('location:share:stop', { sessionId }))
+          .resolves.toEqual({ ok: true, data: { ended: true } });
+        expect(locationStop).toHaveBeenCalledWith(sharerId, sessionId);
+        expect(termsAcceptance).toHaveBeenCalledTimes(2);
+        await sleep(70);
+        expect(deliveries).toEqual([]);
+
+        termsAcceptance.mockResolvedValue(true);
+        await expect(sharer.emitWithAck('location:share:update', { sessionId, location }))
+          .resolves.toEqual({ ok: true, data: { updatedAt } });
+        expect(locationUpdate).toHaveBeenCalledWith(sharerId, sessionId, location);
+      } finally {
+        offStarted();
+        offUpdated();
+        offChat();
+        sharer.close();
+        peer.close();
+        termsAcceptance.mockReset().mockResolvedValue(true);
+        if (previous === undefined) delete process.env.NEXUS_REQUIRE_UGC_TERMS;
+        else process.env.NEXUS_REQUIRE_UGC_TERMS = previous;
+      }
+    },
+  );
 
   it('pre-joined peer receives no precise GPS after block, even with a stale convo room', async () => {
     blocked = false;

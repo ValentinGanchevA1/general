@@ -10,6 +10,7 @@ import { RuntimeHttpDiagnosticsService } from './common/runtime-http-diagnostics
 import { BlocksModule } from './modules/blocks/blocks.module';
 import { FriendsModule } from './modules/friends/friends.module';
 import { RedisModule } from './config/redis.module';
+import { resolvePostgresConnection } from './config/postgres-ssl';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { DiscoveryModule } from './modules/discovery/discovery.module';
@@ -38,6 +39,8 @@ import { StoriesModule } from './modules/stories/stories.module';
 import { DatingModule } from './modules/dating/dating.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { RuntimeConfigModule } from './modules/runtime-config/runtime-config.module';
+import { ContentReportsModule } from './modules/content-reports/content-reports.module';
+import { WorldsModule } from './modules/worlds/worlds.module';
 
 @Module({
   imports: [
@@ -45,7 +48,12 @@ import { RuntimeConfigModule } from './modules/runtime-config/runtime-config.mod
       useFactory: () => {
         const url = process.env.DATABASE_URL;
         if (url) {
-          return { type: 'postgres' as const, url, synchronize: false, entities: [] };
+          return {
+            type: 'postgres' as const,
+            ...resolvePostgresConnection(url, process.env),
+            synchronize: false,
+            entities: [],
+          };
         }
         if (process.env.NODE_ENV === 'production') {
           throw new Error('DATABASE_URL must be set in production');
@@ -97,6 +105,8 @@ import { RuntimeConfigModule } from './modules/runtime-config/runtime-config.mod
     StoriesModule,
     DatingModule,
     AnalyticsModule,
+    ContentReportsModule,
+    WorldsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
