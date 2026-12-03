@@ -14,6 +14,7 @@ import { REDIS_CLIENT } from './config/redis.provider';
 import { PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { DeletionChallengeService } from './modules/users/deletion-challenge.service';
 import { RekognitionService } from './modules/id-verification/rekognition.service';
+import { MODERATION_DATA_SOURCE } from './common/moderation-data-source';
 import { S3Service } from './common/s3.service';
 import { validateDeletionTarget } from './modules/users/account-deletion-worker';
 
@@ -32,6 +33,7 @@ const optedIn=process.env.NEXUS_GATE_23D_DISPOSABLE==='1';
 const safe=process.env.GITHUB_ACTIONS==='true' && optedIn
   && safeDb(process.env.DATABASE_URL,'nexus_staging_runtime')
   && safeDb(process.env.ACCOUNT_DELETION_DATABASE_URL,'nexus_staging_deletion_worker')
+  && safeDb(process.env.QA_MODERATION_DATABASE_URL,'nexus_qa_moderation')
   && safeDb(process.env.QA_CLEANUP_OBSERVER_URL,'nexus_qa_cleanup_observer')
   && process.env.REDIS_URL==='redis://127.0.0.1:6379/15'
   && process.env.ACCOUNT_DELETION_REQUIRE_WORKER==='true';
@@ -53,6 +55,7 @@ describe('account-deletion worker URL boundary (offline)',()=>{
 suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   let app:INestApplication|undefined;
   let db:DataSource;
+  let moderationDb:DataSource;
   let redis:Redis|undefined;
   const redisClients:Redis[]=[];
   let origin:string;
@@ -79,7 +82,15 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       return client;
     });
     await redis.ping();
-    const moduleRef=await Test.createTestingModule({imports:[AppModule]})
+    moderationDb = await new DataSource({ type: 'postgres', url: process.env.QA_MODERATION_DATABASE_URL }).initialize();
+    expect(await moderationDb.query('SELECT current_user::text AS role, session_user::text AS login'))
+      .toEqual([{ role: 'nexus_qa_moderation', login: 'nexus_qa_moderation' }]);
+    const moduleRef=await Test.createTestingModule({
+      imports:[AppModule, { module: class QaModerationModule {}, global: true,
+        providers: [{ provide: MODERATION_DATA_SOURCE, useValue: moderationDb }],
+        exports: [MODERATION_DATA_SOURCE],
+      }],
+    })
       .overrideProvider(REDIS_CLIENT).useValue(redis)
       .overrideProvider(PasswordResetMailer).useValue({assertConfigured:()=>undefined,digest:(value:string)=>createHmac('sha256','disposable-deletion-test-secret').update(value).digest('hex'),send:sendDeletionEmail})
       .overrideProvider(S3Service).useValue({
@@ -110,6 +121,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       }
       await sleep(50);
       // Aggregate resource types only: never URLs, credentials or user data.
+      if (moderationDb?.isInitialized) await moderationDb.destroy();
       process.stdout.write('Gate 2.3D teardown resources: '+JSON.stringify(process.getActiveResourcesInfo().sort((left, right) => left < right ? -1 : left > right ? 1 : 0))+'\n');
     }
   });
@@ -145,6 +157,25 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     }
   }
 
+  it('enforces the split moderation privileges on both disposable logins', async () => {
+    const checks: Array<[DataSource, string]> = [
+      [db, 'SELECT selfie_url FROM user_id_verifications'],
+      [db, 'UPDATE user_id_verifications SET status = NULL WHERE false'],
+      [db, 'UPDATE content_abuse_reports SET reviewed_by = NULL WHERE false'],
+      [db, 'UPDATE users SET id_verified_at = NULL WHERE false'],
+      [db, 'SET ROLE nexus_qa_moderation'],
+      [moderationDb, 'SELECT password_hash FROM users'],
+      [moderationDb, 'SELECT token_hash FROM refresh_tokens'],
+      [moderationDb, 'UPDATE user_id_verifications SET selfie_url = NULL WHERE false'],
+      [moderationDb, 'INSERT INTO content_abuse_reports(reason) VALUES (NULL)'],
+      [moderationDb, 'DELETE FROM users WHERE false'],
+      [moderationDb, 'SET ROLE nexus_staging_runtime'],
+    ];
+    for (const [source, sql] of checks) {
+      await expect(source.query(sql)).rejects.toMatchObject({ code: '42501' });
+    }
+  });
+
   it('submits and moderates synthetic ID verification over HTTP with the restricted runtime', async () => {
     const path = '/verification/id';
     const account = await request<LoginResponse>('POST', '/auth/register', 201, undefined, {
@@ -172,7 +203,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(uploadVerificationBuffer.mock.calls.map(([, kind]) => kind)).toEqual(['selfie', 'id-front', 'id-back']);
     expect(analyzeVerification).toHaveBeenCalledTimes(1);
 
-    expect(await db.query(
+    expect(await moderationDb.query(
       'SELECT user_id, status, id_back_url, reviewed_by, rekognition_status FROM user_id_verifications WHERE id=$1',
       [result.verificationId],
     )).toEqual([{
@@ -269,7 +300,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
     const [verification]=await db.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status) VALUES($1,'qa-fixture','qa-fixture','verified') RETURNING id",[b.user.id]);
-    await db.query('UPDATE user_id_verifications SET reviewed_by=$2 WHERE id=$1',[verification!.id,a.user.id]);
+    await moderationDb.query('UPDATE user_id_verifications SET reviewed_by=$2 WHERE id=$1',[verification!.id,a.user.id]);
 
     const reportTarget = {targetType:'user',targetId:a.user.id};
     await request('POST','/reports',201,bt,{...reportTarget,reason:'harassment'});
@@ -321,7 +352,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(mediaCleanup).not.toHaveBeenCalled();
     await request('GET','/worlds',200,at);
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
-    expect(await db.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id]))
+    expect(await moderationDb.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id]))
       .toEqual([{reviewed_by:a.user.id}]);
     const [group]=await db.query<Array<{id:string}>>("INSERT INTO conversations(participant_ids,status,kind,title,created_by) VALUES(ARRAY[]::uuid[],'accepted','group','QA deletion group',$1) RETURNING id",[a.user.id]);
     expect(group).toBeDefined();
@@ -333,7 +364,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
     expect(await db.query('SELECT user_id,role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[group!.id,a.user.id])).toEqual([{user_id:a.user.id,role:'owner'}]);
     expect(await db.query('SELECT user_id,role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[group!.id,b.user.id])).toEqual([{user_id:b.user.id,role:'admin'}]);
-    expect(await db.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id])).toEqual([{reviewed_by:a.user.id}]);
+    expect(await moderationDb.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id])).toEqual([{reviewed_by:a.user.id}]);
     expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(1);
     await request('GET','/worlds',200,at);
     const observer = new DataSource({type:'postgres',url:process.env.QA_CLEANUP_OBSERVER_URL,entities:[],synchronize:false});
@@ -359,7 +390,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect((await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).length).toBe(0);
     expect((await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).length).toBe(1);
     expect((await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).length).toBe(0);
-    expect((await db.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification!.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
+    expect((await moderationDb.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification!.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
     expect((await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).length).toBe(0);
     expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(0);
     await request('GET','/worlds',401,at);

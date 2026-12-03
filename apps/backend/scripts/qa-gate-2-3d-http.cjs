@@ -33,9 +33,33 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await admin.query('GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO nexus_qa_cleanup_observer');
   await admin.query('GRANT USAGE ON SCHEMA public TO nexus_qa_cleanup_observer');
   await owner.query('GRANT SELECT(user_id,status) ON public.account_cleanup_outbox TO nexus_qa_cleanup_observer');
+  const moderationPassword=randomBytes(32).toString('hex');
+  await admin.query("CREATE ROLE nexus_qa_moderation LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+moderationPassword+"'");
+  await admin.query('GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO nexus_qa_moderation');
+  await admin.query('GRANT USAGE ON SCHEMA public, extensions TO nexus_qa_moderation');
+  await owner.query(`
+    GRANT SELECT(id, user_id, status, selfie_url, id_front_url, id_back_url, created_at, reviewed_by,
+      reviewed_at, rejection_reason, face_similarity, selfie_face_count, id_front_face_count,
+      selfie_face_confidence, id_front_face_confidence, rekognition_status, rekognition_error, rekognition_at),
+      UPDATE(status, reviewed_by, reviewed_at, rejection_reason) ON public.user_id_verifications TO nexus_qa_moderation;
+    GRANT SELECT(id, reporter_id, target_type, target_id, reason, status, created_at, reviewed_at),
+      UPDATE(status, reviewed_by, reviewed_at, review_note) ON public.content_abuse_reports TO nexus_qa_moderation;
+    GRANT SELECT(id, display_name, verification_level, id_verified_at),
+      UPDATE(id_verification_status, id_verified_at, verification_level, updated_at) ON public.users TO nexus_qa_moderation;
+    GRANT SELECT(id, author_id, caption, media_url, deleted_at), UPDATE(deleted_at) ON public.stories TO nexus_qa_moderation;
+
+    REVOKE SELECT(user_id, status, selfie_url, id_front_url, id_back_url, created_at, reviewed_by,
+      reviewed_at, rejection_reason, face_similarity, selfie_face_count, id_front_face_count,
+      selfie_face_confidence, id_front_face_confidence, rekognition_status, rekognition_error, rekognition_at),
+      UPDATE(status, reviewed_by, reviewed_at, rejection_reason) ON public.user_id_verifications FROM nexus_staging_runtime;
+    REVOKE SELECT(id, reporter_id, target_type, target_id, created_at, reviewed_at),
+      UPDATE(status, reviewed_by, reviewed_at, review_note) ON public.content_abuse_reports FROM nexus_staging_runtime;
+    REVOKE UPDATE(id_verified_at) ON public.users FROM nexus_staging_runtime;
+  `);
   const db=(user,password)=>'postgresql://'+user+':'+password+'@127.0.0.1:5432/nexa_qa_bootstrap';
   // Whitelist environment: no inherited provider/production secrets or endpoints.
   const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
+    QA_MODERATION_DATABASE_URL:db('nexus_qa_moderation',moderationPassword),
     QA_CLEANUP_OBSERVER_URL:db('nexus_qa_cleanup_observer',observerPassword),
     NEXUS_GATE_23D_DISPOSABLE:'1',DATABASE_URL:db('nexus_staging_runtime',runtimePassword),
     ACCOUNT_DELETION_DATABASE_URL:db('nexus_staging_deletion_worker',pw),ACCOUNT_DELETION_REQUIRE_WORKER:'true',
