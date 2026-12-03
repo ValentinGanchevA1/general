@@ -2,6 +2,8 @@
 
 **2026-12-03 EET | Review only | Remote bootstrap NO-GO.** This package is evidence and proposed acceptance criteria, not permission to execute SQL, activate logins, merge, or deploy. It supplements the existing fresh bootstrap gate.
 
+**Current C3 hold.** The exact NEXUS-STAGING project contains an application schema and a repository migration tracker. The earlier empty-inventory evidence is historical. See the latest C3 provider inventory below.
+
 ## 1. Pinned evidence snapshot
 
 - master: `c7e0d161f83b931ab573d4eb9832081cc180f447`.
@@ -330,3 +332,27 @@ Commit `0156bee87f49ca7f6ddafe5e87e542b81ea5de5e` exercises both moderation cont
 - **SonarCloud Quality Gate passed** with seven new issues and zero security hotspots. GitHub code scanning reported zero new SonarCloud alerts. Disposition of the quality findings remains open. [Code Analysis check](https://github.com/ValentinGanchevA1/general/runs/144253015392) · [Code scanning](https://github.com/ValentinGanchevA1/general/runs/144253023562)
 
 **Decision. SIGTERM and moderation-role separation have scoped disposable verification. Managed Redis behavior, effective provider grants and C3–C6 remain open. STG-05 remains blocked.**
+
+## STG-04J-C2 Sonar remediation and C3 provider inventory — 2026-12-03
+
+### C2 exact-head regression
+
+[#1228](https://github.com/ValentinGanchevA1/general/pull/1228) at `88c83870850d7253c00928beae09a6d87cc5a2a6` extracts the account deletion credential checks from the transaction flow and uses a Jest length matcher for the tracker regression. The existing password, recent-auth, verified-email challenge and worker guards retain their order.
+
+- All four workflows passed. The [disposable rehearsal](https://github.com/ValentinGanchevA1/general/actions/runs/47107824197/job/144258227110) reported 86 Jest passes, 34 baseline denied SQL probes and 1,503 column privilege checks. Full transaction rollback, durable outbox recovery, Redis revocation and OS-level SIGTERM passed. The 72-file manifest remained `20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a` on checkout `bbe7112d537c87f8a243f0a3800eee75eac8d380`.
+- [SonarCloud Code Analysis](https://github.com/ValentinGanchevA1/general/runs/144258717039) passed with five new findings, down from seven, and zero security hotspots. [Code scanning](https://github.com/ValentinGanchevA1/general/runs/144258723125) recorded zero new alerts. The prior review classified four findings as repeated SQL literals in the pinned migration. Their disposition and the fifth finding remain open.
+
+### C3 provider inventory and bootstrap hold
+
+Read-only Supabase catalog calls, using the exact [NEXUS-STAGING project](https://supabase.com/dashboard/project/dvpgvchvackudnjyosag), returned `ACTIVE_HEALTHY` in `eu-west-1`. Two connected accounts agreed on the `public` inventory. No SQL statements, deployment or provider settings changes were made.
+
+| Check | Current observation |
+| --- | --- |
+| Application schema | 60 base tables in `public`, including `users`, `conversations` and the repository tracker. The empty bootstrap prerequisite fails. |
+| Repository migration tracker | `public.schema_migrations` exists. Catalog metadata shows 71 rows. Filenames, order and checksums were not read from the database, so parity with the repository remains open. |
+| Supabase migration list | The provider migration-list call returned zero records. This is separate from the repository tracker; it does not establish an empty database or unapplied application migrations. |
+| Cleanup outbox | `public.account_cleanup_outbox` was absent from the returned table inventory. The inventory alone does not establish the deployment history or authorize applying migration 0077. |
+| Extensions | `pgcrypto` 1.3, `citext` 1.6 and `postgis` 3.3.7 are installed in `extensions`. |
+| Effective roles, direct database TLS and Data API exposure | Open. Project/catalog access does not attest role grants, the runtime's TLS connection or the configured Data API exposure. |
+
+**Decision. STG-05 remains blocked.** Reconcile the existing staging tracker and catalog with the pinned manifest before deciding the next migration path. The current staging database is outside the fresh-bootstrap prerequisite. C4–C6 and the provider ACL evidence remain open.
