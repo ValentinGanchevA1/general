@@ -26,6 +26,8 @@ Verify TLS hostname and CA with the scoped staging target. Preserve redacted fin
 
 ## 2. Approve restore drill and recovery point
 
+The CI dump/restore smoke reconstructs a second database in the disposable PostgreSQL cluster and compares its migration ledger, a queued cleanup fixture, and the application Data API ACL. The rehearsal reuses synthetic cluster roles. Independently validate staging backup availability, role and settings recovery, WAL retention and recovery to an exact UTC point in a separately approved restore drill.
+
 Identify backup ID, retention, recovery point UTC and expected loss window. Restore to a new isolated target with dummy endpoints and egress disabled. Verify the migration ledger and its baseline hash, privileges and owners, row-count queries, representative FK/trigger behavior and isolated application startup. Record restore and validation duration, RTO/RPO, how to switch traffic and how to reconcile writes since the point. Review provider-specific restore procedures with the owner before approving a recovery plan. Database PITR cannot reverse deletion of storage versions, Redis data, sent mail or Stripe operations.
 
 ## 3. Approve the reviewed database change

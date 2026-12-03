@@ -122,3 +122,29 @@ jobs:
           grep -Fx 'Account cleanup worker stopped (details redacted)' "$RUNNER_TEMP/cleanup-startup.log"
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
         run: node apps/backend/scripts/qa-staging-role-rehearsal.cjs
+
+      - name: Restore disposable dump and validate ledger, queue and API ACL
+        env:
+          DISPOSABLE_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          test -n "$DISPOSABLE_PG_CONTAINER"
+          docker exec -i "$DISPOSABLE_PG_CONTAINER" sh -euc '
+            export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=nexa_qa PGPASSWORD="$POSTGRES_PASSWORD"
+            export PGDATABASE=nexa_qa_bootstrap
+            test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT current_database()")" = nexa_qa_bootstrap
+            fixture=14bce319-4905-43ad-b674-bc8bacffaa02
+            printf "%b\n" "INSERT INTO account_cleanup.jobs(user_id) VALUES (:\047fixture\047);" |
+              psql -X -v ON_ERROR_STOP=1 -v fixture="$fixture" >/dev/null
+            pg_dump --format=custom --file=/tmp/nexus-disposable-restore.dump
+            createdb --template=template0 nexa_qa_restore
+            pg_restore --exit-on-error --single-transaction --dbname=nexa_qa_restore /tmp/nexus-disposable-restore.dump
+            ledger="SELECT filename FROM public.schema_migrations ORDER BY filename"
+            psql -XAt -v ON_ERROR_STOP=1 -c "$ledger" > /tmp/nexus-disposable-source-ledger
+            export PGDATABASE=nexa_qa_restore
+            psql -XAt -v ON_ERROR_STOP=1 -c "$ledger" > /tmp/nexus-disposable-restored-ledger
+            cmp /tmp/nexus-disposable-source-ledger /tmp/nexus-disposable-restored-ledger
+            test "$(wc -l < /tmp/nexus-disposable-restored-ledger)" -eq 71
+            test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT user_id FROM account_cleanup.jobs")" = "$fixture"
+            test -z "$(psql -XAt -v ON_ERROR_STOP=1 -f -)"
+            printf "%s\n" "Disposable restore preserved the 71-entry ledger, queued fixture and tested Data API ACL."
+          ' < apps/backend/scripts/nexus-data-api-acl-attestation.sql

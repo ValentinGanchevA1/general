@@ -49,16 +49,18 @@ WITH api_roles AS (
   UNION ALL
   SELECT p.api_role, p.principal, 'relation', r.object
   FROM principals AS p CROSS JOIN relations AS r
-  WHERE r.relkind <> 'S' AND (
+  WHERE CASE WHEN r.relkind <> 'S' THEN
     pg_catalog.has_table_privilege(p.oid, r.oid,
       'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
     OR pg_catalog.has_any_column_privilege(p.oid, r.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
-  )
+    ELSE false END
 
   UNION ALL
   SELECT p.api_role, p.principal, 'sequence', r.object
   FROM principals AS p CROSS JOIN relations AS r
-  WHERE r.relkind = 'S' AND pg_catalog.has_sequence_privilege(p.oid, r.oid, 'USAGE,SELECT,UPDATE')
+  WHERE CASE WHEN r.relkind = 'S' THEN
+    pg_catalog.has_sequence_privilege(p.oid, r.oid, 'USAGE,SELECT,UPDATE')
+    ELSE false END
 
   UNION ALL
   SELECT p.api_role, p.principal, 'routine', r.object
