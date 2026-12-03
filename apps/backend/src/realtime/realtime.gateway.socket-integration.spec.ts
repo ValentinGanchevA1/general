@@ -462,7 +462,12 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
           await Promise.all([sharer.close(), peer.close()]);
           await sleep(50);
         } finally {
-          await second.app.close();
+          // Restore the subscriber before the adapter unsubscribes during shutdown.
+          try {
+            if (second.subscriber.status === 'end') await second.subscriber.connect();
+          } finally {
+            await second.app.close();
+          }
         }
       }
     } finally {
