@@ -46,10 +46,16 @@ export class ContentReportsService {
       throw new NotFoundException({ code: 'report.target_unavailable', message: 'Content is no longer available.' });
     }
 
-    // One report per reporter and target, including after reattempts. No raw content retained.
+    // Promote an open report if the reporter later raises a child safety concern.
+    // Retries keep one report per target and preserve completed moderation decisions.
     await this.db.query(
-      `INSERT INTO content_abuse_reports (reporter_id, target_type, target_id, reason)
-       VALUES ($1,$2,$3,$4) ON CONFLICT (reporter_id,target_type,target_id) DO NOTHING`,
+      `INSERT INTO content_abuse_reports AS existing (reporter_id, target_type, target_id, reason)
+       VALUES ($1,$2,$3,$4)
+       ON CONFLICT (reporter_id,target_type,target_id)
+       DO UPDATE SET reason = EXCLUDED.reason
+       WHERE existing.status = 'open'
+         AND EXCLUDED.reason = 'child_safety'
+         AND existing.reason <> EXCLUDED.reason`,
       [reporterId, dto.targetType, dto.targetId, dto.reason],
     );
     return { reported: true };

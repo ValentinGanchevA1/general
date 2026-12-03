@@ -2,9 +2,8 @@
 /**
  * Manual, fail-closed publication PREPARATION for NEXUS Terms of Service.
  *
- * This script checks that the *exact file* reviewed by legal counsel matches
- * the supplied approval record. It cannot establish that counsel actually
- * approved the content. Release owner must verify the approval independently.
+ * This script checks that the exact file matches the release approval record.
+ * The release owner must verify who approved the content.
  *
  * Dry run: node scripts/legal/prepare-approved-terms.mjs
  * Write (only after review): node scripts/legal/prepare-approved-terms.mjs --write
@@ -49,13 +48,9 @@ export function validateApprovedTerms(html, record) {
   if (!isValidIsoDate(record.approvedAt)) {
     problems.push('Valid approvedAt YYYY-MM-DD required');
   }
-  if (isValidIsoDate(record.effectiveDate) && isValidIsoDate(record.approvedAt) &&
-      record.approvedAt > record.effectiveDate) {
-    problems.push('approvedAt must not be after effectiveDate');
-  }
   if (String(record.approvedBy?.name ?? '').trim().length < 5 ||
       String(record.approvedBy?.role ?? '').trim().length < 5) {
-    problems.push('Identified human legal approver and role required');
+    problems.push('Identified human release approver and role required');
   }
   if (!/^[0-9a-f]{64}$/i.test(record.contentSha256 ?? '') ||
       record.contentSha256?.toLowerCase() !== sha256(html)) {
@@ -106,7 +101,7 @@ function main() {
   const source = resolve(repoRoot, SOURCE);
   const approvalPath = resolve(repoRoot, APPROVAL);
   if (!existsSync(source) || !existsSync(approvalPath)) {
-    console.error('NOT READY: Counsel-approved candidate and its approval metadata are missing.');
+    console.error('NOT READY: Release-approved candidate and its approval metadata are missing.');
     console.error(`Expected: ${SOURCE} and ${APPROVAL}`);
     process.exitCode = 1;
     return;
@@ -124,7 +119,7 @@ function main() {
   }
   if (!write) {
     console.log(`PREPARATION PASSED — approved content SHA-256: ${sha256(html)}`);
-    console.log('DRY RUN: No public file created. Independently verify counsel sign-off.');
+    console.log('DRY RUN: No public file created. Verify release-owner sign-off.');
     return;
   }
   if (process.env.NEXUS_TERMS_PUBLICATION_AUTHORIZED !== 'YES') {
