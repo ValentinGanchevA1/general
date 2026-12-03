@@ -240,10 +240,9 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
         selfieUrl: 'https://verification.example.invalid/qa-verification/selfie',
       });
 
-      expect(await request('POST', decide, 201, adminToken, approval)).toEqual({ status: 'verified' });
-      expect(await request('POST', decide, 201, adminToken, approval)).toEqual({
-        status: 'verified', verificationId: result.verificationId,
-      });
+      const approved = { status: 'verified', verificationId: result.verificationId };
+      expect(await request('POST', decide, 201, adminToken, approval)).toEqual(approved);
+      expect(await request('POST', decide, 201, adminToken, approval)).toEqual(approved);
       await request('POST', decide, 409, adminToken, { decision: 'rejected', reason: 'Fixture conflict' });
       expect(await request('GET', detail, 200, adminToken)).toMatchObject({
         status: 'verified', reviewedBy: admin.user.id, reviewedAt: expect.any(String), rejectionReason: null,
