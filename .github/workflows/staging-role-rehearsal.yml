@@ -6,6 +6,7 @@ on:
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
       - 'apps/backend/scripts/nexus-data-api-acl-attestation.sql'
+      - 'apps/backend/scripts/qa-disposable-pitr.sh'
       - 'apps/backend/scripts/qa-staging-runtime-acl-expansion.cjs'
       - 'apps/backend/scripts/staging-migration-manifest.cjs'
       - 'apps/backend/src/realtime/socket-io-wire-test-client.ts'
@@ -149,3 +150,11 @@ jobs:
             test -z "$findings"
             printf "%s\n" "Disposable restore preserved the 71-entry ledger, queued fixture and tested Data API ACL."
           ' < apps/backend/scripts/nexus-data-api-acl-attestation.sql
+
+      - name: Replay disposable PostgreSQL WAL to a named restore point
+        env:
+          DISPOSABLE_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          test -n "$DISPOSABLE_PG_CONTAINER"
+          docker cp apps/backend/scripts/nexus-data-api-acl-attestation.sql "$DISPOSABLE_PG_CONTAINER:/tmp/nexus-data-api-pitr-attestation.sql"
+          docker exec -i --user postgres --env NEXUS_DISPOSABLE_PITR=1 "$DISPOSABLE_PG_CONTAINER" sh -s < apps/backend/scripts/qa-disposable-pitr.sh
