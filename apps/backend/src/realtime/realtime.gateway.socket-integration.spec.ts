@@ -90,6 +90,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       onBlock: jest.fn(async () => undefined),
       friendsSeeOnlineStatus: jest.fn(async () => false),
       listFriendIds: jest.fn(async (): Promise<string[]> => []),
+      listAuthorizedPresenceRecipients: jest.fn(async (): Promise<string[]> => []),
     };
 
     const moduleRef = await Test.createTestingModule({

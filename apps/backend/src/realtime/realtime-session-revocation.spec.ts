@@ -271,8 +271,7 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     const inRoom = jest.fn().mockReturnValue({ fetchSockets });
     const getRecipientIds = jest.fn().mockResolvedValue([subject, peer]);
     const notifyMessageFrom = jest.fn().mockResolvedValue(undefined);
-    const friendsSeeOnlineStatus = jest.fn().mockResolvedValue(false);
-    const listFriendIds = jest.fn().mockResolvedValue([peer]);
+    const listAuthorizedPresenceRecipients = jest.fn().mockResolvedValue([]);
     const markOffline = jest.fn().mockResolvedValue(undefined);
     const clear = jest.fn();
     const heartbeat = jest.fn().mockResolvedValue({ cellId: 'new', prevCellId: 'old', lat: 43.213456, lng: 27.934567 });
@@ -282,11 +281,11 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     const increment = jest.fn().mockResolvedValue(undefined);
     const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
     Object.assign(gateway, { server: { to, in: inRoom }, chatRealtimeAccess: { getRecipientIds },
-      notifications: { notifyMessageFrom }, friends: { friendsSeeOnlineStatus, listFriendIds },
+      notifications: { notifyMessageFrom }, friends: { listAuthorizedPresenceRecipients },
       presence: { markOffline, heartbeat }, discoveryPresence: { clear, publishHeartbeat },
       chat: { persist }, challenges: { increment }, logger: { error: jest.fn(), warn: jest.fn(), log: jest.fn() } });
     return { gateway, client, socket: client as unknown as Client, room, emit, to, fetchSockets, inRoom,
-      getRecipientIds, notifyMessageFrom, friendsSeeOnlineStatus, listFriendIds, markOffline, clear, heartbeat,
+      getRecipientIds, notifyMessageFrom, listAuthorizedPresenceRecipients, markOffline, clear, heartbeat,
       publishHeartbeat, message, persist, increment };
   }
 
@@ -294,8 +293,8 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     const h = setup();
     const notify = (h.gateway as unknown as { notifyFriendsPresence(id: string, online: boolean): Promise<void> }).notifyFriendsPresence.bind(h.gateway);
     await notify(subject, true);
-    expect(h.friendsSeeOnlineStatus).toHaveBeenCalledWith(subject);
-    expect(h.listFriendIds).not.toHaveBeenCalled();
+    expect(h.listAuthorizedPresenceRecipients).toHaveBeenCalledTimes(1);
+    expect(h.listAuthorizedPresenceRecipients).toHaveBeenCalledWith(subject);
     expect(h.to).not.toHaveBeenCalled();
   });
 
@@ -305,14 +304,14 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     await h.gateway.handleDisconnect(h.socket);
     await Promise.resolve();
     expect(h.markOffline).toHaveBeenCalledWith(subject);
-    expect(h.friendsSeeOnlineStatus).toHaveBeenCalledWith(subject);
-    expect(h.listFriendIds).not.toHaveBeenCalled();
+    expect(h.listAuthorizedPresenceRecipients).toHaveBeenCalledTimes(1);
+    expect(h.listAuthorizedPresenceRecipients).toHaveBeenCalledWith(subject);
     expect(h.to).not.toHaveBeenCalled();
   });
 
   it('announces offline presence to current friends only when privacy allows it', async () => {
     const h = setup();
-    h.friendsSeeOnlineStatus.mockResolvedValueOnce(true);
+    h.listAuthorizedPresenceRecipients.mockResolvedValueOnce([peer]);
     const notify = (h.gateway as unknown as { notifyFriendsPresence(id: string, online: boolean): Promise<void> }).notifyFriendsPresence.bind(h.gateway);
     await notify(subject, false);
     expect(h.to.mock.calls).toEqual([['user:' + peer]]);
@@ -321,20 +320,46 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
 
   it('fails closed when the friend privacy lookup fails', async () => {
     const h = setup();
-    h.friendsSeeOnlineStatus.mockRejectedValueOnce(new Error('privacy lookup failed'));
+    h.listAuthorizedPresenceRecipients.mockRejectedValueOnce(new Error('privacy lookup failed'));
     const notify = (h.gateway as unknown as { notifyFriendsPresence(id: string, online: boolean): Promise<void> }).notifyFriendsPresence.bind(h.gateway);
     await notify(subject, true);
     expect(h.to).not.toHaveBeenCalled();
-    expect(h.listFriendIds).not.toHaveBeenCalled();
   });
 
   it('announces allowed presence only to returned friend IDs', async () => {
     const h = setup();
-    h.friendsSeeOnlineStatus.mockResolvedValueOnce(true);
+    h.listAuthorizedPresenceRecipients.mockResolvedValueOnce([peer]);
     const notify = (h.gateway as unknown as { notifyFriendsPresence(id: string, online: boolean): Promise<void> }).notifyFriendsPresence.bind(h.gateway);
     await notify(subject, true);
     expect(h.to.mock.calls).toEqual([['user:' + peer]]);
     expect(h.emit).toHaveBeenCalledWith('friend:presence', { userId: subject, online: true });
+  });
+
+  it('uses only the final authorized snapshot after concurrent privacy or membership changes', async () => {
+    const h = setup();
+    let allowed = [peer, revoked];
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    h.listAuthorizedPresenceRecipients.mockImplementationOnce(async () => {
+      entered();
+      await resume;
+      return [...allowed];
+    });
+    const notify = (h.gateway as unknown as { notifyFriendsPresence(id: string, online: boolean): Promise<void> }).notifyFriendsPresence.bind(h.gateway);
+    const pending = notify(subject, true);
+    await started;
+    try {
+      allowed = [peer];
+    } finally {
+      release();
+      await pending;
+    }
+    expect(h.listAuthorizedPresenceRecipients).toHaveBeenCalledTimes(1);
+    expect(h.to.mock.calls).toEqual([['user:' + peer]]);
+    expect(h.emit).toHaveBeenCalledWith('friend:presence', { userId: subject, online: true });
+    expect(h.to).not.toHaveBeenCalledWith('user:' + revoked);
   });
 
   it('publishes approximate cell deltas and removes old cell subscriptions', async () => {

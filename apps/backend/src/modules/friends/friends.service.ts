@@ -411,6 +411,35 @@ export class FriendsService {
     return rows.map((r) => r.uid);
   }
 
+  /**
+   * Resolve the live, unblocked friends allowed to observe presence in a single
+   * PostgreSQL statement snapshot. This is not a lock on future socket delivery.
+   */
+  async listAuthorizedPresenceRecipients(userId: string): Promise<string[]> {
+    const rows = await this.db.query<Array<{ uid: string }>>(
+      `SELECT DISTINCT peer.id AS uid
+         FROM users subject
+         JOIN friendships f
+           ON f.user_low_id = subject.id OR f.user_high_id = subject.id
+         JOIN users peer ON peer.id = CASE
+           WHEN f.user_low_id = subject.id THEN f.user_high_id
+           ELSE f.user_low_id END
+        WHERE subject.id = $1
+          AND subject.deleted_at IS NULL
+          AND peer.deleted_at IS NULL
+          AND peer.id <> subject.id
+          AND COALESCE(subject.friends_see_online_status, true) = true
+          AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = subject.id AND b.blocked_id = peer.id)
+                OR (b.blocker_id = peer.id AND b.blocked_id = subject.id)
+          )
+        ORDER BY uid`,
+      [userId],
+    );
+    return rows.map(row => row.uid);
+  }
+
   /** Whether this user allows close friends to see online status. */
   async friendsSeeOnlineStatus(userId: string): Promise<boolean> {
     const rows = await this.db.query<Array<{ allowed: boolean }>>(
