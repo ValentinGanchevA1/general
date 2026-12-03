@@ -520,7 +520,10 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         await reportSignalFixture('shutdown complete');
       });
       httpServer = node.app.getHttpServer() as HttpServer;
-      node.app.enableShutdownHooks();
+      // Jest's sandbox process does not receive operating-system signals.
+      // Nest registers its listeners on the global process in this isolated child.
+      globalThis.process = nodeProcess;
+      node.app.enableShutdownHooks(['SIGTERM']);
       const client = new SocketIoWireClient(node.url);
       await client.connect(peerId);
       await expect(roomUserIds(node.gateway, `user:${peerId}`)).resolves.toEqual([peerId]);
