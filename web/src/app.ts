@@ -12,6 +12,7 @@ import type { InboxItem, InboxResponse } from '../../packages/shared/src/friends
 import type { ChatMessageEvent, FriendPresenceEvent } from '../../packages/shared/src/events';
 import { mountNexaMap, type MapCamera, type MapViewport } from './map';
 import { WebRealtimeClient } from './realtime';
+import { PresenceRequestGate, invalidateConversationPresence } from './presence-cache';
 import { manyWorldsPreviewEnabled, worldFromSearch, worldPickerMarkup, worldUrl } from './world-switcher';
 import { WORLD_DEFINITIONS, WORLD_IDS, type WorldId } from '../../packages/shared/src/worlds';
 import {
@@ -149,6 +150,7 @@ let accessToken: string | null = null;
 let refreshInFlight: Promise<boolean> | null = null;
 let discoveryController: AbortController | null = null;
 let connectionsRefreshTimer: number | null = null;
+const connectionsGate = new PresenceRequestGate();
 
 const appRoot = document.querySelector<HTMLDivElement>('#app');
 if (!appRoot) throw new Error('Missing #app root');
@@ -258,6 +260,8 @@ async function logout(): Promise<void> {
 function clearLocalSessionState(): void {
   discoveryController?.abort();
   if (connectionsRefreshTimer !== null) window.clearTimeout(connectionsRefreshTimer);
+  connectionsRefreshTimer = null;
+  connectionsGate.invalidate();
   realtime.disconnect();
   accessToken = null;
   state.user = null;
@@ -295,6 +299,8 @@ async function connectRealtime(): Promise<void> {
       onConnectionChange: (connected) => {
         state.realtimeConnected = connected;
         state.conversationJoined = false;
+        clearConnectionPresence();
+        if (connected) scheduleConnectionsRefresh();
         if (connected && state.activeConversationId) void joinActiveConversation();
         if (state.tab === 'connections') render();
       },
@@ -362,6 +368,9 @@ async function loadFeed(): Promise<void> {
   render();
 }
 async function loadConnections(): Promise<void> {
+  const request = connectionsGate.begin();
+  const viewerId = state.user?.id;
+  const isCurrent = () => connectionsGate.isCurrent(request) && state.user?.id === viewerId && Boolean(token());
   if (!token()) {
     state.inbox = [];
     state.conversations = [];
@@ -376,6 +385,7 @@ async function loadConnections(): Promise<void> {
       api<InboxResponse>('/interactions/inbox?limit=24'),
       api<ConversationSummary[]>('/conversations'),
     ]);
+    if (!isCurrent()) return;
     state.inbox = inbox.items;
     state.conversations = conversations;
     if (
@@ -387,10 +397,12 @@ async function loadConnections(): Promise<void> {
       state.conversationJoined = false;
     }
   } catch (error: unknown) {
-    notice(error instanceof Error ? `Connections unavailable: ${error.message}` : 'Connections unavailable.');
+    if (isCurrent()) notice(error instanceof Error ? `Connections unavailable: ${error.message}` : 'Connections unavailable.');
   } finally {
-    state.connectionsLoading = false;
-    if (state.tab === 'connections') render();
+    if (isCurrent()) {
+      state.connectionsLoading = false;
+      if (state.tab === 'connections') render();
+    }
   }
 }
 function scheduleConnectionsRefresh(): void {
@@ -458,13 +470,28 @@ function appendMessage(event: ChatMessageEvent): void {
   if (state.messages.some((message) => message.id === event.id)) return;
   state.messages = [...state.messages, event].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
-function handleFriendPresence(event: FriendPresenceEvent): void {
-  state.conversations = state.conversations.map((conversation) => {
-    const peerId = peerForConversation(conversation)?.id;
-    return peerId === event.userId ? { ...conversation, peerOnline: event.online } : conversation;
-  });
+function clearConnectionPresence(userId?: string): void {
+  connectionsGate.invalidate();
+  state.connectionsLoading = false;
+  state.conversations = invalidateConversationPresence(state.conversations, conversation =>
+    userId === undefined || peerForConversation(conversation)?.id === userId,
+  );
   if (state.tab === 'connections') render();
 }
+function handleFriendPresence(event: FriendPresenceEvent): void {
+  // A legacy WS boolean is a hint, not authorization to reveal the peer's status.
+  clearConnectionPresence(event.userId);
+  scheduleConnectionsRefresh();
+}
+
+document.addEventListener('visibilitychange', () => {
+  clearConnectionPresence();
+  if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();
+});
+window.setInterval(() => {
+  clearConnectionPresence();
+  if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();
+}, 30_000);
 function onMapViewportSettled(camera: MapCamera, viewport: MapViewport): void {
   state.mapCamera = camera;
   state.mapViewport = viewport;

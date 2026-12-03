@@ -5,6 +5,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -22,7 +23,7 @@ import {
   type FriendListMetaResponse,
   type FriendRequestCard,
 } from '@g88/shared';
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 
@@ -37,6 +38,7 @@ import {
   fetchFriendsTab,
   fetchPendingCount,
   friendOnlineChanged,
+  invalidateFriendPresence,
   pendingCountSet,
   type FriendsTab,
   unfriendUser,
@@ -82,7 +84,8 @@ export function FriendsListScreen(): React.JSX.Element {
   const S = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<Nav>();
   const dispatch = useAppDispatch();
-  const { on } = useSocket();
+  const { on, connected } = useSocket();
+  const focused = useIsFocused();
   const [tab, setTab] = useState<FriendsTab>('friends');
   const [searchQuery, setSearchQuery] = useState('');
   const [metaByUserId, setMetaByUserId] = useState<Record<string, FriendListMetaItem>>({});
@@ -90,6 +93,7 @@ export function FriendsListScreen(): React.JSX.Element {
   const list = useAppSelector((s) => s.friends[tab]);
   const pendingActionIds = useAppSelector((s) => s.friends.pendingActionIds);
   const pendingCount = useAppSelector((s) => s.friends.pendingCount);
+  const firstPageOnly = list.items.length <= 30;
 
   const load = useCallback(
     (t: FriendsTab = tab) => {
@@ -98,9 +102,30 @@ export function FriendsListScreen(): React.JSX.Element {
     [dispatch, tab],
   );
 
+  // Revalidate after focus/transport changes; cached status is never retained
+  // across a visibility gap. REST, rather than a legacy socket boolean, grants it.
   useEffect(() => {
-    load(tab);
-  }, [tab, load]);
+    dispatch(invalidateFriendPresence());
+    if (focused && AppState.currentState === 'active') load(tab);
+  }, [focused, connected, tab, load, dispatch]);
+
+  useEffect(() => {
+    if (!focused) return;
+    const subscription = AppState.addEventListener('change', state => {
+      dispatch(invalidateFriendPresence());
+      if (state === 'active') load(tab);
+    });
+    const timer = setInterval(() => {
+      dispatch(invalidateFriendPresence());
+      if (AppState.currentState === 'active' && tab === 'friends' && firstPageOnly) {
+        load(tab);
+      }
+    }, 30_000);
+    return () => {
+      subscription.remove();
+      clearInterval(timer);
+    };
+  }, [focused, tab, load, dispatch, firstPageOnly]);
 
   useEffect(() => {
     void dispatch(fetchPendingCount());
@@ -116,6 +141,8 @@ export function FriendsListScreen(): React.JSX.Element {
       unsubRequest();
     };
   }, [on, dispatch]);
+
+  useEffect(() => () => { dispatch(invalidateFriendPresence()); }, [dispatch]);
 
   const data = list.items as ListItem[];
   const metadataIdsKey = useMemo(() => {
