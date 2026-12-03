@@ -14,8 +14,11 @@ export function readMonitorConfig(env) {
   function user(prefix, displayName) {
     const email = env[prefix + '_EMAIL'];
     const password = env[prefix + '_PASSWORD'];
-    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+    if (typeof email !== 'string' || /[\s\p{Cc}\p{Cf}]/u.test(email) ||
         typeof password !== 'string' || !password.trim()) throw new Error('Credentials missing');
+    const [local, domain, extra] = email.split('@');
+    if (!local || !domain || extra !== undefined || !domain.includes('.') ||
+        domain.startsWith('.') || domain.endsWith('.')) throw new Error('Invalid email');
     return { email, password, displayName };
   }
   const userA = user('MONITOR_USER_A', 'Monitor A');
@@ -28,7 +31,7 @@ export function readMonitorConfig(env) {
 // Never emit response bodies, account identifiers, tokens or exception messages.
 export function diagnostic(label, detail = '') {
   const safeLabel = String(label).replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, 160);
-  const match = /^HTTP ([1-5][0-9]{2})(?:\s|$)/.exec(String(detail));
+  const match = /^HTTP ([1-5]\d{2})(?:\s|$)/.exec(String(detail));
   return match ? safeLabel + ' HTTP ' + match[1] : safeLabel;
 }
 
@@ -80,6 +83,11 @@ export function createMonitorTransport(base, fetchImpl, ioImpl) {
     get: (path, token) => request('GET', path, undefined, token),
     patch: (path, body, token) => request('PATCH', path, body, token),
     connectSocket,
-    closeSockets: () => { for (const socket of sockets) socket.disconnect(); sockets.clear(); },
+    closeSockets: () => {
+      for (const socket of sockets) {
+        socket.disconnect();
+      }
+      sockets.clear();
+    },
   };
 }
