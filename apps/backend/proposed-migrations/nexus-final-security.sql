@@ -49,4 +49,11 @@ ALTER TABLE account_cleanup.jobs ADD COLUMN first_sweep_at timestamptz;
 GRANT SELECT (first_sweep_at), UPDATE (first_sweep_at)
   ON account_cleanup.jobs TO nexus_staging_account_cleanup;
 
+-- Discovery must apply the caller's underlying relation ACLs and RLS.
+ALTER VIEW public.v_discoverable_entity SET (security_invoker = true);
+REVOKE ALL ON public.v_discoverable_entity FROM PUBLIC, anon, authenticated, service_role;
+REVOKE SELECT (id, kind, location, location_h3_r4, location_h3_r5, location_h3_r6,
+  location_h3_r7, location_h3_r8, location_h3_r9, location_h3_r10, visibility, meta)
+  ON public.v_discoverable_entity FROM PUBLIC, anon, authenticated, service_role;
+
 COMMIT;

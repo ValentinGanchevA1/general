@@ -1,3 +1,4 @@
+import { ListingsExpiryService } from './modules/listings/listings-expiry.service';
 import { PasswordResetService } from './modules/auth/password-reset.service';
 import { PasswordResetDeliveryError, PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { RekognitionService } from './modules/id-verification/rekognition.service';
@@ -108,6 +109,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     passwordReset=moduleRef.get(PasswordResetService);
     // Keep outbox polling deterministic while exercising its real code and SQL.
     passwordReset.onModuleDestroy();
+    moduleRef.get(ListingsExpiryService).onModuleDestroy();
     const address=(app.getHttpServer() as {address():AddressInfo|string|null}).address();
     if(!address||typeof address==='string')throw new Error('Expected loopback HTTP address');
     origin='http://127.0.0.1:'+address.port;
@@ -339,6 +341,14 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const discovery={viewport,zoom:16,kinds:['event','listing']};
     const visible=await request<DiscoveryResponse>('POST','/discovery/nearby',200,bt,discovery);
     expect(visible.points.filter(p=>p.kind!=='cluster').map(p=>p.id)).toEqual(expect.arrayContaining([event.id,listing.id]));
+    const filteredIds=async(filters:object)=>(await request<DiscoveryResponse>(
+      'POST','/discovery/nearby',200,bt,{...discovery,...filters},
+    )).points.flatMap(point=>point.kind==='cluster'?[]:[point.id]);
+    expect(await filteredIds({topic:'qa-event',rankBy:'newest'})).toContain(event.id);
+    expect(await filteredIds({listingMode:'sell',marketplaceKind:'for_sale',rankBy:'distance'}))
+      .toContain(listing.id);
+    expect(await filteredIds({listingMode:'buy',marketplaceKind:'for_sale'})).not.toContain(listing.id);
+
     // Seed only eligibility-independent fixture data. Reporting and hiding
     // use their actual NestJS routes and the restricted database grants.
     const [review]=await db.query<Array<{id:string}>>(
@@ -513,6 +523,34 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(await queue.runOnce()).toBe('idle');
     expect(mediaCleanup.mock.calls).toEqual([[a.user.id],[a.user.id],[a.user.id]]);
     await request('GET','/worlds',401,at);
+  });
+
+  it('runs the listing expiry job with restricted SQL and real Redis',async()=>{
+    const account=await request<LoginResponse>('POST','/auth/register',201,undefined,
+      {email:'qa-expiry-'+randomUUID()+'@example.invalid',password:'Initial-'+randomUUID(),
+        displayName:'QA Listing Expiry',dateOfBirth:'1990-01-01'});
+    const listing=await request<{id:string}>('POST','/marketplace',201,account.tokens.accessToken,{
+      title:'QA expiry listing',priceCents:100,currency:'EUR',category:'other',
+      marketplaceKind:'for_sale',location:{lat:43.2,lng:27.9},
+    });
+    const [expired]=await db.query<Array<{expires_at:Date}>>(
+      `WITH expired AS (
+        UPDATE listings SET expires_at=now()-interval '1 minute' WHERE id=$1
+        RETURNING expires_at
+      ) SELECT expires_at FROM expired`,[listing.id],
+    );
+    const job=app!.get(ListingsExpiryService);
+    const key=`discovery:listing-expiry:done:${listing.id}:${expired!.expires_at.getTime()}`;
+    expect(await redis!.get(key)).toBeNull();
+    await job.sweep();
+    expect(await redis!.get(key)).toBe('1');
+    const before=await redis!.pexpire(key,30_000);
+    expect(before).toBe(1);
+    await job.sweep();
+    expect(await redis!.pttl(key)).toBeLessThanOrEqual(30_000);
+    expect(await redis!.get(key)).toBe('1');
+    expect(await db.query('SELECT status FROM listings WHERE id=$1',[listing.id])).toEqual([{status:'active'}]);
+    expect(await db.query('SELECT id FROM v_discoverable_entity WHERE id=$1',[listing.id])).toEqual([]);
   });
 
   it('resets credentials through the restricted HTTP and encrypted mail outbox',async()=>{

@@ -37,7 +37,25 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-story-moderation.sql'), 'utf8'));
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-runtime-acl.sql'), 'utf8'));
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3f-privileges.sql'), 'utf8'));
+  // Explicit column grants can survive a table-level REVOKE.
+  await owner.query('GRANT SELECT (location, meta) ON public.v_discoverable_entity TO authenticated');
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/nexus-final-security.sql'), 'utf8'));
+  const { rows: [view] } = await owner.query(`
+    SELECT 'security_invoker=true' = ANY(reloptions) AS invoker,
+      relowner = 'nexus_staging_migrator'::regrole AS expected_owner
+    FROM pg_catalog.pg_class WHERE oid = 'public.v_discoverable_entity'::regclass
+  `);
+  assert.deepEqual(view, {invoker:true, expected_owner:true});
+  // A grant on the view must not bypass the underlying billing column ACLs.
+  await admin.query('BEGIN');
+  try {
+    await admin.query('GRANT SELECT ON public.v_discoverable_entity TO nexus_staging_billing');
+    await admin.query('SET LOCAL ROLE nexus_staging_billing');
+    await assert.rejects(admin.query('SELECT id FROM public.v_discoverable_entity LIMIT 1'), {code:'42501'});
+  } finally {
+    await admin.query('ROLLBACK');
+  }
+
   const { rows: routines } = await owner.query(`
     SELECT p.proname, p.prosecdef, p.proconfig,
       p.proowner = 'nexus_staging_migrator'::regrole AS expected_owner
@@ -54,11 +72,12 @@ async function verifyGate23d(admin,owner,runtimePassword) {
       SELECT has_schema_privilege($1, 'account_cleanup', 'USAGE') AS cleanup_schema,
         has_function_privilege($1, 'public.nexus_remove_owned_story(uuid)', 'EXECUTE') AS story_remove,
         has_function_privilege($1, 'public.nexus_expire_stories()', 'EXECUTE') AS story_expire,
+        has_any_column_privilege($1, 'public.v_discoverable_entity', 'SELECT') AS discovery_read,
         has_table_privilege($1, 'account_cleanup.jobs', 'SELECT') AS cleanup_read,
         has_column_privilege($1, 'public.user_id_verifications', 'selfie_url', 'SELECT') AS id_read,
         has_column_privilege($1, 'public.content_abuse_reports', 'status', 'UPDATE') AS moderate
     `, [role]);
-    assert.deepEqual(acl, {cleanup_schema:false, story_remove:false, story_expire:false, cleanup_read:false, id_read:false, moderate:false});
+    assert.deepEqual(acl, {cleanup_schema:false, story_remove:false, story_expire:false, discovery_read:false, cleanup_read:false, id_read:false, moderate:false});
   }
   // Sequence increments survive rollback, so the first real enqueue fails exactly once.
   await owner.query(`
