@@ -93,7 +93,8 @@ describe('S3Service mediaReadUrl', () => {
 
   it('fails cleanup on a partial batch delete so the remaining objects are retried', async () => {
     const service = new S3Service();
-    const client = jest.mocked(S3Client).mock.results[0]?.value as { send: jest.Mock };
+    const client = jest.mocked(S3Client).mock.results[0]?.value as { send: jest.Mock } | undefined;
+    if (!client) throw new Error('Expected the mocked S3 client to be constructed');
     const key = `avatars/${ownerId}/avatar.jpg`;
     const signal = new AbortController().signal;
     client.send

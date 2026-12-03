@@ -59,15 +59,17 @@ GRANT SELECT (user_id, available_at, lease_token, lease_until, attempts),
 -- transitions behind the moderation identity even on that shared column.
 CREATE FUNCTION account_cleanup.protect_verification_level() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $$
+DECLARE
+  moderation_levels CONSTANT text[] := ARRAY['selfie', 'id'];
 BEGIN
   IF current_user = 'nexus_staging_runtime' THEN
     IF TG_OP = 'INSERT' THEN
-      IF NEW.verification_level::text IN ('selfie', 'id') THEN
+      IF NEW.verification_level::text = ANY(moderation_levels) THEN
         RAISE EXCEPTION 'Restricted verification transition' USING ERRCODE = '42501';
       END IF;
     ELSIF NEW.verification_level IS DISTINCT FROM OLD.verification_level
-      AND (NEW.verification_level::text IN ('selfie', 'id')
-           OR OLD.verification_level::text IN ('selfie', 'id')) THEN
+      AND (NEW.verification_level::text = ANY(moderation_levels)
+           OR OLD.verification_level::text = ANY(moderation_levels)) THEN
       RAISE EXCEPTION 'Restricted verification transition' USING ERRCODE = '42501';
     END IF;
   END IF;
