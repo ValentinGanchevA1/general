@@ -22,6 +22,6 @@ import { PasswordResetService } from './password-reset.service';
   ],
   providers: [AuthService, JwtStrategy, JwtAuthGuard, AdultEligibilityService, PasswordResetMailer, PasswordResetService],
   controllers: [AuthController],
-  exports: [JwtModule, AuthService, JwtAuthGuard, AdultEligibilityService],
+  exports: [JwtModule, AuthService, JwtAuthGuard, AdultEligibilityService, PasswordResetMailer],
 })
 export class AuthModule {}
