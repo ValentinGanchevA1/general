@@ -52,7 +52,7 @@ function createStyles(colors: ThemeColors) {
  * Presentation only. Renders the authenticated EventDetail state and offers
  * no RSVP/visibility side effects. World palettes will flow via useAppTheme.
  */
-export function PortalEntryBanner({ state, currentRsvp }: Props): React.JSX.Element {
+export function PortalEntryBanner({ state, currentRsvp }: Readonly<Props>): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   return (

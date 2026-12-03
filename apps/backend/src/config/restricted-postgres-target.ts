@@ -11,7 +11,7 @@ export function validateRestrictedTarget(runtimeRaw: string, workerRaw: string, 
     if (!['postgres:', 'postgresql:'].includes(worker.protocol) ||
         worker.protocol !== runtime.protocol || worker.hostname !== runtime.hostname ||
         (worker.port || '5432') !== (runtime.port || '5432') || worker.pathname !== runtime.pathname ||
-        workerRaw.includes('#') || runtimeRaw.includes('#') || !worker.hostname || worker.pathname === '/' || !worker.pathname || !password || /[\s\u0000]/.test(password) || password === decodeURIComponent(runtime.password) ||
+        workerRaw.includes('#') || runtimeRaw.includes('#') || !worker.hostname || worker.pathname === '/' || !worker.pathname || !password || (/\s/.test(password) || password.includes(String.fromCharCode(0))) || password === decodeURIComponent(runtime.password) ||
         user !== role + suffix || user === runtimeUser ||
         (pooler && !/^[a-z0-9]{20}$/.test(suffix.slice(1))) ||
         worker.searchParams.getAll('sslmode').length > 1 ||

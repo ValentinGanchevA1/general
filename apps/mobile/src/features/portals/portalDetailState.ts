@@ -170,11 +170,12 @@ export function resolvePortalRsvpFailure(error: unknown): PortalRsvpFailure {
     };
   }
   if (statusCode === 409) {
-    const message = code === 'event.ended'
-      ? 'This event has ended. RSVP changes are unavailable.'
-      : code === 'event.full'
-        ? 'This event is at capacity. Refresh to check availability.'
-        : 'Event availability has changed. Refresh before responding.';
+    let message = 'Event availability has changed. Refresh before responding.';
+    if (code === 'event.ended') {
+      message = 'This event has ended. RSVP changes are unavailable.';
+    } else if (code === 'event.full') {
+      message = 'This event is at capacity. Refresh to check availability.';
+    }
     return { message, accessLost: false, requiresRefresh: true, statusCode };
   }
   return {

@@ -19,6 +19,11 @@ describe('standalone cleanup target offline preflight', () => {
     valid + '?sslmode=verify-full&sslmode=verify-full',
     valid + '?options=-crole%3Dpostgres',
     valid + '#',
+    valid.replace('fixture', 'fixture%00secret'),
+    valid.replace('fixture', 'fixture%20secret'),
+    valid.replace('fixture', 'fixture%09secret'),
+    valid.replace('fixture', 'fixture' + String.fromCharCode(1)),
+    valid.replace('fixture', 'fixture\nsecret'),
   ])('rejects a mismatched fixture target', (raw) => {
     expect(() => resolveAccountCleanupTarget(raw, {}))
       .toThrow(/^Rejected account cleanup target \(details redacted\)$/);

@@ -139,7 +139,7 @@ function resolveCandidate(
   savedWorld: WorldModeId | null,
 ): WorldModeId | null {
   if (!fusionReady) return null;
-  if (draft != null && draft.ownerId === userId) return draft.discoveryWorld;
+  if (draft?.ownerId === userId) return draft.discoveryWorld;
   return savedWorld;
 }
 
@@ -312,7 +312,7 @@ function applyButtonLabel(model: FusionModel): string {
   return 'Apply Fusion';
 }
 
-function FusionPair({ model, styles, colors }: FusionSectionProps): React.JSX.Element {
+function FusionPair({ model, styles, colors }: Readonly<FusionSectionProps>): React.JSX.Element {
   const { appearanceWorld, appearancePalette, secondary, discoveryPalette } = model;
   return (
     <View style={styles.card}>
@@ -390,7 +390,7 @@ function FusionOptions({ model, styles, colors, selectWorld }: FusionSectionProp
   );
 }
 
-function FusionPreview({ model, styles, colors }: FusionSectionProps): React.JSX.Element {
+function FusionPreview({ model, styles, colors }: Readonly<FusionSectionProps>): React.JSX.Element {
   const { appearanceWorld, appearancePalette, secondary, discoveryPalette, preview } = model;
   return (
     <View style={styles.card} testID="fusion-preview">

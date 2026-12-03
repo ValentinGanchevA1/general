@@ -133,19 +133,18 @@ export function EventDetailScreen(): React.JSX.Element {
       if (portalEntry) refreshPortal();
       else refresh();
     } catch (err) {
-      if (portalEntry) {
-        const failure = resolvePortalRsvpFailure(err);
-        if (failure.accessLost) {
-          // Immediately hide cached event metadata when mutation authorization
-          // says the viewer no longer has access, not just on the next GET.
-          setPortalAccessFailureCode(failure.statusCode ?? 404);
-        } else {
-          setRsvpError(failure.message);
-          if (failure.requiresRefresh) {
-            setPortalAsOf(Date.now());
-            refresh();
-          }
-        }
+      if (!portalEntry) return;
+      const failure = resolvePortalRsvpFailure(err);
+      if (failure.accessLost) {
+        // Immediately hide cached event metadata when mutation authorization
+        // says the viewer no longer has access, not just on the next GET.
+        setPortalAccessFailureCode(failure.statusCode ?? 404);
+        return;
+      }
+      setRsvpError(failure.message);
+      if (failure.requiresRefresh) {
+        setPortalAsOf(Date.now());
+        refresh();
       }
     } finally {
       setRsvpBusy(false);
@@ -180,27 +179,31 @@ export function EventDetailScreen(): React.JSX.Element {
     const unavailable = resolvePortalLoadPresentation(
       portalAccessFailureCode == null ? error : { statusCode: portalAccessFailureCode },
     );
+    let content: React.JSX.Element;
+    if (portalAccessFailureCode == null && (loading || (portalEntry && !event && error == null))) {
+      content = <ActivityIndicator color={colors.primary} />;
+    } else if (portalEntry) {
+      const retryProps = unavailable.canRetry
+        ? { actionLabel: resolveNexaRetryActionLabel('event'), onAction: refreshPortal }
+        : {};
+      content = (
+        <EmptyState
+          variant="plain"
+          icon="shield-alert-outline"
+          title={unavailable.title}
+          body={unavailable.body}
+          {...retryProps}
+        />
+      );
+    } else if (error != null) {
+      content = <EmptyState variant="plain" icon="alert-circle-outline" title="Couldn't load event" body="Check your connection and try again." actionLabel={resolveNexaRetryActionLabel('event')} onAction={refresh} />;
+    } else {
+      content = <EmptyState variant="plain" icon="calendar-remove" title="Event not found" body="This event may have been removed or the link is invalid." />;
+    }
     return (
       <View style={styles.container}>
         <ScreenHeader title={portalEntry ? 'Portal' : 'Event'} />
-        <View style={[styles.container, styles.center]}>
-          {portalAccessFailureCode == null && (loading || (portalEntry && !event && error == null))
-            ? <ActivityIndicator color={colors.primary} /> : portalEntry ? (
-            <EmptyState
-              variant="plain"
-              icon="shield-alert-outline"
-              title={unavailable.title}
-              body={unavailable.body}
-              {...(unavailable.canRetry
-                ? { actionLabel: resolveNexaRetryActionLabel('event'), onAction: refreshPortal }
-                : {})}
-            />
-          ) : error != null ? (
-            <EmptyState variant="plain" icon="alert-circle-outline" title="Couldn't load event" body="Check your connection and try again." actionLabel={resolveNexaRetryActionLabel('event')} onAction={refresh} />
-          ) : (
-            <EmptyState variant="plain" icon="calendar-remove" title="Event not found" body="This event may have been removed or the link is invalid." />
-          )}
-        </View>
+        <View style={[styles.container, styles.center]}>{content}</View>
       </View>
     );
   }

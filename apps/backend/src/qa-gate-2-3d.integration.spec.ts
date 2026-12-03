@@ -440,12 +440,12 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(mediaCleanup).not.toHaveBeenCalled();
     await request('DELETE','/users/me',204,at,{confirm:'DELETE',password});
     expect(mediaCleanup).not.toHaveBeenCalled();
-    expect((await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).length).toBe(0);
-    expect((await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).length).toBe(1);
-    expect((await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).length).toBe(0);
+    expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toHaveLength(0);
+    expect(await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).toHaveLength(1);
+    expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toHaveLength(0);
     expect((await moderator.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
-    expect((await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).length).toBe(0);
-    expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(0);
+    expect(await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).toHaveLength(0);
+    expect(await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).toHaveLength(0);
     const state=()=>cleanup.query<Array<{user_id:string; attempts:number}>>(
       'SELECT user_id,attempts FROM account_cleanup.jobs WHERE user_id=$1',[a.user.id]);
     expect(await state()).toEqual([{user_id:a.user.id,attempts:0}]);

@@ -56,9 +56,15 @@ async function verifyLocation(runtime, conversationId, sharerId) {
   )).rowCount, 0);
 }
 
+function compareUuid(left, right) {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
 async function verifyDm(runtime, a, b) {
   // Canonical UUID strings use ASCII order, matching PostgreSQL UUID ordering.
-  const ids = [a, b].sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
+  const ids = [a, b].sort(compareUuid);
   const { rows: [conversation] } = await runtime.query(
     "INSERT INTO public.conversations (participant_ids,kind) VALUES ($1::uuid[],'dm') RETURNING id", [ids],
   );
@@ -68,7 +74,7 @@ async function verifyDm(runtime, a, b) {
   );
   assert.deepEqual(members.rows.map(row => row.user_id), ids);
   const c = await fixtureUser(runtime);
-  const replacement = [a,c].sort((left,right) => left < right ? -1 : left > right ? 1 : 0);
+  const replacement = [a,c].sort(compareUuid);
   await runtime.query('UPDATE public.conversation_members SET muted=true WHERE conversation_id=$1 AND user_id=$2',[conversation.id,b]);
   await runtime.query('UPDATE public.conversations SET participant_ids=$2::uuid[] WHERE id=$1',[conversation.id,replacement]);
   const active = async () => (await runtime.query('SELECT user_id FROM public.conversation_members WHERE conversation_id=$1 AND left_at IS NULL ORDER BY user_id',[conversation.id])).rows.map(row=>row.user_id);
