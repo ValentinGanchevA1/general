@@ -74,7 +74,7 @@ import { shouldUseSocketIoRedisAdapter } from './socket-io-redis.config';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
 import { corsOrigins } from '../common/cors-origins';
 
-interface RealtimeInterServerEvents {
+export interface RealtimeInterServerEvents {
   'auth:session-changed': (subject: string) => void;
 }
 
