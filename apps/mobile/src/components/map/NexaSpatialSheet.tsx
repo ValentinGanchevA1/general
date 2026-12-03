@@ -16,7 +16,7 @@ import { fontSize, radius, spacing, useAppTheme } from '@/theme';
 import {
   resolveNexaSpatialSheetVisual,
   type NexaSpatialSheetKind,
-} from './nexaSpatialSheet';
+} from './nexaSpatialSheetModel';
 
 const NEXA_SPATIAL_IDENTITY_ARRIVAL_MS = 180;
 

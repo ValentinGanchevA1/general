@@ -11,6 +11,7 @@ import { scrubSentryPayload } from '@g88/shared';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { DiscoveryHttpDiagnosticsService } from './common/discovery-http-diagnostics.service';
 import { assertProductionCorsOrigins, corsOrigins } from './common/cors-origins';
+import { RedisReadinessService } from './config/redis-readiness.service';
 import { RedisIoAdapter } from './realtime/redis-io.adapter';
 import { shouldUseSocketIoRedisAdapter } from './realtime/socket-io-redis.config';
 import { configureDatabaseUrl } from '../scripts/preview-db-guard';
@@ -60,6 +61,7 @@ async function bootstrap(): Promise<void> {
     const redisIoAdapter = new RedisIoAdapter(app);
     await redisIoAdapter.connectToRedis();
     app.useWebSocketAdapter(redisIoAdapter);
+    app.get(RedisReadinessService).setAdapterProbe(() => redisIoAdapter.isRedisReady());
     logger.log('Socket.IO Redis adapter enabled');
   } else {
     const message = 'Socket.IO Redis adapter disabled; realtime rooms are process-local';

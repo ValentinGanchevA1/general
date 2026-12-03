@@ -18,7 +18,7 @@ import type { DiscoveryPoint, EntityPoint } from '@g88/shared';
 import type { RootStackParamList } from '@/navigation/AppNavigator';
 import { useUserLocation } from '@/features/location/useUserLocation';
 import { fontSize, radius, spacing, useAppTheme } from '@/theme';
-import { formatNexaSpatialDistance } from './nexaSpatialSheet';
+import { formatNexaSpatialDistance } from './nexaSpatialSheetModel';
 import { NEXA_MAP_CHROME_PROTOTYPE_ENABLED } from '@/features/map/mapChromePrototype';
 
 /** Header + avatar row + panel spacing. */
