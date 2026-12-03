@@ -258,3 +258,23 @@ Candidate [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) at `bc
 - Open for overall sign-off. Classify the six SonarCloud issues, complete the remaining C2 security acceptance items and obtain the C3–C6 target, provider and recovery evidence listed above. The two-node result covers block revocation with healthy disposable Redis. Provider parity and distributed failure modes remain open.
 
 **Decision. STG-04J-C2 has scoped disposable verification. Overall approval remains open and STG-05 remains blocked.**
+
+## STG-04J-C2 source-to-column runtime ACL review — 2026-12-03
+
+[Run 47061386495](https://github.com/ValentinGanchevA1/general/actions/runs/47061386495/job/144097470285) passed for #1228 at `c40a086d34faea25964ce2afd71f6a1a3bd70b5e`. [The exact-head SonarCloud Quality Gate](https://github.com/ValentinGanchevA1/general/runs/144097860029) passed with five annotations. Four flag repeated literals in migration 0077 and one flags a Jest length assertion. The migration remains pinned to the reviewed SHA-256 manifest. The job logged `accountTransactionRollbackVerified` and `intermediateQueueRollbackVerified` as true. The runtime received SQLSTATE 42501 for reading `refresh_tokens.created_at`, updating `token_hash` or `auth_version`, and inserting an explicit `id`.
+
+| Relation | Reviewed source and disposable ACL |
+| --- | --- |
+| `users` | `AuthService` and `PasswordResetService` use explicit credential, verification and epoch columns. `UsersService`, `PresenceService` and discovery use the profile, visibility and location columns. Dynamic discovery SQL reads the H3 resolution selected for each query, including the resolutions written by presence. ID verification, subscriptions and stories use their respective status, customer lookup and suspension columns. The disposable ACL now grants explicit SELECT columns, denies reading the write-only `stripe_subscription_id`, and retains its UPDATE for `SubscriptionsService`. Existing denials for identity and deletion-field writes remain covered. |
+| `user_id_verifications` | `IdVerificationService` inserts submission evidence and recognition results, reads status and admin detail projections, and updates the review decision fields. The deletion fixture sets `reviewed_by` with the existing UPDATE privilege. Runtime INSERT on `reviewed_by` is denied, along with evidence mutation and reads of `updated_at`. |
+| `content_abuse_reports` | `ContentReportsService` inserts the reporter, target and reason and can promote the reason on conflict. Queue reads and moderation decisions use explicit status and review columns. The rehearsal exercises submission, promotion, queue lookup and review through the service. Negative checks cover review-note reads, target and reporter rewrites, and inserting a moderation status. |
+
+The shared runtime identity still serves authentication and moderation queries. A separate moderation role, full endpoint coverage for verification, and provider effective ACL evidence remain open. The report rehearsal calls the service directly to test its SQL with the restricted runtime role. The verification fixture exercises the restricted grant and reviewer-removal path using synthetic evidence.
+
+The ACL changes landed in `ce374cba`. [Run 47099236188](https://github.com/ValentinGanchevA1/general/actions/runs/47099236188) passed its database rehearsal and failed in the separate Redis subscriber-loss test during shutdown. Commit `bce87b91` restores the disposable subscriber before teardown. Its [full rehearsal](https://github.com/ValentinGanchevA1/general/actions/runs/47099361559) passed. Follow-up `15c1a95a27a96cec25c85dc4149f045f6df2bebc` also asserts restored Redis fanout and continued revocation.
+
+[Final rehearsal 47099488897](https://github.com/ValentinGanchevA1/general/actions/runs/47099488897/job/144229170332) passed for `15c1a95a` with 1,503 column checks, 34 negative SQL checks and 82 Jest tests across six suites. Both rollback markers and all seven application outbox markers passed. The job independently recomputed the 72-file SHA-256 manifest on checkout `3aa87a3d677aafb2948be944e29b8bc6d4b6ce59` as `20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a`. Offline isolation, build regression and Web Preview CI passed at the same head.
+
+[The exact-head SonarCloud Quality Gate](https://github.com/ValentinGanchevA1/general/runs/144229730279) passed with six annotations. They flag four repeated-literal findings in migration 0077, a Jest length assertion and cognitive complexity in `UsersService`. Their disposition remains open for C2 sign-off.
+
+**Decision. STG-05 remains blocked. STG-04J-C2 has scoped disposable verification. Overall approval and C3–C6 remain open.**
