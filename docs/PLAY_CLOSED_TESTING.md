@@ -3,7 +3,7 @@
 **Public display name:** NEXUS  
 **Android package / applicationId:** `com.g88` *(compatibility identifier; intentionally unchanged)*  
 **targetSdk:** 36 · **minSdk:** 24  
-**versionName (About):** 1.0.0 · **gradle versionName:** 1.0.0 · **versionCode:** CI `github.run_number`  
+**versionName (About):** 1.0.0 · **gradle versionName:** 1.0.0 · **versionCode:** explicit workflow override or `github.run_number` fallback  
 **AAB workflow:** `.github/workflows/android-release.yml` (`workflow_dispatch` + `v*` tags)
 
 **AAB upload safety (PR #1072):** `v*` tag pushes **build only** even if the Play service-account secret exists. Upload requires a human-triggered `workflow_dispatch` run with `publish=true` and available `PLAY_SERVICE_ACCOUNT_JSON`. Default `publish=false` creates an AAB artifact without changing Play. The workflow verifies an actual JAR signature and rejects Android Debug certificates, but you must still compare the actual upload certificate SHA-256 against **Play Console → App integrity** before any rollout. Do not use automated publishing merely to finish the Play setup checklist.
@@ -13,9 +13,7 @@
 The product is suitable for a small closed track after the operational and
 on-device QA gates below. Public production rollout remains a separate decision.
 
-The current app still routes **Terms of Service** to the Privacy Policy URL.
-That temporary state may be tolerated only during internal/closed testing while
-issue #592 is under legal review. It is a **P1 production release blocker**.
+The [mobile configuration](../apps/mobile/src/constants/app.ts) uses separate Terms and Privacy URLs. Issue #592 tracks production acceptance. Verify the approved Terms content and both links from the selected build.
 
 ## Already in repo
 
@@ -24,12 +22,12 @@ issue #592 is under legal review. It is a **P1 production release blocker**.
 | Public mobile identity | **NEXUS** |
 | applicationId / namespace `com.g88` | Retained intentionally for compatibility |
 | Signed AAB pipeline | Workflow present; requires release secrets |
-| versionCode override | CI run number |
+| versionCode override | Explicit workflow input or run number fallback. Check against the highest version code already uploaded to Play. |
 | targetSdk 36 | OK |
 | Foreground location + notification declarations | Present |
 | In-app Privacy screen | Present |
 | Hosted privacy URL | `https://g88-legal.onrender.com/privacy` *(legacy host name; public copy is NEXUS-branded)* |
-| Auth legal links | Present; Terms remains temporarily routed to Privacy until #592 |
+| Auth legal links | Distinct `/terms/` and `/privacy/` paths in source. Verify both on the candidate build. |
 | In-app account deletion | Present — Settings → Delete account |
 | NEXUS Visual System v2 | Merged |
 | NEXUS launch / spatial handoff v3 | Merged |
@@ -44,7 +42,7 @@ issue #592 is under legal review. It is a **P1 production release blocker**.
 | 3 | **Data Safety** | Complete from current architecture/policy; do not infer from branding docs alone |
 | 4 | **Store listing assets** | NEXUS feature graphic, 512×512 icon, ≥2 current phone screenshots, short + full description |
 | 5 | **Privacy policy** | Confirm hosted policy is public, current, and visibly NEXUS-branded |
-| 6 | **Terms / #592** | Closed testing may continue while reviewed. **Production NO-GO** until a dedicated NEXUS `/terms` document is live and `TERMS_OF_SERVICE_URL` no longer points to `/privacy` |
+| 6 | **Terms / #592** | Closed testing may continue while reviewed. **Production NO-GO** until approved Terms are reachable and pass the version and SHA-256 checks |
 | 7 | **Backend migrations / production env** | Confirm all migrations required by enabled tester features are applied |
 | 8 | **Content rating / target audience** | Complete Play Console declarations truthfully |
 | 9 | **Closed tester access** | Configure email list or Google Group and opt-in link |
@@ -91,10 +89,11 @@ checked for:
 
 - Physical-device launch timing / optical centering cannot be signed off from source or APK inspection alone.
 - Play Store screenshots and feature graphics must reflect the current NEXUS UI, not legacy G88 screens.
-- **#592 remains a P1 production blocker:** the control labeled `Terms of Service` must not ship to production while it resolves to Privacy Policy content.
+- **#592 remains a P1 production blocker:** verify that the candidate opens the approved Terms and that the production legal gate passes.
 - The technical identifiers `com.g88`, `@g88/*`, storage keys and legacy service host names are **not** reasons to block the visual migration; renaming them is a separate compatibility project.
 
 **Decision:** closed testing becomes **GO** only after the Play operational gates and
 issue #580 physical-device pass are complete. Production remains **NO-GO** until
 #592 is resolved, legal/store declarations match the production build, and broader
 release QA is complete.
+

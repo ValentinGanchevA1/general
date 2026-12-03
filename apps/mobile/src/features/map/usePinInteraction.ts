@@ -2,7 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useMachine} from '@xstate/react';
 
 import type {EntityPoint, VerificationLevel} from '@g88/shared';
-import {formatNexaSpatialDistance} from '@/components/map/nexaSpatialSheet';
+import {formatNexaSpatialDistance} from '@/components/map/nexaSpatialSheetModel';
 import {nexaHaptics} from '@/haptics/nexaHaptics';
 import {
   peekPendingMapFocus,

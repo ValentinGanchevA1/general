@@ -402,7 +402,7 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
     try {
       await db.initialize();
       // These tables exist only in the isolated CI database, not production.
-      await db.query('CREATE TABLE users (id uuid PRIMARY KEY, deleted_at timestamptz)');
+      await db.query('CREATE TABLE users (id uuid PRIMARY KEY, deleted_at timestamptz, auth_version integer NOT NULL DEFAULT 0)');
       await db.query("CREATE TABLE conversations (id uuid PRIMARY KEY, kind text NOT NULL, participant_ids uuid[] NOT NULL DEFAULT ARRAY[]::uuid[])");
       await db.query(
         'CREATE TABLE conversation_members (conversation_id uuid NOT NULL REFERENCES conversations(id), '

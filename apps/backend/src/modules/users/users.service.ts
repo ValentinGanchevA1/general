@@ -161,8 +161,8 @@ export class UsersService {
       });
     }
 
-    const rows = await this.db.query<{ id: string; password_hash: string | null }[]>(
-      `SELECT id, password_hash FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+    const rows = await this.db.query<{ id: string; password_hash: string | null; auth_version: number }[]>(
+      `SELECT id, password_hash, auth_version FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
       [userId],
     );
     const user = rows[0];
@@ -178,21 +178,27 @@ export class UsersService {
       }
     }
 
-    try {
-      await this.presence.markOffline(userId);
-    } catch {
-      /* presence is TTL'd */
-    }
-    try {
-      await this.s3.deleteUserObjects(userId);
-    } catch {
-      /* swept later */
-    }
-
     const runner = this.db.createQueryRunner();
     await runner.connect();
     await runner.startTransaction();
     try {
+      // Password reset takes the same user-row lock before changing credentials.
+      // Compare the verified snapshot under lock, not a second unlocked lookup.
+      const locked = await runner.manager.query<Array<{ password_hash: string | null; auth_version: number }>>(
+        `SELECT password_hash, auth_version FROM users
+         WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+        [userId],
+      );
+      const current = locked[0];
+      if (!current) {
+        throw new NotFoundException({ code: 'account.not_found', message: 'Account not found' });
+      }
+      if (current.auth_version !== user.auth_version || current.password_hash !== user.password_hash) {
+        throw new UnauthorizedException({
+          code: 'account.credentials_changed',
+          message: 'Account credentials changed. Please authenticate again before deleting your account.',
+        });
+      }
       await runner.query(`DELETE FROM conversations WHERE $1 = ANY(participant_ids)`, [userId]);
       await runner.query(`DELETE FROM users WHERE id = $1`, [userId]);
       await runner.commitTransaction();
@@ -201,6 +207,19 @@ export class UsersService {
       throw err;
     } finally {
       await runner.release();
+    }
+
+    // Do not remove media or external presence before the database commit.
+    // Cleanup remains best-effort until the durable deletion outbox is implemented.
+    try {
+      await this.presence.markOffline(userId);
+    } catch {
+      /* presence is TTL'd */
+    }
+    try {
+      await this.s3.deleteUserObjects(userId);
+    } catch {
+      /* durable cleanup/retry is a separate release gate */
     }
   }
 

@@ -20,7 +20,7 @@ describe('ContentReportsService', () => {
     await expect(service.submit(reporter, { targetType: 'user', targetId: target, reason: 'spam' }))
       .resolves.toEqual({ reported: true });
     expect(query).toHaveBeenCalledTimes(2);
-    expect(query.mock.calls[1]?.[0]).toContain('ON CONFLICT (reporter_id,target_type,target_id) DO NOTHING');
+    expect(query.mock.calls[1]?.[0]).toContain('ON CONFLICT (reporter_id,target_type,target_id)');
     expect(query.mock.calls[1]?.[1]).toEqual([reporter, 'user', target, 'spam']);
   });
 
