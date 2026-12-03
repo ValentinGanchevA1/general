@@ -61,6 +61,10 @@ function validate(raw, backend, required = expected) {
 }
 
 function main() {
+  const checkoutSha = process.env.GITHUB_SHA;
+  if (!checkoutSha || !/^[0-9a-f]{40}$/i.test(checkoutSha)) {
+    throw new Error('Expected the checkout SHA in GITHUB_SHA');
+  }
   const backend = path.resolve(__dirname, '..');
   const dir = path.join(backend, 'coverage/security');
   const target = path.join(dir, 'lcov.info');
@@ -70,7 +74,7 @@ function main() {
   fs.writeFileSync(target, result.lcov);
   const evidence = {
     scope: 'targeted backend security unit tests; not full repository or integration coverage',
-    checkoutSha: require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'], { cwd: backend, encoding: 'utf8' }).trim(),
+    checkoutSha,
     pullRequestHead: process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.GITHUB_EVENT_PATH
       ? JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')).pull_request?.head?.sha ?? null : null,
     files: result.files, lines: { total: result.total, covered: result.covered, percent: 100 * result.covered / result.total },
