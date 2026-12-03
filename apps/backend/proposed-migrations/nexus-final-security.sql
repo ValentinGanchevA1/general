@@ -55,5 +55,17 @@ REVOKE ALL ON public.v_discoverable_entity FROM PUBLIC, anon, authenticated, ser
 REVOKE SELECT (id, kind, location, location_h3_r4, location_h3_r5, location_h3_r6,
   location_h3_r7, location_h3_r8, location_h3_r9, location_h3_r10, visibility, meta)
   ON public.v_discoverable_entity FROM PUBLIC, anon, authenticated, service_role;
+REVOKE SELECT ON public.v_discoverable_entity FROM nexus_staging_runtime;
+GRANT SELECT (id, kind, location, location_h3_r4, location_h3_r5, location_h3_r6,
+  location_h3_r7, location_h3_r8, location_h3_r9, location_h3_r10, visibility, meta)
+  ON public.v_discoverable_entity TO nexus_staging_runtime;
+
+GRANT USAGE ON SCHEMA public TO nexus_staging_analytics_privacy;
+GRANT SELECT (id, provider, kind, subject_hash, cutoff_at, status, next_attempt_at,
+    created_at, updated_at, submission_id, attempts, provider_request_id, submitted_at),
+  INSERT (provider, kind, cutoff_at),
+  UPDATE (status, attempts, next_attempt_at, updated_at, provider_request_id,
+    submitted_at, completed_at, last_error)
+  ON public.analytics_external_deletion_requests TO nexus_staging_analytics_privacy;
 
 COMMIT;

@@ -1,3 +1,5 @@
+import { PostHogPrivacyService } from './modules/analytics/posthog-privacy.service';
+import { AnalyticsPrivacyDatabase } from './config/analytics-privacy-database';
 import { ListingsExpiryService } from './modules/listings/listings-expiry.service';
 import { PasswordResetService } from './modules/auth/password-reset.service';
 import { PasswordResetDeliveryError, PasswordResetMailer } from './modules/auth/password-reset-mailer';
@@ -39,6 +41,8 @@ const safe=process.env.GITHUB_ACTIONS==='true' && optedIn
   && safeDb(process.env.ACCOUNT_DELETION_DATABASE_URL,'nexus_staging_deletion_worker')
   && safeDb(process.env.MODERATION_DATABASE_URL,'nexus_staging_moderation')
   && safeDb(process.env.STORY_OPERATIONS_DATABASE_URL,'nexus_staging_story_operations')
+  && safeDb(process.env.ANALYTICS_PRIVACY_DATABASE_URL,'nexus_staging_analytics_privacy')
+  && process.env.ANALYTICS_PRIVACY_REQUIRE_RESTRICTED_ROLE==='true'
   && safeDb(process.env.BILLING_DATABASE_URL,'nexus_staging_billing')
   && safeDb(process.env.ACCOUNT_CLEANUP_DATABASE_URL,'nexus_staging_account_cleanup')
   && process.env.REDIS_URL==='redis://127.0.0.1:6379/15'
@@ -110,6 +114,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     // Keep outbox polling deterministic while exercising its real code and SQL.
     passwordReset.onModuleDestroy();
     moduleRef.get(ListingsExpiryService).onModuleDestroy();
+    moduleRef.get(PostHogPrivacyService).onModuleDestroy();
     const address=(app.getHttpServer() as {address():AddressInfo|string|null}).address();
     if(!address||typeof address==='string')throw new Error('Expected loopback HTTP address');
     origin='http://127.0.0.1:'+address.port;
@@ -154,6 +159,55 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect({path,status:response.status}).toEqual({path,status});
     return (status===204?undefined:JSON.parse(response.body)) as T;
   }
+
+  it('claims and reconciles analytics deletions through the separate restricted role',async()=>{
+    const privacy=app!.get(PostHogPrivacyService);
+    const queue=await app!.get(AnalyticsPrivacyDatabase).get();
+    await expect(db.query('SELECT id FROM analytics_external_deletion_requests')).rejects.toMatchObject({code:'42501'});
+    await expect(db.query('UPDATE analytics_external_deletion_requests SET status=status WHERE false'))
+      .rejects.toMatchObject({code:'42501'});
+    await expect(queue.query('SELECT email FROM users')).rejects.toMatchObject({code:'42501'});
+    await expect(queue.query('DELETE FROM analytics_external_deletion_requests WHERE false'))
+      .rejects.toMatchObject({code:'42501'});
+
+    const cutoff=new Date('2001-01-02T00:00:00Z');
+    await privacy.enqueueRetentionDeletion(cutoff);
+    const state=async()=> (await queue.query<Array<{
+      status:string; attempts:number; submission_id:string;
+    }>>('SELECT status,attempts,submission_id FROM analytics_external_deletion_requests WHERE cutoff_at=$1',[cutoff]))[0];
+    const pending=await state();
+    expect(pending).toMatchObject({status:'queued',attempts:0});
+    const providerId=randomUUID();
+    const env={
+      POSTHOG_PRIVACY_ENABLED:'true',POSTHOG_DELETION_QUERY_VERIFIED:'true',
+      POSTHOG_PERSONAL_API_KEY:'synthetic-fixture',POSTHOG_PROJECT_ID:'fixture',
+      POSTHOG_APP_HOST:'http://127.0.0.1:1',
+    };
+    const previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
+    const fetchMock=jest.spyOn(globalThis,'fetch')
+      .mockRejectedValueOnce(new Error('Synthetic connection lost after submission'))
+      .mockResolvedValueOnce(Response.json({results:[{id:providerId,submission_id:pending!.submission_id}]}))
+      .mockResolvedValueOnce(Response.json({id:providerId,status:'completed'}));
+    try {
+      Object.assign(process.env,env);
+      await privacy.processPending();
+      expect(await state()).toMatchObject({status:'failed',attempts:1});
+      expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+      await queue.query('UPDATE analytics_external_deletion_requests SET next_attempt_at=now() WHERE cutoff_at=$1',[cutoff]);
+      await privacy.processPending();
+      expect(await state()).toMatchObject({status:'submitted',attempts:2});
+      expect(String(fetchMock.mock.calls[1]?.[0])).toContain('offset=0');
+      await privacy.processPending();
+      expect(await state()).toMatchObject({status:'completed',attempts:2});
+      expect(fetchMock.mock.calls.map(([,options])=>options?.method??'GET')).toEqual(['POST','GET','GET']);
+    } finally {
+      fetchMock.mockRestore();
+      for(const [key,value] of Object.entries(previous)){
+        if(value===undefined)delete process.env[key];
+        else process.env[key]=value;
+      }
+    }
+  });
 
   it('registers, logs in, discovers, chats, RSVPs, trades, blocks and deletes via the worker',async()=>{
     const password='QaFixture-'+randomUUID();

@@ -35,14 +35,14 @@ Apply in this order, only after the staging database change approval.
 1. Reconcile pre-existing owners, schema privileges, defaults and baseline runtime ACL to the separately reviewed staging manifest. Compare Gate 2.3C's manifest and the reviewed runtime extension/deletion grants to the actual catalog. The disposable stages are reference inputs. Stop if staging does not match the reviewed starting state.
 2. Apply `gate-2-3e-account-cleanup.sql` as approved owner. Verify schema ownership and job privileges.
 3. Apply `gate-2-3e-story-moderation.sql`, then `gate-2-3e-runtime-acl.sql`. Verify story trigger behavior and role boundaries.
-4. Apply `gate-2-3f-privileges.sql`, then `nexus-final-security.sql` from the exact candidate. Verify story routine signatures, ownership and execute ACL, cleanup privileges and billing column permissions.
+4. Apply `gate-2-3f-privileges.sql`, then `nexus-final-security.sql` from the exact candidate. Verify story routine signatures, ownership and execute ACL, cleanup and analytics queue privileges, billing column permissions, the discovery view invoker option, and effective view access at table and column level.
 5. Verify the effective catalog before introducing application traffic. Require exact expected role attributes, no drift, no PUBLIC/Data API access to protected objects, and runtime negative privilege checks.
 
 The last two scripts contain their own transaction delimiters. Review the earlier scripts in explicit independent transaction bundles and execute each with fail-on-error. The scripts are forward-only and assume they have never run. Failed uncommitted transactions can roll back. After a commit, use the reviewed object and ACL reversal manifest or the recovery procedure. Preserve queued cleanup obligations across rollback. Never drop pending queue state as a routine reversal.
 
 ## 4. Approve credential provisioning
 
-The secret owner provisions independent runtime, moderation, story operations, billing, deletion and cleanup credentials through restricted secret channels. Keep migration owner credentials outside application services. Scope cleanup DB, Redis and S3 credentials to the isolated worker identity. The API needs its configured SQL roles for the relevant operations, so an API-process compromise can expose multiple roles even when compromise of one credential is contained. Record secret references, readers, rotation procedure and independent audit ownership. Keep role logins disabled until the next approval.
+The secret owner provisions independent runtime, moderation, story operations, billing, deletion, cleanup and analytics privacy credentials through restricted secret channels. Keep migration owner credentials outside application services. Scope cleanup DB, Redis and S3 credentials to the isolated worker identity. The API needs its configured SQL roles for the relevant operations, so an API-process compromise can expose multiple roles even when compromise of one credential is contained. Record secret references, readers, rotation procedure and independent audit ownership. Keep role logins disabled until the next approval.
 
 ## 5. Approve staging LOGIN activation
 
@@ -50,7 +50,7 @@ Approve roles individually. Record pre/post role attributes, allow-listed access
 
 ## 6. Approve staging configuration changes
 
-Approve the staging-only revision including validated runtime and restricted DB URLs, mandatory deletion worker mode, isolated Redis, staging-only Stripe and storage, and worker timeout/alert settings. Store secret references only. If the hosting platform would auto-redeploy or activate a worker when configuration changes, keep the revision unapplied until both configuration and deploy are separately approved.
+Approve the staging-only revision including validated runtime and restricted DB URLs, mandatory deletion worker mode, `ANALYTICS_PRIVACY_DATABASE_URL` and `ANALYTICS_PRIVACY_REQUIRE_RESTRICTED_ROLE=true`, isolated Redis, staging-only Stripe and storage, and worker timeout/alert settings. Keep live PostHog processing disabled until its provider-specific deletion and reconciliation evidence is approved. Store secret references only. If the hosting platform would auto-redeploy or activate a worker when configuration changes, keep the revision unapplied until both configuration and deploy are separately approved.
 
 ## 7. Approve deployment
 

@@ -22,7 +22,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await owner.query('GRANT SELECT(reviewed_by), UPDATE(reviewed_by) ON public.user_id_verifications TO nexus_staging_deletion_worker');
   await owner.query('GRANT INSERT(provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_staging_deletion_worker');
   const rolePasswords = {};
-  for (const role of ['nexus_staging_moderation', 'nexus_staging_account_cleanup', 'nexus_staging_billing', 'nexus_staging_story_operations']) {
+  for (const role of ['nexus_staging_moderation', 'nexus_staging_account_cleanup', 'nexus_staging_billing', 'nexus_staging_story_operations', 'nexus_staging_analytics_privacy']) {
     const password = randomBytes(32).toString('hex');
     await admin.query(`CREATE ROLE ${role} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${password}'`);
     await admin.query(`GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO ${role}`);
@@ -104,6 +104,8 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     ACCOUNT_CLEANUP_DATABASE_URL:db('nexus_staging_account_cleanup',rolePasswords.nexus_staging_account_cleanup),
     BILLING_DATABASE_URL:db('nexus_staging_billing',rolePasswords.nexus_staging_billing),
     STORY_OPERATIONS_DATABASE_URL:db('nexus_staging_story_operations',rolePasswords.nexus_staging_story_operations),
+    ANALYTICS_PRIVACY_DATABASE_URL:db('nexus_staging_analytics_privacy',rolePasswords.nexus_staging_analytics_privacy),
+    ANALYTICS_PRIVACY_REQUIRE_RESTRICTED_ROLE:'true',
     REDIS_URL:'redis://127.0.0.1:6379/15',JWT_SECRET:randomBytes(48).toString('hex'),
     ANALYTICS_HMAC_KEY:randomBytes(32).toString('hex'),NEXUS_REQUIRE_ADULT_AGE:'true',
     SENDGRID_API_KEY:'synthetic-fixture',SENDGRID_FROM_EMAIL:'nexus@example.invalid',

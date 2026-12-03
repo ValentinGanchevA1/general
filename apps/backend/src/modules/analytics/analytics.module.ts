@@ -1,3 +1,4 @@
+import { AnalyticsPrivacyDatabase } from '../../config/analytics-privacy-database';
 import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
@@ -9,7 +10,7 @@ import { PostHogPrivacyService } from './posthog-privacy.service';
 @Module({
   imports: [AuthModule],
   controllers: [AnalyticsController],
-  providers: [AnalyticsService, PostHogAnalyticsSink, PostHogPrivacyService],
+  providers: [AnalyticsService, PostHogAnalyticsSink, PostHogPrivacyService, AnalyticsPrivacyDatabase],
   exports: [AnalyticsService],
 })
 export class AnalyticsModule {}

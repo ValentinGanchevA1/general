@@ -1,4 +1,5 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { AnalyticsPrivacyDatabase } from '../../config/analytics-privacy-database';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { PRODUCT_ANALYTICS_EVENTS } from '@g88/shared';
@@ -123,7 +124,17 @@ export class PostHogPrivacyService implements OnModuleInit, OnModuleDestroy {
   private processing = false;
   private destroyed = false;
 
-  constructor(@InjectDataSource() private readonly db: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly db: DataSource,
+    @Optional() private readonly privacy?: AnalyticsPrivacyDatabase,
+  ) {}
+
+  private async queueDatabase(): Promise<DataSource> {
+    if (!process.env.ANALYTICS_PRIVACY_DATABASE_URL?.trim() &&
+        process.env.ANALYTICS_PRIVACY_REQUIRE_RESTRICTED_ROLE !== 'true') return this.db;
+    if (!this.privacy) throw new Error('Analytics privacy database unavailable');
+    return this.privacy.get();
+  }
 
   onModuleInit(): void {
     this.destroyed = false;
@@ -172,7 +183,7 @@ export class PostHogPrivacyService implements OnModuleInit, OnModuleDestroy {
 
   async enqueueRetentionDeletion(cutoff: Date): Promise<void> {
     if (Number.isNaN(cutoff.getTime())) return;
-    await this.db.query(
+    await (await this.queueDatabase()).query(
       `INSERT INTO analytics_external_deletion_requests (provider, kind, cutoff_at)
        VALUES ('posthog', 'retention', $1)
        ON CONFLICT DO NOTHING`,
@@ -212,7 +223,7 @@ export class PostHogPrivacyService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async claimPending(limit: number): Promise<DeletionRow[]> {
-    return this.db.query<DeletionRow[]>(
+    return (await this.queueDatabase()).query<DeletionRow[]>(
       `WITH candidates AS (
          SELECT id
            FROM analytics_external_deletion_requests
@@ -222,21 +233,23 @@ export class PostHogPrivacyService implements OnModuleInit, OnModuleDestroy {
           ORDER BY created_at ASC
           LIMIT $1
           FOR UPDATE SKIP LOCKED
+       ), claimed AS (
+         UPDATE analytics_external_deletion_requests AS request
+            SET attempts = request.attempts + 1,
+                next_attempt_at = NOW() + ($2::int * INTERVAL '1 millisecond'),
+                updated_at = NOW()
+           FROM candidates
+          WHERE request.id = candidates.id
+         RETURNING request.id, request.kind, request.subject_hash, request.cutoff_at,
+                   request.submission_id, request.attempts
        )
-       UPDATE analytics_external_deletion_requests AS request
-          SET attempts = request.attempts + 1,
-              next_attempt_at = NOW() + ($2::int * INTERVAL '1 millisecond'),
-              updated_at = NOW()
-         FROM candidates
-        WHERE request.id = candidates.id
-       RETURNING request.id, request.kind, request.subject_hash, request.cutoff_at,
-                 request.submission_id, request.attempts`,
+       SELECT id, kind, subject_hash, cutoff_at, submission_id, attempts FROM claimed`,
       [boundedLimit(limit), CLAIM_LEASE_MS],
     );
   }
 
   private async syncSubmitted(config: PostHogConfig, limit: number): Promise<void> {
-    const rows = await this.db.query<SubmittedRow[]>(
+    const rows = await (await this.queueDatabase()).query<SubmittedRow[]>(
       `SELECT id, provider_request_id
          FROM analytics_external_deletion_requests
         WHERE provider = 'posthog' AND status = 'submitted' AND provider_request_id IS NOT NULL
@@ -249,7 +262,7 @@ export class PostHogPrivacyService implements OnModuleInit, OnModuleDestroy {
       if (!UUID_RE.test(row.provider_request_id)) continue;
       const body = await this.fetchRequest(row.provider_request_id, config);
       if (body?.status === 'completed') {
-        await this.db.query(
+        await (await this.queueDatabase()).query(
           `UPDATE analytics_external_deletion_requests
               SET status = 'completed', completed_at = NOW(), updated_at = NOW(), last_error = NULL
             WHERE id = $1`,
@@ -386,7 +399,7 @@ export class PostHogPrivacyService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async markSubmitted(id: string, providerRequestId: string): Promise<void> {
-    await this.db.query(
+    await (await this.queueDatabase()).query(
       `UPDATE analytics_external_deletion_requests
           SET status = 'submitted', provider_request_id = $2::uuid,
               submitted_at = COALESCE(submitted_at, NOW()), updated_at = NOW(), last_error = NULL
@@ -397,7 +410,7 @@ export class PostHogPrivacyService implements OnModuleInit, OnModuleDestroy {
 
   private async scheduleRetry(id: string, message: string): Promise<void> {
     const safeMessage = message.slice(0, 300);
-    await this.db.query(
+    await (await this.queueDatabase()).query(
       `UPDATE analytics_external_deletion_requests
           SET status = 'failed',
               next_attempt_at = NOW() + ($2::int * INTERVAL '1 millisecond'),
