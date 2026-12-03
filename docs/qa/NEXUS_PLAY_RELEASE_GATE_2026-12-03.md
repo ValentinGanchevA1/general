@@ -2,20 +2,20 @@
 
 > **Decision: PRODUCTION NO-GO. Closed testing: CONDITIONAL, not signed off.** This is a read-only evidence reconciliation and planning snapshot; it does not authorize merge, release, migration, production deployment, Play Console edits or new provider configuration.
 >
-> Updated source baseline: [`master` `ebf73748`](https://github.com/ValentinGanchevA1/general/commit/ebf73748c6b38d1cf3aee91ea2c845e4a69cb666), 2026-12-03. Repository evidence is not proof of running production code or Play Console state. Historical November screenshots are **not a live December Console audit**.
+> Updated source baseline: [`master` `d862e578`](https://github.com/ValentinGanchevA1/general/commit/d862e578b1b3907dc33ff35d1898aad61a41785e), 2026-12-03. Repository evidence is not proof of running production code or Play Console state. Historical November screenshots are **not a live December Console audit**.
 
 ## Current release identity
 
 - Public identity: **NEXUS**; keep Android `applicationId=com.g88` for compatibility.
 - First-release scope: **Social 18+ across the app; Dating OFF** (owner decision: [#1068](https://github.com/ValentinGanchevA1/general/issues/1068)).
-- Android release workflow: [`android-release.yml`](../../.github/workflows/android-release.yml) uses manual inputs `track`, optional `versionCode`, and `publish`. **Build-only = `publish=false`**. Do not select an arbitrary `versionCode`: establish the highest already accepted by Play first.
+- Android release workflow: [`android-release.yml`](../../.github/workflows/android-release.yml) uses manual inputs `track`, optional `version_code`, and `publish`. **Build-only = `publish=false`**. Do not select an arbitrary `versionCode`: establish the highest already accepted by Play first.
 - Main Play checklist: [`docs/play-console-launch-checklist.md`](../play-console-launch-checklist.md). Store text/Data Safety worksheet: [`docs/play-store-listing.md`](../play-store-listing.md).
 
 ## Evidence board — checked 2026-12-03
 
 | Gate | State | Evidence, missing proof, next acceptance |
 | --- | --- | --- |
-| Repository baseline | **UPDATED** | Terms publication #1227, Terms acceptance #1188 and verification hardening #1212 merged. Exact-head PR checks passed; integrated master CI and runtime are separate evidence. |
+| Repository baseline | **UPDATED** | Terms publication #1227, Terms acceptance #1188 and verification hardening #1212 and Redis startup/readiness hardening #1222 merged. Exact-head PR checks passed; integrated master CI and runtime are separate evidence. |
 | Play developer/app identity | **HISTORICAL EVIDENCE** | Owner-provided 2026-11-10 screenshots show g88 Personal account, NEXUS `com.g88` draft, Internal testing active/not reviewed and app setup **3/11**. December Play app setup, uploaded bundles, track releases, closed tester count and Production access are **NOT VERIFIED**; do not copy old statuses as current. |
 | Signed Android candidate | **MISSING CURRENT-CANDIDATE PROOF** | Earlier signed-AAB build [#42260327118](https://github.com/ValentinGanchevA1/general/actions/runs/42260327118) was on 2026-11-06, not current `master`. A final signed AAB SHA-256, signing/upload certificate, packaged `versionCode`, bundle validation and Play-installed device QA are required. |
 | 18+ enforcement | **NOT SIGNED OFF** | [#1068](https://github.com/ValentinGanchevA1/general/issues/1068), [#1071](https://github.com/ValentinGanchevA1/general/issues/1071): prove email/Google OAuth, legacy accounts, refresh, REST, Socket.IO, boundary age, deep links, and safety exceptions on the chosen staging/runtime. Do not equate the target-audience selection with backend enforcement. |
@@ -23,6 +23,7 @@
 | Terms + UGC acceptance | **CODE / PUBLICATION VERIFIED; RUNTIME OPEN** | [#592](https://github.com/ValentinGanchevA1/general/issues/592) remains open. Owner approved exact Terms v1.0, effective 2026-11-26, SHA-256 `4089d250557fff92282220bdf623558e4b023ac50fa455e7267b5cd04eb68bfc`. #1227 merged; actual hosted HTML verified by [run 47150460263](https://github.com/ValentinGanchevA1/general/actions/runs/47150460263). #1188 merged as `0d5d6f54`; REST and Socket.IO guards passed CI. Migration 0079 rehearsal passed on disposable PostGIS; live staging migration, matching runtime config, safe exits and signed-device acceptance QA remain open. |
 | Child Safety / reports | **OPEN** | [#1071](https://github.com/ValentinGanchevA1/general/issues/1071), [child-safety gate](NEXUS_CHILD_SAFETY_RELEASE_GATE_2026-11-08.md): verify public standards, monitored contact, actual report/block → moderator action/audit, legally required escalation and production parity. Social-category standards apply even for adult-targeted apps. |
 | Staging, migrations, runtime privileges | **BLOCKED** | [PR #1224](https://github.com/ValentinGanchevA1/general/pull/1224) remains a **NO-GO** approval package; [PR #1228](https://github.com/ValentinGanchevA1/general/pull/1228) C2 and [PR #1230](https://github.com/ValentinGanchevA1/general/pull/1230) consolidation remain drafts. [PR #1231](https://github.com/ValentinGanchevA1/general/pull/1231) is validation-only **DO NOT MERGE**, with an open SonarCloud gate. **STG-05 blocked** pending accepted evidence. No remote SQL or production migrations authorized. |
+| Redis startup / readiness | **CODE MERGED; RUNTIME OPEN** | [#1222](https://github.com/ValentinGanchevA1/general/pull/1222) merged as `d862e578`; 15 exact-head checks succeeded, one skipped. Production Redis identity, connectivity, provider and restart behavior still need operational evidence. No deploy or remote database changes authorized. |
 | Backend / privacy parity | **NOT VERIFIED** | [#1077](https://github.com/ValentinGanchevA1/general/issues/1077): require deployed Render backend SHA, migration history, healthy HTTPS/API/Socket, 18+ and Terms feature-flag truth, hosted policy text and Play reviewer login evidence; source CI does not certify production. |
 | Verification provider safety | **HARDENING MERGED; RUNTIME OPEN** | #1212 merged as `ebf73748`; fail-closed public OTP and redacted provider logs pass exact-head CI. [#1141](https://github.com/ValentinGanchevA1/general/issues/1141): real provider delivery, atomic replay review, device QA and runtime isolation remain outstanding. |
 | Device/media QA | **OPEN** | [#580](https://github.com/ValentinGanchevA1/general/issues/580), [#1177](https://github.com/ValentinGanchevA1/general/issues/1177): physical Android QA and blank Profile Photos / Story thumbnails. Capture current screenshots only after device pass ([#616](https://github.com/ValentinGanchevA1/general/issues/616)). |
@@ -32,7 +33,7 @@
 
 ## Ordered next actions
 
-1. **Keep release changes isolated:** #1227, #1188 and #1212 are merged as code only; review reconciled #1173, #1222, #1211 and dependent #1213. Do not merge validation-only #1231 or enable release flags against production based on a draft.
+1. **Keep release changes isolated:** #1227, #1188, #1212 and #1222 are merged as code only; review #1173 and reconciled #1211 (`8e2dcdc6`) / dependent #1213 (`5509458e`). New security integration CI remains required. Do not merge validation-only #1231 or enable release flags against production based on a draft.
 2. **Finish isolated evidence:** resolve STG-04J-C2 follow-ups, privilege/revocation and deletion tests; verify Corepack provenance without bypassing integrity; keep STG-05 **NO-GO** until all acceptance evidence is signed off.
 3. **Complete legal/runtime parity:** approved Terms v1.0 hosted bytes have passed verification. Confirm app/backend version and hash configuration, public child-safety page, monitored contact and safe report/block/delete/stop paths. Keep enforcement off until migration and QA gates pass.
 4. **Prove backend + signing parity:** capture production/staging deployment SHA, migration/flag inventory, healthy auth/map/chat/Sockets, negative security regressions. Freeze an audited code SHA; build signed AAB with `publish=false`, compare certificate and highest Play `versionCode`, and capture QA on the Play-installed build.
