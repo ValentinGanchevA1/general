@@ -12,6 +12,7 @@ import type {
 
 import { PresenceService } from '../presence/presence.service';
 import { AnalyticsService } from '../analytics/analytics.service';
+import { CHAT_HISTORY_AUTHORIZATION_SQL, LIVE_DM_PAIR_SQL, UNBLOCKED_DM_PAIR_SQL } from './chat-authorization.sql';
 
 type ConversationKind = 'dm' | 'group';
 
@@ -220,54 +221,37 @@ export class ChatService {
   }
 
   async isParticipant(conversationId: string, userId: string): Promise<boolean> {
-    const rows = await this.db.query(
-      `SELECT 1
-         FROM conversations c
-        WHERE c.id = $1
-          AND (
-            (c.kind = 'dm' AND $2 = ANY(c.participant_ids))
-            OR (
-              c.kind = 'group'
-              AND EXISTS (
-                SELECT 1
-                  FROM conversation_members cm
-                 WHERE cm.conversation_id = c.id
-                   AND cm.user_id = $2
-                   AND cm.left_at IS NULL
-              )
-            )
-          )
-        LIMIT 1`,
-      [conversationId, userId],
-    );
+    const rows = await this.db.query(CHAT_HISTORY_AUTHORIZATION_SQL, [conversationId, userId]);
     return rows.length > 0;
   }
 
-  /** Precise live location remains intentionally limited to direct conversations. */
+  /** Precise live location remains intentionally limited to live, unblocked direct conversations. */
   async isDmParticipant(conversationId: string, userId: string): Promise<boolean> {
     const rows = await this.db.query(
-      `SELECT 1
-         FROM conversations c
-        WHERE c.id = $1
-          AND c.kind = 'dm'
-          AND $2 = ANY(c.participant_ids)
-        LIMIT 1`,
+      `SELECT 1 FROM conversations c
+        WHERE c.id = $1 AND c.kind = 'dm' AND $2 = ANY(c.participant_ids)
+          AND (${LIVE_DM_PAIR_SQL}) AND (${UNBLOCKED_DM_PAIR_SQL})`,
       [conversationId, userId],
     );
     return rows.length > 0;
   }
 
   async markConversationRead(conversationId: string, userId: string): Promise<void> {
-    if (!(await this.isParticipant(conversationId, userId))) {
-      throw new ForbiddenException({ code: 'chat.forbidden', message: 'Not a participant' });
-    }
-    await this.db.query(
-      `INSERT INTO conversation_reads (conversation_id, user_id, last_read_at)
-       VALUES ($1, $2, NOW())
-       ON CONFLICT (conversation_id, user_id)
-       DO UPDATE SET last_read_at = EXCLUDED.last_read_at`,
+    const rows = await this.db.query<Array<{ id: string }>>(
+      `WITH authorized AS MATERIALIZED (${CHAT_HISTORY_AUTHORIZATION_SQL}),
+       marked AS (
+         INSERT INTO conversation_reads (conversation_id, user_id, last_read_at)
+         SELECT id, $2, NOW() FROM authorized
+         ON CONFLICT (conversation_id, user_id)
+         DO UPDATE SET last_read_at = GREATEST(conversation_reads.last_read_at, EXCLUDED.last_read_at)
+         RETURNING conversation_id AS id
+       )
+       SELECT id FROM marked`,
       [conversationId, userId],
     );
+    if (!rows.length) {
+      throw new ForbiddenException({ code: 'chat.forbidden', message: 'Not a participant' });
+    }
   }
 
   /**
@@ -353,19 +337,8 @@ export class ChatService {
        ) m ON true
        LEFT JOIN users u ON u.id = ANY(c.participant_ids) AND u.deleted_at IS NULL
        WHERE c.kind = 'dm' AND $1 = ANY(c.participant_ids)
-         AND cardinality(c.participant_ids) = 2
-         AND c.participant_ids[1] <> c.participant_ids[2]
-         AND NOT EXISTS (
-           SELECT 1 FROM unnest(c.participant_ids) AS participant(id)
-            LEFT JOIN users live ON live.id = participant.id AND live.deleted_at IS NULL
-            WHERE live.id IS NULL
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM user_blocks b
-            WHERE b.blocker_id = ANY(c.participant_ids)
-              AND b.blocked_id = ANY(c.participant_ids)
-              AND b.blocker_id <> b.blocked_id
-         )
+         AND (${LIVE_DM_PAIR_SQL})
+         AND (${UNBLOCKED_DM_PAIR_SQL})
        GROUP BY c.id, c.status, c.initiated_by, c.last_message_at, m.body, m.sender_id, c.participant_ids
        ORDER BY c.last_message_at DESC NULLS LAST`,
       [userId],
@@ -432,34 +405,42 @@ export class ChatService {
     cursor?: string,
     limit = 50,
   ): Promise<MessagePage> {
-    if (!(await this.isParticipant(conversationId, userId))) {
+    const cap = Math.min(Math.max(limit, 1), 100);
+    // Authorization, optional receipt and message page share one statement
+    // snapshot. An authorized empty page returns a null-id sentinel.
+    const mark = cursor ? '' : `, marked AS (
+      INSERT INTO conversation_reads (conversation_id, user_id, last_read_at)
+      SELECT id, $2, NOW() FROM authorized
+      ON CONFLICT (conversation_id, user_id)
+      DO UPDATE SET last_read_at = GREATEST(conversation_reads.last_read_at, EXCLUDED.last_read_at)
+      RETURNING conversation_id
+    )`;
+    const rows = await this.db.query<Array<ChatMessage | { id: null }>>(
+      `WITH authorized AS MATERIALIZED (${CHAT_HISTORY_AUTHORIZATION_SQL})${mark}
+       SELECT page.*
+         FROM authorized a
+         LEFT JOIN LATERAL (
+           SELECT id,
+                  conversation_id AS "conversationId",
+                  sender_id AS "senderId",
+                  body, type, location,
+                  location_session_id AS "locationSessionId",
+                  created_at AS "createdAt"
+             FROM messages
+            WHERE conversation_id = a.id
+              ${cursor ? 'AND created_at < $4::timestamptz' : ''}
+            ORDER BY created_at DESC
+            LIMIT $3
+         ) page ON true
+        ORDER BY page."createdAt" DESC NULLS LAST`,
+      cursor ? [conversationId, userId, cap + 1, cursor] : [conversationId, userId, cap + 1],
+    );
+    if (!rows.length) {
       throw new ForbiddenException({ code: 'chat.forbidden', message: 'Not a participant' });
     }
-
-    if (!cursor) {
-      await this.markConversationRead(conversationId, userId);
-    }
-
-    const cap = Math.min(limit, 100);
-    const rows = await this.db.query<ChatMessage[]>(
-      `SELECT id,
-              conversation_id AS "conversationId",
-              sender_id       AS "senderId",
-              body,
-              type,
-              location,
-              location_session_id AS "locationSessionId",
-              created_at      AS "createdAt"
-         FROM messages
-        WHERE conversation_id = $1
-          ${cursor ? `AND created_at < $3` : ''}
-        ORDER BY created_at DESC
-        LIMIT $2`,
-      cursor ? [conversationId, cap + 1, cursor] : [conversationId, cap + 1],
-    );
-
-    const hasMore = rows.length > cap;
-    const page = rows.slice(0, cap).map((r) => this.normalizeMessage(r));
+    const messages = rows.filter((row): row is ChatMessage => row.id !== null);
+    const hasMore = messages.length > cap;
+    const page = messages.slice(0, cap).map(r => this.normalizeMessage(r));
 
     return {
       messages: page,

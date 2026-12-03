@@ -184,18 +184,13 @@ describe('ChatService', () => {
 
   describe('findMessages', () => {
     it('forbids non-participants', async () => {
-      // isParticipant returns rows.length > 0 — empty result means not a participant
+      // No authorized row: not a participant, not an authorized empty page.
       query.mockResolvedValueOnce([]);
       await expect(service.findMessages('c1', 'me')).rejects.toBeInstanceOf(ForbiddenException);
     });
 
     it('pages newest-first and exposes nextCursor when more rows exist', async () => {
-      // Without cursor: isParticipant → markRead(isParticipant + INSERT) → SELECT messages
-      query
-        .mockResolvedValueOnce([{ exists: true }]) // isParticipant (findMessages)
-        .mockResolvedValueOnce([{ exists: true }]) // isParticipant (markConversationRead)
-        .mockResolvedValueOnce([]) // conversation_reads upsert
-        .mockResolvedValueOnce([
+      query.mockResolvedValueOnce([
           {
             id: 'm2',
             conversationId: 'c1',
@@ -231,14 +226,12 @@ describe('ChatService', () => {
       const page = await service.findMessages('c1', 'me', undefined, 2);
       expect(page.messages).toHaveLength(2);
       expect(page.nextCursor).toBe('2026-06-10T00:00:00.000Z');
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(query.mock.calls[0]![0]).toContain('INSERT INTO conversation_reads');
     });
 
     it('returns nextCursor=null on the last page', async () => {
-      query
-        .mockResolvedValueOnce([{ exists: true }]) // isParticipant
-        .mockResolvedValueOnce([{ exists: true }]) // markRead isParticipant
-        .mockResolvedValueOnce([]) // conversation_reads upsert
-        .mockResolvedValueOnce([
+      query.mockResolvedValueOnce([
           {
             id: 'm1',
             conversationId: 'c1',
@@ -256,11 +249,31 @@ describe('ChatService', () => {
     });
 
     it('applies the cursor predicate and binds it', async () => {
-      // With cursor: mark-read is skipped — only isParticipant + SELECT
-      query.mockResolvedValueOnce([{ exists: true }]).mockResolvedValueOnce([]);
-      await service.findMessages('c1', 'me', '2026-06-01T00:00:00.000Z');
-      const [, params] = query.mock.calls[1]!;
-      expect(params).toContain('2026-06-01T00:00:00.000Z');
+      query.mockResolvedValueOnce([{ id: null }]);
+      await expect(service.findMessages('c1', 'me', '2026-06-01T00:00:00.000Z')).resolves.toEqual({ messages: [], nextCursor: null });
+      expect(query).toHaveBeenCalledTimes(1);
+      const [sql, params] = query.mock.calls[0]!;
+      expect(sql).not.toContain('INSERT INTO conversation_reads');
+      expect(params).toEqual(['c1', 'me', 51, '2026-06-01T00:00:00.000Z']);
+    });
+  });
+
+  describe('atomic read authorization', () => {
+    it('distinguishes an authorized empty first page from forbidden and marks read in the same statement', async () => {
+      query.mockResolvedValueOnce([{ id: null }]);
+      await expect(service.findMessages('c1', 'me')).resolves.toEqual({ messages: [], nextCursor: null });
+      expect(query).toHaveBeenCalledTimes(1);
+      const sql = String(query.mock.calls[0]![0]);
+      for (const fragment of ['WITH authorized AS MATERIALIZED', 'conversation_members', 'user_blocks', 'deleted_at IS NULL', 'LEFT JOIN LATERAL', 'INSERT INTO conversation_reads']) expect(sql).toContain(fragment);
+    });
+
+    it('authorizes explicit read receipt in one statement, rejecting an unauthorized write', async () => {
+      query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'c1' }]);
+      await expect(service.markConversationRead('c1', 'me')).rejects.toBeInstanceOf(ForbiddenException);
+      expect(query).toHaveBeenCalledTimes(1);
+      await expect(service.markConversationRead('c1', 'me')).resolves.toBeUndefined();
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(query.mock.calls[0]![0]).toContain('SELECT id FROM marked');
     });
   });
 

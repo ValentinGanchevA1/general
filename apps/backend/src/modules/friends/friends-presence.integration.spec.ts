@@ -5,6 +5,8 @@ import type { PresenceService } from '../presence/presence.service';
 import type { FriendsNotifyService } from './friends-notify.service';
 import { FriendsService } from './friends.service';
 import { ChatService } from '../chat/chat.service';
+import { ChatRealtimeAccessService } from '../chat/chat-realtime-access.service';
+import { ForbiddenException } from '@nestjs/common';
 import { UsersService } from '../users/users.service';
 import { PresencePrivacyNotifier } from '../auth/presence-privacy-notifier';
 import type { MessagingService } from '../messaging/messaging.service';
@@ -38,6 +40,9 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
   let created = false;
   let service: FriendsService;
   let chat: ChatService;
+  let realtimeAccess: ChatRealtimeAccessService;
+  const dm = randomUUID();
+  const group = randomUUID();
   const whichAreOnline = jest.fn<Promise<Set<string>>, [string[]]>();
 
   beforeAll(async () => {
@@ -69,12 +74,15 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
         PRIMARY KEY (blocker_id, blocked_id)
       );
       CREATE TABLE conversations (id uuid PRIMARY KEY, kind text NOT NULL, participant_ids uuid[] NOT NULL, status text NOT NULL, initiated_by uuid, last_message_at timestamptz);
-      CREATE TABLE messages (conversation_id uuid NOT NULL, sender_id uuid NOT NULL, body text NOT NULL, created_at timestamptz NOT NULL DEFAULT NOW());
-      CREATE TABLE conversation_reads (conversation_id uuid NOT NULL, user_id uuid NOT NULL, last_read_at timestamptz);
+      CREATE TABLE messages (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), conversation_id uuid NOT NULL, sender_id uuid NOT NULL, body text NOT NULL, type text NOT NULL DEFAULT 'text', location jsonb, location_session_id uuid, created_at timestamptz NOT NULL DEFAULT NOW());
+      CREATE INDEX messages_convo_created_idx ON messages(conversation_id, created_at DESC);
+      CREATE TABLE conversation_reads (conversation_id uuid NOT NULL, user_id uuid NOT NULL, last_read_at timestamptz NOT NULL, PRIMARY KEY(conversation_id,user_id));
+      CREATE TABLE conversation_members (conversation_id uuid NOT NULL, user_id uuid NOT NULL, joined_at timestamptz NOT NULL DEFAULT NOW(), left_at timestamptz, PRIMARY KEY(conversation_id,user_id));
     `);
     const presence = { whichAreOnline } as unknown as PresenceService;
     service = new FriendsService(db, {} as BlocksService, presence, {} as FriendsNotifyService);
     chat = new ChatService(db, presence);
+    realtimeAccess = new ChatRealtimeAccessService(db);
   }, 30_000);
 
   afterAll(async () => {
@@ -88,10 +96,10 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
 
   beforeEach(async () => {
     whichAreOnline.mockReset().mockImplementation(async ids => new Set(ids));
-    await db.query('TRUNCATE conversation_reads, messages, conversations, user_blocks, friendships, users');
+    await db.query('TRUNCATE conversation_members, conversation_reads, messages, conversations, user_blocks, friendships, users');
     await db.query('INSERT INTO users(id,friends_see_online_status) VALUES ($1,true),($2,true),($3,true)', [subject, low, high]);
     await db.query('INSERT INTO friendships(user_low_id,user_high_id) VALUES ($1,$2),($2,$3)', [low, subject, high]);
-    await db.query("INSERT INTO conversations(id,kind,participant_ids,status) VALUES ($1,'dm',ARRAY[$2,$3]::uuid[],'accepted'),($4,'dm',ARRAY[$3,$5]::uuid[],'accepted')", [randomUUID(), low, subject, randomUUID(), high]);
+    await db.query("INSERT INTO conversations(id,kind,participant_ids,status) VALUES ($1,'dm',ARRAY[$2,$3]::uuid[],'accepted'),($4,'dm',ARRAY[$3,$5]::uuid[],'accepted')", [dm, low, subject, randomUUID(), high]);
   });
 
   const recipients = () => service.listAuthorizedPresenceRecipients(subject);
@@ -191,6 +199,91 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
     else expect(dm?.peerOnline).toBeNull();
     expect(friendsPage.items.find(row => row.userId === high)?.online).toBe(true);
     expect(conversations.find(row => row.participantIds.includes(high))?.peerOnline).toBe(true);
+  });
+
+  it('reads and marks an empty authorized page, denies outsiders and skips receipt on cursor pages', async () => {
+    await expect(chat.findMessages(dm, subject, '2027-01-01T00:00:00Z')).resolves.toEqual({ messages: [], nextCursor: null });
+    expect(await db.query('SELECT * FROM conversation_reads')).toEqual([]);
+    await expect(chat.findMessages(dm, high)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(await db.query('SELECT * FROM conversation_reads')).toEqual([]);
+    await expect(chat.findMessages(dm, subject)).resolves.toEqual({ messages: [], nextCursor: null });
+    expect(await db.query('SELECT user_id FROM conversation_reads')).toEqual([{ user_id: subject }]);
+  });
+
+  it.each([
+    { label: 'block', sql: 'INSERT INTO user_blocks VALUES ($1,$2)', params: [low, subject] },
+    { label: 'reverse block', sql: 'INSERT INTO user_blocks VALUES ($1,$2)', params: [subject, low] },
+    { label: 'deleted peer', sql: 'UPDATE users SET deleted_at=NOW() WHERE id=$1', params: [low] },
+    { label: 'deleted viewer', sql: 'UPDATE users SET deleted_at=NOW() WHERE id=$1', params: [subject] },
+  ])('denies history, receipt and realtime after committed $label', async ({ sql, params }) => {
+    await db.query("INSERT INTO messages(conversation_id,sender_id,body) VALUES ($1,$2,'synthetic')", [dm, low]);
+    const writer = db.createQueryRunner();
+    await writer.connect();
+    try {
+      await writer.startTransaction();
+      await writer.query(sql, params);
+      // The uncommitted revocation is invisible to a separate statement snapshot.
+      expect((await chat.findMessages(dm, subject, '2027-01-01T00:00:00Z')).messages).toHaveLength(1);
+      await writer.commitTransaction();
+      await expect(chat.findMessages(dm, subject)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(chat.findMessages(dm, subject, '2027-01-01T00:00:00Z')).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(chat.markConversationRead(dm, subject)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(await chat.isDmParticipant(dm, subject)).toBe(false);
+      expect(await realtimeAccess.getRecipientIds(dm)).toEqual([]);
+      expect(await db.query('SELECT * FROM conversation_reads')).toEqual([]);
+      expect(await db.query('SELECT body FROM messages WHERE conversation_id=$1', [dm])).toEqual([{ body: 'synthetic' }]);
+    } finally {
+      if (writer.isTransactionActive) await writer.rollbackTransaction();
+      await writer.release();
+    }
+  });
+
+  it('rejects malformed DM pairs in history and realtime even if the viewer is present', async () => {
+    for (const ids of [[subject], [subject, subject], [subject, low, high], [subject, randomUUID()]]) {
+      await db.query('UPDATE conversations SET participant_ids=$2::uuid[] WHERE id=$1', [dm, ids]);
+      await expect(chat.findMessages(dm, subject)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(await realtimeAccess.getRecipientIds(dm)).toEqual([]);
+    }
+    expect(await db.query('SELECT * FROM conversation_reads')).toEqual([]);
+  });
+
+  it('uses active normalized group membership and rejects a committed leave', async () => {
+    await db.query("INSERT INTO conversations(id,kind,participant_ids,status) VALUES ($1,'group',ARRAY[]::uuid[],'accepted')", [group]);
+    await db.query('INSERT INTO conversation_members(conversation_id,user_id) VALUES ($1,$2),($1,$3)', [group, subject, low]);
+    await db.query("INSERT INTO messages(conversation_id,sender_id,body) VALUES ($1,$2,'group fixture')", [group, low]);
+    expect((await chat.findMessages(group, subject, '2027-01-01T00:00:00Z')).messages).toHaveLength(1);
+    const writer = db.createQueryRunner();
+    await writer.connect();
+    try {
+      await writer.startTransaction();
+      await writer.query('UPDATE conversation_members SET left_at=NOW() WHERE conversation_id=$1 AND user_id=$2', [group, subject]);
+      expect((await chat.findMessages(group, subject, '2027-01-01T00:00:00Z')).messages).toHaveLength(1);
+      await writer.commitTransaction();
+      await expect(chat.findMessages(group, subject)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(await db.query('SELECT * FROM conversation_reads')).toEqual([]);
+    } finally {
+      if (writer.isTransactionActive) await writer.rollbackTransaction();
+      await writer.release();
+    }
+  });
+
+  it('bounds round trips for list reauthorization and atomic history regardless of peer count', async () => {
+    const spy = jest.spyOn(db, 'query');
+    try {
+      await service.listFriends(subject);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(whichAreOnline).toHaveBeenCalledTimes(1);
+      spy.mockClear(); whichAreOnline.mockClear();
+      await chat.findConversations(subject);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(whichAreOnline).toHaveBeenCalledTimes(1);
+      spy.mockClear();
+      await chat.findMessages(dm, subject);
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockClear();
+      await chat.findMessages(dm, subject, '2027-01-01T00:00:00Z');
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally { spy.mockRestore(); }
   });
 
   it('excludes deleted peers', async () => {
