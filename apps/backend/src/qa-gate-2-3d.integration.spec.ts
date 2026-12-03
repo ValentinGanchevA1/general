@@ -370,7 +370,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(await db.query('SELECT user_id,role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[group!.id,a.user.id])).toEqual([{user_id:a.user.id,role:'owner'}]);
     expect(await db.query('SELECT user_id,role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[group!.id,b.user.id])).toEqual([{user_id:b.user.id,role:'admin'}]);
     expect(await moderationDb.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id])).toEqual([{reviewed_by:a.user.id}]);
-    expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(1);
+    expect(await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).toHaveLength(1);
     await request('GET','/worlds',200,at);
     const observer = new DataSource({type:'postgres',url:process.env.QA_CLEANUP_OBSERVER_URL,entities:[],synchronize:false});
     try {

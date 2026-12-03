@@ -146,6 +146,12 @@ function toIsoOrNow(value: string | Date | null | undefined): string {
 
 const MAX_PHOTOS = 6;
 
+type AccountDeletionCredentials = {
+  id: string;
+  password_hash: string | null;
+  auth_version: number;
+};
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -166,27 +172,14 @@ export class UsersService {
       });
     }
 
-    const rows = await this.db.query<{ id: string; password_hash: string | null; auth_version: number }[]>(
+    const rows = await this.db.query<AccountDeletionCredentials[]>(
       `SELECT id, password_hash, auth_version FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
       [userId],
     );
     const user = rows[0];
     if (!user) throw new NotFoundException({ code: 'account.not_found', message: 'Account not found' });
 
-    if (user.password_hash) {
-      const ok = password ? await bcrypt.compare(password, user.password_hash) : false;
-      if (!ok) {
-        throw new UnauthorizedException({
-          code: 'account.password_mismatch',
-          message: 'Password is incorrect.',
-        });
-      }
-    }
-
-    if (!user.password_hash && recentAuthenticationTime(authenticatedAt) === undefined) {
-      const approved = challengeId && deletionCode && this.deletionChallenge && await this.deletionChallenge.consume(userId, user.auth_version, challengeId, deletionCode);
-      if (!approved) throw new UnauthorizedException({ code: 'account.recent_auth_required', message: 'Authenticate again before deleting your account.' });
-    }
+    await this.assertAccountDeletionCredentials(userId, user, password, authenticatedAt, challengeId, deletionCode);
 
     if (this.deletionWorker) {
       await this.deletionWorker.delete(userId, user);
@@ -198,8 +191,7 @@ export class UsersService {
       await deleteAccountTransaction(this.db, userId, user);
     }
 
-    // Do not remove media or external presence before the database commit.
-    // Cleanup remains best-effort until the durable deletion outbox is implemented.
+    // The deletion transaction commits the durable cleanup job before these best-effort calls.
     try {
       await this.presence.markOffline(userId);
     } catch {
@@ -210,6 +202,35 @@ export class UsersService {
     } catch {
       /* durable cleanup/retry is a separate release gate */
     }
+  }
+
+  private async assertAccountDeletionCredentials(
+    userId: string,
+    account: AccountDeletionCredentials,
+    password?: string,
+    authenticatedAt?: number,
+    challengeId?: string,
+    deletionCode?: string,
+  ): Promise<void> {
+    if (account.password_hash) {
+      if (password && await bcrypt.compare(password, account.password_hash)) return;
+      throw new UnauthorizedException({
+        code: 'account.password_mismatch',
+        message: 'Password is incorrect.',
+      });
+    }
+
+    if (recentAuthenticationTime(authenticatedAt) !== undefined) return;
+
+    if (challengeId && deletionCode && this.deletionChallenge &&
+        await this.deletionChallenge.consume(userId, account.auth_version, challengeId, deletionCode)) {
+      return;
+    }
+
+    throw new UnauthorizedException({
+      code: 'account.recent_auth_required',
+      message: 'Authenticate again before deleting your account.',
+    });
   }
 
   async findById(id: string): Promise<AuthenticatedUser | null> {
