@@ -153,7 +153,7 @@ export class IdVerificationService {
              $1, $2, $3, $4, 'pending',
              $5, $6, $7, $8, $9, $10, $11, now()
            )
-           RETURNING id`,
+           RETURNING id) SELECT id FROM decision`,
           [
             userId,
             selfieKey,
@@ -264,7 +264,7 @@ export class IdVerificationService {
     // Notification stays outside the transaction (side-effect convention).
     const result = await (await this.moderation.get()).transaction(async (manager) => {
       const updated = await manager.query<{ id: string }[]>(
-        `UPDATE user_id_verifications
+        `WITH decision AS (UPDATE user_id_verifications
          SET status = $1::id_verification_status,
              reviewed_by = $2::uuid,
              reviewed_at = now(),
@@ -277,7 +277,7 @@ export class IdVerificationService {
              ORDER BY created_at DESC
              LIMIT 1
            )
-         RETURNING id`,
+         RETURNING id) SELECT id FROM decision`,
         [newStatus, adminId, rejectionReason, targetUserId],
       );
 
