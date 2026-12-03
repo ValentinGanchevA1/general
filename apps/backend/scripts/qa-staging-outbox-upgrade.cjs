@@ -33,7 +33,7 @@ async function outboxInventory(client) {
 function disposablePostgresCommand(args, options) {
   const container = process.env.NEXUS_QA_POSTGRES_CONTAINER;
   assert.match(container ?? '', /^[0-9a-f]{64}$/, 'Expected the disposable PostgreSQL service container ID');
-  return execFileSync('docker', ['exec', '-i', container, ...args], {
+  return execFileSync('/usr/bin/docker', ['exec', '-i', container, ...args], {
     timeout: 60_000, maxBuffer: 32 * 1024 * 1024, ...options,
   });
 }
