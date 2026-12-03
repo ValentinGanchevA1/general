@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
+      - 'apps/backend/scripts/qa-staging-outbox-upgrade.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
       - 'apps/backend/scripts/qa-socket-sigterm.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-acl-expansion.cjs'

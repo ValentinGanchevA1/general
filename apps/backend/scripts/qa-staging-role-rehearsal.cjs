@@ -6,7 +6,7 @@ const { randomBytes } = require('node:crypto');
 const { join } = require('node:path');
 const { Client } = require('pg');
 const { assertDisposableTarget } = require('./qa-empty-db-bootstrap.cjs');
-const { run } = require('./migrate.js');
+const { verifyOutboxUpgrade } = require('./qa-staging-outbox-upgrade.cjs');
 const { verifyRuntimeMatrix } = require('./qa-staging-runtime-matrix.cjs');
 const { verifyRuntimeExtension } = require('./qa-staging-runtime-extension.cjs');
 const { verifyDeletionOutbox } = require('./qa-staging-deletion-outbox.cjs');
@@ -201,7 +201,14 @@ async function verifyIndependentLogins(admin) {
     await migrator.connect();
     await verifyLogin(migrator, 'nexus_staging_migrator');
     await migrator.query('SET search_path TO public, extensions, pg_catalog');
-    await run(migrator);
+    try {
+      await verifyOutboxUpgrade(migrator);
+    } catch (error) {
+      const code = error?.code;
+      const safeCode = code === 'ERR_ASSERTION' || (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code));
+      process.stderr.write('Disposable verification failed: staging outbox upgrade' + (safeCode ? ' (' + code + ')' : '') + '\n');
+      throw error;
+    }
     const count = await verifySchema(migrator);
     // Explicit representative grant only; no blanket application privileges.
     await migrator.query('GRANT SELECT ON public.users TO nexus_staging_runtime');
