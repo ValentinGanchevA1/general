@@ -9,6 +9,7 @@ on:
       - 'apps/backend/scripts/qa-socket-sigterm.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-acl-expansion.cjs'
       - 'apps/backend/scripts/staging-migration-manifest.cjs'
+      - 'apps/backend/scripts/staging-logical-archive*'
       - 'packages/shared/src/api.ts'
       - 'apps/backend/src/realtime/socket-io-wire-test-client.ts'
       - 'apps/backend/src/realtime/realtime.gateway.socket-integration.spec.ts'
@@ -100,6 +101,8 @@ jobs:
           assert manifest['manifestSha256'] == digest == '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a'
           print(json.dumps({'independentManifestVerified':True,'commit':manifest['commit'],'migrationCount':len(entries),'manifestSha256':digest}))
           PY
+      - name: Test staging archive capture guards
+        run: NEXUS_ARCHIVE_TEST_MANIFEST="$RUNNER_TEMP/staging-manifest.json" node --test apps/backend/scripts/staging-logical-archive.test.cjs
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build shared contracts
