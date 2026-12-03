@@ -449,3 +449,19 @@ WHERE pid = pg_backend_pid();
 Record the project reference and client verification mode alongside the result. The server TLS flag establishes encryption. Certificate and hostname verification come from the client configuration. [Supabase SSL setup](https://supabase.com/docs/guides/database/psql)
 
 **Decision. STG-05 remains blocked.** A verified archive-source connection or authorized archive is still required. Runtime login mapping, effective role verification and managed restore remain open. No role, credential, service or database changes were performed.
+
+## STG-04J-C3 effective staging runtime grants compared with the rehearsal — 2026-12-03
+
+Read-only PostgreSQL catalog queries against [NEXUS-STAGING](https://supabase.com/dashboard/project/dvpgvchvackudnjyosag) compared effective `nexus_staging_runtime` grants against the [Gate 2.3C disposable manifest](https://github.com/ValentinGanchevA1/general/blob/0974b92984de6e047e5db02d19de68176147d0a7/apps/backend/scripts/qa-gate-2-3c-manifest.json) and its [catalog assertions](https://github.com/ValentinGanchevA1/general/blob/0974b92984de6e047e5db02d19de68176147d0a7/apps/backend/scripts/qa-gate-2-3c-runtime.cjs). This is a comparison with the Gate 2.3C candidate. The later Gate 2.3D moderation-role split still needs a separate review for managed staging.
+
+| Check | Result |
+| --- | --- |
+| Object coverage | 61 existing public tables and views matched the manifest by name. The sole absent relation was `account_cleanup_outbox`. 35 of the 61 present relations differed in at least one effective table or column grant. |
+| Table and column differences | 62 expected table privileges were absent and 9 table privileges exceeded the candidate. Across 1,482 SELECT, INSERT and UPDATE column checks, 470 candidate permissions were absent and 80 exceeded the candidate. Table grants can explain multiple column differences, so the two totals overlap. |
+| Broader live access | `users`, `refresh_tokens` and `user_id_verifications` each currently grant relation-wide SELECT, INSERT and UPDATE. The candidate uses column grants. Examples of broader live access are SELECT on `users.stripe_subscription_id`, UPDATE on `refresh_tokens.token_hash` and INSERT on `user_id_verifications.reviewed_by`. |
+| Missing runtime access | Candidate operations are absent on `password_reset_requests`, `password_reset_rate_limits` and `stories`, among other relations. The runtime has no USAGE on the `extensions` schema or `public.analytics_events_id_seq`. EXECUTE on `public.g88_slugify(text)` is present. |
+| Deletion and cleanup | Both dedicated worker roles and the outbox remain absent. Review their grants and enablement separately from general runtime access. |
+
+**Review order.** First compose the exact staging-only role and grant diff from the rehearsed phase, with the moderation policy explicitly selected. Then validate a dedicated non-admin login, effective role and host-verified TLS against the actual application connection. Before write authorization, require verified archive provenance and an isolated restore of the 71-migration baseline. Leave the cleanup worker inactive until its EXECUTE-only grants, application configuration and recovery path are verified.
+
+This workspace has neither a protected PostgreSQL connection for a logical export nor an authorized staging archive. The management connector can inspect the live catalogs. The currently approved evidence covers read-only inspection. No roles, grants, secrets, migration rows or provider services were changed. **STG-05 remains blocked.**
