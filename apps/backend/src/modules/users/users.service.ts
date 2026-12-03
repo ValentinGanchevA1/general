@@ -1,5 +1,6 @@
 import { DeletionChallengeService } from './deletion-challenge.service';
 import { recentAuthenticationTime } from '../auth/recent-auth';
+import { SessionRevocationNotifier } from '../auth/session-revocation-notifier';
 import {
   BadRequestException,
   Injectable,
@@ -162,6 +163,7 @@ export class UsersService {
     private readonly blocks: BlocksService,
     @Optional() private readonly deletionWorker?: AccountDeletionWorker,
     @Optional() private readonly deletionChallenge?: DeletionChallengeService,
+    @Optional() private readonly sessionRevocations?: SessionRevocationNotifier,
   ) {}
 
   async deleteAccount(userId: string, confirm: string, password?: string, authenticatedAt?: number, challengeId?: string, deletionCode?: string): Promise<void> {
@@ -192,6 +194,7 @@ export class UsersService {
     }
 
     // The deletion transaction commits the durable cleanup job before these best-effort calls.
+    this.sessionRevocations?.notify(userId);
     try {
       await this.presence.markOffline(userId);
     } catch {

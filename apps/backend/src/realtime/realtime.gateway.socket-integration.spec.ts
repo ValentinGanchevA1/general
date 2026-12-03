@@ -16,6 +16,7 @@ import { RealtimeGateway } from './realtime.gateway';
 import { EventRoomAccessService } from './event-room-access.service';
 import { RealtimeEmitterService } from './realtime-emitter.service';
 import { WsJwtGuard } from './ws-jwt.guard';
+import { SessionRevocationNotifier } from '../modules/auth/session-revocation-notifier';
 import { AdultEligibilityService } from '../modules/auth/adult-eligibility.service';
 import { DiscoveryPresencePublisher } from './discovery-presence.publisher';
 import { PresenceService } from '../modules/presence/presence.service';
@@ -107,6 +108,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         },
         RealtimeEmitterService,
         WsJwtGuard,
+        SessionRevocationNotifier,
         { provide: AdultEligibilityService, useValue: { assertEligible: jest.fn(async () => undefined) } },
         BlocksService,
         {
@@ -375,10 +377,53 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   });
 
   const clusterTest = process.env.NEXUS_DISPOSABLE_SOCKET_REHEARSAL === '1' ? it : it.skip;
+  clusterTest('delivers post-commit revocation hints through Redis and preserves the renewed epoch', async () => {
+    const subject = randomUUID();
+    const otherSubject = randomUUID();
+    const channel = 'nexus-qa-socket-' + randomUUID();
+    const previousMode = process.env.SOCKET_IO_REDIS_ADAPTER;
+    process.env.SOCKET_IO_REDIS_ADAPTER = 'enabled';
+    const first = await createNode(channel);
+    try {
+      const second = await createNode(channel);
+      const oldA = new SocketIoWireClient(first.url);
+      const oldB = new SocketIoWireClient(second.url);
+      const renewed = new SocketIoWireClient(second.url);
+      const unaffected = new SocketIoWireClient(second.url);
+      try {
+        await Promise.all([oldA.connect(subject), oldB.connect(subject), unaffected.connect(otherSubject)]);
+        await expect(roomUserIds(first.gateway, `user:${subject}`)).resolves.toEqual([subject, subject]);
+        epochByUser.set(subject, 1);
+        await renewed.connect(`${subject}:1`);
+        first.app.get(SessionRevocationNotifier).notify(subject);
+        await waitFor(async () =>
+          (await first.gateway.server.local.in(`user:${subject}`).fetchSockets()).length === 0
+          && (await second.gateway.server.local.in(`user:${subject}`).fetchSockets()).length === 1,
+        );
+        await expect(renewed.emitWithAck('event:join', { eventId: randomUUID() })).resolves.toEqual({ ok: true, data: { joined: true } });
+        await expect(second.gateway.server.local.in(`user:${otherSubject}`).fetchSockets()).resolves.toHaveLength(1);
+      } finally {
+        epochByUser.delete(subject);
+        try {
+          await Promise.all([oldA, oldB, renewed, unaffected].map(client => client.close()));
+          await sleep(50);
+        } finally {
+          await second.app.close();
+        }
+      }
+    } finally {
+      if (previousMode === undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
+      else process.env.SOCKET_IO_REDIS_ADAPTER = previousMode;
+      await first.app.close();
+    }
+  });
+
   clusterTest('rejects stale session handshakes and evicts idle sockets on two nodes without Redis delivery', async () => {
     const subject = randomUUID();
     const otherSubject = randomUUID();
     const channel = 'nexus-qa-socket-' + randomUUID();
+    const previousMode = process.env.SOCKET_IO_REDIS_ADAPTER;
+    process.env.SOCKET_IO_REDIS_ADAPTER = 'enabled';
     const first = await createNode(channel);
     try {
       const second = await createNodeWithRedisClients(channel);
@@ -397,8 +442,11 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         const subscriberEnded = once(second.subscriber, 'end');
         second.subscriber.disconnect();
         await subscriberEnded;
-        // Simulate the committed DB credential change; no Redis notification is needed for fallback.
+        // Simulate a committed change and lose the actual Redis notification.
         epochByUser.set(subject, 1);
+        first.app.get(SessionRevocationNotifier).notify(subject);
+        await waitFor(async () => (await first.gateway.server.local.in(`user:${subject}`).fetchSockets()).length === 0);
+        await expect(second.gateway.server.local.in(`user:${subject}`).fetchSockets()).resolves.toHaveLength(2);
         await expect(oldInbound.emitWithAck('event:join', { eventId: randomUUID() })).rejects.toThrow();
         await expect(reconnect.connect(subject)).rejects.toThrow('namespace connect failed');
 
@@ -431,6 +479,8 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         }
       }
     } finally {
+      if (previousMode === undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
+      else process.env.SOCKET_IO_REDIS_ADAPTER = previousMode;
       await first.app.close();
     }
   });

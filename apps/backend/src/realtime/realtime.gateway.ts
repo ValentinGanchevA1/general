@@ -5,6 +5,7 @@ import {
   Logger,
   OnModuleDestroy,
   NotFoundException,
+  Optional,
   UseGuards,
   UsePipes,
   ValidationPipe,
@@ -12,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { DataSource } from 'typeorm';
+import { isUUID } from 'class-validator';
 import {
   ConnectedSocket,
   MessageBody,
@@ -67,11 +69,17 @@ import { ChallengesService } from '../modules/challenges/challenges.service';
 import { FriendsService } from '../modules/friends/friends.service';
 import type { JwtPayload } from '../modules/auth/jwt.strategy';
 import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../modules/auth/access-token-epoch';
+import { SessionRevocationNotifier } from '../modules/auth/session-revocation-notifier';
+import { shouldUseSocketIoRedisAdapter } from './socket-io-redis.config';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
 import { corsOrigins } from '../common/cors-origins';
 
-type G88Server = Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
-type G88Socket = Socket<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
+interface RealtimeInterServerEvents {
+  'auth:session-changed': (subject: string) => void;
+}
+
+type G88Server = Server<ClientToServerEvents, ServerToClientEvents, RealtimeInterServerEvents, SocketData>;
+type G88Socket = Socket<ClientToServerEvents, ServerToClientEvents, RealtimeInterServerEvents, SocketData>;
 
 /** Match the 0.02-degree public discovery grid for legacy cell presence deltas. */
 export function approximatePublicLocation(lat: number, lng: number): { lat: number; lng: number } {
@@ -122,6 +130,13 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private sessionSweepTimer: ReturnType<typeof setInterval> | null = null;
   private sessionSweepWatchdog: ReturnType<typeof setTimeout> | null = null;
   private sessionSweepRunning = false;
+  private sessionRevocationCleanup?: () => void;
+  private static readonly MAX_SUBJECT_RECHECKS = 64;
+  private readonly sessionSubjectChecks = new Set<string>();
+
+  @Optional()
+  @Inject(SessionRevocationNotifier)
+  private readonly sessionRevocations?: SessionRevocationNotifier;
 
   @Inject(DataSource)
   private readonly db!: DataSource;
@@ -154,6 +169,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
           () => next(new Error('Unauthorized')),
         );
       });
+      this.installSessionRevocationListener();
       this.sessionSweepTimer = setInterval(() => {
         void this.sweepSessionSockets();
       }, RealtimeGateway.SESSION_SWEEP_MS);
@@ -169,6 +185,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   onModuleDestroy(): void {
+    this.sessionRevocationCleanup?.();
+    this.sessionRevocationCleanup = undefined;
     if (this.ageSweepTimer !== null) {
       clearInterval(this.ageSweepTimer);
       this.ageSweepTimer = null;
@@ -250,6 +268,60 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.logger.log(`socket connected: user=${userId} sid=${client.id}`);
   }
 
+  private installSessionRevocationListener(): void {
+    // Socket.IO server-side events use the existing environment-scoped Redis
+    // adapter. They are hints only: validate against PostgreSQL on every node.
+    const onRemote = (subject: string): void => { void this.recheckSessionSubject(subject); };
+    this.server.on('auth:session-changed', onRemote);
+    const unsubscribe = this.sessionRevocations?.subscribe(subject => {
+      onRemote(subject);
+      try {
+        if (shouldUseSocketIoRedisAdapter()) this.server.serverSideEmit('auth:session-changed', subject);
+      } catch {
+        this.logger.warn('Socket revocation signal unavailable; using periodic DB verification');
+      }
+    });
+    this.sessionRevocationCleanup = () => {
+      unsubscribe?.();
+      this.server.off('auth:session-changed', onRemote);
+    };
+  }
+
+  private async currentCredentialVersions(subjects: string[]): Promise<Map<string, number>> {
+    const rows = await this.db.query<Array<{ id: string; auth_version: number }>>(
+      'SELECT id, auth_version FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
+      [subjects],
+    );
+    return new Map(rows.map(row => [row.id, row.auth_version]));
+  }
+
+  private isCurrentCredential(data: SocketData, current: ReadonlyMap<string, number>): boolean {
+    return this.hasUnexpiredCredential(data)
+      && current.get(data.userId) === data.credentialVersion;
+  }
+
+  private async recheckSessionSubject(subject: unknown): Promise<void> {
+    if (typeof subject !== 'string' || !isUUID(subject)
+      || this.sessionSubjectChecks.has(subject)
+      || this.sessionSubjectChecks.size >= RealtimeGateway.MAX_SUBJECT_RECHECKS) return;
+
+    this.sessionSubjectChecks.add(subject);
+    const local = this.server.local.in(this.userRoom(subject));
+    try {
+      const sockets = await local.fetchSockets();
+      if (sockets.length === 0) return;
+      const current = await this.currentCredentialVersions([subject]);
+      for (const socket of sockets) {
+        if (!this.isCurrentCredential(socket.data, current)) socket.disconnect(true);
+      }
+    } catch {
+      local.disconnectSockets(true);
+    } finally {
+      this.sessionSubjectChecks.delete(subject);
+    }
+    // A hung or missed hint is bounded independently by the periodic sweep.
+  }
+
   private disconnectUnverifiedLocalSessions(): void {
     this.logger.warn('Socket session verification unavailable; disconnecting local sockets');
     this.server.local.disconnectSockets(true);
@@ -282,16 +354,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       });
       if (candidates.length === 0) return;
       const ids = [...new Set(candidates.map(socket => socket.data.userId))];
-      const rows = await this.db.query<Array<{ id: string; auth_version: number }>>(
-        'SELECT id, auth_version FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
-        [ids],
-      );
-      const current = new Map(rows.map(row => [row.id, row.auth_version]));
+      const current = await this.currentCredentialVersions(ids);
       for (const socket of candidates) {
-        if (!this.hasUnexpiredCredential(socket.data)
-          || current.get(socket.data.userId) !== socket.data.credentialVersion) {
-          socket.disconnect(true);
-        }
+        if (!this.isCurrentCredential(socket.data, current)) socket.disconnect(true);
       }
     } catch {
       this.disconnectUnverifiedLocalSessions();

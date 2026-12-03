@@ -27,7 +27,7 @@ describe('RealtimeGateway — idle outbound socket eligibility sweep', () => {
     // with the private logger field would otherwise become 'never'.
     const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
     Object.assign(gateway, {
-      server: { local, use: jest.fn() },
+      server: { local, use: jest.fn(), on: jest.fn(), off: jest.fn() },
       adultEligibility,
       logger,
       ageSweepRunning: false,

@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { PasswordResetDeliveryError, PasswordResetMailer } from './password-reset-mailer';
 import { PasswordResetService } from './password-reset.service';
+import type { SessionRevocationNotifier } from './session-revocation-notifier';
 import { ResetPasswordDto } from './dto';
 import { validate } from 'class-validator';
 
@@ -14,6 +15,8 @@ let mailer: PasswordResetMailer;
 let service: PasswordResetService;
 let db: { query: jest.Mock; transaction: jest.Mock };
 let tx: { query: jest.Mock };
+let notify: jest.Mock;
+let commit: jest.Mock;
 
 beforeEach(() => {
   process.env.PASSWORD_RESET_SECRET = 'test-recovery-secret-at-least-32-characters';
@@ -21,14 +24,20 @@ beforeEach(() => {
   process.env.SENDGRID_FROM_EMAIL = 'nexa@example.com';
   mailer = new PasswordResetMailer();
   tx = { query: jest.fn() };
+  notify = jest.fn();
+  commit = jest.fn();
   db = {
     query: jest.fn().mockImplementation((sql: string) => {
       if (sql.includes('password_reset_rate_limits')) return Promise.resolve([{ allowed: true }]);
       return Promise.resolve([]);
     }),
-    transaction: jest.fn(async (work: (manager: typeof tx) => Promise<unknown>) => work(tx)),
+    transaction: jest.fn(async (work: (manager: typeof tx) => Promise<unknown>) => {
+      const result = await work(tx);
+      commit();
+      return result;
+    }),
   };
-  service = new PasswordResetService(db as unknown as DataSource, mailer);
+  service = new PasswordResetService(db as unknown as DataSource, mailer, { notify } as unknown as SessionRevocationNotifier);
 });
 afterEach(() => { process.env = { ...savedEnv }; jest.restoreAllMocks(); });
 
@@ -86,6 +95,7 @@ it('commits wrong-code attempts and never changes the password or revokes sessio
   expect(tx.query).toHaveBeenCalledTimes(3);
   // Transaction callback resolves false; the exception is outside the transaction.
   await expect(db.transaction.mock.results[0]?.value).resolves.toBe(false);
+  expect(notify).not.toHaveBeenCalled();
 });
 
 it('rejects when no usable challenge exists without mutating credentials', async () => {
@@ -103,6 +113,18 @@ it('atomically hashes the new password, rotates auth version, revokes refresh to
   expect(await bcrypt.compare('new-password', update[1][1]!)).toBe(true);
   expect(tx.query.mock.calls[3]?.[0]).toContain('UPDATE refresh_tokens');
   expect(tx.query.mock.calls[4]).toEqual(['DELETE FROM password_reset_requests WHERE id = $1', [id]]);
+  expect(notify).toHaveBeenCalledWith('u1');
+  expect(commit.mock.invocationCallOrder[0]).toBeLessThan(notify.mock.invocationCallOrder[0]!);
+}, 15_000);
+
+it('does not send a session revocation hint when the reset transaction fails to commit', async () => {
+  tx.query.mockResolvedValueOnce([{ id: 'u1' }]).mockResolvedValueOnce([challenge()]).mockResolvedValue([]);
+  db.transaction.mockImplementationOnce(async (work: (manager: typeof tx) => Promise<unknown>) => {
+    await work(tx);
+    throw new Error('commit failed');
+  });
+  await expect(service.reset({ email, resetCode: code, newPassword: 'new-password' })).rejects.toThrow('commit failed');
+  expect(notify).not.toHaveBeenCalled();
 }, 15_000);
 
 it('binds encrypted outbox payloads to their challenge, rejecting tampering', () => {

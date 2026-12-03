@@ -1,3 +1,4 @@
+import { SessionRevocationNotifier } from '../auth/session-revocation-notifier';
 // apps/backend/src/modules/users/users.service.spec.ts
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
@@ -486,6 +487,7 @@ describe('UsersService — deleteAccount', () => {
   let markOffline: jest.Mock;
   let deleteUserObjects: jest.Mock;
   let commitTransaction: jest.Mock;
+  let notifyRevocation: jest.Mock;
   let rollbackTransaction: jest.Mock;
   let release: jest.Mock;
 
@@ -495,6 +497,7 @@ describe('UsersService — deleteAccount', () => {
     markOffline = jest.fn().mockResolvedValue(undefined);
     deleteUserObjects = jest.fn().mockResolvedValue(0);
     commitTransaction = jest.fn().mockResolvedValue(undefined);
+    notifyRevocation = jest.fn();
     rollbackTransaction = jest.fn().mockResolvedValue(undefined);
     release = jest.fn().mockResolvedValue(undefined);
     const createQueryRunner = jest.fn().mockReturnValue({
@@ -514,6 +517,7 @@ describe('UsersService — deleteAccount', () => {
           useValue: { query, createQueryRunner } as unknown as DataSource,
         },
         { provide: PresenceService, useValue: { markOffline } },
+        { provide: SessionRevocationNotifier, useValue: { notify: notifyRevocation } },
         { provide: MessagingService, useValue: {} },
         { provide: S3Service, useValue: { deleteUserObjects } },
         { provide: BlocksService, useValue: {} },
@@ -545,6 +549,8 @@ describe('UsersService — deleteAccount', () => {
     expect(markOffline).toHaveBeenCalledWith(USER);
     expect(deleteUserObjects).toHaveBeenCalledWith(USER);
     expect(commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(markOffline.mock.invocationCallOrder[0]!);
+    expect(notifyRevocation).toHaveBeenCalledWith(USER);
+    expect(commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(notifyRevocation.mock.invocationCallOrder[0]!);
     expect(commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(deleteUserObjects.mock.invocationCallOrder[0]!);
     // conversations cleared (array isn't an FK) then the user row (cascades the rest).
     expect(runnerQuery.mock.calls.some((c) => /DELETE FROM conversations/.test(c[0]))).toBe(true);
@@ -562,6 +568,7 @@ describe('UsersService — deleteAccount', () => {
     expect(rollbackTransaction).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
     expect(commitTransaction).not.toHaveBeenCalled();
+    expect(notifyRevocation).not.toHaveBeenCalled();
     expect(markOffline).not.toHaveBeenCalled();
     expect(deleteUserObjects).not.toHaveBeenCalled();
   });
@@ -571,6 +578,7 @@ describe('UsersService — deleteAccount', () => {
     const failure = new Error('commit failed');
     commitTransaction.mockRejectedValueOnce(failure);
     await expect(service.deleteAccount(USER, 'DELETE', undefined, Math.floor(Date.now() / 1000))).rejects.toBe(failure);
+    expect(notifyRevocation).not.toHaveBeenCalled();
     expect(rollbackTransaction).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
     expect(markOffline).not.toHaveBeenCalled();
