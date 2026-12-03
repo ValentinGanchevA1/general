@@ -10,6 +10,8 @@ import { DataSource } from 'typeorm';
 import Redis from 'ioredis';
 import type { LoginResponse, DiscoveryResponse, AckResult, WorldDefinition } from '@g88/shared';
 import { REDIS_CLIENT } from './config/redis.provider';
+import { PasswordResetMailer } from './modules/auth/password-reset-mailer';
+import { DeletionChallengeService } from './modules/users/deletion-challenge.service';
 import { S3Service } from './common/s3.service';
 import { validateDeletionTarget } from './modules/users/account-deletion-worker';
 
@@ -54,6 +56,9 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   let origin:string;
   const clients:SocketIoWireClient[]=[];
   const mediaCleanup=jest.fn(async()=>0);
+  const deliveredCodes = new Map<string,string>();
+  const sendDeletionEmail = jest.fn(async(email:string,code:string,purpose:string)=>{ if(purpose !== 'account-deletion') throw new Error('Unexpected mail purpose'); deliveredCodes.set(email,code); });
+  let challengeService:DeletionChallengeService;
   beforeAll(async()=>{
     // Dynamic import after the guarded fixture environment has been checked.
     const {AppModule}=await import('./app.module');
@@ -69,8 +74,10 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await redis.ping();
     const moduleRef=await Test.createTestingModule({imports:[AppModule]})
       .overrideProvider(REDIS_CLIENT).useValue(redis)
+      .overrideProvider(PasswordResetMailer).useValue({assertConfigured:()=>undefined,digest:(value:string)=>createHmac('sha256','disposable-deletion-test-secret').update(value).digest('hex'),send:sendDeletionEmail})
       .overrideProvider(S3Service).useValue({deleteUserObjects:mediaCleanup,mediaReadUrl:jest.fn(async(url:string)=>url)})
       .compile();
+    challengeService=moduleRef.get(DeletionChallengeService);
     app=moduleRef.createNestApplication();
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(new ValidationPipe({whitelist:true,transform:true,forbidNonWhitelisted:true}));
