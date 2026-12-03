@@ -927,6 +927,27 @@
         "created_at",
         "expires_at"
       ]
+    },
+    "refresh_tokens": {
+      "SELECT": [
+        "id",
+        "user_id",
+        "token_hash",
+        "family",
+        "expires_at",
+        "revoked_at",
+        "auth_version"
+      ],
+      "INSERT": [
+        "user_id",
+        "token_hash",
+        "family",
+        "expires_at",
+        "auth_version"
+      ],
+      "UPDATE": [
+        "revoked_at"
+      ]
     }
   },
   "held": [
