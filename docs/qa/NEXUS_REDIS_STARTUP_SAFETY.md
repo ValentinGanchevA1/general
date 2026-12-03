@@ -19,3 +19,7 @@ Commit 5f65684 failed Main CI and Redis topology typecheck with TS2341 (private 
 ## REDIS-03 actual adapter outage regression candidate
 
 28e48eb: five of seven workflows passed; Main CI and topology typecheck failed on protected Engine.IO clients, implicit callback types and duplicate Socket.IO versions. Track local transports through public connection/close events using a narrow structural boundary. New CI regression uses actual RedisIoAdapter instances through a loopback TCP proxy to disposable Redis, interrupts both links, checks stale socket disconnect and latched isolation, starts replacement adapter and checks fixture admission revocation/no replay. Admission fixture is not real JWT or production authorization; replacement adapter simulates restart, not OS process restart. Full privacy sign-off remains pending, including asymmetric outage and in-flight delivery races. No deployment or remote SQL.
+
+## REDIS-04 first correction
+
+1f454bb topology runtime failed after isolation because upstream RedisAdapter.broadcast publishes without observing rejected promises. Guard broadcast at the adapter boundary and observe Redis sendCommand rejections while preserving rejection semantics for awaiting callers. This is a scoped candidate; acknowledged broadcasts, other adapter methods, asymmetric partitions and real JWT reauthentication remain to be tested. No deployment or remote SQL.

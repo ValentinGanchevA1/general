@@ -61,10 +61,28 @@ export class RedisIoAdapter extends IoAdapter {
     try {
       await connectRedisForStartup([publisher, subscriber]);
       const channelKey = socketIoRedisChannelKey(env);
-      this.adapterConstructor = createAdapter(publisher, subscriber, {
+      // The upstream adapter has fire-and-forget Redis commands. Observe their
+      // rejections without changing the original promise returned to awaiting callers.
+      for (const client of [publisher, subscriber]) {
+        const send = client.sendCommand.bind(client);
+        client.sendCommand = (...args: Parameters<Redis['sendCommand']>) => {
+          const result = send(...args);
+          void result.catch(() => this.isolate());
+          return result;
+        };
+      }
+      const factory = createAdapter(publisher, subscriber, {
         key: channelKey,
         publishOnSpecificResponseChannel: true,
       });
+      this.adapterConstructor = (...args: Parameters<typeof factory>) => {
+        const adapter = factory(...args);
+        const broadcast = adapter.broadcast.bind(adapter);
+        adapter.broadcast = (...packet: Parameters<typeof adapter.broadcast>) => {
+          if (this.isRedisReady()) broadcast(...packet);
+        };
+        return adapter;
+      };
       this.publisher = publisher;
       this.subscriber = subscriber;
       for (const client of [publisher, subscriber]) {
