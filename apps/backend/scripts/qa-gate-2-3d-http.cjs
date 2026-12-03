@@ -22,6 +22,12 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await owner.query('GRANT INSERT(provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_staging_deletion_worker');
   await owner.query('GRANT SELECT(conversation_id,user_id,role,joined_at,left_at), UPDATE(role) ON public.conversation_members TO nexus_staging_deletion_worker');
   await owner.query('GRANT INSERT(user_id) ON public.account_cleanup_outbox TO nexus_staging_deletion_worker');
+  // Disposable-only fault injection after enqueue and all user-delete cascades.
+  await owner.query(`CREATE FUNCTION public.qa_reject_account_delete() RETURNS trigger
+    LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $
+    BEGIN IF OLD.display_name='QA Rollback Fault' THEN RAISE EXCEPTION 'QA injected deletion failure'; END IF; RETURN OLD; END; $;
+    CREATE TRIGGER qa_reject_account_delete AFTER DELETE ON public.users
+    FOR EACH ROW EXECUTE FUNCTION public.qa_reject_account_delete()`);
   const db=(user,password)=>'postgresql://'+user+':'+password+'@127.0.0.1:5432/nexa_qa_bootstrap';
   // Whitelist environment: no inherited provider/production secrets or endpoints.
   const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
@@ -35,6 +41,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     process.stderr.write('Gate 2.3D child exit: '+JSON.stringify({status:result.status,signal:result.signal,errorCode:result.error?.code??null})+'\n');
     throw new Error('Gate 2.3D HTTP/socket rehearsal failed');
   }
+  await owner.query('DROP TRIGGER qa_reject_account_delete ON public.users; DROP FUNCTION public.qa_reject_account_delete()');
   process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true})+'\n');
 }
 module.exports={verifyGate23d};
