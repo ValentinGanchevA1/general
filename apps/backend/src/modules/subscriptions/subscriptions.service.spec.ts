@@ -174,6 +174,19 @@ describe('SubscriptionsService', () => {
       expect(query).toHaveBeenCalledTimes(2);
     });
 
+    it('rejects a provider result for a different customer before applying a tier', async () => {
+      mockStripe.webhooks.constructEvent.mockReturnValue({
+        type: 'customer.subscription.updated',
+        data: { object: makeSub({ status: 'active' }) },
+      });
+      query.mockResolvedValueOnce([{ id: 'user-id', generation: '1' }]);
+      mockStripe.subscriptions.list.mockReturnValue([
+        makeSub({ status: 'active', priceId: 'price_premium', customer: 'cus_other' }),
+      ]);
+      await expect(service.handleWebhook(Buffer.from('{}'), 'sig')).rejects.toMatchObject({ status: 503 });
+      expect(query).toHaveBeenCalledTimes(1);
+    });
+
     it('ignores unhandled event types without touching the database', async () => {
       mockStripe.webhooks.constructEvent.mockReturnValue({
         type: 'invoice.paid',

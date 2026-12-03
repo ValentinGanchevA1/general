@@ -141,6 +141,8 @@ export class SubscriptionsService {
     // current subscriptions, so delivery order and event timestamps are irrelevant.
     try {
       for await (const sub of client.subscriptions.list({ customer: customerId, limit: 100 })) {
+        const listedCustomer = typeof sub.customer === 'string' ? sub.customer : sub.customer.id;
+        if (listedCustomer !== customerId) throw new Error('Stripe subscription customer mismatch');
         if (sub.status !== 'active' && sub.status !== 'trialing') continue;
         const candidate = this.tierForPrice(sub.items.data[0]?.price.id);
         if (candidate === 'free') continue;

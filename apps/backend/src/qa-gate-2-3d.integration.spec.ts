@@ -408,6 +408,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       mockStripeList.mockReturnValueOnce([webhook.data.object]);
       expect(await request('POST',path,200,undefined,webhook,signed(webhook))).toEqual({received:true});
       expect(await tier()).toEqual([{subscription_tier:'premium'}]);
+      await request('POST',path,503,undefined,webhook,signed(webhook));
+      expect(await tier()).toEqual([{subscription_tier:'premium'}]);
 
       let began!:()=>void;
       let release!:()=>void;
