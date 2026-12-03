@@ -90,7 +90,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       }
       await sleep(50);
       // Aggregate resource types only: never URLs, credentials or user data.
-      process.stdout.write('Gate 2.3D teardown resources: '+JSON.stringify(process.getActiveResourcesInfo().sort())+'\n');
+      process.stdout.write('Gate 2.3D teardown resources: '+JSON.stringify(process.getActiveResourcesInfo().sort((left, right) => left < right ? -1 : left > right ? 1 : 0))+'\n');
     }
   });
 
@@ -142,7 +142,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const visible=await request<DiscoveryResponse>('POST','/discovery/nearby',200,bt,discovery);
     expect(visible.points.filter(p=>p.kind!=='cluster').map(p=>p.id)).toEqual(expect.arrayContaining([event.id,listing.id]));
     // Seed a matched DM as a setup fixture; opening and sending use real endpoints.
-    const [dm]=await db.query<Array<{id:string}>>("INSERT INTO conversations(participant_ids,status,initiated_by) VALUES($1::uuid[],'accepted',$2) RETURNING id",[[a.user.id,b.user.id].sort(),a.user.id]);
+    const [dm]=await db.query<Array<{id:string}>>("INSERT INTO conversations(participant_ids,status,initiated_by) VALUES($1::uuid[],'accepted',$2) RETURNING id",[[a.user.id,b.user.id].sort((left, right) => left < right ? -1 : left > right ? 1 : 0),a.user.id]);
     expect(dm?.id).toBeTruthy();
     expect((await request<{conversationId:string}>('POST','/conversations',201,at,{targetUserId:b.user.id})).conversationId).toBe(dm!.id);
     const socketUrl=origin.replace('http:','ws:')+'/socket.io/?EIO=4&transport=websocket';
