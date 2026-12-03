@@ -11,6 +11,8 @@ import { PasswordResetMailer } from './password-reset-mailer';
 import { PasswordResetService } from './password-reset.service';
 import { SessionRevocationNotifier } from './session-revocation-notifier';
 
+import { PresencePrivacyNotifier } from './presence-privacy-notifier';
+
 @Module({
   imports: [
     PassportModule,
@@ -21,8 +23,8 @@ import { SessionRevocationNotifier } from './session-revocation-notifier';
       }),
     }),
   ],
-  providers: [AuthService, JwtStrategy, JwtAuthGuard, AdultEligibilityService, PasswordResetMailer, PasswordResetService, SessionRevocationNotifier],
+  providers: [AuthService, JwtStrategy, JwtAuthGuard, AdultEligibilityService, PasswordResetMailer, PasswordResetService, SessionRevocationNotifier, PresencePrivacyNotifier],
   controllers: [AuthController],
-  exports: [JwtModule, AuthService, JwtAuthGuard, AdultEligibilityService, PasswordResetMailer, SessionRevocationNotifier],
+  exports: [JwtModule, AuthService, JwtAuthGuard, AdultEligibilityService, PasswordResetMailer, SessionRevocationNotifier, PresencePrivacyNotifier],
 })
 export class AuthModule {}

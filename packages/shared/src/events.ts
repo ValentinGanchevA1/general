@@ -79,6 +79,10 @@ export interface DiscoveryEntityLeaveEvent {
 }
 
 /** Close-friend online change (room `user:{friendId}`). */
+export interface FriendPresenceInvalidatedEvent {
+  userId: string;
+}
+
 export interface FriendPresenceEvent {
   userId: string;
   online: boolean;
@@ -226,6 +230,7 @@ export interface ServerToClientEvents {
   'discovery:entity:leave': (e: DiscoveryEntityLeaveEvent) => void;
   /** A close friend went online/offline (delivered to each friend's user room). */
   'friend:presence': (e: FriendPresenceEvent) => void;
+  'friend:presence:invalidated': (e: FriendPresenceInvalidatedEvent) => void;
   /** Someone sent you a friend request. */
   'friend:request': (e: FriendRequestEvent) => void;
   /** Your friend request was accepted. */

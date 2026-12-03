@@ -308,6 +308,10 @@ async function connectRealtime(): Promise<void> {
       onFriendRequest: () => scheduleConnectionsRefresh(),
       onFriendAccepted: () => scheduleConnectionsRefresh(),
       onFriendPresence: handleFriendPresence,
+      onFriendPresenceInvalidated: ({ userId }) => {
+        clearConnectionPresence(userId);
+        scheduleConnectionsRefresh();
+      },
       onWaveReceived: () => scheduleConnectionsRefresh(),
       onWaveMutual: () => scheduleConnectionsRefresh(),
       onConversationOpened: () => scheduleConnectionsRefresh(),

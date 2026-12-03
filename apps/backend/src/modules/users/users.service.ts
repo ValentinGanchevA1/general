@@ -1,3 +1,4 @@
+import { PresencePrivacyNotifier } from '../auth/presence-privacy-notifier';
 import { DeletionChallengeService } from './deletion-challenge.service';
 import { recentAuthenticationTime } from '../auth/recent-auth';
 import { SessionRevocationNotifier } from '../auth/session-revocation-notifier';
@@ -164,6 +165,7 @@ export class UsersService {
     @Optional() private readonly deletionWorker?: AccountDeletionWorker,
     @Optional() private readonly deletionChallenge?: DeletionChallengeService,
     @Optional() private readonly sessionRevocations?: SessionRevocationNotifier,
+    @Optional() private readonly presencePrivacy?: PresencePrivacyNotifier,
   ) {}
 
   async deleteAccount(userId: string, confirm: string, password?: string, authenticatedAt?: number, challengeId?: string, deletionCode?: string): Promise<void> {
@@ -655,10 +657,11 @@ export class UsersService {
         ? 'date_of_birth'
         : `$${dateOfBirthParameterIndex}::date`;
       const ageGate = req.visibility === 'public'
-        ? ` AND ${effectiveDob} <= (CURRENT_DATE - INTERVAL '18 years')::date RETURNING id`
+        ? ` AND ${effectiveDob} <= (CURRENT_DATE - INTERVAL '18 years')::date`
         : '';
+      const returning = req.visibility === 'public' || req.friendsSeeOnlineStatus !== undefined ? ' RETURNING id' : '';
       const updated = await this.db.query<Array<{ id: string }>>(
-        `UPDATE users SET ${setClauses.join(', ')}, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL${ageGate}`,
+        `UPDATE users SET ${setClauses.join(', ')}, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL${ageGate}${returning}`,
         params,
       );
       if (req.visibility === 'public' && updated.length === 0) {
@@ -666,6 +669,9 @@ export class UsersService {
           code: 'profile.age_required',
           message: 'You must be at least 18 years old to enable public visibility.',
         });
+      }
+      if (req.friendsSeeOnlineStatus !== undefined && updated.length > 0) {
+        this.presencePrivacy?.notify(userId);
       }
     }
     return this.getProfile(userId);

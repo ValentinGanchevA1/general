@@ -6,6 +6,7 @@ import type {
   ConversationOpenedEvent,
   FriendAcceptedEvent,
   FriendPresenceEvent,
+  FriendPresenceInvalidatedEvent,
   FriendRequestEvent,
   ServerToClientEvents,
   WaveMutualEvent,
@@ -44,6 +45,7 @@ export interface WebRealtimeHandlers {
   onFriendRequest(event: FriendRequestEvent): void;
   onFriendAccepted(event: FriendAcceptedEvent): void;
   onFriendPresence(event: FriendPresenceEvent): void;
+  onFriendPresenceInvalidated?(event: FriendPresenceInvalidatedEvent): void;
   onWaveReceived(event: WaveReceivedEvent): void;
   onWaveMutual(event: WaveMutualEvent): void;
   onConversationOpened(event: ConversationOpenedEvent): void;
@@ -152,6 +154,9 @@ export class WebRealtimeClient {
     socket.on('friend:accepted', (event) => this.handlers?.onFriendAccepted(event));
     socket.on('friend:presence', (event) => {
       if (this.socket === socket && socket.connected) this.handlers?.onFriendPresence(event);
+    });
+    socket.on('friend:presence:invalidated', (event) => {
+      if (this.socket === socket && socket.connected) this.handlers?.onFriendPresenceInvalidated?.(event);
     });
     socket.on('wave:received', (event) => this.handlers?.onWaveReceived(event));
     socket.on('wave:mutual', (event) => this.handlers?.onWaveMutual(event));

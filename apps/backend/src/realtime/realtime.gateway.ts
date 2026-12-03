@@ -1,3 +1,4 @@
+import { PresencePrivacyNotifier } from '../modules/auth/presence-privacy-notifier';
 import {
   ForbiddenException,
   GoneException,
@@ -131,6 +132,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private sessionSweepWatchdog: ReturnType<typeof setTimeout> | null = null;
   private sessionSweepRunning = false;
   private sessionRevocationCleanup?: () => void;
+  private presencePrivacyCleanup?: () => void;
+  @Optional()
+  @Inject(PresencePrivacyNotifier)
+  private readonly presencePrivacy?: PresencePrivacyNotifier;
   private static readonly MAX_SUBJECT_RECHECKS = 64;
   private readonly sessionSubjectChecks = new Set<string>();
 
@@ -170,6 +175,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         );
       });
       this.installSessionRevocationListener();
+      this.presencePrivacyCleanup = this.presencePrivacy?.subscribe(subject => {
+        void this.invalidateFriendPresence(subject);
+      });
       this.sessionSweepTimer = setInterval(() => {
         void this.sweepSessionSockets();
       }, RealtimeGateway.SESSION_SWEEP_MS);
@@ -185,6 +193,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   onModuleDestroy(): void {
+    this.presencePrivacyCleanup?.();
+    this.presencePrivacyCleanup = undefined;
     this.sessionRevocationCleanup?.();
     this.sessionRevocationCleanup = undefined;
     if (this.ageSweepTimer !== null) {
@@ -847,6 +857,17 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     },
   ): Promise<void> {
     this.server.to(this.userRoom(toUserId)).emit('dating:like_received', evt);
+  }
+
+  private async invalidateFriendPresence(userId: string): Promise<void> {
+    try {
+      const recipients = await this.friends.listPresenceInvalidationRecipients(userId);
+      for (const recipient of recipients) {
+        this.server.to(this.userRoom(recipient)).emit('friend:presence:invalidated', { userId });
+      }
+    } catch {
+      this.logger.warn('Friend presence invalidation failed; clients must reconcile via REST');
+    }
   }
 
   private async notifyFriendsPresence(userId: string, online: boolean): Promise<void> {

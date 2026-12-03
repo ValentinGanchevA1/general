@@ -289,6 +289,21 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
       publishHeartbeat, message, persist, increment };
   }
 
+  it('sends only neutral invalidation to current authorized friendship recipients', async () => {
+    const h = setup();
+    const listPresenceInvalidationRecipients = jest.fn().mockResolvedValue([peer]);
+    Object.assign(h.gateway, { friends: { listPresenceInvalidationRecipients } });
+    const invalidate = (h.gateway as unknown as { invalidateFriendPresence(id: string): Promise<void> }).invalidateFriendPresence.bind(h.gateway);
+    await invalidate(subject);
+    expect(listPresenceInvalidationRecipients).toHaveBeenCalledWith(subject);
+    expect(h.to.mock.calls).toEqual([['user:' + peer]]);
+    expect(h.emit).toHaveBeenCalledWith('friend:presence:invalidated', { userId: subject });
+    h.emit.mockClear();
+    listPresenceInvalidationRecipients.mockRejectedValueOnce(new Error('unavailable'));
+    await invalidate(subject);
+    expect(h.emit).not.toHaveBeenCalled();
+  });
+
   it('does not announce online presence when the user opted out', async () => {
     const h = setup();
     const notify = (h.gateway as unknown as { notifyFriendsPresence(id: string, online: boolean): Promise<void> }).notifyFriendsPresence.bind(h.gateway);

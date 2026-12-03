@@ -349,6 +349,27 @@ describe('UsersService — public profile trust fields', () => {
     expect(profile).not.toHaveProperty('mapLng');
   });
 
+  it('publishes presence invalidation only after a successful privacy update', async () => {
+    const notify = jest.fn();
+    Object.assign(service, { presencePrivacy: { notify } });
+    const read = jest.spyOn(service, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
+    try {
+      query.mockImplementationOnce(async () => {
+        expect(notify).not.toHaveBeenCalled();
+        return [{ id: USER }];
+      });
+      await service.updateProfile(USER, { friendsSeeOnlineStatus: false });
+      expect(notify).toHaveBeenCalledWith(USER);
+      notify.mockClear();
+      query.mockResolvedValueOnce([]);
+      await service.updateProfile(USER, { friendsSeeOnlineStatus: false });
+      expect(notify).not.toHaveBeenCalled();
+      query.mockRejectedValueOnce(new Error('update failed'));
+      await expect(service.updateProfile(USER, { friendsSeeOnlineStatus: false })).rejects.toThrow('update failed');
+      expect(notify).not.toHaveBeenCalled();
+    } finally { read.mockRestore(); }
+  });
+
   it('writes explicit privacy opt-outs without coercing false to defaults', async () => {
     const read = jest.spyOn(service, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
     try {
