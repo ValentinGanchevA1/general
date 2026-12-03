@@ -318,11 +318,14 @@ try {
   try {
     state.peerOnline = null;
     state.presenceLabel = 'Hidden after resume';
+    const resumeReads = state.conversationReads;
+    assert(await evaluate(runtime.cdp, tab, "document.visibilityState === 'visible'"), 'resume fixture is not visible');
     const cleared = await evaluate(runtime.cdp, tab, `(() => {
       window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
       return document.querySelector('.conversation-row .online-dot') === null;
     })()`);
     assert(cleared, 'resume did not synchronously clear cached presence');
+    await waitFor(() => state.conversationReads > resumeReads, 4_000, 'fresh resume HTTP request');
     await waitFor(() => rowHasLabel('Hidden after resume'), 4_000, 'fresh resume response');
     releaseHeld();
     await delay(250);

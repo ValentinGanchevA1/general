@@ -314,6 +314,7 @@ describe('ChatService', () => {
         },
       ]);
 
+      query.mockImplementationOnce(async () => await query.mock.results[0]!.value);
       const list = await service.findConversations('me');
       expect(list[0]!.lastMessage?.body).toBe('yo');
       expect(list[0]!.isFriend).toBe(true);

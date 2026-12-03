@@ -278,7 +278,7 @@ export class ChatService {
    * this first P4.G slice only establishes normalized membership authorization.
    */
   async findConversations(userId: string): Promise<ConversationSummary[]> {
-    const rows = await this.db.query<
+    const readRows = () => this.db.query<
       Array<{
         id: string;
         participant_ids: string[];
@@ -316,14 +316,14 @@ export class ChatService {
          ) AS peer_id,
          COALESCE(
            (
-             SELECT u.friends_see_online_status
+             SELECT COALESCE(u.friends_see_online_status, true)
                FROM users u
               WHERE u.id = (
                 SELECT p FROM unnest(c.participant_ids) AS p WHERE p <> $1 LIMIT 1
               )
                 AND u.deleted_at IS NULL
            ),
-           true
+           false
          ) AS peer_allows_online,
          (
            SELECT COUNT(*)::int
@@ -353,11 +353,25 @@ export class ChatService {
        ) m ON true
        LEFT JOIN users u ON u.id = ANY(c.participant_ids) AND u.deleted_at IS NULL
        WHERE c.kind = 'dm' AND $1 = ANY(c.participant_ids)
+         AND cardinality(c.participant_ids) = 2
+         AND c.participant_ids[1] <> c.participant_ids[2]
+         AND NOT EXISTS (
+           SELECT 1 FROM unnest(c.participant_ids) AS participant(id)
+            LEFT JOIN users live ON live.id = participant.id AND live.deleted_at IS NULL
+            WHERE live.id IS NULL
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+            WHERE b.blocker_id = ANY(c.participant_ids)
+              AND b.blocked_id = ANY(c.participant_ids)
+              AND b.blocker_id <> b.blocked_id
+         )
        GROUP BY c.id, c.status, c.initiated_by, c.last_message_at, m.body, m.sender_id, c.participant_ids
        ORDER BY c.last_message_at DESC NULLS LAST`,
       [userId],
     );
 
+    let rows = await readRows();
     const peerIds = [
       ...new Set(
         rows
@@ -369,10 +383,13 @@ export class ChatService {
       ? await this.presence.whichAreOnline(peerIds)
       : new Set<string>();
 
+    const sampled = new Set(peerIds);
+    if (peerIds.length) rows = await readRows();
+
     const mapped: ConversationSummary[] = rows.map((r) => {
       const isFriend = r.is_friend === true;
       let peerOnline: boolean | null = null;
-      if (isFriend && r.peer_id && r.peer_allows_online) {
+      if (isFriend && r.peer_id && r.peer_allows_online === true && sampled.has(r.peer_id)) {
         peerOnline = onlineSet.has(r.peer_id);
       }
       return {

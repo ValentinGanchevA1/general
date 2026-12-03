@@ -152,6 +152,7 @@ let refreshInFlight: Promise<boolean> | null = null;
 let discoveryController: AbortController | null = null;
 let connectionsRefreshTimer: number | null = null;
 const connectionsGate = new PresenceRequestGate();
+let connectionsController: AbortController | null = null;
 let connectionsPresenceLease: PresenceClock | null = null;
 let presenceExpiryTimer: number | null = null;
 function presenceClock(): PresenceClock {
@@ -291,6 +292,8 @@ function clearLocalSessionState(): void {
   if (connectionsRefreshTimer !== null) window.clearTimeout(connectionsRefreshTimer);
   connectionsRefreshTimer = null;
   connectionsGate.invalidate();
+  connectionsController?.abort();
+  connectionsController = null;
   clearPresenceLease();
   realtime.disconnect();
   accessToken = null;
@@ -421,6 +424,8 @@ function applyConnectionsSnapshot(inbox: InboxResponse, conversations: Conversat
 }
 async function loadConnections(): Promise<void> {
   const request = connectionsGate.begin();
+  connectionsController?.abort();
+  connectionsController = null;
   const started = presenceClock();
   const viewerId = state.user?.id;
   const isCurrent = () => connectionsGate.isCurrent(request) && state.user?.id === viewerId && Boolean(token());
@@ -431,18 +436,21 @@ async function loadConnections(): Promise<void> {
     return;
   }
 
+  const controller = new AbortController();
+  connectionsController = controller;
   state.connectionsLoading = true;
   if (state.tab === 'connections') render();
   try {
     const [inbox, conversations] = await Promise.all([
-      api<InboxResponse>('/interactions/inbox?limit=24'),
-      api<ConversationSummary[]>('/conversations'),
+      api<InboxResponse>('/interactions/inbox?limit=24', { signal: controller.signal }),
+      api<ConversationSummary[]>('/conversations', { signal: controller.signal }),
     ]);
     if (!isCurrent()) return;
     applyConnectionsSnapshot(inbox, conversations, started);
   } catch (error: unknown) {
     if (isCurrent()) notice(error instanceof Error ? `Connections unavailable: ${error.message}` : 'Connections unavailable.');
   } finally {
+    if (connectionsController === controller) connectionsController = null;
     if (isCurrent()) {
       state.connectionsLoading = false;
       if (state.tab === 'connections') render();
@@ -516,6 +524,8 @@ function appendMessage(event: ChatMessageEvent): void {
 }
 function clearConnectionPresence(userId?: string): void {
   connectionsGate.invalidate();
+  connectionsController?.abort();
+  connectionsController = null;
   if (userId === undefined) clearPresenceLease();
   state.connectionsLoading = false;
   state.conversations = invalidateConversationPresence(state.conversations, conversation =>
@@ -529,14 +539,16 @@ function handleFriendPresence(event: FriendPresenceEvent): void {
   scheduleConnectionsRefresh();
 }
 
-document.addEventListener('visibilitychange', () => {
+function revalidateConnectionsOnResume(): void {
+  if (connectionsRefreshTimer !== null) globalThis.clearTimeout(connectionsRefreshTimer);
+  connectionsRefreshTimer = null;
   clearConnectionPresence();
-  if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();
-});
-window.addEventListener('pageshow', () => {
-  clearConnectionPresence();
-  if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();
-});
+  if (document.visibilityState === 'visible' && state.tab === 'connections' && token()) {
+    void loadConnections();
+  }
+}
+document.addEventListener('visibilitychange', revalidateConnectionsOnResume);
+window.addEventListener('pageshow', revalidateConnectionsOnResume);
 globalThis.setInterval(() => {
   clearConnectionPresence();
   if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();

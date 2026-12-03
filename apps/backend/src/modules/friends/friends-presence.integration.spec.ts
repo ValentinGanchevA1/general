@@ -4,6 +4,7 @@ import type { BlocksService } from '../blocks/blocks.service';
 import type { PresenceService } from '../presence/presence.service';
 import type { FriendsNotifyService } from './friends-notify.service';
 import { FriendsService } from './friends.service';
+import { ChatService } from '../chat/chat.service';
 import { UsersService } from '../users/users.service';
 import { PresencePrivacyNotifier } from '../auth/presence-privacy-notifier';
 import type { MessagingService } from '../messaging/messaging.service';
@@ -36,6 +37,8 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
   let db: DataSource;
   let created = false;
   let service: FriendsService;
+  let chat: ChatService;
+  const whichAreOnline = jest.fn<Promise<Set<string>>, [string[]]>();
 
   beforeAll(async () => {
     db = await new DataSource({
@@ -47,6 +50,8 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
     await db.query(`
       CREATE TABLE users (
         id uuid PRIMARY KEY,
+        display_name text NOT NULL DEFAULT 'QA',
+        avatar_url text,
         deleted_at timestamptz,
         friends_see_online_status boolean,
         updated_at timestamptz NOT NULL DEFAULT NOW()
@@ -54,6 +59,7 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       CREATE TABLE friendships (
         user_low_id uuid NOT NULL REFERENCES users(id),
         user_high_id uuid NOT NULL REFERENCES users(id),
+        created_at timestamptz NOT NULL DEFAULT NOW(),
         PRIMARY KEY (user_low_id, user_high_id),
         CHECK (user_low_id < user_high_id)
       );
@@ -62,9 +68,13 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
         blocked_id uuid NOT NULL,
         PRIMARY KEY (blocker_id, blocked_id)
       );
+      CREATE TABLE conversations (id uuid PRIMARY KEY, kind text NOT NULL, participant_ids uuid[] NOT NULL, status text NOT NULL, initiated_by uuid, last_message_at timestamptz);
+      CREATE TABLE messages (conversation_id uuid NOT NULL, sender_id uuid NOT NULL, body text NOT NULL, created_at timestamptz NOT NULL DEFAULT NOW());
+      CREATE TABLE conversation_reads (conversation_id uuid NOT NULL, user_id uuid NOT NULL, last_read_at timestamptz);
     `);
-    // Only the DataSource is used by these read-only FriendsService methods.
-    service = new FriendsService(db, {} as BlocksService, {} as PresenceService, {} as FriendsNotifyService);
+    const presence = { whichAreOnline } as unknown as PresenceService;
+    service = new FriendsService(db, {} as BlocksService, presence, {} as FriendsNotifyService);
+    chat = new ChatService(db, presence);
   }, 30_000);
 
   afterAll(async () => {
@@ -77,9 +87,11 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
   });
 
   beforeEach(async () => {
-    await db.query('TRUNCATE user_blocks, friendships, users');
+    whichAreOnline.mockReset().mockImplementation(async ids => new Set(ids));
+    await db.query('TRUNCATE conversation_reads, messages, conversations, user_blocks, friendships, users');
     await db.query('INSERT INTO users(id,friends_see_online_status) VALUES ($1,true),($2,true),($3,true)', [subject, low, high]);
-    await db.query('INSERT INTO friendships VALUES ($1,$2),($2,$3)', [low, subject, high]);
+    await db.query('INSERT INTO friendships(user_low_id,user_high_id) VALUES ($1,$2),($2,$3)', [low, subject, high]);
+    await db.query("INSERT INTO conversations(id,kind,participant_ids,status) VALUES ($1,'dm',ARRAY[$2,$3]::uuid[],'accepted'),($4,'dm',ARRAY[$3,$5]::uuid[],'accepted')", [randomUUID(), low, subject, randomUUID(), high]);
   });
 
   const recipients = () => service.listAuthorizedPresenceRecipients(subject);
@@ -127,6 +139,58 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
     await db.query('UPDATE users SET deleted_at=NOW() WHERE id=$1', [high]);
     expect(await service.listPresenceInvalidationRecipients(subject)).toEqual([]);
     expect(await service.listPresenceInvalidationRecipients(randomUUID())).toEqual([]);
+  });
+
+  it.each(['subject-blocks-peer', 'peer-blocks-subject'] as const)('REST lists omit blocked peers even while friendship remains: %s', async direction => {
+    const pair = direction === 'subject-blocks-peer' ? [subject, low] : [low, subject];
+    await db.query('INSERT INTO user_blocks VALUES ($1,$2)', pair);
+    expect((await service.listFriends(subject)).items.map(row => row.userId)).toEqual([high]);
+    expect((await chat.findConversations(subject)).map(row => row.participantIds.find(id => id !== subject))).toEqual([high]);
+    expect(await service.listFriends(randomUUID())).toEqual({ items: [], nextCursor: null });
+    await db.query('UPDATE users SET deleted_at=NOW() WHERE id=$1', [subject]);
+    expect((await service.listFriends(subject)).items).toEqual([]);
+    expect(await chat.findConversations(subject)).toEqual([]);
+  });
+
+  it.each([
+    { label: 'opt-out', sql: 'UPDATE users SET friends_see_online_status=false WHERE id=$1', args: [low], absent: false, unfriended: false },
+    { label: 'block', sql: 'INSERT INTO user_blocks VALUES ($1,$2)', args: [low, subject], absent: true, unfriended: false },
+    { label: 'unfriend', sql: 'DELETE FROM friendships WHERE user_low_id=$1 AND user_high_id=$2', args: [low, subject], absent: false, unfriended: true },
+    { label: 'deleted peer', sql: 'UPDATE users SET deleted_at=NOW() WHERE id=$1', args: [low], absent: true, unfriended: false },
+  ])('REST reauthorizes after committed $label during pending presence lookup', async ({ sql, args, absent, unfriended }) => {
+    let entered = 0;
+    let both!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { both = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    whichAreOnline.mockImplementation(async ids => {
+      if (++entered === 2) both();
+      await resume;
+      return new Set(ids);
+    });
+    const lists = Promise.all([service.listFriends(subject), chat.findConversations(subject)]);
+    try {
+      await Promise.race([started, lists.then(() => { throw new Error('REST completed before presence barrier'); })]);
+      const writer = db.createQueryRunner();
+      await writer.connect();
+      try {
+        await writer.startTransaction();
+        await writer.query(sql, args);
+        await writer.commitTransaction();
+      } finally {
+        if (writer.isTransactionActive) await writer.rollbackTransaction();
+        await writer.release();
+      }
+    } finally { release(); }
+    const [friendsPage, conversations] = await lists;
+    const friend = friendsPage.items.find(row => row.userId === low);
+    const dm = conversations.find(row => row.participantIds.includes(low));
+    if (absent || unfriended) expect(friend).toBeUndefined();
+    else expect(friend?.online).toBeNull();
+    if (absent) expect(dm).toBeUndefined();
+    else expect(dm?.peerOnline).toBeNull();
+    expect(friendsPage.items.find(row => row.userId === high)?.online).toBe(true);
+    expect(conversations.find(row => row.participantIds.includes(high))?.peerOnline).toBe(true);
   });
 
   it('excludes deleted peers', async () => {
