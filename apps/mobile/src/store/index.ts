@@ -1,5 +1,7 @@
 import eventReviewsReducer from '@/features/events/eventReviewsSlice';
 import worldModesReducer, { clearWorldMode } from '@/features/worldModes/worldModesSlice';
+import worldFusionReducer, { clearWorldFusion } from '@/features/worldModes/worldFusionSlice';
+import { nexaMapFilterIntentStore } from '@/features/map/nexaMapFilterIntent.store';
 import reportsReducer from '@/features/reports/reportsSlice';
 import { configureStore } from '@reduxjs/toolkit';
 import authReducer from '@/features/auth/authSlice';
@@ -33,6 +35,7 @@ export const store = configureStore({
     auth: authReducer,
     ageEligibility: ageEligibilityReducer,
     worldModes: worldModesReducer,
+    worldFusion: worldFusionReducer,
     eventReviews: eventReviewsReducer,
     reports: reportsReducer,
     passwordReset: passwordResetReducer,
@@ -67,7 +70,9 @@ store.subscribe(() => {
     groupChatRouteStore.clear();
   }
   if (previousId !== nextAuthUserId) {
+    nexaMapFilterIntentStore.reset();
     store.dispatch(clearWorldMode());
+    store.dispatch(clearWorldFusion());
   }
 });
 

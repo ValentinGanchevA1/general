@@ -1,3 +1,4 @@
+import { ModerationDatabase } from '../../config/moderation-database';
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
@@ -12,11 +13,13 @@ interface ReviewRow {
   rating: number; tags: EventReview['tags']; comment: string;
   created_at: Date; updated_at: Date; editable_until: Date; hidden_at: Date | null;
 }
+const REVIEW_COLUMNS = `r.id, r.event_id, r.user_id, r.rating, r.tags, r.comment,
+  r.created_at, r.updated_at, r.editable_until, r.hidden_at, u.display_name`;
 const notFound = (): NotFoundException => new NotFoundException({ code: 'event.not_found', message: 'Event not found.' });
 
 @Injectable()
 export class EventReviewsService {
-  constructor(@InjectDataSource() private readonly db: DataSource) {}
+  constructor(@InjectDataSource() private readonly db: DataSource, private readonly moderation: ModerationDatabase) {}
 
   /** Event row lock serializes attendance, completion, review writes and existing RSVP mutations. */
   private async gate(tx: EntityManager, actor: string, eventId: string, lock = false): Promise<EventGate> {
@@ -53,7 +56,7 @@ export class EventReviewsService {
   }
 
   private async mine(tx: EntityManager, actor: string, eventId: string, event: EventGate): Promise<MyEventReview> {
-    const [r] = await tx.query<ReviewRow[]>(`SELECT r.*, u.display_name FROM event_reviews r
+    const [r] = await tx.query<ReviewRow[]>(`SELECT ${REVIEW_COLUMNS} FROM event_reviews r
       JOIN users u ON u.id = r.user_id WHERE r.event_id = $1 AND r.user_id = $2`, [eventId, actor]);
     const [clock] = await tx.query<Array<{ now: Date }>>('SELECT clock_timestamp() AS now');
     return { eligibility: r?.hidden_at ? 'moderated' : this.eligibility(event, actor),
@@ -159,7 +162,7 @@ export class EventReviewsService {
         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE
           (b.blocker_id = $2 AND b.blocked_id = r.user_id) OR (b.blocker_id = r.user_id AND b.blocked_id = $2))`;
       const limit = dto.limit ?? 20;
-      const rows = await tx.query<ReviewRow[]>(`SELECT r.*, u.display_name ${visible}
+      const rows = await tx.query<ReviewRow[]>(`SELECT ${REVIEW_COLUMNS} ${visible}
         AND ($3::uuid IS NULL OR r.id > $3) ORDER BY r.id LIMIT $4`, [eventId, actor, dto.cursor ?? null, limit + 1]);
       const [stats] = await tx.query<Array<{ count: number; average: number | null }>>(`SELECT count(*)::int AS count, avg(r.rating)::float AS average ${visible}`, [eventId, actor]);
       const items = rows.slice(0, limit).map(r => this.toReview(r));
@@ -183,7 +186,7 @@ export class EventReviewsService {
 
   async reports(dto: ReviewPageDto): Promise<{ items: EventReviewReport[]; nextCursor: string | null }> {
     const limit = dto.limit ?? 20;
-    const rows = await this.db.query<Array<{ id: string; review_id: string; event_id: string; reason: EventReviewReport['reason']; created_at: Date }>>(`SELECT p.id, p.review_id, r.event_id, p.reason, p.created_at
+    const rows = await (await this.moderation.get()).query<Array<{ id: string; review_id: string; event_id: string; reason: EventReviewReport['reason']; created_at: Date }>>(`SELECT p.id, p.review_id, r.event_id, p.reason, p.created_at
       FROM event_review_reports p JOIN event_reviews r ON r.id = p.review_id
       WHERE r.hidden_at IS NULL AND ($1::uuid IS NULL OR p.id > $1) ORDER BY p.id LIMIT $2`, [dto.cursor ?? null, limit + 1]);
     const items = rows.slice(0, limit).map(r => ({ id: r.id, eventId: r.event_id, reviewId: r.review_id, reason: r.reason, createdAt: r.created_at.toISOString() }));
@@ -191,7 +194,7 @@ export class EventReviewsService {
   }
 
   async hide(eventId: string, reviewId: string): Promise<{ hidden: true }> {
-    await this.db.transaction(async tx => {
+    await (await this.moderation.get()).transaction(async tx => {
       // Same lock order as normal writes. The controller requires AdminGuard.
       const [event] = await tx.query<Array<{ id: string }>>('SELECT id FROM events WHERE id = $1 FOR UPDATE', [eventId]);
       if (!event) throw notFound();

@@ -1,0 +1,100 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {randomBytes}=require('node:crypto');
+const {spawnSync}=require('node:child_process');
+const {join}=require('node:path');
+const {readFileSync}=require('node:fs');
+async function verifyGate23d(admin,owner,runtimePassword) {
+  assert.equal(process.env.GITHUB_ACTIONS,'true');
+  assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL,'1');
+  for(const [client,role] of [[admin,'nexa_qa'],[owner,'nexus_staging_migrator']]){
+    const {rows:[r]}=await client.query("SELECT current_database() AS db,session_user::text AS role,current_user::text AS effective,inet_server_addr() IS NOT NULL AS tcp");
+    assert.deepEqual(r,{db:'nexa_qa_bootstrap',role,effective:role,tcp:true});
+  }
+  const pw=randomBytes(32).toString('hex');
+  await admin.query("CREATE ROLE nexus_staging_deletion_worker LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+pw+"'");
+  await admin.query('GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO nexus_staging_deletion_worker');
+  await admin.query('GRANT USAGE ON SCHEMA public, extensions TO nexus_staging_deletion_worker');
+  // FOR UPDATE needs one UPDATE column; do not grant full-table UPDATE.
+  await owner.query('GRANT SELECT(id,password_hash,auth_version,deleted_at), UPDATE(updated_at), DELETE ON public.users TO nexus_staging_deletion_worker');
+  await owner.query('GRANT SELECT(id,participant_ids), UPDATE(last_message_at), DELETE ON public.conversations TO nexus_staging_deletion_worker');
+  await owner.query('GRANT SELECT(conversation_id), UPDATE(conversation_id) ON public.waves TO nexus_staging_deletion_worker');
+  await owner.query('GRANT SELECT(reviewed_by), UPDATE(reviewed_by) ON public.user_id_verifications TO nexus_staging_deletion_worker');
+  await owner.query('GRANT INSERT(provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_staging_deletion_worker');
+  const rolePasswords = {};
+  for (const role of ['nexus_staging_moderation', 'nexus_staging_account_cleanup', 'nexus_staging_billing', 'nexus_staging_story_operations']) {
+    const password = randomBytes(32).toString('hex');
+    await admin.query(`CREATE ROLE ${role} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${password}'`);
+    await admin.query(`GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO ${role}`);
+    rolePasswords[role] = password;
+  }
+  await admin.query('GRANT CREATE ON DATABASE nexa_qa_bootstrap TO nexus_staging_migrator');
+  try {
+    await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-account-cleanup.sql'), 'utf8'));
+  } finally {
+    await admin.query('REVOKE CREATE ON DATABASE nexa_qa_bootstrap FROM nexus_staging_migrator');
+  }
+  await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-story-moderation.sql'), 'utf8'));
+  await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-runtime-acl.sql'), 'utf8'));
+  await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3f-privileges.sql'), 'utf8'));
+  await owner.query(readFileSync(join(__dirname, '../proposed-migrations/nexus-final-security.sql'), 'utf8'));
+  const { rows: routines } = await owner.query(`
+    SELECT p.proname, p.prosecdef, p.proconfig,
+      p.proowner = 'nexus_staging_migrator'::regrole AS expected_owner
+    FROM pg_catalog.pg_proc AS p
+    WHERE p.pronamespace = 'public'::regnamespace
+      AND p.proname IN ('nexus_remove_owned_story', 'nexus_expire_stories')
+    ORDER BY p.proname
+  `);
+  assert.deepEqual(routines, ['nexus_expire_stories', 'nexus_remove_owned_story'].map(proname => ({
+    proname, prosecdef:true, proconfig:['search_path=pg_catalog'], expected_owner:true,
+  })));
+  for (const role of ['anon', 'authenticated', 'service_role']) {
+    const { rows: [acl] } = await admin.query(`
+      SELECT has_schema_privilege($1, 'account_cleanup', 'USAGE') AS cleanup_schema,
+        has_function_privilege($1, 'public.nexus_remove_owned_story(uuid)', 'EXECUTE') AS story_remove,
+        has_function_privilege($1, 'public.nexus_expire_stories()', 'EXECUTE') AS story_expire,
+        has_table_privilege($1, 'account_cleanup.jobs', 'SELECT') AS cleanup_read,
+        has_column_privilege($1, 'public.user_id_verifications', 'selfie_url', 'SELECT') AS id_read,
+        has_column_privilege($1, 'public.content_abuse_reports', 'status', 'UPDATE') AS moderate
+    `, [role]);
+    assert.deepEqual(acl, {cleanup_schema:false, story_remove:false, story_expire:false, cleanup_read:false, id_read:false, moderate:false});
+  }
+  // Sequence increments survive rollback, so the first real enqueue fails exactly once.
+  await owner.query(`
+    CREATE SEQUENCE account_cleanup.qa_enqueue_attempt;
+    GRANT USAGE ON SEQUENCE account_cleanup.qa_enqueue_attempt TO nexus_staging_deletion_worker;
+    CREATE FUNCTION account_cleanup.qa_fail_first_enqueue() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+    BEGIN
+      IF nextval('account_cleanup.qa_enqueue_attempt') = 1 THEN
+        RAISE EXCEPTION 'Disposable enqueue failure';
+      END IF;
+      RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER qa_fail_first_enqueue BEFORE INSERT ON account_cleanup.jobs
+      FOR EACH ROW EXECUTE FUNCTION account_cleanup.qa_fail_first_enqueue();
+  `);
+  const db=(user,password)=>'postgresql://'+user+':'+password+'@127.0.0.1:5432/nexa_qa_bootstrap';
+  // Whitelist environment: no inherited provider/production secrets or endpoints.
+  const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
+    NEXUS_GATE_23D_DISPOSABLE:'1',DATABASE_URL:db('nexus_staging_runtime',runtimePassword),
+    ACCOUNT_DELETION_DATABASE_URL:db('nexus_staging_deletion_worker',pw),ACCOUNT_DELETION_REQUIRE_WORKER:'true',
+    MODERATION_DATABASE_URL:db('nexus_staging_moderation',rolePasswords.nexus_staging_moderation),
+    ACCOUNT_CLEANUP_DATABASE_URL:db('nexus_staging_account_cleanup',rolePasswords.nexus_staging_account_cleanup),
+    BILLING_DATABASE_URL:db('nexus_staging_billing',rolePasswords.nexus_staging_billing),
+    STORY_OPERATIONS_DATABASE_URL:db('nexus_staging_story_operations',rolePasswords.nexus_staging_story_operations),
+    REDIS_URL:'redis://127.0.0.1:6379/15',JWT_SECRET:randomBytes(48).toString('hex'),
+    ANALYTICS_HMAC_KEY:randomBytes(32).toString('hex'),NEXUS_REQUIRE_ADULT_AGE:'true',
+    SENDGRID_API_KEY:'synthetic-fixture',SENDGRID_FROM_EMAIL:'nexus@example.invalid',
+    PASSWORD_RESET_SECRET:randomBytes(32).toString('hex'),
+    POSTHOG_ENABLED:'false',POSTHOG_PRIVACY_ENABLED:'false',SOCKET_IO_REDIS_ADAPTER:'false'};
+  const result=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/qa-gate-2-3d.integration.spec.ts','src/modules/stories/stories-cleanup.service.spec.ts','src/common/s3.service.spec.ts','src/config/postgres-ssl.spec.ts','src/modules/auth/auth.service.spec.ts','src/modules/content-reports/content-reports.service.spec.ts','src/config/account-cleanup-target.spec.ts','src/modules/subscriptions/subscriptions.service.spec.ts'],{cwd:join(__dirname,'..'),env,stdio:'inherit',timeout:240000});
+  if(result.error||result.status!==0) {
+    process.stderr.write('Gate 2.3D child exit: '+JSON.stringify({status:result.status,signal:result.signal,errorCode:result.error?.code??null})+'\n');
+    throw new Error('Gate 2.3D HTTP/socket rehearsal failed');
+  }
+  process.stdout.write(JSON.stringify({gate:'2.3F',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true})+'\n');
+}
+module.exports={verifyGate23d};

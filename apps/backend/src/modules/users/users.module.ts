@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { UsersService } from './users.service';
+import { AccountDeletionWorker } from './account-deletion-worker';
 import { UsersController } from './users.controller';
 import { S3Service } from '../../common/s3.service';
 import { AuthModule } from '../auth/auth.module';
@@ -9,7 +10,7 @@ import { BlocksModule } from '../blocks/blocks.module';
 
 @Module({
   imports: [AuthModule, PresenceModule, MessagingModule, BlocksModule],
-  providers: [UsersService, S3Service],
+  providers: [UsersService, S3Service, AccountDeletionWorker],
   controllers: [UsersController],
   exports: [UsersService],
 })

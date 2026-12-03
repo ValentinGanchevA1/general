@@ -1,0 +1,1001 @@
+{
+  "status": "DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION",
+  "sourceCommit": "fbfcca03bc73be9d75b72892348caed52d35c70f",
+  "reviewDate": "2026-12-02",
+  "migrations": [
+    {
+      "filename": "0001_initial.sql",
+      "gitBlob": "3b5abf7240c8065fb79f60962f4b7b32a76375a3",
+      "sha256": "2d2387ffaedaf87fa8d7b77fa6c5b8a394c40e0762db766ef32fbc218bb7a4ee"
+    },
+    {
+      "filename": "0002_profile_fields.sql",
+      "gitBlob": "b4ce6240fda4bfd65434153c42bea1404b870c60",
+      "sha256": "d5d26cdd77d0ea69acc572fb7fba6752553632dc58245e399abbb52735872c7a"
+    },
+    {
+      "filename": "0003_refresh_tokens.sql",
+      "gitBlob": "99798212baa5800b93ae546a56a00583de8cebcd",
+      "sha256": "373ba213203be346ae198aaca010c039682190b775ebd3bdefae2529c9296726"
+    },
+    {
+      "filename": "0004_oauth.sql",
+      "gitBlob": "be2d95d037242d4c0b1e745722e22b528b6f66e6",
+      "sha256": "0b5e2c83b9bd7b8831a351ec864f70856a3e602e3dddf594ab0d845faec3df1a"
+    },
+    {
+      "filename": "0005_h3_not_null_backfill.sql",
+      "gitBlob": "a77249d1ccee402db6a52330c2a43bdddb47ce57",
+      "sha256": "7cb3b126da3eea19df975a748841a962a8379b7fc7dd55d486f0e645c3b13db1"
+    },
+    {
+      "filename": "0006_user_goals.sql",
+      "gitBlob": "ea1b7ec39f4bcb1c7a432acacda1cfd65c65a2b4",
+      "sha256": "8e2137581ec4114461eeeeeff06b28a4215994ee74088d3275d20e668c2e9423"
+    },
+    {
+      "filename": "0007_alerts.sql",
+      "gitBlob": "7aa8f4e57ac7f20eb6235a5a2d3474c6f1596978",
+      "sha256": "b7e416b5f5c80cb48e1e1e9b13a96b24033fc984122959631b9c35783bafa72a"
+    },
+    {
+      "filename": "0008_geofences.sql",
+      "gitBlob": "24456d6a7d4fcdefd24f7f6ddf7ed0c54f50c21c",
+      "sha256": "8201b6d063d81db5b6462f7faed311c6d1138a8b50902ddf6dc886aab4c1755b"
+    },
+    {
+      "filename": "0009_apple_oauth.sql",
+      "gitBlob": "b42d208f77bc629bdd988f95639251574b14ba1c",
+      "sha256": "5feb11f66e80c4c02c22889985f2bad3b67a3f41e0b1cab93b89d254fe0e72a3"
+    },
+    {
+      "filename": "0010_gamification.sql",
+      "gitBlob": "c43a00e8640b3bde50b6b3eedfda93b6e5312f61",
+      "sha256": "d2b6a133b7f6448cf9baece955f4c3f830707606dc3a881cabcb535a368e1cf1"
+    },
+    {
+      "filename": "0011_challenges.sql",
+      "gitBlob": "d8dfb58c513427fb56aefb127d6c2f21659dd7c5",
+      "sha256": "4469bbe28227e3d434bf0d207e0376f38b93af1164adb916b2fd8a4c5b9eaf7b"
+    },
+    {
+      "filename": "0012_profile_expansion.sql",
+      "gitBlob": "b98fa461232119f1facafa99efea326fa2a9311d",
+      "sha256": "5bf34cad24f01e9e2db65571bc4f71f5c60f958e2eb5792d46a9fd87bdcf57cb"
+    },
+    {
+      "filename": "0013_phone_unique.sql",
+      "gitBlob": "704032629d92de780fb6e189bbd9892564071d4a",
+      "sha256": "6395b9d957bd467210da1e3a4fbbe86cb4484f745b11e52a8b621cd0bc26de86"
+    },
+    {
+      "filename": "0014_stripe_subscription.sql",
+      "gitBlob": "2b9f9412a756e7e2c043ca685722168643976175",
+      "sha256": "5c0cd35f58e100da3795739708bfac76f4128a15844eced4283b953fbbea6f50"
+    },
+    {
+      "filename": "0015_achievements.sql",
+      "gitBlob": "139bd1e7f559a7354adec0db837b563a7ba42977",
+      "sha256": "da13cab0b897e34f381e94de2bc0f9ab2c33266d0240b6f66dd62d34f65c5f3f"
+    },
+    {
+      "filename": "0016_drop_vip_tier.sql",
+      "gitBlob": "6f210ed6d04ebacedeb2a530710a19f19c252fd7",
+      "sha256": "ff5933169e3b968c6e0b8eed296012158a9b27fe405a63439932bc32c038b278"
+    },
+    {
+      "filename": "0017_message_requests.sql",
+      "gitBlob": "727cb596332c305da92b86bddb9aa3bc0f8a8734",
+      "sha256": "007ec34ad3b7982d47f8604d492013589c078d510a7b35baff19f2179767bc7d"
+    },
+    {
+      "filename": "0018_gifts.sql",
+      "gitBlob": "0a8e986d758fa04f7cfcb5efbeda00fc3daab4aa",
+      "sha256": "efb656a987e2b7150b539142350838eebefb92ce9332c923dea25824f6685eaf"
+    },
+    {
+      "filename": "0019_drop_apple_oauth.sql",
+      "gitBlob": "4839502f0ca6c8145b176f4d920f89c694bced94",
+      "sha256": "9d3e9627beca1b90beef5e6d2d93dcc6c0cb7ab0ba0998c7a4dd06b44304ea91"
+    },
+    {
+      "filename": "0020_id_verification.sql",
+      "gitBlob": "8f768a885c27f630fdb128a7a0ba8898804e38c3",
+      "sha256": "70785860fc2776f0dd67ff08272b664f489a8df9e4151c8cd313877ed5a62248"
+    },
+    {
+      "filename": "0021_discovery_verified_badge.sql",
+      "gitBlob": "1214a646b26973a0d0eb75e73c48228e2e8a937b",
+      "sha256": "36e4e99a816de1e826e1bd9f385959595bbcd8f6659adea10d88b9f3d2266a14"
+    },
+    {
+      "filename": "0022_events.sql",
+      "gitBlob": "4a1ebb946fbca648a7a9d6206afb862b3b232cfe",
+      "sha256": "349763f85e7737ea534c5fd6fe99ed346c090cc3a34dc35bace68c33f3de1e7c"
+    },
+    {
+      "filename": "0023_slugify.sql",
+      "gitBlob": "3e05baf6bf71b3eb185bf3734ce707fb437a2cc0",
+      "sha256": "5f9573365d1825c14898dccde5b72997ab75aaf9c4b894fe4dbfb3c39cbe1894"
+    },
+    {
+      "filename": "0024_trading.sql",
+      "gitBlob": "1dafe19e2db7dc40ff731f9f2f321d99a816b5f7",
+      "sha256": "6c6395e7edf42c85efd461bca77b772a004b736dbb76dbe544fb90e2aec00b4e"
+    },
+    {
+      "filename": "0025_notification_prefs.sql",
+      "gitBlob": "02048998e59b62d7422cae4b73b1012783941442",
+      "sha256": "4c41d81fe5c06482f5cc24831e3b80ddf476bb51969a497e5887fd5adf8bc775"
+    },
+    {
+      "filename": "0026_blocks.sql",
+      "gitBlob": "d29c9028c555f7b38a0cfd490524926bb92d62c3",
+      "sha256": "d2181c34a38f5c2f71d69fba079e6e64ce08bd37ddf084d9f1449d026c7df04b"
+    },
+    {
+      "filename": "0027_id_verification_review.sql",
+      "gitBlob": "85052abad1e1abebc247baa51773edfeb028d890",
+      "sha256": "2fb7e7715b4905edaeb4287ef98a4a7814372f60da2c6bb1f2e80b783653c968"
+    },
+    {
+      "filename": "0028_id_verification_rekognition.sql",
+      "gitBlob": "41b654a32daca0890b284722736a6f641f8a8e2c",
+      "sha256": "25de154ab21bb4bd499e7a9f63f34e7081ea5f8d23e74066dea381119a5ea474"
+    },
+    {
+      "filename": "0029_stories.sql",
+      "gitBlob": "9fd42755e19d8d5848160ee23829dbf6263fa947",
+      "sha256": "7f9afe575c187f4e289add09979568ea9b73d31e16f9fe0b98551c6ff15665ab"
+    },
+    {
+      "filename": "0030_chat_location_share.sql",
+      "gitBlob": "c81452e3dc0ef65e6dd2833b4e1c888c02577ccf",
+      "sha256": "9dedb9dcf9afae32eec19f9dbcff793703ccb894cb584cf50dbf1b12ca692ca0"
+    },
+    {
+      "filename": "0031_profile_origin.sql",
+      "gitBlob": "a1c209e649caf06dfa6159a662c71bf09ba4cfa7",
+      "sha256": "64f95f54cb304dfa1739e2af20e953714a3ae1c16f892b7afd5154c02ae29444"
+    },
+    {
+      "filename": "0032_friends.sql",
+      "gitBlob": "85cde6f76b5b72699052f7253fadeab67f845ad6",
+      "sha256": "62e0a83c780bc427f4cf1c96544b3f8d4ef4584f6c949313399e6ff12fdf081d"
+    },
+    {
+      "filename": "0033_friends_see_online_status.sql",
+      "gitBlob": "1072238cb77b408146df55380632bfa9d3658793",
+      "sha256": "c54a89ce846e8cc7cf509f00f739916e3d0ad3eb5253e38c3d11b48299f8829e"
+    },
+    {
+      "filename": "0034_id_verification_pending_unique_and_reviewer.sql",
+      "gitBlob": "0645fd6e7641fd4727f71c40302558481d90e2da",
+      "sha256": "8db398ee60ceedd9d08bdb570fbcb732770c02627ad2c30c9a5a5ad4b25fb1c7"
+    },
+    {
+      "filename": "0035_conversation_reads.sql",
+      "gitBlob": "bf3b1b028778f3b54e24a5a1ba824395e4f011ee",
+      "sha256": "c4c5ea3b25350fd9645312a72b426c38719cc09308192e1fee1b6a0a24616806"
+    },
+    {
+      "filename": "0036_listing_mode.sql",
+      "gitBlob": "120dabece7af38ce93d3c366bd4cf8292dc31319",
+      "sha256": "353cbfa43391c0b6d7f6515ad2eb86e2ae1131fc8ce6012ac5bee53a004c2191"
+    },
+    {
+      "filename": "0037_profile_cover.sql",
+      "gitBlob": "7007e434223e8f1ddd7b7870e507bada9e9fe72f",
+      "sha256": "082e816f9cccc5fb6402661a9dfee316d8013482c529e0efb782c0a9393cddb0"
+    },
+    {
+      "filename": "0038_conversation_kind_members.sql",
+      "gitBlob": "d6b3cd1836a5aac1eba8f5df10de651b49c37df9",
+      "sha256": "c9db0debe84cf2c0488b446ad91069b730da88ed86862b2bff9d96d9df4caabf"
+    },
+    {
+      "filename": "0039_user_strikes.sql",
+      "gitBlob": "ee066f41158e2c380a2bcbb15a7b82f9a8b8f8ec",
+      "sha256": "d2e47b459d1df85d8e38577c7643563c5e83ab8cfc750a1bfd8e193fbdf41d7f"
+    },
+    {
+      "filename": "0040_trade_offer_counter.sql",
+      "gitBlob": "1c03d5498cc5dc26d3f1aeb4129d5ed25f8bae66",
+      "sha256": "35a1638ab416e53bf2d8640520180da563d8bbb4f473c67e2f92f6cd1c241b0b"
+    },
+    {
+      "filename": "0041_listing_seller_meta.sql",
+      "gitBlob": "5410c27ef7c38240a6bba8a8bd760e9dfbea2511",
+      "sha256": "20861b8adb22c07c2f46dbe4278b197975b2737550c86335054a7dc48e399e69"
+    },
+    {
+      "filename": "0042_event_host_meta.sql",
+      "gitBlob": "bdba2b50a86d3d3f5fe121612df9c438812ae38d",
+      "sha256": "e76aa4b4e7265f169f25791e1b519ca3c7ef421c72cc76877ecf91714838f399"
+    },
+    {
+      "filename": "0043_friend_suggestion_dismissals.sql",
+      "gitBlob": "e5833c28e3331064c4b66a249837ddcf6828e4e1",
+      "sha256": "65e239fd1b4731ae18f779b8d8475c243f06d6a4e39c4ad5a01c9f9e66606e29"
+    },
+    {
+      "filename": "0044_listing_expires_bump.sql",
+      "gitBlob": "d94d04d45ffd1b21ed3edfec8266ba023916d475",
+      "sha256": "0278cce273b3afb9d52c2b1645381b6f73b39ab36f1c452308e0d7d03110a480"
+    },
+    {
+      "filename": "0045_profile_identity.sql",
+      "gitBlob": "c7600be8cf4d2b7b8264c7bb6ac332be01d1c8d8",
+      "sha256": "48877265dcd04c9ed8c7eb5a5783f45ce7974f9018f351aa5108266dfb86f8a9"
+    },
+    {
+      "filename": "0046_dating_preferences.sql",
+      "gitBlob": "769afccc1c1a7cd3fec440fce5a85bf66ef34cc5",
+      "sha256": "d6cb110e99a552af225c409b19035ee916b1637ec6fe89d7bee3fcc0412ae501"
+    },
+    {
+      "filename": "0047_dating_likes.sql",
+      "gitBlob": "02e2c140b95387b85961046b57bcd3e466505b6b",
+      "sha256": "4fecfcab9609d28c9b6f318d8af7639b27df310dd09dc24af01dfca1aebc4a53"
+    },
+    {
+      "filename": "0048_email_phone_verified_at.sql",
+      "gitBlob": "7a36601cfd1f8cc476475f87fbd326874ad5175b",
+      "sha256": "10856b35e2c69f0b87c9045a15998435641a4627a58f333afc1fca780d5c70b3"
+    },
+    {
+      "filename": "0049_personal_activity_notifications.sql",
+      "gitBlob": "fc1444167ec78fce3c6dbf5d4fb6a8f4470c2b1a",
+      "sha256": "c4046b51a4d46778b2a4fdf3e61e9b6bcd844b038dc4eaf6a89175a29eb44bd5"
+    },
+    {
+      "filename": "0050_product_analytics.sql",
+      "gitBlob": "5ebc4859d33a03ca11fa1c63bf9ce9797bac86f5",
+      "sha256": "4f3fae104c494730ed6e4e7496e1a94cec2f3feb985d50ce949e483e3ced8429"
+    },
+    {
+      "filename": "0051_password_reset.sql",
+      "gitBlob": "49821845675e240a7b4704d423dc956cbd1999cf",
+      "sha256": "89436d69b0cc44249e05a9e1466484fc4cb122038002e68c62f9dc27531f1d81"
+    },
+    {
+      "filename": "0052_event_reviews.sql",
+      "gitBlob": "07b61d5cf19421381354fda51c5c9450f6fe89da",
+      "sha256": "c78ef6cb581b6203f1ae2497f61e4aa98d677c8d5df36dabec2877d6cb47f689"
+    },
+    {
+      "filename": "0053_profile_occupation.sql",
+      "gitBlob": "99b1b669895ac7811f7f9fb468eeefa4218291b1",
+      "sha256": "005f153f0aa8eb9a2f196cd6f5e1e140cc8f851052c37d919dc91c5cf0d7d3b5"
+    },
+    {
+      "filename": "0054_social_link_provider_identity.sql",
+      "gitBlob": "42c7c84e79ddfe991ebbc7d260c29951c75ea5bd",
+      "sha256": "14412f6311bc5b1f7cee3b4921cb1e35ab1bc1540d273514b726d1dcb6022f5d"
+    },
+    {
+      "filename": "0055_pulse_check_ins.sql",
+      "gitBlob": "f0881715e85329e2e5184638e2a65b8e12eaa260",
+      "sha256": "f6216a7ae23773eb310dc0ec2a17d1843a932884e07645428b3e33657667d36b"
+    },
+    {
+      "filename": "0056_event_join_pulse_share.sql",
+      "gitBlob": "c78e9a31135705834cf28a8742000795a12aac25",
+      "sha256": "7c788f6419a3b7b91701dbc5e9b1f4192750ef3cdf0b6c4d870cbf75772dbf2e"
+    },
+    {
+      "filename": "0057_pulse_place_trends.sql",
+      "gitBlob": "63768d91cc90c1a2d72f34649beff84ae6a8c833",
+      "sha256": "43279a07a3648e219e550751522ed69565bb7a5fbd216c180952db232f1ae2bb"
+    },
+    {
+      "filename": "0058_pulse_place_identity.sql",
+      "gitBlob": "4c43145b1afc5501a2006f6ba5d0588fda87f307",
+      "sha256": "104c3da55e361167ec126134cdacb806cf7dc9122e8319ddaf2cf90409883cd6"
+    },
+    {
+      "filename": "0059_nexa_places_catalog.sql",
+      "gitBlob": "183f7723b4ee82a07e3112a70a8da3905e6e288f",
+      "sha256": "03052dbcf48bdf3f820655e7e630f918f890a0e634c90e558218fe5e347e6b51"
+    },
+    {
+      "filename": "0060_nexa_place_saves.sql",
+      "gitBlob": "eb830aca1b99a34a1b7634b2a304ff2a776eda59",
+      "sha256": "aece5eabd31f285d36654ab3a4e8575875b58fa0ab624b2bf425bf2d63cd4dbd"
+    },
+    {
+      "filename": "0061_nexa_place_check_ins.sql",
+      "gitBlob": "f85d55dfa1e42b1ad739cfd15e84b2e4e959faf9",
+      "sha256": "cb189e4e0e54e7540caca560eeca06c832252f7b0f26fe61a06153e677f68656"
+    },
+    {
+      "filename": "0062_posthog_deletion_queue.sql",
+      "gitBlob": "f094ca033680ec799b099741e5bf2be409398ee4",
+      "sha256": "041def828969e691d4357e63bd618f13521f5533b76301ca1193dd720a4e28c1"
+    },
+    {
+      "filename": "0063_marketplace_kind.sql",
+      "gitBlob": "72550a062a7b2479b6627e43d6420cdd4fb4766f",
+      "sha256": "9b4db2a61e8e412b93b231b878190828755d78fed653988a14d0812f6cb52a16"
+    },
+    {
+      "filename": "0064_password_reset_rate_limits.sql",
+      "gitBlob": "548b1091b86fb4bbd2d45ece079c02f4bb3cafe2",
+      "sha256": "32792342b122ce7a8a629b249ced9c2ee009306ac49fdee064fb89347e52ad6e"
+    },
+    {
+      "filename": "0065_notification_frequency_caps.sql",
+      "gitBlob": "d9bf9b6e01054404e8b9fc3e701ac077e7654b98",
+      "sha256": "0c3320b5ed2713bd2ecddb20a4fa6ebe3a5137561574ac9b987c85441abc06ab"
+    },
+    {
+      "filename": "0066_dm_conversation_membership_sync.sql",
+      "gitBlob": "dab8268a650ff954ef2442c203e63b39683dace0",
+      "sha256": "885584b7fb23dae45705a733de001d563aef27f4bf385a84cfb8d80caf2a71ad"
+    },
+    {
+      "filename": "0067_group_conversation_legacy_participant_isolation.sql",
+      "gitBlob": "54c78aa4f7ba6acc419fc7738ef893e618700812",
+      "sha256": "eecc1e45e1e3a32a3a7dd125b59d080744af9e1e4a3968dc531b18fdab3af950"
+    },
+    {
+      "filename": "0068_group_conversation_creation_key.sql",
+      "gitBlob": "42c49102ea6ccbdbef167cbf5d7740e555740d04",
+      "sha256": "3d1c6f32f056a093d4599e8384a54a28fa289dee5c20981f42b83e987642c39b"
+    },
+    {
+      "filename": "0070_content_abuse_reports.sql",
+      "gitBlob": "0731fed0b919f432311313751609fdd58d299dc8",
+      "sha256": "962f48fc3874453fd0d7eb81571062c90cc781a620934f45a1f6775cb6e3df29"
+    },
+    {
+      "filename": "0071_coarsen_story_geography.sql",
+      "gitBlob": "2f50f75633cce4cd8dc295a369db576ffc0708e5",
+      "sha256": "ca41ed7dc69d456a130e3689e65d0e801521190b12f76a2513c37b9687793cb6"
+    },
+    {
+      "filename": "0076_child_safety_report_reason.sql",
+      "gitBlob": "e6618f99d54e5f15e5af7f63f112448c3a7a2b5d",
+      "sha256": "3d84d4b3d87df4881696c384e10799e23c7a3ed5bc6f007920403dc00c92ca1f"
+    }
+  ],
+  "relations": [
+    {
+      "relation": "alerts",
+      "baseline": [
+        "SELECT"
+      ],
+      "additions": [
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "analytics_events",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "analytics_external_deletion_requests",
+      "baseline": [],
+      "additions": [
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "analytics_subjects",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "challenge_progress",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "chat_location_sessions",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "content_abuse_reports",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "conversation_members",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "conversation_reads",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "conversations",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "dating_likes",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "dating_matches",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "dating_passes",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "device_tokens",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "event_attendance_confirmations",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "event_attendees",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "event_poll_options",
+      "baseline": [
+        "SELECT",
+        "INSERT"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "event_poll_votes",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "event_polls",
+      "baseline": [
+        "SELECT",
+        "INSERT"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "event_question_upvotes",
+      "baseline": [
+        "SELECT",
+        "INSERT"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "event_questions",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "event_review_reports",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "event_reviews",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "events",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "follows",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "friend_requests",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "friend_suggestion_dismissals",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "friendships",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "geofences",
+      "baseline": [
+        "SELECT"
+      ],
+      "additions": [
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "gift_catalog",
+      "baseline": [],
+      "additions": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "gifts",
+      "baseline": [
+        "SELECT"
+      ],
+      "additions": [
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "listings",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "messages",
+      "baseline": [
+        "SELECT",
+        "INSERT"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "nexa_place_external_refs",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "nexa_place_saves",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "nexa_places",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "notification_frequency_caps",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "notification_preferences",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "password_reset_rate_limits",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "password_reset_requests",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "personal_activity_notifications",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "pulse_check_ins",
+      "baseline": [
+        "SELECT"
+      ],
+      "additions": [
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "pulse_place_trends",
+      "baseline": [
+        "SELECT"
+      ],
+      "additions": [
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "refresh_tokens",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "schema_migrations",
+      "baseline": [],
+      "additions": []
+    },
+    {
+      "relation": "social_links",
+      "baseline": [
+        "SELECT"
+      ],
+      "additions": [
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "stories",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "story_reactions",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "story_views",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "trade_favorites",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "trade_offers",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "user_achievements",
+      "baseline": [
+        "SELECT"
+      ],
+      "additions": [
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "user_blocks",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "user_gamification",
+      "baseline": [
+        "SELECT"
+      ],
+      "additions": [
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "user_id_verifications",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "user_photos",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "user_strikes",
+      "baseline": [
+        "SELECT"
+      ],
+      "additions": [
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "users",
+      "baseline": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "v_discoverable_entity",
+      "baseline": [
+        "SELECT"
+      ],
+      "additions": []
+    },
+    {
+      "relation": "waves",
+      "baseline": [
+        "SELECT"
+      ],
+      "additions": [
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "xp_events",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT"
+      ]
+    }
+  ],
+  "columnOverrides": {
+    "analytics_external_deletion_requests": {
+      "INSERT": [
+        "provider",
+        "kind",
+        "subject_hash"
+      ]
+    },
+    "chat_location_sessions": {
+      "INSERT": [
+        "conversation_id",
+        "sharer_id",
+        "duration",
+        "ends_at",
+        "last_lat",
+        "last_lng"
+      ],
+      "UPDATE": [
+        "last_lat",
+        "last_lng",
+        "last_updated_at",
+        "status",
+        "ended_at",
+        "end_reason"
+      ]
+    },
+    "dating_passes": {
+      "SELECT": [
+        "from_user_id",
+        "to_user_id"
+      ],
+      "INSERT": [
+        "from_user_id",
+        "to_user_id"
+      ]
+    },
+    "event_attendance_confirmations": {
+      "INSERT": [
+        "event_id",
+        "user_id",
+        "confirmed_by"
+      ]
+    },
+    "event_review_reports": {
+      "INSERT": [
+        "review_id",
+        "reporter_id",
+        "reason"
+      ]
+    },
+    "event_reviews": {
+      "INSERT": [
+        "event_id",
+        "user_id",
+        "rating",
+        "tags",
+        "comment"
+      ],
+      "UPDATE": [
+        "rating",
+        "tags",
+        "comment",
+        "updated_at"
+      ]
+    },
+    "nexa_place_external_refs": {
+      "UPDATE": [
+        "last_seen_at"
+      ]
+    },
+    "pulse_check_ins": {
+      "INSERT": [
+        "id",
+        "user_id",
+        "place_label",
+        "audience",
+        "location_h3_r7",
+        "place_provider",
+        "place_provider_id",
+        "place_h3_r7",
+        "place_id",
+        "created_at",
+        "expires_at"
+      ]
+    }
+  },
+  "held": [
+    "users DELETE",
+    "conversations DELETE",
+    "event_reviews UPDATE hidden_at",
+    "analytics_external_deletion_requests SELECT/UPDATE worker",
+    "provider configuration and complete column-level proof"
+  ]
+}

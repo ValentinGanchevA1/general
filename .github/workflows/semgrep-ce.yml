@@ -2,7 +2,7 @@ name: Semgrep CE SAST
 
 on:
   pull_request:
-    branches: [master]
+    branches: [master, qa/gate-2-3f-privilege-provider]
   push:
     branches: [master]
   workflow_dispatch:

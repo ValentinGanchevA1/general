@@ -2,7 +2,18 @@ import { Logger } from '@nestjs/common';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import Redis from 'ioredis';
-import { createRedisClient, type RedisEnvironment } from '../config/redis-client';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+// Structural boundary avoids coupling to Nest's separately resolved Socket.IO version.
+interface LocalTransport {
+  close(discard?: boolean): void;
+  once(event: 'close', listener: () => void): void;
+}
+interface LocalEngine {
+  use(middleware: (request: IncomingMessage, response: ServerResponse, next: (error?: Error) => void) => void): void;
+  on(event: 'connection', listener: (socket: LocalTransport) => void): void;
+}
+import { attachRedisErrorLogging, connectRedisForStartup, createRedisClient, type RedisEnvironment } from '../config/redis-client';
 import {
   assertSocketIoRedisConfiguration,
   socketIoRedisChannelKey,
@@ -13,6 +24,16 @@ export class RedisIoAdapter extends IoAdapter {
   private adapterConstructor: ReturnType<typeof createAdapter> | null = null;
   private publisher: Redis | null = null;
   private subscriber: Redis | null = null;
+  private isolated = false;
+  private readonly transports = new Set<LocalTransport>();
+
+  private isolate(): void {
+    if (this.isolated) return;
+    this.isolated = true;
+    for (const socket of this.transports) socket.close(true);
+    this.transports.clear();
+    this.redisLogger.error('Redis transport lost; realtime isolated until process restart');
+  }
 
   async connectToRedis(env: RedisEnvironment = process.env): Promise<void> {
     assertSocketIoRedisConfiguration(env);
@@ -20,35 +41,71 @@ export class RedisIoAdapter extends IoAdapter {
     const publisher = createRedisClient(
       {
         lazyConnect: true,
-        maxRetriesPerRequest: null,
+        enableOfflineQueue: false,
+        autoResendUnfulfilledCommands: false,
+        maxRetriesPerRequest: 1,
         connectionName: 'nexa-socketio-publisher',
       },
       env,
     );
     const subscriber = publisher.duplicate({
       lazyConnect: true,
-      maxRetriesPerRequest: null,
+      enableOfflineQueue: false,
+      autoResendUnfulfilledCommands: false,
+      maxRetriesPerRequest: 1,
       connectionName: 'nexa-socketio-subscriber',
     });
 
-    this.attachErrorLogging(publisher, 'publisher');
-    this.attachErrorLogging(subscriber, 'subscriber');
+    attachRedisErrorLogging(subscriber);
 
     try {
-      await Promise.all([publisher.connect(), subscriber.connect()]);
+      await connectRedisForStartup([publisher, subscriber]);
       const channelKey = socketIoRedisChannelKey(env);
-      this.adapterConstructor = createAdapter(publisher, subscriber, {
+      // The upstream adapter has fire-and-forget Redis commands. Observe their
+      // rejections without changing the original promise returned to awaiting callers.
+      for (const client of [publisher, subscriber]) {
+        const send = client.sendCommand.bind(client);
+        client.sendCommand = (...args: Parameters<Redis['sendCommand']>) => {
+          const result = send(...args);
+          void Promise.resolve(result).catch(() => this.isolate());
+          return result;
+        };
+      }
+      const factory = createAdapter(publisher, subscriber, {
         key: channelKey,
         publishOnSpecificResponseChannel: true,
       });
+      this.adapterConstructor = (...args: Parameters<typeof factory>) => {
+        const adapter = factory(...args);
+        const broadcast = adapter.broadcast.bind(adapter);
+        adapter.broadcast = (...packet: Parameters<typeof adapter.broadcast>) => {
+          if (this.isRedisReady()) broadcast(...packet);
+        };
+        const broadcastWithAck = adapter.broadcastWithAck.bind(adapter);
+        adapter.broadcastWithAck = (...args: Parameters<typeof adapter.broadcastWithAck>) => {
+          if (this.isRedisReady()) broadcastWithAck(...args);
+          else args[2](0);
+        };
+        return adapter;
+      };
       this.publisher = publisher;
       this.subscriber = subscriber;
+      for (const client of [publisher, subscriber]) {
+        client.on('close', () => this.isolate());
+        client.on('reconnecting', () => this.isolate());
+        client.on('end', () => this.isolate());
+        client.on('error', () => this.isolate());
+      }
       this.redisLogger.log(`Socket.IO Redis Pub/Sub connected (channel prefix: ${channelKey})`);
     } catch (error: unknown) {
       publisher.disconnect();
       subscriber.disconnect();
       throw error;
     }
+  }
+
+  isRedisReady(): boolean {
+    return !this.isolated && this.publisher?.status === 'ready' && this.subscriber?.status === 'ready';
   }
 
   override createIOServer(
@@ -62,21 +119,26 @@ export class RedisIoAdapter extends IoAdapter {
 
     const server = super.createIOServer(port, options);
     server.adapter(adapterConstructor);
+    const engine: LocalEngine = server.engine;
+    engine.use((_request, _response, next) => {
+      next(this.isRedisReady() ? undefined : new Error('Realtime unavailable'));
+    });
+    engine.on('connection', socket => {
+      if (!this.isRedisReady()) { socket.close(true); return; }
+      this.transports.add(socket);
+      socket.once('close', () => this.transports.delete(socket));
+    });
     return server;
   }
 
   override async close(server: Parameters<IoAdapter['close']>[0]): Promise<void> {
     try {
+      this.isolated = true;
+      this.transports.clear();
       await super.close(server);
     } finally {
       await this.closeRedisConnections();
     }
-  }
-
-  private attachErrorLogging(client: Redis, role: 'publisher' | 'subscriber'): void {
-    client.on('error', (error: Error) => {
-      this.redisLogger.error(`Socket.IO Redis ${role} error: ${error.message}`);
-    });
   }
 
   private async closeRedisConnections(): Promise<void> {
@@ -96,11 +158,7 @@ export class RedisIoAdapter extends IoAdapter {
           return;
         }
 
-        try {
-          await client.quit();
-        } catch {
-          client.disconnect();
-        }
+        client.disconnect();
       }),
     );
   }

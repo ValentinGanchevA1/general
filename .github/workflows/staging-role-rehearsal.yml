@@ -4,6 +4,12 @@ on:
   pull_request:
     paths:
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
+      - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
+      - 'apps/backend/scripts/qa-staging-runtime-acl-expansion.cjs'
+      - 'apps/backend/scripts/staging-migration-manifest.cjs'
+      - 'apps/backend/src/realtime/socket-io-wire-test-client.ts'
+      - 'apps/backend/src/realtime/realtime.gateway.socket-integration.spec.ts'
+      - 'apps/backend/src/qa-gate-2-3d.integration.spec.ts'
       - 'apps/backend/scripts/qa-staging-runtime-matrix.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-extension.cjs'
       - 'apps/backend/scripts/qa-staging-deletion-outbox.cjs'
@@ -24,6 +30,16 @@ on:
       - 'apps/backend/scripts/qa-empty-db-bootstrap.cjs'
       - 'apps/backend/scripts/migrate.js'
       - 'apps/backend/migrations/**'
+      - 'apps/backend/proposed-migrations/**'
+      - 'apps/backend/scripts/gate-2-3e-provider-preflight*.cjs'
+      - 'apps/backend/src/config/**'
+      - 'apps/backend/src/modules/content-reports/**'
+      - 'apps/backend/src/modules/stories/**'
+      - 'apps/backend/src/modules/id-verification/**'
+      - 'apps/backend/src/account-cleanup-main.ts'
+      - 'apps/backend/webpack.config.js'
+      - 'apps/backend/package.json'
+      - 'apps/backend/src/common/s3.service.ts'
       - '.github/workflows/staging-role-rehearsal.yml'
 
 permissions:
@@ -32,7 +48,7 @@ permissions:
 jobs:
   disposable-roles:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     services:
       postgres:
         image: postgis/postgis:17-3.7
@@ -44,6 +60,12 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U nexa_qa -d nexa_qa_bootstrap"
           --health-interval 5s --health-timeout 5s --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports: ['127.0.0.1:6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 15
     env:
       NEXUS_DISPOSABLE_ROLE_REHEARSAL: '1'
       NEXUS_DISPOSABLE_DATABASE_URL: postgresql://nexa_qa:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_qa_bootstrap
@@ -54,7 +76,47 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
+      - name: Independently verify committed migration SHA-256
+        run: |
+          node apps/backend/scripts/staging-migration-manifest.cjs HEAD > "$RUNNER_TEMP/staging-manifest.json"
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          def git(*args):
+              return subprocess.check_output(['/usr/bin/git', *args], env={'PATH':'/usr/bin:/bin','LANG':'C','GIT_NO_REPLACE_OBJECTS':'1'})
+          manifest = json.load(open(os.path.join(os.environ['RUNNER_TEMP'], 'staging-manifest.json')))
+          entries = []
+          for item in git('ls-tree','-z','HEAD:apps/backend/migrations').split(b'\0'):
+              if not item:
+                  continue
+              metadata, name = item.split(b'\t', 1)
+              if not name.endswith(b'.sql'):
+                  continue
+              mode, kind, blob = metadata.decode().split()
+              assert kind == 'blob' and mode in ('100644','100755')
+              data = git('cat-file','blob',blob)
+              entries.append({'filename':name.decode(),'gitBlob':blob,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()})
+          entries.sort(key=lambda item:item['filename'])
+          digest = hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries).encode()).hexdigest()
+          assert len(entries) == 71 and manifest['files'] == entries
+          assert manifest['commit'] == git('rev-parse','HEAD').decode().strip()
+          assert manifest['manifestSha256'] == digest
+          print(json.dumps({'independentManifestVerified':True,'commit':manifest['commit'],'migrationCount':len(entries),'manifestSha256':digest}))
+          PY
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Validate provider preflight offline
+        run: node --test apps/backend/scripts/gate-2-3e-provider-preflight.test.cjs
+      - name: Build shared contracts
+        run: pnpm --filter @g88/shared build
+      - name: Check that the backend and cleanup worker both build
+        run: |
+          pnpm --filter @g88/backend build
+          test -s apps/backend/dist/main.js
+          test -s apps/backend/dist/account-cleanup-main.js
+          if env -u ACCOUNT_CLEANUP_DATABASE_URL node apps/backend/dist/account-cleanup-main.js > "$RUNNER_TEMP/cleanup-startup.log" 2>&1; then
+            echo 'Unconfigured worker unexpectedly started'
+            exit 1
+          fi
+          grep -Fx 'Account cleanup worker stopped (details redacted)' "$RUNNER_TEMP/cleanup-startup.log"
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
         run: node apps/backend/scripts/qa-staging-role-rehearsal.cjs

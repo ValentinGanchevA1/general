@@ -1,3 +1,4 @@
+const path = require('node:path');
 const nodeExternals = require('webpack-node-externals');
 
 /**
@@ -13,6 +14,13 @@ module.exports = (options) => {
 
   return {
     ...options,
+    entry: {
+      main: options.entry,
+      'account-cleanup-main': {
+        import: path.join(__dirname, 'src', 'account-cleanup-main.ts'),
+        filename: path.join(path.dirname(options.output.filename), 'account-cleanup-main.js'),
+      },
+    },
     plugins,
     externals: [
       // Bundle workspace packages directly — they have no dist yet on fresh install.

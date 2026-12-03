@@ -15,7 +15,7 @@ on:
   push:
     branches: [ "master" ]
   pull_request:
-    branches: [ "master" ]
+    branches: [master, qa/gate-2-3f-privilege-provider]
   schedule:
     - cron: '44 17 * * 1'
 

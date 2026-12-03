@@ -1,3 +1,4 @@
+import { ModerationDatabase } from '../../config/moderation-database';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ContentReportsService } from './content-reports.service';
 
@@ -10,7 +11,7 @@ describe('ContentReportsService', () => {
     const query = jest.fn();
     const transaction = jest.fn(async (fn: (tx: { query: typeof query }) => Promise<unknown>) => fn({ query }));
     const db = { query, transaction };
-    const service = new ContentReportsService(db as never);
+    const service = new ContentReportsService(db as never, { get: async () => db } as unknown as ModerationDatabase);
     return { query, transaction, service };
   };
 
@@ -38,7 +39,7 @@ describe('ContentReportsService', () => {
       .mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     await expect(service.decide(admin, target, { decision: 'hide_story', note: 'Unsafe content.' }))
       .resolves.toEqual({ status: 'hidden' });
-    expect(query.mock.calls[1]?.[0]).toContain('UPDATE stories SET deleted_at');
+    expect(query.mock.calls[1]?.[0]).toContain('UPDATE stories SET moderated_at');
     expect(query.mock.calls[2]?.[1]).toEqual([target, 'hidden', admin, 'Unsafe content.']);
   });
 

@@ -4,7 +4,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
-  ListObjectsV2Command,
+  ListObjectVersionsCommand,
   DeleteObjectsCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -256,34 +256,64 @@ export class S3Service {
     return `https://${this.bucket}.s3.${this.region}.amazonaws.com/${key}`;
   }
 
-  async deleteUserObjects(userId: string): Promise<number> {
-    if (!this.bucket) return 0;
-    let deleted = 0;
-    for (const prefix of USER_OBJECT_PREFIXES) {
-      let continuationToken: string | undefined;
-      do {
-        const listed = await this.client.send(
-          new ListObjectsV2Command({
-            Bucket: this.bucket,
-            Prefix: `${prefix}/${userId}/`,
-            ContinuationToken: continuationToken,
-          }),
-        );
-        const objects = (listed.Contents ?? [])
-          .map((o) => o.Key)
-          .filter((k): k is string => Boolean(k));
-        if (objects.length > 0) {
-          await this.client.send(
-            new DeleteObjectsCommand({
-              Bucket: this.bucket,
-              Delete: { Objects: objects.map((Key) => ({ Key })), Quiet: true },
-            }),
-          );
-          deleted += objects.length;
-        }
-        continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
-      } while (continuationToken);
+  async deleteUserObjects(
+    userId: string,
+    abortSignal: AbortSignal = AbortSignal.timeout(240_000),
+  ): Promise<number> {
+    if (!this.bucket) throw new Error('Object cleanup bucket missing');
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(userId)) {
+      throw new Error('Invalid object cleanup owner');
     }
+
+    let deleted = 0;
+    let sweepCount: number;
+    // Confirm an empty sweep from the beginning. Deleting a cursor version or
+    // receiving a concurrent write can shift what a paginated sweep sees.
+    do {
+      sweepCount = 0;
+      for (const prefix of USER_OBJECT_PREFIXES) {
+        const ownerPrefix = `${prefix}/${userId}/`;
+        let keyMarker: string | undefined;
+        let versionIdMarker: string | undefined;
+        const seen = new Set<string>();
+        do {
+          abortSignal.throwIfAborted();
+          const listed = await this.client.send(new ListObjectVersionsCommand({
+            Bucket: this.bucket,
+            Prefix: ownerPrefix,
+            KeyMarker: keyMarker,
+            VersionIdMarker: versionIdMarker,
+          }), { abortSignal });
+          const objects = [...(listed.Versions ?? []), ...(listed.DeleteMarkers ?? [])].map(
+            ({ Key, VersionId }) => {
+              if (!Key?.startsWith(ownerPrefix) || !VersionId) {
+                throw new Error('Invalid object cleanup listing');
+              }
+              return { Key, VersionId };
+            },
+          );
+
+          if (objects.length > 0) {
+            const result = await this.client.send(new DeleteObjectsCommand({
+              Bucket: this.bucket,
+              Delete: { Objects: objects, Quiet: true },
+            }), { abortSignal });
+            if (result.Errors?.length) throw new Error('Object cleanup incomplete');
+            sweepCount += objects.length;
+          }
+
+          if (!listed.IsTruncated) break;
+          keyMarker = listed.NextKeyMarker;
+          versionIdMarker = listed.NextVersionIdMarker;
+          const cursor = JSON.stringify([keyMarker, versionIdMarker]);
+          if (!keyMarker?.startsWith(ownerPrefix) || seen.has(cursor)) {
+            throw new Error('Invalid object cleanup pagination');
+          }
+          seen.add(cursor);
+        } while (true);
+      }
+      deleted += sweepCount;
+    } while (sweepCount > 0);
     return deleted;
   }
 

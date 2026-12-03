@@ -1,7 +1,6 @@
 // apps/backend/src/modules/subscriptions/subscriptions.service.spec.ts
 import { Test } from '@nestjs/testing';
-import { DataSource } from 'typeorm';
-import { getDataSourceToken } from '@nestjs/typeorm';
+import { BillingDatabase } from '../../config/billing-database';
 import {
   BadRequestException,
   InternalServerErrorException,
@@ -64,7 +63,7 @@ describe('SubscriptionsService', () => {
     const mod = await Test.createTestingModule({
       providers: [
         SubscriptionsService,
-        { provide: getDataSourceToken(), useValue: { query } as unknown as DataSource },
+        { provide: BillingDatabase, useValue: { get: async () => ({ query }) } },
       ],
     }).compile();
     service = mod.get(SubscriptionsService);
@@ -74,7 +73,7 @@ describe('SubscriptionsService', () => {
     process.env = ORIGINAL_ENV;
   });
 
-  describe('handleWebhook — signature gate (tier is set only by a verified event)', () => {
+  describe('handleWebhook вЂ” signature gate (tier is set only by a verified event)', () => {
     it('rejects a forged/invalid signature and writes nothing', async () => {
       mockStripe.webhooks.constructEvent.mockImplementation(() => {
         throw new Error('no signatures found matching the expected signature');
@@ -102,7 +101,7 @@ describe('SubscriptionsService', () => {
     });
   });
 
-  describe('handleWebhook — tier reconciliation', () => {
+  describe('handleWebhook вЂ” tier reconciliation', () => {
     it('upgrades the customer to the tier matching the active price', async () => {
       mockStripe.webhooks.constructEvent.mockReturnValue({
         type: 'customer.subscription.updated',
@@ -179,7 +178,7 @@ describe('SubscriptionsService', () => {
       query
         .mockResolvedValueOnce([{ stripe_customer_id: null }]) // getCustomerId
         .mockResolvedValueOnce([{ email: 'a@b.co', display_name: 'Ann' }]) // ensureCustomer lookup
-        .mockResolvedValueOnce([]); // persist stripe_customer_id
+        .mockResolvedValueOnce([{ id: 'u1' }]); // persist stripe_customer_id
       mockStripe.customers.create.mockResolvedValue({ id: 'cus_new' });
       mockStripe.checkout.sessions.create.mockResolvedValue({ url: 'https://checkout.test/s' });
 
@@ -188,6 +187,7 @@ describe('SubscriptionsService', () => {
       expect(url).toBe('https://checkout.test/s');
       expect(mockStripe.customers.create).toHaveBeenCalledWith(
         expect.objectContaining({ email: 'a@b.co', metadata: { userId: 'u1' } }),
+        { idempotencyKey: 'nexus-billing-customer-v1:u1' },
       );
       expect(mockStripe.checkout.sessions.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -197,6 +197,31 @@ describe('SubscriptionsService', () => {
           line_items: [{ price: 'price_premium', quantity: 1 }],
         }),
       );
+    });
+
+    it('uses the committed customer when another checkout wins the link', async () => {
+      query.mockResolvedValueOnce([{ stripe_customer_id: null }])
+        .mockResolvedValueOnce([{ email: 'a@b.co', display_name: 'Ann' }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ stripe_customer_id: 'cus_winner' }]);
+      mockStripe.customers.create.mockResolvedValue({ id: 'cus_candidate' });
+      mockStripe.checkout.sessions.create.mockResolvedValue({ url: 'https://checkout.test/s' });
+
+      await expect(service.createCheckout('u1', 'premium')).resolves.toBe('https://checkout.test/s');
+      expect(mockStripe.checkout.sessions.create).toHaveBeenCalledWith(
+        expect.objectContaining({ customer: 'cus_winner' }),
+      );
+    });
+
+    it('does not create a checkout when deletion wins the link', async () => {
+      query.mockResolvedValueOnce([{ stripe_customer_id: null }])
+        .mockResolvedValueOnce([{ email: 'a@b.co', display_name: 'Ann' }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]);
+      mockStripe.customers.create.mockResolvedValue({ id: 'cus_candidate' });
+
+      await expect(service.createCheckout('u1', 'premium')).rejects.toMatchObject({ status: 400 });
+      expect(mockStripe.checkout.sessions.create).not.toHaveBeenCalled();
     });
 
     it('throws misconfigured when the tier has no Stripe price configured', async () => {

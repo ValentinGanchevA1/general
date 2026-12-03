@@ -33,6 +33,9 @@ interface SessionRow {
   end_reason: LocationShareEndReason | null;
 }
 
+const SESSION_COLUMNS = `id, conversation_id, sharer_id, status, duration, started_at,
+  ends_at, last_lat, last_lng, last_updated_at, ended_at, end_reason`;
+
 type SweepEndReason = Extract<LocationShareEndReason, 'expired' | 'timeout'>;
 
 interface SweepRow {
@@ -98,7 +101,7 @@ export class LocationShareService {
       `INSERT INTO chat_location_sessions
          (conversation_id, sharer_id, duration, ends_at, last_lat, last_lng)
        VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING *`,
+       RETURNING ${SESSION_COLUMNS}`,
       [conversationId, userId, duration, endsAt, location.lat, location.lng],
     );
     const [row] = mutationRows<SessionRow>(rawInsert);
@@ -183,7 +186,7 @@ export class LocationShareService {
     await this.assertNotBlockedInConversation(userId, conversationId);
 
     const [row] = await this.db.query<SessionRow[]>(
-      `SELECT * FROM chat_location_sessions
+      `SELECT ${SESSION_COLUMNS} FROM chat_location_sessions
         WHERE conversation_id = $1 AND status = 'active'
         ORDER BY started_at DESC
         LIMIT 1`,
@@ -263,7 +266,7 @@ export class LocationShareService {
 
   private async getSession(sessionId: string): Promise<SessionRow> {
     const [row] = await this.db.query<SessionRow[]>(
-      `SELECT * FROM chat_location_sessions WHERE id = $1 LIMIT 1`,
+      `SELECT ${SESSION_COLUMNS} FROM chat_location_sessions WHERE id = $1 LIMIT 1`,
       [sessionId],
     );
     if (!row) {
