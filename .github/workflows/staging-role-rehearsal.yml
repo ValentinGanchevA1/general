@@ -107,10 +107,18 @@ jobs:
           set -euo pipefail
           docker run --detach --name nexus-qa-postgis-337 --publish 127.0.0.1:5432:5432 --env POSTGRES_USER=nexa_qa --env POSTGRES_DB=nexa_qa_bootstrap --env POSTGRES_PASSWORD="$FIXTURE_PASSWORD" nexus-qa-postgis:3.3.7
           for i in $(seq 1 60); do
-            if docker exec nexus-qa-postgis-337 pg_isready -h 127.0.0.1 -U nexa_qa -d nexa_qa_bootstrap; then exit 0; fi
+            if docker exec nexus-qa-postgis-337 pg_isready -h 127.0.0.1 -U nexa_qa -d nexa_qa_bootstrap &&
+               docker exec --env PGPASSWORD="$FIXTURE_PASSWORD" nexus-qa-postgis-337 psql -X -h 127.0.0.1 -U nexa_qa -d nexa_qa_bootstrap -Atqc 'SELECT 1' >/dev/null; then exit 0; fi
             sleep 2
           done
           exit 1
+      - name: Inspect exact extension availability before rehearsal
+        env:
+          FIXTURE_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          docker exec --env PGPASSWORD="$FIXTURE_PASSWORD" nexus-qa-postgis-337 psql -X -h 127.0.0.1 -U nexa_qa -d nexa_qa_bootstrap -v ON_ERROR_STOP=1 -c "SELECT name, default_version FROM pg_available_extensions WHERE name IN ('postgis','pgcrypto','citext') ORDER BY name"
+          docker exec nexus-qa-postgis-337 sh -ec 'test -f "$(pg_config --sharedir)/extension/postgis.control"; test -f "$(pg_config --pkglibdir)/postgis-3.so"'
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build shared contracts

@@ -239,10 +239,12 @@ async function verifyIndependentLogins(admin) {
   }
 }
 
+let phase = 'guard';
 async function main() {
   if (process.env.GITHUB_ACTIONS !== 'true' || process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL !== '1') {
     throw new Error('Disposable role rehearsal requires explicit CI opt-in');
   }
+  phase = 'migration-byte-check';
   verifyMigrationBytes();
   const databaseUrl = process.env.NEXUS_DISPOSABLE_DATABASE_URL;
   assertDisposableTarget(databaseUrl);
@@ -250,10 +252,15 @@ async function main() {
   if (url.hostname !== '127.0.0.1') throw new Error('Only the CI IPv4 loopback service is allowed');
   const client = fixtureConnection('nexa_qa', decodeURIComponent(url.password));
   try {
+    phase = 'connect';
     await client.connect();
+    phase = 'fresh-database';
     await verifyFresh(client);
+    phase = 'prepare-extensions-and-roles';
     await prepareRoles(client);
+    phase = 'postgis-version';
     await verifyPostgisVersion(client);
+    phase = 'restricted-runtime-rehearsal';
     const count = await verifyIndependentLogins(client);
     process.stdout.write(JSON.stringify({
       migrationCount: count, migrationNamesMatch: true, ownerChecksPassed: true,
@@ -271,7 +278,10 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().catch(() => {
+  main().catch((error) => {
+    const raw = error?.code;
+    const code = typeof raw === 'string' && /^(?:[0-9A-Z]{5}|ERR_ASSERTION|ECONNREFUSED|ETIMEDOUT|ECONNRESET)$/.test(raw) ? raw : 'REDACTED';
+    process.stderr.write(JSON.stringify({gate:'2.4A.4',phase,code,failed:true,details:'redacted'})+'\n');
     process.stderr.write('Disposable role rehearsal failed; inspect last migration or step (details redacted).\n');
     process.exitCode = 1;
   });

@@ -74,14 +74,14 @@ function createService(options?: {
 }
 
 describe('Trust Ops hardening', () => {
-  const originalAdminIds = process.env.ADMIN_USER_IDS;
+  const originalAdminIds = process.env.ID_REVIEWER_USER_IDS;
   const originalBucket = process.env.AWS_S3_BUCKET;
   const originalRegion = process.env.AWS_REGION;
 
   afterEach(() => {
     jest.restoreAllMocks();
-    if (originalAdminIds === undefined) delete process.env.ADMIN_USER_IDS;
-    else process.env.ADMIN_USER_IDS = originalAdminIds;
+    if (originalAdminIds === undefined) delete process.env.ID_REVIEWER_USER_IDS;
+    else process.env.ID_REVIEWER_USER_IDS = originalAdminIds;
     if (originalBucket === undefined) delete process.env.AWS_S3_BUCKET;
     else process.env.AWS_S3_BUCKET = originalBucket;
     if (originalRegion === undefined) delete process.env.AWS_REGION;
@@ -170,8 +170,24 @@ describe('Trust Ops hardening', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('does not count the legacy administrator list as ID reviewers', () => {
+    const savedLegacy = process.env.ADMIN_USER_IDS;
+    try {
+      process.env.ADMIN_USER_IDS = 'legacy-only';
+      delete process.env.ID_REVIEWER_USER_IDS;
+      const { service } = createService();
+      const result = service.getOperationalReadiness();
+      expect(result.ready).toBe(false);
+      expect(result.checks.adminUserCount).toBe(0);
+      expect(result.checks.adminUsersConfigured).toBe(false);
+    } finally {
+      if (savedLegacy === undefined) delete process.env.ADMIN_USER_IDS;
+      else process.env.ADMIN_USER_IDS = savedLegacy;
+    }
+  });
+
   it('returns a secret-free production readiness summary', () => {
-    process.env.ADMIN_USER_IDS = 'admin-a,admin-b';
+    process.env.ID_REVIEWER_USER_IDS = 'admin-a,admin-b';
     process.env.AWS_S3_BUCKET = 'private-verifications';
     process.env.AWS_REGION = 'eu-north-1';
     const { service } = createService();
