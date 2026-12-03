@@ -427,3 +427,25 @@ The exact [NEXUS-STAGING project](https://supabase.com/dashboard/project/dvpgvch
 **Decision. The disposable post-commit restore and replay passed. Managed staging recovery evidence remains open. STG-05 remains blocked.**
 
 A fresh read-only check on 2026-12-03 matched all 71 tracked filenames in application order to the baseline of #1228 at `0974b929`. Migration `0077` and the cleanup outbox table are absent. Counts for application users, Auth users, Storage buckets and Storage objects were all zero at the time of the query. These counts establish a baseline for comparing a future export and restore. The connected Supabase tool can query the catalog and tracker but does not expose a logical dump operation. A secure staging PostgreSQL connection or an existing authorized archive is still required. STG-05 remains blocked.
+
+## STG-04J-C3 runtime login mapping and TLS checkpoint — 2026-12-03
+
+Read-only PostgreSQL catalog checks against the exact [NEXUS-STAGING project](https://supabase.com/dashboard/project/dvpgvchvackudnjyosag) found that `nexus_staging_runtime` has `NOLOGIN`. Its direct login-role membership is `postgres`, with `ADMIN OPTION` enabled and both `INHERIT` and `SET` disabled. Across the catalog, zero non-superuser login roles can inherit the runtime role's privileges or reach it via `SET ROLE`, including indirect memberships. There were zero other client sessions under that direct member during the sample. This sample establishes the catalog gap. It does not attest the application's connection. [PostgreSQL role privilege semantics](https://www.postgresql.org/docs/17/functions-info.html)
+
+[Application wiring at the candidate](https://github.com/ValentinGanchevA1/general/blob/0974b92984de6e047e5db02d19de68176147d0a7/apps/backend/src/app.module.ts) opens TypeORM from `DATABASE_URL`. Its [PostgreSQL resolver](https://github.com/ValentinGanchevA1/general/blob/0974b92984de6e047e5db02d19de68176147d0a7/apps/backend/src/config/postgres-ssl.ts) enforces certificate verification for managed Supabase and supports `DATABASE_SSL_CA_PEM`. The TypeORM factory has no role-switch step. A reviewed runtime login and its effective role must be verified before wiring the runtime connection. The project identity here comes from the authenticated Supabase management connection. That connection does not establish application TLS or logical archive provenance.
+
+For a trusted terminal or approved staging runner, use the exact project's direct or session pooler connection with certificate and hostname verification (`sslmode=verify-full` in libpq). Use a private password prompt or approved secret store. With the actual connection identity, record only the sanitized output of this read-only checkpoint. Run it separately for the archive source and for the application's runtime connection.
+
+```sql
+SELECT current_database() AS database_name,
+       session_user::text AS login_role,
+       current_user::text AS effective_role,
+       ssl AS tls,
+       version AS tls_version
+FROM pg_catalog.pg_stat_ssl
+WHERE pid = pg_backend_pid();
+```
+
+Record the project reference and client verification mode alongside the result. The server TLS flag establishes encryption. Certificate and hostname verification come from the client configuration. [Supabase SSL setup](https://supabase.com/docs/guides/database/psql)
+
+**Decision. STG-05 remains blocked.** A verified archive-source connection or authorized archive is still required. Runtime login mapping, effective role verification and managed restore remain open. No role, credential, service or database changes were performed.
