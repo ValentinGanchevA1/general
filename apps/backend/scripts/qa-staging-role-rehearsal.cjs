@@ -23,9 +23,9 @@ function fixturePassword() {
   return randomBytes(32).toString('hex');
 }
 
-function fixtureConnection(user, password) {
+function fixtureConnection(user, password, database = 'nexa_qa_bootstrap') {
   return new Client({
-    host: '127.0.0.1', port: 5432, database: 'nexa_qa_bootstrap',
+    host: '127.0.0.1', port: 5432, database,
     user, password, ssl: false, connectionTimeoutMillis: 8000, query_timeout: 30000,
   });
 }
@@ -202,7 +202,8 @@ async function verifyIndependentLogins(admin) {
     await verifyLogin(migrator, 'nexus_staging_migrator');
     await migrator.query('SET search_path TO public, extensions, pg_catalog');
     try {
-      await verifyOutboxUpgrade(migrator);
+      await verifyOutboxUpgrade(migrator, () =>
+        fixtureConnection('nexus_staging_migrator', migratorPassword, 'nexa_qa_recovery'));
     } catch (error) {
       const code = error?.code;
       const safeCode = code === 'ERR_ASSERTION' || (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code));

@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { readFileSync, readdirSync } = require('node:fs');
 const { join } = require('node:path');
@@ -29,7 +30,49 @@ async function outboxInventory(client) {
   return Object.values(row);
 }
 
-async function verifyOutboxUpgrade(client) {
+function disposablePostgresCommand(args, options) {
+  const container = process.env.NEXUS_QA_POSTGRES_CONTAINER;
+  assert.match(container ?? '', /^[0-9a-f]{64}$/, 'Expected the disposable PostgreSQL service container ID');
+  return execFileSync('docker', ['exec', '-i', container, ...args], {
+    timeout: 60_000, maxBuffer: 32 * 1024 * 1024, ...options,
+  });
+}
+
+async function verifyRestoredBaseline(archive, connect, baseline, expectedAccount, absent, present) {
+  disposablePostgresCommand(['createdb', '-U', 'nexa_qa', '--template=template0', 'nexa_qa_recovery']);
+  try {
+    disposablePostgresCommand(
+      ['pg_restore', '-U', 'nexa_qa', '--exit-on-error', '--single-transaction', '-d', 'nexa_qa_recovery'],
+      { input: archive },
+    );
+    const restored = connect();
+    try {
+      await restored.connect();
+      const { rows: [identity] } = await restored.query('SELECT current_database() AS db, current_user::text AS role');
+      assert.deepEqual(identity, { db: 'nexa_qa_recovery', role: 'nexus_staging_migrator' });
+      await restored.query('SET search_path TO public, extensions, pg_catalog');
+      assert.deepEqual(await tracker(restored), baseline);
+      assert.deepEqual(await outboxInventory(restored), absent);
+      const account = async () => (await restored.query(
+        'SELECT id, email, display_name FROM public.users WHERE id = $1', [expectedAccount[0].id],
+      )).rows;
+      assert.deepEqual(await account(), expectedAccount);
+
+      await run(restored);
+      const replayed = await tracker(restored);
+      assert.deepEqual(replayed.slice(0, -1), baseline);
+      assert.equal(replayed.at(-1)?.filename, outboxMigration);
+      assert.deepEqual(await outboxInventory(restored), present);
+      assert.deepEqual(await account(), expectedAccount);
+    } finally {
+      await restored.end();
+    }
+  } finally {
+    disposablePostgresCommand(['dropdb', '-U', 'nexa_qa', 'nexa_qa_recovery']);
+  }
+}
+
+async function verifyOutboxUpgrade(client, connectRecovery) {
   // The caller establishes the loopback destination and restricted CI login.
   assert.equal(process.env.GITHUB_ACTIONS, 'true');
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL, '1');
@@ -65,6 +108,10 @@ async function verifyOutboxUpgrade(client) {
   const expectedFixture = [{ id: userId, email, display_name: displayName }];
 
   try {
+    const archive = disposablePostgresCommand(
+      ['pg_dump', '-U', 'nexa_qa', '--format=custom', '--dbname=nexa_qa_bootstrap'],
+    );
+    assert.equal(archive.subarray(0, 5).toString('ascii'), 'PGDMP');
     let faultReached = false;
     await assert.rejects(run({
       async query(sql, params) {
@@ -94,6 +141,10 @@ async function verifyOutboxUpgrade(client) {
     await run(client);
     assert.deepEqual(await tracker(client), committed);
     assert.deepEqual(await fixture(), expectedFixture);
+    await verifyRestoredBaseline(archive, connectRecovery, baseline, expectedFixture, absent, present);
+    assert.deepEqual(await tracker(client), committed);
+    assert.deepEqual(await outboxInventory(client), present);
+    assert.deepEqual(await fixture(), expectedFixture);
     process.stdout.write(JSON.stringify({
       stagingOutboxUpgrade: true,
       baselineMigrations: baseline.length,
@@ -101,6 +152,7 @@ async function verifyOutboxUpgrade(client) {
       ddlAndTrackerRollbackVerified: true,
       preexistingAccountPreserved: true,
       retryAndRerunVerified: true,
+      postCommitRestoreAndReplayVerified: true,
       disposition: 'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',
     }) + '\n');
   } finally {

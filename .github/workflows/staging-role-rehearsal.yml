@@ -105,6 +105,8 @@ jobs:
       - name: Build shared contracts
         run: pnpm --filter @g88/shared build
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
+        env:
+          NEXUS_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: node apps/backend/scripts/qa-staging-role-rehearsal.cjs
       - name: Run standalone and Redis-backed realtime socket regressions
         env:
