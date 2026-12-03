@@ -24,13 +24,19 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await owner.query('GRANT INSERT(user_id) ON public.account_cleanup_outbox TO nexus_staging_deletion_worker');
   // Disposable-only fault injection after enqueue and all user-delete cascades.
   await owner.query(`CREATE FUNCTION public.qa_reject_account_delete() RETURNS trigger
-    LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $
-    BEGIN IF OLD.display_name='QA Rollback Fault' THEN RAISE EXCEPTION 'QA injected deletion failure'; END IF; RETURN OLD; END; $;
+    LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $qa$
+    BEGIN IF OLD.display_name='QA Rollback Fault' THEN RAISE EXCEPTION 'QA injected deletion failure'; END IF; RETURN OLD; END; $qa$;
     CREATE TRIGGER qa_reject_account_delete AFTER DELETE ON public.users
     FOR EACH ROW EXECUTE FUNCTION public.qa_reject_account_delete()`);
+  const observerPassword=randomBytes(32).toString('hex');
+  await admin.query("CREATE ROLE nexus_qa_cleanup_observer LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+observerPassword+"'");
+  await admin.query('GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO nexus_qa_cleanup_observer');
+  await admin.query('GRANT USAGE ON SCHEMA public TO nexus_qa_cleanup_observer');
+  await owner.query('GRANT SELECT(user_id,status) ON public.account_cleanup_outbox TO nexus_qa_cleanup_observer');
   const db=(user,password)=>'postgresql://'+user+':'+password+'@127.0.0.1:5432/nexa_qa_bootstrap';
   // Whitelist environment: no inherited provider/production secrets or endpoints.
   const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
+    QA_CLEANUP_OBSERVER_URL:db('nexus_qa_cleanup_observer',observerPassword),
     NEXUS_GATE_23D_DISPOSABLE:'1',DATABASE_URL:db('nexus_staging_runtime',runtimePassword),
     ACCOUNT_DELETION_DATABASE_URL:db('nexus_staging_deletion_worker',pw),ACCOUNT_DELETION_REQUIRE_WORKER:'true',
     REDIS_URL:'redis://127.0.0.1:6379/15',JWT_SECRET:randomBytes(48).toString('hex'),
@@ -46,6 +52,6 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   const committed=await owner.query("SELECT count(*)::int AS n FROM public.account_cleanup_outbox WHERE status='queued'");
   assert.equal(committed.rows[0].n,1,'Exactly one HTTP deletion should persist its cleanup job');
   await owner.query('DROP TRIGGER qa_reject_account_delete ON public.users; DROP FUNCTION public.qa_reject_account_delete()');
-  process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,committedCleanupJobVerified:true})+'\n');
+  process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true})+'\n');
 }
 module.exports={verifyGate23d};
