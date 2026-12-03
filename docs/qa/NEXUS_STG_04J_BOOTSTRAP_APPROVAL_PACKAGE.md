@@ -558,3 +558,13 @@ Required follow-up on an isolated implementation branch: reuse shared epoch vali
 - [Alternative consolidated candidate #1231](https://github.com/ValentinGanchevA1/general/pull/1231) has a separate failed Sonar gate (security B, reliability D). Do not combine its acceptance with #1228.
 
 **Decision: C2 overall OPEN; STG-05 NO-GO.** No merge, deployment, provider role activation, migration execution, secrets or remote SQL changes. C3–C6 and managed target acceptance remain separate gates.
+
+## C2 evidence supersession — 2026-12-03
+
+Last fully passing candidate: `c2a164622373fb58a63262f248437898c8953d5e`, [disposable rehearsal](https://github.com/ValentinGanchevA1/general/actions/runs/47153103653/job/144419680093). Four workflows passed; 118 Jest tests, 1,503 column checks, 34 negative SQL checks, account and intermediate queue rollback and committed cleanup recovery. The realtime namespace now checks credential epoch before handshake ACK and inbound events, and performs bounded idle eviction independent of the age gate. Two Redis-adapter nodes exercised stale reconnect, inbound denial, missed signal fallback, renewed/unaffected sockets and database failure. The two-node test uses a shared mocked database map; restricted PostgreSQL epoch change is separately tested.
+
+Subsequent candidate `b0856960610ce3fea20c6b7cefaa9f6cfb610428` adds post-commit password reset/deletion revocation hints with database revalidation; 3/4 workflows passed. [Rehearsal failed](https://github.com/ValentinGanchevA1/general/actions/runs/47154758880/job/144425614917) on TS2322 in realtime-emitter.service.ts before the restricted HTTP/socket suite could run. Corrected shared inter-server event typing in [1a8cd707](https://github.com/ValentinGanchevA1/general/commit/1a8cd7077fc5cbe8126993af0cb636b3e35f964a); [new rehearsal](https://github.com/ValentinGanchevA1/general/actions/runs/47155871004) pending at capture. Do not promote historical PASS to this head.
+
+[Latest Sonar PR report](https://github.com/ValentinGanchevA1/general/pull/1228#issuecomment-7385487704): PASS, six new findings, zero hotspots, zero reported new-code coverage; exact analysis SHA and individual dispositions not established. DeepScan success on b085696.
+
+Remaining: verify corrected head and post-commit hint tests; audit separate /admin namespace epoch/expiry and idle eviction; verify client refresh/reconnect behavior after server disconnect. Ordinary logout semantics unchanged. Provider/mobile recent-auth acceptance, managed staging ACL/login/TLS, protected archive/restore and C3–C6 remain open. No merge, deployment, provider activation or remote SQL writes authorized. C2 OPEN; STG-05 NO-GO.
