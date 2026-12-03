@@ -21,6 +21,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await owner.query('GRANT SELECT(reviewed_by), UPDATE(reviewed_by) ON public.user_id_verifications TO nexus_staging_deletion_worker');
   await owner.query('GRANT INSERT(provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_staging_deletion_worker');
   await owner.query('GRANT SELECT(conversation_id,user_id,role,joined_at,left_at), UPDATE(role) ON public.conversation_members TO nexus_staging_deletion_worker');
+  await owner.query('GRANT INSERT(user_id) ON public.account_cleanup_outbox TO nexus_staging_deletion_worker');
   const db=(user,password)=>'postgresql://'+user+':'+password+'@127.0.0.1:5432/nexa_qa_bootstrap';
   // Whitelist environment: no inherited provider/production secrets or endpoints.
   const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
