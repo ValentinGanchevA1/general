@@ -6,7 +6,7 @@ import {
   NexaSpatialSheetScaffold,
   type NexaSpatialMetaItem,
 } from './NexaSpatialSheet';
-import type { NexaSpatialSheetKind } from './nexaSpatialSheet';
+import type { NexaSpatialSheetKind } from './nexaSpatialSheetModel';
 
 export interface NexaSpatialSheetActionSpec {
   id: string;

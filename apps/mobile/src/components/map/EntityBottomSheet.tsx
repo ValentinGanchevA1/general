@@ -45,7 +45,7 @@ import {
 	resolveNexaRsvpActionLabel,
 } from '@/product/nexaActionLanguage';
 import {NexaSpatialKindHeader} from './NexaSpatialSheet';
-import {formatNexaSpatialDistance} from './nexaSpatialSheet';
+import {formatNexaSpatialDistance} from './nexaSpatialSheetModel';
 import {createEntityBottomSheetStyles} from './EntityBottomSheet.styles';
 
 const PROFILE_CACHE_TTL_MS = 45_000;

@@ -79,3 +79,17 @@ describe('AuthService refresh version boundary', () => {
     expect(db.query).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('AuthService access-token version', () => {
+  it('signs the current credential version after successful refresh rotation', async () => {
+    const db = { query: jest.fn()
+      .mockResolvedValueOnce([{ id: 'r1', user_id: 'u1', family: 'f1', auth_version: 3 }])
+      .mockResolvedValueOnce([{ id: 'u1', email: 'person@example.com', auth_version: 3 }])
+      .mockResolvedValueOnce([{ id: 'r2' }]) };
+    const service = new AuthService(db as unknown as import('typeorm').DataSource, mockJwt as unknown as JwtService);
+    await expect(service.refresh('current-refresh')).resolves.toMatchObject({ accessToken: 'access-token' });
+    expect(mockJwt.sign).toHaveBeenLastCalledWith({
+      sub: 'u1', email: 'person@example.com', auth_version: 3,
+    });
+  });
+});
