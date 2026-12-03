@@ -239,6 +239,39 @@ describe('friend presence privacy races', () => {
     expect(state.friends.items.map(row => row.online)).toEqual([null, true]);
   });
 
+  it('rejects a delayed authorized response in the actual thunk after the lease expires', async () => {
+    let finish!: (value: FriendsPage) => void;
+    mockGetJson.mockImplementationOnce(() => new Promise<FriendsPage>(resolve => { finish = resolve; }));
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+    let state = reducer(undefined, { type: '@@init' });
+    const dispatch = jest.fn(action => { state = reducer(state, action); return action; });
+    try {
+      const pending = fetchFriendsTab(args)(dispatch, () => undefined, undefined);
+      expect(mockGetJson).toHaveBeenCalledWith('/friends');
+      clock.mockReturnValue(131_000);
+      finish(page);
+      const outcome = await pending;
+      expect(fetchFriendsTab.fulfilled.match(outcome)).toBe(true);
+      expect(state.friends.items[0]?.online).toBeNull();
+      expect(state.friends.presenceLease).toBeNull();
+    } finally { clock.mockRestore(); }
+  });
+
+  it('ignores a real pending thunk response across lifecycle invalidation', async () => {
+    let finish!: (value: FriendsPage) => void;
+    mockGetJson.mockImplementationOnce(() => new Promise<FriendsPage>(resolve => { finish = resolve; }));
+    let state = reducer(undefined, { type: '@@init' });
+    const dispatch = jest.fn(action => { state = reducer(state, action); return action; });
+    const pending = fetchFriendsTab(args)(dispatch, () => undefined, undefined);
+    expect(mockGetJson).toHaveBeenCalledWith('/friends');
+    state = reducer(state, invalidateFriendPresence());
+    finish(page);
+    const outcome = await pending;
+    expect(fetchFriendsTab.fulfilled.match(outcome)).toBe(true);
+    expect(state.friends.items[0]?.online).toBeNull();
+    expect(state.friends.presenceLease).toBeNull();
+  });
+
   it('does not repopulate private list state after an account switch', () => {
     let state = reducer(undefined, fetchFriendsTab.pending('prior-user', args));
     state = reducer(state, resetFriendsSession());
