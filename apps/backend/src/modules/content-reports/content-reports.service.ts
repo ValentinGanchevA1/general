@@ -105,9 +105,9 @@ export class ContentReportsService {
         if (report.target_type !== 'story') {
           throw new BadRequestException({ code: 'report.not_story', message: 'Only story reports can hide a story.' });
         }
-        // Soft deletion propagates into all existing story discovery/read queries.
+        // The moderation trigger propagates the hide into existing story reads.
         await tx.query(
-          'UPDATE stories SET deleted_at = COALESCE(deleted_at, clock_timestamp()) WHERE id = $1',
+          'UPDATE stories SET moderated_at = COALESCE(moderated_at, clock_timestamp()) WHERE id = $1',
           [report.target_id],
         );
       }

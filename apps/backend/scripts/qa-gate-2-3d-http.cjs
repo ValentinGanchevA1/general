@@ -34,6 +34,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   } finally {
     await admin.query('REVOKE CREATE ON DATABASE nexa_qa_bootstrap FROM nexus_staging_migrator');
   }
+  await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-story-moderation.sql'), 'utf8'));
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-runtime-acl.sql'), 'utf8'));
   for (const role of ['anon', 'authenticated', 'service_role']) {
     const { rows: [acl] } = await admin.query(`

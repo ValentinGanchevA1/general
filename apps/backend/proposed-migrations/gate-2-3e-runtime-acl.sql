@@ -21,8 +21,11 @@ GRANT INSERT (reporter_id, target_type, target_id, reason),
 REVOKE SELECT ON public.event_review_reports FROM nexus_staging_runtime;
 GRANT SELECT (review_id, reporter_id) ON public.event_review_reports TO nexus_staging_runtime;
 
-REVOKE INSERT, UPDATE ON public.stories FROM nexus_staging_runtime;
-GRANT INSERT (author_id, media_url, media_type, caption, location, location_h3_r4,
+REVOKE SELECT, INSERT, UPDATE ON public.stories FROM nexus_staging_runtime;
+GRANT SELECT (id, author_id, media_url, media_type, caption, location_h3_r7,
+  location_h3_r8, location_h3_r9, location_h3_r10, approx_lat, approx_lng,
+  expires_at, created_at, deleted_at, view_count, reaction_count),
+  INSERT (author_id, media_url, media_type, caption, location, location_h3_r4,
   location_h3_r5, location_h3_r6, location_h3_r7, location_h3_r8, location_h3_r9,
   location_h3_r10, approx_lat, approx_lng, expires_at),
   UPDATE (view_count, reaction_count, deleted_at) ON public.stories TO nexus_staging_runtime;
@@ -31,7 +34,7 @@ GRANT USAGE ON SCHEMA public TO nexus_staging_moderation;
 GRANT SELECT (id, reporter_id, target_type, target_id, reason, status, created_at, reviewed_at),
   UPDATE (status, reviewed_by, reviewed_at, review_note)
   ON public.content_abuse_reports TO nexus_staging_moderation;
-GRANT SELECT (id, author_id, caption, media_url, deleted_at), UPDATE (deleted_at)
+GRANT SELECT (id, author_id, caption, media_url, moderated_at), UPDATE (moderated_at)
   ON public.stories TO nexus_staging_moderation;
 GRANT SELECT (id, display_name, id_verified_at, verification_level), UPDATE (id_verification_status, id_verified_at, verification_level, updated_at)
   ON public.users TO nexus_staging_moderation;

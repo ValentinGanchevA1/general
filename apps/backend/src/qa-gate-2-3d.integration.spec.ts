@@ -173,6 +173,33 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await expect(db.query('SET ROLE nexus_staging_moderation')).rejects.toMatchObject({code:'42501'});
     await expect(db.query('SELECT user_id FROM account_cleanup.jobs')).rejects.toMatchObject({code:'42501'});
     await expect(cleanup.query('SELECT id FROM public.users')).rejects.toMatchObject({code:'42501'});
+    // Synthetic media and coarsened coordinates exercise moderation and author deletion.
+    const stories=await db.query<Array<{id:string}>>(`
+      INSERT INTO stories(author_id,media_url,media_type,location,location_h3_r4,location_h3_r5,
+        location_h3_r6,location_h3_r7,location_h3_r8,location_h3_r9,location_h3_r10,
+        approx_lat,approx_lng,expires_at)
+      SELECT $1::uuid,'https://mock.invalid/story.jpg','image',ST_SetSRID(ST_MakePoint(27.9,43.2),4326)::geography,
+        'qa-r4','qa-r5','qa-r6','qa-r7','qa-r8','qa-r9','qa-r10',43.2,27.9,now()+interval '1 hour'
+      FROM generate_series(1,2) RETURNING id`,[b.user.id]);
+    const storyId=stories[0]!.id;
+    const authorStoryId=stories[1]!.id;
+    await request('GET','/stories/'+storyId,200,ct);
+    await request('POST','/reports',201,ct,{targetType:'story',targetId:storyId,reason:'privacy'});
+    const storyQueue=await request<{items:Array<{id:string; targetId:string}>}>('GET','/admin/content-reports',200,at);
+    const storyReport=storyQueue.items.find(item=>item.targetId===storyId);
+    expect(storyReport).toBeDefined();
+    expect(await request('POST','/admin/content-reports/'+storyReport!.id+'/decide',201,at,{decision:'hide_story'}))
+      .toEqual({status:'hidden'});
+    await request('GET','/stories/'+storyId,404,ct);
+    await expect(db.query('UPDATE stories SET moderated_at=now() WHERE id=$1',[storyId]))
+      .rejects.toMatchObject({code:'42501'});
+    await expect(db.query('SELECT location FROM stories WHERE id=$1',[storyId]))
+      .rejects.toMatchObject({code:'42501'});
+    await expect(db.query('UPDATE stories SET deleted_at=NULL WHERE id=$1',[storyId]))
+      .rejects.toMatchObject({code:'23514',constraint:'stories_moderated_stays_deleted'});
+    await request('DELETE','/stories/'+authorStoryId,404,ct);
+    await request('DELETE','/stories/'+authorStoryId,204,bt);
+    await request('GET','/stories/'+authorStoryId,404,ct);
     await request('GET','/worlds',401);
     const worlds=await request<WorldDefinition[]>('GET','/worlds',200,at);
     expect(worlds.map(w=>w.id)).toEqual(['nexus','noir','profiler','pathfinder','nocturne','diplomat','architect','bazaar','vanguard','sanctuary']);
