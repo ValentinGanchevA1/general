@@ -37,6 +37,7 @@ export async function deleteAccountTransaction(db: DataSource, userId: string, s
     // Preserve other users' verification decisions while removing the reviewer FK.
     await runner.query('UPDATE user_id_verifications SET reviewed_by=NULL WHERE reviewed_by=$1', [userId]);
     await runner.query("DELETE FROM conversations WHERE kind='dm' AND $1 = ANY(participant_ids)", [userId]);
+    await runner.query('INSERT INTO public.account_cleanup_outbox(user_id) VALUES ($1) ON CONFLICT DO NOTHING', [userId]);
     await runner.query('DELETE FROM users WHERE id = $1', [userId]);
     await runner.commitTransaction();
   } catch (error) {
