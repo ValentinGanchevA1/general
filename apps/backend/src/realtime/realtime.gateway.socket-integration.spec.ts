@@ -456,6 +456,10 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         await expect(peer.emitWithAck<AckResult<{ joined: true }>>('conversation:join', join))
           .resolves.toMatchObject({ ok: false, code: 'chat.forbidden' });
         await expect(localUserIds()).resolves.toEqual([sharerId]);
+
+        await second.subscriber.connect();
+        await waitFor(async () => (await roomUserIds(first.gateway, `user:${peerId}`)).includes(peerId));
+        await expect(roomUserIds(first.gateway, room)).resolves.toEqual([sharerId]);
       } finally {
         unsubscribe();
         try {
