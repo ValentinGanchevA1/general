@@ -2,6 +2,7 @@ import { Inject, Injectable, ServiceUnavailableException, UnauthorizedException,
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import type Redis from 'ioredis';
+import type { IssueDeletionChallengeResponse } from '@g88/shared';
 import { randomInt, randomUUID } from 'node:crypto';
 import { REDIS_CLIENT } from '../../config/redis.provider';
 import { PasswordResetMailer } from '../auth/password-reset-mailer';
@@ -49,7 +50,7 @@ export class DeletionChallengeService {
     return row;
   }
 
-  async issue(userId: string): Promise<{ challengeId: string; expiresIn: number }> {
+  async issue(userId: string): Promise<IssueDeletionChallengeResponse> {
     this.mailer.assertConfigured();
     const account = await this.account(userId);
     const id = randomUUID();

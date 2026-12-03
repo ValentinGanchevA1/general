@@ -2,10 +2,12 @@ import type { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
+import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 
 import type { AckResult, EventPollDelta, LocationShareUpdateEvent } from '@g88/shared';
 
+import { RedisIoAdapter } from './redis-io.adapter';
 import { RealtimeGateway } from './realtime.gateway';
 import { EventRoomAccessService } from './event-room-access.service';
 import { RealtimeEmitterService } from './realtime-emitter.service';
@@ -48,7 +50,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   let getRecipientIds: jest.Mock<Promise<string[]>, [string, boolean?]>;
   const clients: SocketIoWireClient[] = [];
 
-  beforeAll(async () => {
+  async function createNode(redisChannel?: string) {
     locationUpdate = jest.fn(async () => ({ conversationId, updatedAt }));
     getRecipientIds = jest.fn(async (
       _conversationId: string,
@@ -115,17 +117,31 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       ],
     }).compile();
 
-    app = moduleRef.createNestApplication();
-    await app.listen(0, '127.0.0.1');
-    gateway = app.get(RealtimeGateway);
-    blocks = app.get(BlocksService);
+    const nodeApp = moduleRef.createNestApplication();
+    if (redisChannel) {
+      const adapter = new RedisIoAdapter(nodeApp);
+      await adapter.connectToRedis({
+        REDIS_URL: 'redis://127.0.0.1:6379/15',
+        SOCKET_IO_REDIS_ADAPTER: 'enabled',
+        SOCKET_IO_REDIS_CHANNEL_PREFIX: redisChannel,
+      });
+      nodeApp.useWebSocketAdapter(adapter);
+    }
+    await nodeApp.listen(0, '127.0.0.1');
 
-    const httpServer = app.getHttpServer() as { address(): AddressInfo | string | null };
+    const httpServer = nodeApp.getHttpServer() as { address(): AddressInfo | string | null };
     const address = httpServer.address();
     if (!address || typeof address === 'string') {
       throw new Error('Expected an ephemeral TCP address for Socket.IO integration test');
     }
-    socketUrl = `ws://127.0.0.1:${address.port}/socket.io/?EIO=4&transport=websocket`;
+    const url = `ws://127.0.0.1:${address.port}/socket.io/?EIO=4&transport=websocket`;
+    return { app: nodeApp, url, gateway: nodeApp.get(RealtimeGateway), blocks: nodeApp.get(BlocksService) };
+  }
+
+  beforeAll(async () => {
+    const node = await createNode();
+    ({ app, gateway, blocks } = node);
+    socketUrl = node.url;
   });
 
   afterAll(async () => {
@@ -321,7 +337,73 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     }
   });
 
+  const clusterTest = process.env.NEXUS_DISPOSABLE_SOCKET_REHEARSAL === '1' ? it : it.skip;
+  clusterTest('evicts a peer connected to the second Redis-backed Socket.IO node after a block', async () => {
+    blocked = false;
+    const channel = 'nexus-qa-socket-' + randomUUID();
+    const first = await createNode(channel);
+    try {
+      const second = await createNode(channel);
+      const sharer = new SocketIoWireClient(first.url);
+      const peer = new SocketIoWireClient(second.url);
+      const updates: LocationShareUpdateEvent[] = [];
+      const unsubscribe = peer.on<LocationShareUpdateEvent>('location:share:update', (update) => {
+        updates.push(update);
+      });
+      const room = `convo:${conversationId}`;
+      const join = { conversationId };
+      const update = { sessionId, location };
+      try {
+        await Promise.all([sharer.connect(sharerId), peer.connect(peerId)]);
+        for (const client of [sharer, peer]) {
+          await expect(client.emitWithAck<AckResult<{ joined: true }>>('conversation:join', join))
+            .resolves.toEqual({ ok: true, data: { joined: true } });
+        }
+        expect((await first.gateway.server.local.in(room).fetchSockets()).map(socket => socket.data.userId))
+          .toEqual([sharerId]);
+        expect((await second.gateway.server.local.in(room).fetchSockets()).map(socket => socket.data.userId))
+          .toEqual([peerId]);
+        await expect(roomUserIds(first.gateway, room)).resolves.toEqual([sharerId, peerId]);
+
+        await expect(sharer.emitWithAck<AckResult<{ updatedAt: string }>>('location:share:update', update))
+          .resolves.toEqual({ ok: true, data: { updatedAt } });
+        await waitFor(async () => updates.length === 1);
+
+        await first.blocks.block(peerId, sharerId);
+        await waitFor(async () => (await second.gateway.server.local.in(room).fetchSockets()).length === 0);
+        await expect(roomUserIds(first.gateway, room)).resolves.toEqual([]);
+        await expect(peer.emitWithAck<AckResult<{ joined: true }>>('conversation:join', join))
+          .resolves.toMatchObject({ ok: false, code: 'chat.forbidden' });
+
+        await expect(sharer.emitWithAck<AckResult<{ updatedAt: string }>>('location:share:update', update))
+          .resolves.toEqual({ ok: true, data: { updatedAt } });
+        await sleep(100);
+        expect(updates).toHaveLength(1);
+      } finally {
+        unsubscribe();
+        try {
+          await Promise.all([sharer.close(), peer.close()]);
+          await sleep(50);
+        } finally {
+          await second.app.close();
+        }
+      }
+    } finally {
+      blocked = false;
+      await first.app.close();
+    }
+  });
+
 });
+
+async function waitFor(condition: () => Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + 2_000;
+  do {
+    if (await condition()) return;
+    await sleep(25);
+  } while (Date.now() < deadline);
+  throw new Error('Timed out waiting for the Redis adapter to propagate the event');
+}
 
 async function roomUserIds(gateway: RealtimeGateway, room: string): Promise<string[]> {
   const sockets = await gateway.server.in(room).fetchSockets();

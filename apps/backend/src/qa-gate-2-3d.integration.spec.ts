@@ -4,11 +4,12 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Test } from '@nestjs/testing';
+import { JwtService } from '@nestjs/jwt';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import Redis from 'ioredis';
-import type { LoginResponse, DiscoveryResponse, AckResult, WorldDefinition } from '@g88/shared';
+import type { LoginResponse, DiscoveryResponse, AckResult, WorldDefinition, DeleteAccountRequest, IssueDeletionChallengeResponse } from '@g88/shared';
 import { REDIS_CLIENT } from './config/redis.provider';
 import { PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { DeletionChallengeService } from './modules/users/deletion-challenge.service';
@@ -252,5 +253,137 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect((await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).length).toBe(0);
     expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(0);
     await request('GET','/worlds',401,at);
+  });
+
+  async function passwordlessFixture(verified = true) {
+    const email = 'qa-' + randomUUID() + '@example.invalid';
+    const [account] = await db.query<Array<{ id: string; auth_version: number }>>(
+      `INSERT INTO users (email, display_name, visibility, date_of_birth, email_verified_at)
+       VALUES ($1, 'QA Email Fixture', 'private', '1990-01-01', CASE WHEN $2::boolean THEN now() END)
+       RETURNING id, auth_version`,
+      [email, verified],
+    );
+    if (!account) throw new Error('Expected a disposable passwordless account');
+    const token = new JwtService().sign(
+      { sub: account.id, email, auth_version: account.auth_version },
+      { secret: process.env.JWT_SECRET!, expiresIn: '10m' },
+    );
+    return { ...account, email, token };
+  }
+
+  function fixtureCode(email: string): string {
+    const code = deliveredCodes.get(email);
+    if (!code) throw new Error('Expected a code in the in-memory mailer');
+    return code;
+  }
+
+  function challengeKey(id: string, suffix: 'challenge' | 'cooldown' | 'rate'): string {
+    return 'account:delete:{' + id + '}:' + suffix;
+  }
+
+  async function expectTtl(key: string, seconds: number): Promise<void> {
+    const ttl = await redis!.pttl(key);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(seconds * 1000);
+  }
+
+  it('requires verified email and deletes a passwordless account exactly once over HTTP', async () => {
+    const account = await passwordlessFixture();
+    const unverified = await passwordlessFixture(false);
+    const issuePath = '/users/me/deletion-challenge';
+    await request('POST', issuePath, 401, unverified.token);
+    expect(deliveredCodes.has(unverified.email)).toBe(false);
+    await request('DELETE', '/users/me', 401, account.token, { confirm: 'DELETE' });
+
+    const issued = await request<IssueDeletionChallengeResponse>('POST', issuePath, 201, account.token);
+    expect(issued).toEqual({ challengeId: expect.any(String), expiresIn: 300 });
+    const body: DeleteAccountRequest = {
+      confirm: 'DELETE',
+      challengeId: issued.challengeId,
+      deletionCode: fixtureCode(account.email),
+    };
+    await request('DELETE', '/users/me', 400, account.token, { ...body, deletionCode: 'invalid' });
+    await request('DELETE', '/users/me', 204, account.token, body);
+    await request('DELETE', '/users/me', 401, account.token, body);
+    expect(await db.query('SELECT id FROM users WHERE id=$1', [account.id])).toEqual([]);
+  });
+
+  it('rejects expired email challenges and enforces the cooldown and issuance window', async () => {
+    const account = await passwordlessFixture();
+    const { id, email, auth_version: epoch } = account;
+    const first = await challengeService.issue(id);
+    const firstCode = fixtureCode(email);
+    const key = challengeKey(id, 'challenge');
+    const cooldown = challengeKey(id, 'cooldown');
+    const rate = challengeKey(id, 'rate');
+    await expectTtl(key, first.expiresIn);
+    await expectTtl(cooldown, 60);
+    await expectTtl(rate, 3600);
+    await expect(challengeService.issue(id)).rejects.toMatchObject({ status: 429 });
+
+    // Expire only this fixture's keys through Redis to exercise expiry without waiting minutes.
+    await redis!.pexpireat(key, 1);
+    await expect(challengeService.consume(id, epoch, first.challengeId, firstCode)).resolves.toBe(false);
+    for (let count = 1; count < 5; count++) {
+      await redis!.pexpireat(cooldown, 1);
+      await challengeService.issue(id);
+    }
+    await redis!.pexpireat(cooldown, 1);
+    await expect(challengeService.issue(id)).rejects.toMatchObject({ status: 429 });
+    await redis!.pexpireat(rate, 1);
+    await expect(challengeService.issue(id)).resolves.toMatchObject({ expiresIn: 300 });
+  });
+
+  it('rejects mismatched accounts, challenge IDs and changed credential versions', async () => {
+    const account = await passwordlessFixture();
+    const other = await passwordlessFixture();
+    const { id, email, auth_version: epoch } = account;
+    const { challengeId } = await challengeService.issue(id);
+    const code = fixtureCode(email);
+    await challengeService.issue(other.id);
+    await expect(challengeService.consume(other.id, other.auth_version, challengeId, code)).resolves.toBe(false);
+    await expect(challengeService.consume(id, epoch, randomUUID(), code)).resolves.toBe(false);
+    await db.query('UPDATE users SET auth_version=auth_version+1 WHERE id=$1', [id]);
+    await expect(challengeService.consume(id, epoch, challengeId, code)).resolves.toBe(false);
+    await expect(challengeService.consume(id, epoch + 1, challengeId, code)).resolves.toBe(false);
+  });
+
+  it('locks the challenge after five incorrect verification attempts', async () => {
+    const { id, email, auth_version: epoch } = await passwordlessFixture();
+    const { challengeId } = await challengeService.issue(id);
+    const correct = fixtureCode(email);
+    const wrong = (correct.startsWith('0') ? '1' : '0') + correct.slice(1);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await expect(challengeService.consume(id, epoch, challengeId, wrong)).resolves.toBe(false);
+    }
+    expect(await redis!.hget(challengeKey(id, 'challenge'), 'attempts')).toBe('5');
+    await expect(challengeService.consume(id, epoch, challengeId, correct)).resolves.toBe(false);
+  });
+
+  it('consumes once across independent Redis connections and rejects replay', async () => {
+    const { id, email, auth_version: epoch } = await passwordlessFixture();
+    const { challengeId } = await challengeService.issue(id);
+    const code = fixtureCode(email);
+    const peerRedis = redis!.duplicate();
+    try {
+      await peerRedis.ping();
+      const peer = new DeletionChallengeService(db, peerRedis, app!.get(PasswordResetMailer));
+      const results = await Promise.all([
+        challengeService.consume(id, epoch, challengeId, code),
+        peer.consume(id, epoch, challengeId, code),
+      ]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      await expect(peer.consume(id, epoch, challengeId, code)).resolves.toBe(false);
+    } finally {
+      peerRedis.disconnect();
+    }
+  });
+
+  it('invalidates the challenge when the fake transport rejects delivery', async () => {
+    const { id, email } = await passwordlessFixture();
+    sendDeletionEmail.mockImplementationOnce(async () => { throw new Error('fixture transport failure'); });
+    await expect(challengeService.issue(id)).rejects.toMatchObject({ status: 503 });
+    expect(deliveredCodes.has(email)).toBe(false);
+    await expect(redis!.exists(challengeKey(id, 'challenge'))).resolves.toBe(0);
   });
 });

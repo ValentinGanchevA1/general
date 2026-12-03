@@ -7,6 +7,7 @@ on:
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-acl-expansion.cjs'
       - 'apps/backend/scripts/staging-migration-manifest.cjs'
+      - 'packages/shared/src/api.ts'
       - 'apps/backend/src/realtime/socket-io-wire-test-client.ts'
       - 'apps/backend/src/realtime/realtime.gateway.socket-integration.spec.ts'
       - 'apps/backend/src/qa-gate-2-3d.integration.spec.ts'
@@ -101,7 +102,9 @@ jobs:
         run: pnpm --filter @g88/shared build
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
         run: node apps/backend/scripts/qa-staging-role-rehearsal.cjs
-      - name: Run original realtime socket integration suite
+      - name: Run standalone and Redis-backed realtime socket regressions
+        env:
+          NEXUS_DISPOSABLE_SOCKET_REHEARSAL: '1'
         run: pnpm --filter @g88/backend exec jest --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.gateway.socket-integration.spec.ts
       - name: Run recent authentication and deletion unit regressions
         run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/recent-auth.spec.ts src/modules/auth/jwt.strategy.spec.ts src/modules/users/users.service.spec.ts

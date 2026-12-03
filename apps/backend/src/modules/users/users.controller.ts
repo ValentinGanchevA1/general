@@ -32,6 +32,7 @@ import { Throttle } from '@nestjs/throttler';
 import type {
   AddPhotoRequest,
   DeleteAccountRequest,
+  IssueDeletionChallengeResponse,
   ReorderPhotosRequest,
   UpdateProfileRequest,
   SetCoverRequest,
@@ -183,7 +184,7 @@ export class UsersController {
   @Post('me/deletion-challenge')
   @SkipAdultEligibility()
   @Throttle({ default: { limit: 5, ttl: 3600000 } })
-  async issueDeletionChallenge(@CurrentUser('id') userId: string) {
+  async issueDeletionChallenge(@CurrentUser('id') userId: string): Promise<IssueDeletionChallengeResponse> {
     return this.deletionChallenge.issue(userId);
   }
 
