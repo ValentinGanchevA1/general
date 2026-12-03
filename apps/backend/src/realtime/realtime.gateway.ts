@@ -69,6 +69,7 @@ import { FriendsService } from '../modules/friends/friends.service';
 import { assertCurrentAccessTokenEpoch } from '../modules/auth/access-token-epoch';
 import { currentSocketSessionIndexes, parseSocketSessionEpoch } from './socket-session-epoch';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
+import { UgcTermsAcceptanceService, ugcTermsAcceptanceEnabled } from '../modules/auth/ugc-terms-acceptance.service';
 import { corsOrigins } from '../common/cors-origins';
 
 type G88Server = Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
@@ -128,6 +129,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   @InjectDataSource()
   private readonly sessionDb!: DataSource;
+
+  @Inject(UgcTermsAcceptanceService)
+  private readonly ugcTermsAcceptance!: UgcTermsAcceptanceService;
 
   constructor(
     private readonly presence: PresenceService,
@@ -438,6 +442,25 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @ConnectedSocket() client: G88Socket,
     @MessageBody() payload: ChatSendDto,
   ): Promise<AckResult<ChatMessageEvent>> {
+    if (ugcTermsAcceptanceEnabled()) {
+      try {
+        const accepted = await this.ugcTermsAcceptance.hasCurrentAcceptance(client.data.userId);
+        if (!accepted) {
+          return {
+            ok: false,
+            code: 'legal.terms_acceptance_required',
+            message: 'Accept the current NEXUS Terms before sending a message.',
+          };
+        }
+      } catch {
+        this.logger.error('chat Terms acceptance check failed');
+        return {
+          ok: false,
+          code: 'legal.terms_acceptance_unavailable',
+          message: 'Could not verify the current Terms. Try again.',
+        };
+      }
+    }
     if (!client.rooms.has(this.conversationRoom(payload.conversationId))) {
       return { ok: false, code: 'chat.forbidden', message: 'Join the conversation first' };
     }
@@ -465,12 +488,36 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
+  private async locationTermsDenial(
+    userId: string,
+  ): Promise<{ ok: false; code: string; message: string } | null> {
+    if (!ugcTermsAcceptanceEnabled()) return null;
+    try {
+      if (await this.ugcTermsAcceptance.hasCurrentAcceptance(userId)) return null;
+      return {
+        ok: false,
+        code: 'legal.terms_acceptance_required',
+        message: 'Accept the current NEXUS Terms before sharing live location.',
+      };
+    } catch {
+      this.logger.error('location Terms acceptance check failed');
+      return {
+        ok: false,
+        code: 'legal.terms_acceptance_unavailable',
+        message: 'Could not verify the current Terms. Try again.',
+      };
+    }
+  }
+
   @SubscribeMessage('location:share:start')
   @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   async onLocationShareStart(
     @ConnectedSocket() client: G88Socket,
     @MessageBody() payload: LocationShareStartDto,
   ): Promise<AckResult<LocationShareSession>> {
+    const termsDenial = await this.locationTermsDenial(client.data.userId);
+    if (termsDenial) return termsDenial;
+
     if (!client.rooms.has(this.conversationRoom(payload.conversationId))) {
       return { ok: false, code: 'chat.forbidden', message: 'Join the conversation first' };
     }
@@ -513,6 +560,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @ConnectedSocket() client: G88Socket,
     @MessageBody() payload: LocationShareUpdateDto,
   ): Promise<AckResult<{ updatedAt: string }>> {
+    const termsDenial = await this.locationTermsDenial(client.data.userId);
+    if (termsDenial) return termsDenial;
+
     try {
       const { updatedAt, conversationId } = await this.locationShare.update(
         client.data.userId,
