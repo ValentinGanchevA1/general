@@ -117,11 +117,14 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     } finally {
       try { if(app)await app.close(); } finally {
         for(const client of redisClients)client.disconnect();
-        if(db?.isInitialized)await db.destroy();
+        try {
+          if(db?.isInitialized)await db.destroy();
+        } finally {
+          if (moderationDb?.isInitialized) await moderationDb.destroy();
+        }
       }
       await sleep(50);
       // Aggregate resource types only: never URLs, credentials or user data.
-      if (moderationDb?.isInitialized) await moderationDb.destroy();
       process.stdout.write('Gate 2.3D teardown resources: '+JSON.stringify(process.getActiveResourcesInfo().sort((left, right) => left < right ? -1 : left > right ? 1 : 0))+'\n');
     }
   });
@@ -161,6 +164,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const checks: Array<[DataSource, string]> = [
       [db, 'SELECT selfie_url FROM user_id_verifications'],
       [db, 'UPDATE user_id_verifications SET status = NULL WHERE false'],
+      [db, 'SELECT reviewed_at FROM content_abuse_reports'],
+      [db, 'UPDATE content_abuse_reports SET status = NULL WHERE false'],
       [db, 'UPDATE content_abuse_reports SET reviewed_by = NULL WHERE false'],
       [db, 'UPDATE users SET id_verified_at = NULL WHERE false'],
       [db, 'SET ROLE nexus_qa_moderation'],

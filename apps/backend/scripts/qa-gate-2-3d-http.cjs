@@ -52,7 +52,8 @@ async function verifyGate23d(admin,owner,runtimePassword) {
       reviewed_at, rejection_reason, face_similarity, selfie_face_count, id_front_face_count,
       selfie_face_confidence, id_front_face_confidence, rekognition_status, rekognition_error, rekognition_at),
       UPDATE(status, reviewed_by, reviewed_at, rejection_reason) ON public.user_id_verifications FROM nexus_staging_runtime;
-    REVOKE SELECT(id, reporter_id, target_type, target_id, created_at, reviewed_at),
+    -- The public upsert still needs SELECT on its conflict key, reason and status.
+    REVOKE SELECT(id, created_at, reviewed_at),
       UPDATE(status, reviewed_by, reviewed_at, review_note) ON public.content_abuse_reports FROM nexus_staging_runtime;
     REVOKE UPDATE(id_verified_at) ON public.users FROM nexus_staging_runtime;
   `);
