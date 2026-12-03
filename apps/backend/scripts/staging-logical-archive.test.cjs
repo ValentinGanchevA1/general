@@ -49,6 +49,11 @@ test('rejects a surplus migration, an existing outbox or an unverified connectio
 
 test('escapes pgpass fields and rejects line breaks', () => {
   assert.equal(pgpassField('a:b\\c'), 'a\\:b\\\\c');
+  assert.equal(pgpassField('\\:'), '\\\\\\:');
+  assert.equal(pgpassField("$&:$'"), "$&\\:$'");
+  assert.equal(pgpassField(''), '');
+  assert.throws(() => pgpassField('nul\0byte'), { code: 'ERR_ASSERTION' });
+  assert.throws(() => pgpassField('carriage\rreturn'), { code: 'ERR_ASSERTION' });
   assert.throws(() => pgpassField('line\nbreak'), { code: 'ERR_ASSERTION' });
 });
 
