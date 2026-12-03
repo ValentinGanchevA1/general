@@ -9,6 +9,10 @@ on:
       - 'apps/backend/src/config/security-data-sources*'
       - 'apps/backend/src/modules/content-reports/**'
       - 'apps/backend/src/modules/stories/**'
+      - 'apps/backend/scripts/qa-staging-runtime-acl-expansion.cjs'
+      - 'apps/backend/scripts/staging-migration-manifest.cjs'
+      - 'apps/backend/src/realtime/socket-io-wire-test-client.ts'
+      - 'apps/backend/src/realtime/realtime.gateway.socket-integration.spec.ts'
       - 'apps/backend/src/qa-gate-2-3d.integration.spec.ts'
       - 'apps/backend/scripts/qa-staging-runtime-matrix.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-extension.cjs'
@@ -66,6 +70,32 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
+      - name: Independently verify committed migration SHA-256
+        run: |
+          node apps/backend/scripts/staging-migration-manifest.cjs HEAD > "$RUNNER_TEMP/staging-manifest.json"
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          def git(*args):
+              return subprocess.check_output(['/usr/bin/git', *args], env={'PATH':'/usr/bin:/bin','LANG':'C','GIT_NO_REPLACE_OBJECTS':'1'})
+          manifest = json.load(open(os.path.join(os.environ['RUNNER_TEMP'], 'staging-manifest.json')))
+          entries = []
+          for item in git('ls-tree','-z','HEAD:apps/backend/migrations').split(b'\0'):
+              if not item:
+                  continue
+              metadata, name = item.split(b'\t', 1)
+              if not name.endswith(b'.sql'):
+                  continue
+              mode, kind, blob = metadata.decode().split()
+              assert kind == 'blob' and mode in ('100644','100755')
+              data = git('cat-file','blob',blob)
+              entries.append({'filename':name.decode(),'gitBlob':blob,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()})
+          entries.sort(key=lambda item:item['filename'])
+          digest = hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries).encode()).hexdigest()
+          assert len(entries) == 71 and manifest['files'] == entries
+          assert manifest['commit'] == git('rev-parse','HEAD').decode().strip()
+          assert manifest['manifestSha256'] == digest
+          print(json.dumps({'independentManifestVerified':True,'commit':manifest['commit'],'migrationCount':len(entries),'manifestSha256':digest}))
+          PY
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build shared contracts
