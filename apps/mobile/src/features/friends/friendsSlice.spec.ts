@@ -25,6 +25,7 @@ import reducer, {
   unfriendUser,
   friendOnlineChanged,
   invalidateFriendPresence,
+  expireFriendPresence,
   resetFriendsSession,
   pendingCountSet,
   pendingCountDelta,
@@ -99,7 +100,7 @@ describe('fetchFriendsTab', () => {
     const fulfilledAction = {
       type: fetchFriendsTab.fulfilled.type,
       meta: { requestId: 'friends-1', arg: { tab: 'friends' as const } },
-      payload: { tab: 'friends' as const, page, append: false },
+      payload: { tab: 'friends' as const, page, append: false, presenceLease: { wall: 100_000, monotonic: 1_000 } },
     };
     state = reducer(state, fulfilledAction);
 
@@ -127,7 +128,7 @@ describe('fetchFriendsTab', () => {
     const fulfilledAction = {
       type: fetchFriendsTab.fulfilled.type,
       meta: { requestId: 'following-1', arg: { tab: 'following' as const, cursor: 'c1' } },
-      payload: { tab: 'following' as const, page, append: true },
+      payload: { tab: 'following' as const, page, append: true, presenceLease: { wall: 100_000, monotonic: 1_000 } },
     };
     state = reducer(state, fulfilledAction);
 
@@ -145,7 +146,7 @@ describe('fetchFriendsTab', () => {
     const fulfilledAction = {
       type: fetchFriendsTab.fulfilled.type,
       meta: { requestId: 'requests-1', arg: { tab: 'requests' as const } },
-      payload: { tab: 'requests' as const, page, append: false },
+      payload: { tab: 'requests' as const, page, append: false, presenceLease: null },
     };
     state = reducer(state, fulfilledAction);
 
@@ -187,7 +188,7 @@ describe('fetchFriendsTab', () => {
 describe('friend presence privacy races', () => {
   const args = { tab: 'friends' as const };
   const page = { items: [{ ...friendCard('a'), online: true }], nextCursor: null };
-  const result = { tab: 'friends' as const, page, append: false };
+  const result = { tab: 'friends' as const, page, append: false, presenceLease: { wall: 100_000, monotonic: 1_000 } };
 
   it('clears cached presence and rejects the boolean from a request begun before invalidation', () => {
     let state = reducer(undefined, fetchFriendsTab.pending('initial', args));
@@ -213,6 +214,29 @@ describe('friend presence privacy races', () => {
     state = reducer(state, fetchFriendsTab.pending('current', args));
     state = reducer(state, fetchFriendsTab.fulfilled(result, 'current', args));
     expect(state.friends.items[0]?.online).toBe(true);
+  });
+
+  it('expires a cache without a WS event and cannot renew it with an over-age response', () => {
+    let state = reducer(undefined, fetchFriendsTab.pending('initial', args));
+    state = reducer(state, fetchFriendsTab.fulfilled(result, 'initial', args));
+    state = reducer(state, expireFriendPresence({ tab: 'friends', now: { wall: 130_000, monotonic: 1_001 } }));
+    expect(state.friends.items[0]?.online).toBeNull();
+    state = reducer(state, fetchFriendsTab.pending('late', args));
+    state = reducer(state, fetchFriendsTab.fulfilled({ ...result, presenceLease: null }, 'late', args));
+    expect(state.friends.items[0]?.online).toBeNull();
+    expect(state.friends.presenceLease).toBeNull();
+  });
+
+  it('appending a new page cannot renew the old page presence lease', () => {
+    let state = reducer(undefined, fetchFriendsTab.pending('initial', args));
+    state = reducer(state, fetchFriendsTab.fulfilled(result, 'initial', args));
+    const nextArgs = { ...args, cursor: 'next' };
+    state = reducer(state, fetchFriendsTab.pending('page2', nextArgs));
+    state = reducer(state, fetchFriendsTab.fulfilled({
+      ...result, append: true, page: { ...page, items: [{ ...friendCard('b'), online: true }] },
+      presenceLease: { wall: 120_000, monotonic: 21_000 },
+    }, 'page2', nextArgs));
+    expect(state.friends.items.map(row => row.online)).toEqual([null, true]);
   });
 
   it('does not repopulate private list state after an account switch', () => {

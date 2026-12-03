@@ -8,6 +8,7 @@ import type {
   FriendsPage,
 } from '@g88/shared';
 
+import { remainingPresenceLease, type PresenceClock } from '@g88/shared';
 import { deleteJson, getJson, postJson } from '@/api/client';
 import { logout } from '@/features/auth/authSlice';
 import { extractMessage } from '@/utils/extractMessage';
@@ -22,6 +23,7 @@ interface ListState<T> {
   error: string | null;
   requestId: string | null;
   requestPresenceGeneration: number;
+  presenceLease: PresenceClock | null;
 }
 
 interface FriendsState {
@@ -37,7 +39,7 @@ interface FriendsState {
 }
 
 function emptyList<T>(): ListState<T> {
-  return { items: [], nextCursor: null, loading: false, loadingMore: false, error: null, requestId: null, requestPresenceGeneration: 0 };
+  return { items: [], nextCursor: null, loading: false, loadingMore: false, error: null, requestId: null, requestPresenceGeneration: 0, presenceLease: null };
 }
 
 const initialState: FriendsState = {
@@ -56,20 +58,26 @@ function pathForTab(tab: Exclude<FriendsTab, 'requests'>): string {
   return '/friends/followers';
 }
 
+export function friendPresenceClock(): PresenceClock {
+  return { wall: Date.now(), monotonic: performance.now() };
+}
+
 export const fetchFriendsTab = createAsyncThunk(
   'friends/fetchTab',
   async (
     args: { tab: FriendsTab; cursor?: string },
     { rejectWithValue },
   ) => {
+    const started = friendPresenceClock();
     try {
       const qs = args.cursor ? `?cursor=${encodeURIComponent(args.cursor)}` : '';
       if (args.tab === 'requests') {
         const page = await getJson<FriendRequestsPage>(`/friends/requests/pending${qs}`);
-        return { tab: args.tab, page, append: Boolean(args.cursor) } as const;
+        return { tab: args.tab, page, append: Boolean(args.cursor), presenceLease: null } as const;
       }
       const page = await getJson<FriendsPage>(`${pathForTab(args.tab)}${qs}`);
-      return { tab: args.tab, page, append: Boolean(args.cursor) } as const;
+      const presenceLease = remainingPresenceLease(started, friendPresenceClock()) > 0 ? started : null;
+      return { tab: args.tab, page, append: Boolean(args.cursor), presenceLease } as const;
     } catch (e) {
       return rejectWithValue(extractMessage(e, 'Failed to load'));
     }
@@ -146,8 +154,17 @@ const friendsSlice = createSlice({
     invalidateFriendPresence(state) {
       state.presenceGeneration += 1;
       for (const list of [state.friends, state.following, state.followers]) {
+        list.presenceLease = null;
         for (const row of list.items) row.online = null;
       }
+    },
+    expireFriendPresence(state, action: PayloadAction<{ tab: FriendsTab; now: PresenceClock }>) {
+      const tab = action.payload.tab;
+      if (tab === 'requests') return;
+      const list = state[tab];
+      if (remainingPresenceLease(list.presenceLease, action.payload.now) > 0) return;
+      list.presenceLease = null;
+      for (const row of list.items) row.online = null;
     },
     resetFriendsSession: () => initialState,
     /** Live badge from `friend:request` WS. */
@@ -173,7 +190,7 @@ const friendsSlice = createSlice({
         const { tab, page, append } = action.payload;
         const list = state[tab];
         if (list.requestId !== action.meta.requestId) return;
-        const presenceCurrent = list.requestPresenceGeneration === state.presenceGeneration;
+        const presenceCurrent = list.requestPresenceGeneration === state.presenceGeneration && action.payload.presenceLease !== null;
         list.requestId = null;
         list.loading = false;
         list.loadingMore = false;
@@ -188,7 +205,9 @@ const friendsSlice = createSlice({
             presenceCurrent ? item : { ...item, online: null },
           );
           const target = state[tab];
-          target.items = append ? [...target.items, ...items] : items;
+          target.presenceLease = presenceCurrent ? action.payload.presenceLease : null;
+          // A new page must never extend the lease of rows from an older page.
+          target.items = append ? [...target.items.map(item => ({ ...item, online: null })), ...items] : items;
         }
       })
       .addCase(fetchFriendsTab.rejected, (state, action) => {
@@ -240,5 +259,5 @@ const friendsSlice = createSlice({
   },
 });
 
-export const { friendOnlineChanged, invalidateFriendPresence, resetFriendsSession, pendingCountSet, pendingCountDelta } = friendsSlice.actions;
+export const { friendOnlineChanged, invalidateFriendPresence, expireFriendPresence, resetFriendsSession, pendingCountSet, pendingCountDelta } = friendsSlice.actions;
 export default friendsSlice.reducer;

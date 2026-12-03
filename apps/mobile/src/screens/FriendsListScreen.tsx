@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 
 import {
+  remainingPresenceLease,
   type CreateConversationRequest,
   type CreateConversationResponse,
   type FriendCard,
@@ -38,6 +39,8 @@ import {
   fetchFriendsTab,
   fetchPendingCount,
   friendOnlineChanged,
+  friendPresenceClock,
+  expireFriendPresence,
   invalidateFriendPresence,
   pendingCountSet,
   type FriendsTab,
@@ -86,6 +89,7 @@ export function FriendsListScreen(): React.JSX.Element {
   const dispatch = useAppDispatch();
   const { on, connected } = useSocket();
   const focused = useIsFocused();
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [tab, setTab] = useState<FriendsTab>('friends');
   const [searchQuery, setSearchQuery] = useState('');
   const [metaByUserId, setMetaByUserId] = useState<Record<string, FriendListMetaItem>>({});
@@ -112,6 +116,7 @@ export function FriendsListScreen(): React.JSX.Element {
   useEffect(() => {
     if (!focused) return;
     const subscription = AppState.addEventListener('change', state => {
+      setAppActive(state === 'active');
       dispatch(invalidateFriendPresence());
       if (state === 'active') load(tab);
     });
@@ -126,6 +131,19 @@ export function FriendsListScreen(): React.JSX.Element {
       clearInterval(timer);
     };
   }, [focused, tab, load, dispatch, firstPageOnly]);
+
+  useEffect(() => {
+    if (!focused || !appActive || !list.presenceLease) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      const now = friendPresenceClock();
+      const remaining = remainingPresenceLease(list.presenceLease, now);
+      if (remaining > 0) timer = setTimeout(check, Math.ceil(remaining));
+      else dispatch(expireFriendPresence({ tab, now }));
+    };
+    check();
+    return () => clearTimeout(timer);
+  }, [focused, appActive, list.presenceLease, dispatch, tab]);
 
   useEffect(() => {
     void dispatch(fetchPendingCount());
@@ -361,7 +379,8 @@ export function FriendsListScreen(): React.JSX.Element {
               <Text style={S.name} numberOfLines={1}>
                 {item.displayName}
               </Text>
-              {item.online === true ? <View style={S.onlineDot} accessibilityLabel="Online" /> : null}
+              {item.online === true && focused && appActive && AppState.currentState === 'active'
+                && remainingPresenceLease(list.presenceLease, friendPresenceClock()) > 0 ? <View style={S.onlineDot} accessibilityLabel="Online" /> : null}
             </View>
             <Text style={S.meta} numberOfLines={1}>
               {rowMetaText(metaByUserId[item.userId])}
@@ -399,7 +418,7 @@ export function FriendsListScreen(): React.JSX.Element {
         </TouchableOpacity>
       );
     },
-    [S, colors.textPrimary, messagingUserId, metaByUserId, openMessage, openProfile, openRowMenu],
+    [S, colors.textPrimary, messagingUserId, metaByUserId, openMessage, openProfile, openRowMenu, focused, appActive, list.presenceLease],
   );
 
   const renderRequest = useCallback(

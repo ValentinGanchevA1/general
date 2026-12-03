@@ -13,6 +13,7 @@ import type { ChatMessageEvent, FriendPresenceEvent } from '../../packages/share
 import { mountNexaMap, type MapCamera, type MapViewport } from './map';
 import { WebRealtimeClient } from './realtime';
 import { PresenceRequestGate, invalidateConversationPresence } from './presence-cache';
+import { remainingPresenceLease, type PresenceClock } from '../../packages/shared/src/presence-lease';
 import { manyWorldsPreviewEnabled, worldFromSearch, worldPickerMarkup, worldUrl } from './world-switcher';
 import { WORLD_DEFINITIONS, WORLD_IDS, type WorldId } from '../../packages/shared/src/worlds';
 import {
@@ -151,6 +152,34 @@ let refreshInFlight: Promise<boolean> | null = null;
 let discoveryController: AbortController | null = null;
 let connectionsRefreshTimer: number | null = null;
 const connectionsGate = new PresenceRequestGate();
+let connectionsPresenceLease: PresenceClock | null = null;
+let presenceExpiryTimer: number | null = null;
+function presenceClock(): PresenceClock {
+  return { wall: Date.now(), monotonic: performance.now() };
+}
+function clearPresenceLease(): void {
+  connectionsPresenceLease = null;
+  if (presenceExpiryTimer !== null) window.clearTimeout(presenceExpiryTimer);
+  presenceExpiryTimer = null;
+}
+function expireConnectionPresence(): void {
+  if (remainingPresenceLease(connectionsPresenceLease, presenceClock()) > 0
+      && document.visibilityState === 'visible') return;
+  clearPresenceLease();
+  if (state.conversations.some(row => row.peerOnline != null)) {
+    state.conversations = invalidateConversationPresence(state.conversations, () => true);
+  }
+}
+function schedulePresenceExpiry(): void {
+  if (presenceExpiryTimer !== null) window.clearTimeout(presenceExpiryTimer);
+  const remaining = remainingPresenceLease(connectionsPresenceLease, presenceClock());
+  presenceExpiryTimer = remaining > 0 ? window.setTimeout(() => {
+    presenceExpiryTimer = null;
+    expireConnectionPresence();
+    if (connectionsPresenceLease) schedulePresenceExpiry();
+    else if (state.tab === 'connections') render();
+  }, Math.ceil(remaining)) : null;
+}
 
 const appRoot = document.querySelector<HTMLDivElement>('#app');
 if (!appRoot) throw new Error('Missing #app root');
@@ -262,6 +291,7 @@ function clearLocalSessionState(): void {
   if (connectionsRefreshTimer !== null) window.clearTimeout(connectionsRefreshTimer);
   connectionsRefreshTimer = null;
   connectionsGate.invalidate();
+  clearPresenceLease();
   realtime.disconnect();
   accessToken = null;
   state.user = null;
@@ -373,6 +403,7 @@ async function loadFeed(): Promise<void> {
 }
 async function loadConnections(): Promise<void> {
   const request = connectionsGate.begin();
+  const started = presenceClock();
   const viewerId = state.user?.id;
   const isCurrent = () => connectionsGate.isCurrent(request) && state.user?.id === viewerId && Boolean(token());
   if (!token()) {
@@ -391,7 +422,13 @@ async function loadConnections(): Promise<void> {
     ]);
     if (!isCurrent()) return;
     state.inbox = inbox.items;
-    state.conversations = conversations;
+    clearPresenceLease();
+    const presenceValid = document.visibilityState === 'visible' && remainingPresenceLease(started, presenceClock()) > 0;
+    state.conversations = presenceValid ? conversations : invalidateConversationPresence(conversations, () => true);
+    if (presenceValid) {
+      connectionsPresenceLease = started;
+      schedulePresenceExpiry();
+    }
     if (
       state.activeConversationId &&
       !conversations.some((conversation) => conversation.id === state.activeConversationId)
@@ -476,6 +513,7 @@ function appendMessage(event: ChatMessageEvent): void {
 }
 function clearConnectionPresence(userId?: string): void {
   connectionsGate.invalidate();
+  if (userId === undefined) clearPresenceLease();
   state.connectionsLoading = false;
   state.conversations = invalidateConversationPresence(state.conversations, conversation =>
     userId === undefined || peerForConversation(conversation)?.id === userId,
@@ -489,6 +527,10 @@ function handleFriendPresence(event: FriendPresenceEvent): void {
 }
 
 document.addEventListener('visibilitychange', () => {
+  clearConnectionPresence();
+  if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();
+});
+window.addEventListener('pageshow', () => {
   clearConnectionPresence();
   if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();
 });
@@ -805,6 +847,7 @@ function bind(): void {
   if (messageList) messageList.scrollTop = messageList.scrollHeight;
 }
 function render(): void {
+  expireConnectionPresence();
   const preservedMap = isSpatialTab(state.tab)
     ? root.querySelector<HTMLElement>('#nexa-map')
     : null;

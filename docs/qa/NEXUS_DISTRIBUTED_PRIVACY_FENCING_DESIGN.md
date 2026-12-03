@@ -49,4 +49,14 @@ Use only a dedicated isolated test backend and synthetic test accounts on Huawei
 
 ## Release gate
 
-This proposal is not an implemented fencing token, lease, outbox migration or durable guarantee. Require review of schema, all writers, query load, legacy compatibility, stale HTTP/WS ordering, cross-node failures and device evidence before STG-05 approval.
+This proposal is not an implemented distributed fencing token, outbox migration or durable guarantee. Client display leases are separately introduced in the draft; their acceptance requires exact-head CI and device tests. Require review of schema, all writers, query load, legacy compatibility, stale HTTP/WS ordering, cross-node failures and device evidence before STG-05 approval.
+
+## Implementation sequencing — proposed, no schema changes in this draft
+
+1. **Inventory (P0):** enumerate every policy writer and REST/WS/push reader for friendship, block/unblock, group membership, deletion, age and presence privacy. Establish a scope-to-writer matrix and baseline load; missing writers block rollout.
+2. **Opaque transport (P0):** version the protocol; move revocation-sensitive presence and precise-location content off Redis fanout into authorized reads. Contract-test legacy compatibility, stale HTTP/WS ordering, negative authorization, rate limits and client version cutoff. Preserve existing behavior behind a QA-only flag until acceptance.
+3. **Durable revision (P1, separate reviewed PR):** propose a new migration with a monotonic bigint revision per authorization scope and a transactional outbox with unique event ID, revision, retry/claim metadata and retention. Use one transaction for mutation + increment + insert; serialize conflicting writers. Use runtime role grants and rollback/replay tests in disposable PostgreSQL only. No migration or remote SQL in the current work.
+4. **Dispatcher (P1):** claim bounded batches, reauthorize against current DB state, emit opaque hints only, retry with bounded backoff, deduplicate by event ID, monitor backlog and failures. Pub/Sub delivery is still best-effort; clients reconcile from authoritative REST, not outbox replay of sensitive grants.
+5. **Acceptance (P0):** combined two-node + actual PostgreSQL concurrent writers, lost/duplicated/out-of-order hints, DB failure, Redis partition, browser visibility and physical Android foreground, app version compatibility, throughput/p95 query load. Preserve previous migration digests. STG-05 remains blocked until accepted and isolation is independently established.
+
+Client lease semantics: 30 seconds from request start, measured with wall and monotonic elapsed time (expire on either clock or backward movement). Expired HTTP result must not grant presence; old paginated rows do not inherit a new page lease. Timer expiry is a best-effort UI update, with render and foreground checks as additional guards. No guarantee that a frozen or OS-captured screen is erased before code resumes. This is display-cache protection, not server-side authorization or a distributed revision.
