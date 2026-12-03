@@ -465,3 +465,49 @@ Read-only PostgreSQL catalog queries against [NEXUS-STAGING](https://supabase.co
 **Review order.** First compose the exact staging-only role and grant diff from the rehearsed phase, with the moderation policy explicitly selected. Then validate a dedicated non-admin login, effective role and host-verified TLS against the actual application connection. Before write authorization, require verified archive provenance and an isolated restore of the 71-migration baseline. Leave the cleanup worker inactive until its EXECUTE-only grants, application configuration and recovery path are verified.
 
 This workspace has neither a protected PostgreSQL connection for a logical export nor an authorized staging archive. The management connector can inspect the live catalogs. The currently approved evidence covers read-only inspection. No roles, grants, secrets, migration rows or provider services were changed. **STG-05 remains blocked.**
+
+### Staging grant changes for review
+
+**Proposed runtime login model.** Keep `nexus_staging_runtime` as a `NOLOGIN` privilege role. Use a dedicated restricted staging-only login with inherited access to that role and only that role as its application privilege source. Grant membership with inheritance enabled and SET and ADMIN disabled. Verify the login over the real application's host-verified TLS connection. Both `session_user` and `current_user` should be the dedicated login. Verify effective membership with `pg_has_role(session_user, 'nexus_staging_runtime', 'USAGE')` and rerun the denied operation checks with that connection. Select the login name and credential handling before authorizing any role change.
+
+The table below identifies the differences to review against Gate 2.3C. Column counts include effects of table-wide grants. The manifest contains the intended column lists. Apply no changes based on the table before the moderation policy and recovery evidence are resolved.
+
+| Relation | Missing table privileges | Broader table privileges | Missing column permissions | Broader column permissions |
+| --- | --- | --- | ---: | ---: |
+| `alerts` | `INSERT` | — | 11 | 0 |
+| `analytics_external_deletion_requests` | — | — | 3 | 0 |
+| `challenge_progress` | `SELECT`, `INSERT`, `UPDATE` | — | 18 | 0 |
+| `chat_location_sessions` | `SELECT` | — | 25 | 0 |
+| `content_abuse_reports` | — | — | 17 | 0 |
+| `dating_likes` | `SELECT`, `INSERT`, `DELETE` | — | 8 | 0 |
+| `dating_matches` | `SELECT`, `INSERT`, `UPDATE` | — | 15 | 0 |
+| `dating_passes` | `DELETE` | — | 4 | 0 |
+| `event_attendance_confirmations` | `SELECT` | — | 7 | 0 |
+| `event_review_reports` | `SELECT` | — | 8 | 0 |
+| `event_reviews` | `SELECT` | — | 19 | 0 |
+| `friend_suggestion_dismissals` | `SELECT`, `INSERT`, `UPDATE` | — | 12 | 0 |
+| `geofences` | `INSERT`, `UPDATE` | — | 16 | 0 |
+| `gift_catalog` | `SELECT` | — | 6 | 0 |
+| `gifts` | `INSERT`, `UPDATE` | — | 16 | 0 |
+| `nexa_place_external_refs` | `SELECT`, `INSERT` | — | 11 | 0 |
+| `nexa_place_saves` | `SELECT`, `INSERT`, `DELETE` | — | 6 | 0 |
+| `nexa_places` | `SELECT`, `INSERT`, `UPDATE` | — | 24 | 0 |
+| `password_reset_rate_limits` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | — | 15 | 0 |
+| `password_reset_requests` | `SELECT`, `INSERT`, `UPDATE`, `DELETE` | — | 33 | 0 |
+| `personal_activity_notifications` | `SELECT`, `INSERT` | — | 16 | 0 |
+| `pulse_check_ins` | — | — | 11 | 0 |
+| `pulse_place_trends` | `INSERT`, `UPDATE` | — | 24 | 0 |
+| `refresh_tokens` | — | `SELECT`, `INSERT`, `UPDATE` | 0 | 11 |
+| `social_links` | `INSERT`, `UPDATE`, `DELETE` | — | 16 | 0 |
+| `stories` | `SELECT`, `INSERT`, `UPDATE` | — | 60 | 0 |
+| `story_reactions` | `SELECT`, `INSERT`, `UPDATE` | — | 12 | 0 |
+| `story_views` | `SELECT`, `INSERT` | — | 6 | 0 |
+| `user_achievements` | `INSERT` | — | 4 | 0 |
+| `user_gamification` | `INSERT`, `UPDATE` | — | 16 | 0 |
+| `user_id_verifications` | — | `SELECT`, `INSERT`, `UPDATE` | 0 | 22 |
+| `user_strikes` | `INSERT` | — | 5 | 0 |
+| `users` | — | `SELECT`, `INSERT`, `UPDATE` | 0 | 47 |
+| `waves` | `INSERT`, `UPDATE` | — | 14 | 0 |
+| `xp_events` | `SELECT`, `INSERT` | — | 12 | 0 |
+
+Add the missing extension-schema and analytics-sequence USAGE to the review. Stage the `0077` upgrade, worker grant setup, and worker enablement as distinct checkpoints. The isolated CI rehearsal established dependency ordering and recovery. The managed target still requires the protected export and restore proof before write authorization.
