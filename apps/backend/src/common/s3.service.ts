@@ -256,7 +256,7 @@ export class S3Service {
     return `https://${this.bucket}.s3.${this.region}.amazonaws.com/${key}`;
   }
 
-  async deleteUserObjects(userId: string): Promise<number> {
+  async deleteUserObjects(userId: string, abortSignal?: AbortSignal): Promise<number> {
     if (!this.bucket) return 0;
     let deleted = 0;
     for (const prefix of USER_OBJECT_PREFIXES) {
@@ -268,6 +268,7 @@ export class S3Service {
             Prefix: `${prefix}/${userId}/`,
             ContinuationToken: continuationToken,
           }),
+          { abortSignal },
         );
         const objects = (listed.Contents ?? [])
           .map((o) => o.Key)
@@ -278,6 +279,7 @@ export class S3Service {
               Bucket: this.bucket,
               Delete: { Objects: objects.map((Key) => ({ Key })), Quiet: true },
             }),
+            { abortSignal },
           );
           if (result.Errors?.length) throw new Error('Object cleanup incomplete');
           deleted += objects.length;

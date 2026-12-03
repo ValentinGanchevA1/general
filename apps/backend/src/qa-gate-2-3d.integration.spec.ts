@@ -1,3 +1,4 @@
+import { purgeAccountPresence } from './modules/users/purge-account-presence';
 import { AccountCleanupQueue } from './modules/users/account-cleanup-queue';
 import { ModerationDatabase } from './config/moderation-database';
 /** Real AppModule + HTTP + Socket.IO on the existing restricted disposable DB. */
@@ -265,19 +266,46 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const state=()=>cleanup.query<Array<{user_id:string; attempts:number}>>(
       'SELECT user_id,attempts FROM account_cleanup.jobs WHERE user_id=$1',[a.user.id]);
     expect(await state()).toEqual([{user_id:a.user.id,attempts:0}]);
-    const queue=new AccountCleanupQueue(cleanup,async id=>{ await mediaCleanup(id); });
+    const presenceKey='presence:user:'+a.user.id;
+    const cellKey='presence:user_cell:'+a.user.id;
+    const seenKey='presence:last_seen:'+a.user.id;
+    const membership='presence:cell:qa-cleanup';
+    await redis!.mset(presenceKey,'1',cellKey,'qa-cleanup',seenKey,'1');
+    await redis!.zadd(membership,1,a.user.id);
+    const queue=new AccountCleanupQueue(cleanup,async id=>{
+      await purgeAccountPresence(redis!,id);
+      await mediaCleanup(id);
+    });
     expect(await queue.runOnce()).toBe('idle');
     const due=()=>cleanup.query("UPDATE account_cleanup.jobs SET available_at=now() WHERE user_id=$1",[a.user.id]);
     await due();
     mediaCleanup.mockRejectedValueOnce(new Error('Mock provider outage'));
     expect(await queue.runOnce()).toBe('retry');
     expect(await state()).toEqual([{user_id:a.user.id,attempts:1}]);
+    expect(await redis!.mget(presenceKey,cellKey,seenKey)).toEqual([null,null,null]);
+    expect(await redis!.zscore(membership,a.user.id)).toBeNull();
     expect(await queue.runOnce()).toBe('idle');
     await due();
-    await cleanup.query("UPDATE account_cleanup.jobs SET lease_token=$2,lease_until=now()+interval '1 minute' WHERE user_id=$1",[a.user.id,randomUUID()]);
-    expect(await queue.runOnce()).toBe('idle');
-    await cleanup.query("UPDATE account_cleanup.jobs SET lease_until=now()-interval '1 second' WHERE user_id=$1",[a.user.id]);
-    expect(await queue.runOnce()).toBe('complete');
+
+    // An in-flight worker holds the lease. Once the lease expires, a second
+    // worker completes the job and the stale worker cannot acknowledge it.
+    let markEntered!:()=>void;
+    let release!:()=>void;
+    const entered=new Promise<void>(resolve=>{markEntered=resolve;});
+    const released=new Promise<void>(resolve=>{release=resolve;});
+    const stale=new AccountCleanupQueue(cleanup,async ()=>{
+      markEntered();
+      await released;
+    }).runOnce();
+    try {
+      await Promise.race([entered,stale.then(()=>{throw new Error('Expected first lease claim');})]);
+      expect(await queue.runOnce()).toBe('idle');
+      await cleanup.query("UPDATE account_cleanup.jobs SET lease_until=now()-interval '1 second' WHERE user_id=$1",[a.user.id]);
+      expect(await queue.runOnce()).toBe('complete');
+    } finally {
+      release();
+    }
+    expect(await stale).toBe('lease_lost');
     expect(await state()).toEqual([]);
     expect(await queue.runOnce()).toBe('idle');
     expect(mediaCleanup.mock.calls).toEqual([[a.user.id],[a.user.id]]);

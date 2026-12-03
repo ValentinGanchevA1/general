@@ -1,3 +1,4 @@
+import { S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 import { S3Service } from './s3.service';
@@ -88,5 +89,19 @@ describe('S3Service mediaReadUrl', () => {
       'not eligible',
     );
     expect(getSignedUrl).not.toHaveBeenCalled();
+  });
+
+  it('fails cleanup on a partial batch delete so the remaining objects are retried', async () => {
+    const service = new S3Service();
+    const client = jest.mocked(S3Client).mock.results[0]?.value as { send: jest.Mock };
+    const key = `avatars/${ownerId}/avatar.jpg`;
+    const signal = new AbortController().signal;
+    client.send
+      .mockResolvedValueOnce({ Contents: [{ Key: key }] })
+      .mockResolvedValueOnce({ Errors: [{ Key: key, Code: 'AccessDenied' }] });
+    await expect(service.deleteUserObjects(ownerId, signal)).rejects.toThrow('Object cleanup incomplete');
+    expect(client.send).toHaveBeenNthCalledWith(2, {
+      input: { Bucket: bucket, Delete: { Objects: [{ Key: key }], Quiet: true } },
+    }, { abortSignal: signal });
   });
 });
