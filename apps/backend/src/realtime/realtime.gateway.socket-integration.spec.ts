@@ -16,6 +16,7 @@ import { RealtimeGateway } from './realtime.gateway';
 import { EventRoomAccessService } from './event-room-access.service';
 import { RealtimeEmitterService } from './realtime-emitter.service';
 import { WsJwtGuard } from './ws-jwt.guard';
+import { PresencePrivacyNotifier } from '../modules/auth/presence-privacy-notifier';
 import { SessionRevocationNotifier } from '../modules/auth/session-revocation-notifier';
 import { AdultEligibilityService } from '../modules/auth/adult-eligibility.service';
 import { DiscoveryPresencePublisher } from './discovery-presence.publisher';
@@ -51,6 +52,8 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   let blocks: BlocksService;
   let socketUrl: string;
   let blocked = false;
+  let invalidationRecipients: string[] = [];
+  let invalidationLookupFails = false;
   const epochByUser = new Map<string, number>();
   let sessionDbUnavailable = false;
   let locationUpdate: jest.Mock;
@@ -91,6 +94,10 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       friendsSeeOnlineStatus: jest.fn(async () => false),
       listFriendIds: jest.fn(async (): Promise<string[]> => []),
       listAuthorizedPresenceRecipients: jest.fn(async (): Promise<string[]> => []),
+      listPresenceInvalidationRecipients: jest.fn(async (): Promise<string[]> => {
+        if (invalidationLookupFails) throw new Error('fixture lookup unavailable');
+        return [...invalidationRecipients];
+      }),
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -110,6 +117,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         RealtimeEmitterService,
         WsJwtGuard,
         SessionRevocationNotifier,
+        PresencePrivacyNotifier,
         { provide: AdultEligibilityService, useValue: { assertEligible: jest.fn(async () => undefined) } },
         BlocksService,
         {
@@ -378,6 +386,60 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   });
 
   const clusterTest = process.env.NEXUS_DISPOSABLE_SOCKET_REHEARSAL === '1' ? it : it.skip;
+  clusterTest('delivers payload-free privacy invalidation across Redis only to current recipients', async () => {
+    const subject = randomUUID();
+    const localId = randomUUID();
+    const remoteId = randomUUID();
+    const excludedId = randomUUID();
+    const channel = 'nexus-qa-presence-' + randomUUID();
+    const first = await createNode(channel);
+    try {
+      const second = await createNode(channel);
+      const local = new SocketIoWireClient(first.url);
+      const remote = new SocketIoWireClient(second.url);
+      const excluded = new SocketIoWireClient(second.url);
+      const localEvents: unknown[] = [];
+      const remoteEvents: unknown[] = [];
+      const excludedEvents: unknown[] = [];
+      const cleanup = [
+        local.on<unknown>('friend:presence:invalidated', event => localEvents.push(event)),
+        remote.on<unknown>('friend:presence:invalidated', event => remoteEvents.push(event)),
+        excluded.on<unknown>('friend:presence:invalidated', event => excludedEvents.push(event)),
+      ];
+      try {
+        await Promise.all([local.connect(localId), remote.connect(remoteId), excluded.connect(excludedId)]);
+        await expect(roomUserIds(first.gateway, 'user:' + remoteId)).resolves.toEqual([remoteId]);
+        invalidationRecipients = [localId, remoteId];
+        first.app.get(PresencePrivacyNotifier).notify(subject);
+        await waitFor(async () => localEvents.length === 1 && remoteEvents.length === 1);
+        expect(localEvents).toEqual([undefined]);
+        expect(remoteEvents).toEqual([undefined]);
+        invalidationRecipients = [localId];
+        first.app.get(PresencePrivacyNotifier).notify(subject);
+        await waitFor(async () => localEvents.length === 2);
+        // An authorized remote delivery following revocation proves the transport is live.
+        invalidationRecipients = [remoteId];
+        first.app.get(PresencePrivacyNotifier).notify(randomUUID());
+        await waitFor(async () => remoteEvents.length >= 2);
+        expect(remoteEvents).toEqual([undefined, undefined]);
+        invalidationLookupFails = true;
+        first.app.get(PresencePrivacyNotifier).notify(subject);
+        await sleep(100);
+        expect(localEvents).toHaveLength(2);
+        expect(remoteEvents).toHaveLength(2);
+        expect(excludedEvents).toEqual([]);
+      } finally {
+        invalidationRecipients = [];
+        invalidationLookupFails = false;
+        cleanup.forEach(off => off());
+        try {
+          await Promise.all([local.close(), remote.close(), excluded.close()]);
+          await sleep(50);
+        } finally { await second.app.close(); }
+      }
+    } finally { await first.app.close(); }
+  });
+
   clusterTest('delivers post-commit revocation hints through Redis and preserves the renewed epoch', async () => {
     const subject = randomUUID();
     const otherSubject = randomUUID();
