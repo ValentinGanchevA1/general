@@ -16,6 +16,19 @@ REVOKE SELECT, INSERT, UPDATE ON public.refresh_tokens FROM nexus_staging_runtim
 GRANT SELECT (id, user_id, token_hash, family, expires_at, revoked_at, auth_version),
   INSERT (user_id, token_hash, family, expires_at, auth_version), UPDATE (revoked_at)
   ON public.refresh_tokens TO nexus_staging_runtime;
+-- Recovery reads challenge state, claims the encrypted outbox and prunes expiry.
+REVOKE SELECT, INSERT, UPDATE ON public.password_reset_requests, public.password_reset_rate_limits
+  FROM nexus_staging_runtime;
+GRANT SELECT (user_id, id, code_hash, attempts, expires_at, delivery_ciphertext, delivery_attempts,
+    next_delivery_at, delivery_claim, delivery_lease_until),
+  INSERT (user_id, id, code_hash, expires_at, delivery_ciphertext),
+  UPDATE (id, code_hash, attempts, expires_at, requested_at, delivery_ciphertext,
+    delivery_attempts, next_delivery_at, delivery_claim, delivery_lease_until)
+  ON public.password_reset_requests TO nexus_staging_runtime;
+GRANT SELECT (subject_hash, window_started_at, request_count, cooldown_until, updated_at),
+  INSERT (subject_hash, window_started_at, request_count, cooldown_until, updated_at),
+  UPDATE (window_started_at, request_count, cooldown_until, updated_at)
+  ON public.password_reset_rate_limits TO nexus_staging_runtime;
 REVOKE SELECT, INSERT, UPDATE ON public.content_abuse_reports, public.user_id_verifications
   FROM nexus_staging_runtime;
 GRANT INSERT (reporter_id, target_type, target_id, reason),

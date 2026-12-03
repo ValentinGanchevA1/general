@@ -1,3 +1,5 @@
+import { PasswordResetService } from './modules/auth/password-reset.service';
+import { PasswordResetDeliveryError, PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { RekognitionService } from './modules/id-verification/rekognition.service';
 import { purgeAccountPresence } from './modules/users/purge-account-presence';
 import { AccountCleanupQueue } from './modules/users/account-cleanup-queue';
@@ -56,6 +58,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   let db:DataSource;
   let moderation:ModerationDatabase;
   let cleanup:DataSource;
+  let passwordReset:PasswordResetService;
+  const sendRecoveryCode=jest.fn<Promise<void>,[string,string]>().mockResolvedValue(undefined);
   let redis:Redis|undefined;
   const redisClients:Redis[]=[];
   let origin:string;
@@ -80,7 +84,10 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       return client;
     });
     await redis.ping();
+    const mailer=new PasswordResetMailer();
+    jest.spyOn(mailer,'send').mockImplementation(sendRecoveryCode);
     const moduleRef=await Test.createTestingModule({imports:[AppModule]})
+      .overrideProvider(PasswordResetMailer).useValue(mailer)
       .overrideProvider(REDIS_CLIENT).useValue(redis)
       .overrideProvider(S3Service).useValue({
         deleteUserObjects:mediaCleanup,mediaReadUrl:jest.fn(async(url:string)=>url),
@@ -93,6 +100,9 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(new ValidationPipe({whitelist:true,transform:true,forbidNonWhitelisted:true}));
     await app.listen(0,'127.0.0.1');
+    passwordReset=moduleRef.get(PasswordResetService);
+    // Keep outbox polling deterministic while exercising its real code and SQL.
+    passwordReset.onModuleDestroy();
     const address=(app.getHttpServer() as {address():AddressInfo|string|null}).address();
     if(!address||typeof address==='string')throw new Error('Expected loopback HTTP address');
     origin='http://127.0.0.1:'+address.port;
@@ -382,5 +392,52 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(await queue.runOnce()).toBe('idle');
     expect(mediaCleanup.mock.calls).toEqual([[a.user.id],[a.user.id]]);
     await request('GET','/worlds',401,at);
+  });
+
+  it('resets credentials through the restricted HTTP and encrypted mail outbox',async()=>{
+    const email='qa-recovery-'+randomUUID()+'@example.invalid';
+    const password='Initial-'+randomUUID();
+    const newPassword='Reset-'+randomUUID();
+    const account=await request<LoginResponse>('POST','/auth/register',201,undefined,
+      {email,password,displayName:'QA Recovery',dateOfBirth:'1990-01-01'});
+    const forgot=(recipient:string)=>request('POST','/auth/forgot-password',200,undefined,{email:recipient});
+    expect(await forgot('unknown-'+randomUUID()+'@example.invalid')).toEqual(await forgot(email));
+    const challenges=()=>db.query<Array<{
+      id:string; attempts:number; delivery_attempts:number; delivery_ciphertext:string|null;
+    }>>('SELECT id,attempts,delivery_attempts,delivery_ciphertext FROM password_reset_requests WHERE user_id=$1',[account.user.id]);
+    const [firstChallenge]=await challenges();
+    expect(firstChallenge?.delivery_ciphertext).toBeTruthy();
+    await forgot(email);
+    expect((await challenges()).map(row=>row.id)).toEqual([firstChallenge!.id]);
+    await expect(db.query('UPDATE password_reset_requests SET user_id=user_id WHERE false'))
+      .rejects.toMatchObject({code:'42501'});
+    await expect(db.query('SELECT requested_at FROM password_reset_requests LIMIT 0'))
+      .rejects.toMatchObject({code:'42501'});
+    await expect(db.query('UPDATE password_reset_rate_limits SET subject_hash=subject_hash WHERE false'))
+      .rejects.toMatchObject({code:'42501'});
+
+    sendRecoveryCode.mockRejectedValueOnce(new PasswordResetDeliveryError('provider_unavailable',true,503));
+    await passwordReset.deliverPending();
+    expect((await challenges())[0]).toMatchObject({id:firstChallenge!.id,delivery_attempts:1});
+    await passwordReset.deliverPending();
+    expect(sendRecoveryCode).toHaveBeenCalledTimes(1);
+    await db.query('UPDATE password_reset_requests SET next_delivery_at=now() WHERE user_id=$1',[account.user.id]);
+    await passwordReset.deliverPending();
+    expect(sendRecoveryCode).toHaveBeenCalledTimes(2);
+    const [recipient,resetCode]=sendRecoveryCode.mock.calls[1]!;
+    expect(recipient).toBe(email);
+    expect(resetCode).toMatch(/^\d{8}$/);
+    expect((await challenges())[0]).toMatchObject({delivery_attempts:2,delivery_ciphertext:null});
+
+    const wrongCode=resetCode==='00000000'?'00000001':'00000000';
+    await request('POST','/auth/reset-password',400,undefined,{email,resetCode:wrongCode,newPassword});
+    expect((await challenges())[0]?.attempts).toBe(1);
+    await request('POST','/auth/reset-password',200,undefined,{email,resetCode,newPassword});
+    expect(await challenges()).toEqual([]);
+    await request('POST','/auth/reset-password',400,undefined,{email,resetCode,newPassword});
+    await request('POST','/auth/refresh',401,undefined,{refreshToken:account.tokens.refreshToken});
+    await request('GET','/worlds',401,account.tokens.accessToken);
+    await request('POST','/auth/login',401,undefined,{email,password});
+    await request('POST','/auth/login',200,undefined,{email,password:newPassword});
   });
 });
