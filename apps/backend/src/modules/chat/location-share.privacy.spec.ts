@@ -44,16 +44,13 @@ function makeHarness(options: { participant?: boolean; blocked?: boolean } = {})
   const service = new LocationShareService(db, chat);
 
   query.mockImplementation(async (sql: string) => {
-    if (sql.includes('SELECT * FROM chat_location_sessions WHERE id = $1')) {
-      return [activeSessionRow()];
-    }
     if (sql.includes('SELECT EXISTS')) {
       return [{ exists: blocked }];
     }
     if (sql.includes('UPDATE chat_location_sessions')) {
       return [];
     }
-    if (sql.includes('SELECT * FROM chat_location_sessions')) {
+    if (sql.trimStart().startsWith('SELECT ') && sql.includes('FROM chat_location_sessions')) {
       return [activeSessionRow()];
     }
     throw new Error(`Unexpected query: ${sql}`);

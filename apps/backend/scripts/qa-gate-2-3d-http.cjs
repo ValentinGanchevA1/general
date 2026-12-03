@@ -38,14 +38,27 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-runtime-acl.sql'), 'utf8'));
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3f-privileges.sql'), 'utf8'));
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/nexus-final-security.sql'), 'utf8'));
+  const { rows: routines } = await owner.query(`
+    SELECT p.proname, p.prosecdef, p.proconfig,
+      p.proowner = 'nexus_staging_migrator'::regrole AS expected_owner
+    FROM pg_catalog.pg_proc AS p
+    WHERE p.pronamespace = 'public'::regnamespace
+      AND p.proname IN ('nexus_remove_owned_story', 'nexus_expire_stories')
+    ORDER BY p.proname
+  `);
+  assert.deepEqual(routines, ['nexus_expire_stories', 'nexus_remove_owned_story'].map(proname => ({
+    proname, prosecdef:true, proconfig:['search_path=pg_catalog'], expected_owner:true,
+  })));
   for (const role of ['anon', 'authenticated', 'service_role']) {
     const { rows: [acl] } = await admin.query(`
       SELECT has_schema_privilege($1, 'account_cleanup', 'USAGE') AS cleanup_schema,
+        has_function_privilege($1, 'public.nexus_remove_owned_story(uuid)', 'EXECUTE') AS story_remove,
+        has_function_privilege($1, 'public.nexus_expire_stories()', 'EXECUTE') AS story_expire,
         has_table_privilege($1, 'account_cleanup.jobs', 'SELECT') AS cleanup_read,
         has_column_privilege($1, 'public.user_id_verifications', 'selfie_url', 'SELECT') AS id_read,
         has_column_privilege($1, 'public.content_abuse_reports', 'status', 'UPDATE') AS moderate
     `, [role]);
-    assert.deepEqual(acl, {cleanup_schema:false, cleanup_read:false, id_read:false, moderate:false});
+    assert.deepEqual(acl, {cleanup_schema:false, story_remove:false, story_expire:false, cleanup_read:false, id_read:false, moderate:false});
   }
   // Sequence increments survive rollback, so the first real enqueue fails exactly once.
   await owner.query(`
