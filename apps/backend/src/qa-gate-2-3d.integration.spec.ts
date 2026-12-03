@@ -380,7 +380,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       [a.user.id],
     );
     await db.query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,'owner'),($1,$3,'admin'),($1,$4,'member')",
-      [group!.id,a.user.id,b.user.id,c.user.id]);
+      [group!.id,a.user.id,b.user.id,outsider.user.id]);
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
     const moderator=await moderation.get();
@@ -449,7 +449,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await request('DELETE','/users/me',204,at,{confirm:'DELETE',password});
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[group!.id])).toEqual([{id:group!.id}]);
     expect(await db.query('SELECT user_id,role FROM conversation_members WHERE conversation_id=$1 ORDER BY role DESC',[group!.id]))
-      .toEqual([{user_id:b.user.id,role:'owner'},{user_id:c.user.id,role:'member'}]);
+      .toEqual([{user_id:b.user.id,role:'owner'},{user_id:outsider.user.id,role:'member'}]);
     expect(mediaCleanup).not.toHaveBeenCalled();
     expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toHaveLength(0);
     expect(await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).toHaveLength(1);
