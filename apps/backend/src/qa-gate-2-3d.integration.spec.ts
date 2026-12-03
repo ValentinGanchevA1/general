@@ -1,3 +1,4 @@
+import { NotificationsService } from './modules/notifications/notifications.service';
 import { PasswordResetService } from './modules/auth/password-reset.service';
 import { PasswordResetDeliveryError, PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { RekognitionService } from './modules/id-verification/rekognition.service';
@@ -36,6 +37,7 @@ const safe=process.env.GITHUB_ACTIONS==='true' && optedIn
   && safeDb(process.env.ACCOUNT_DELETION_DATABASE_URL,'nexus_staging_deletion_worker')
   && safeDb(process.env.MODERATION_DATABASE_URL,'nexus_staging_moderation')
   && safeDb(process.env.ACCOUNT_CLEANUP_DATABASE_URL,'nexus_staging_account_cleanup')
+  && !process.env.FIREBASE_CREDENTIALS
   && process.env.REDIS_URL==='redis://127.0.0.1:6379/15'
   && process.env.ACCOUNT_DELETION_REQUIRE_WORKER==='true';
 if(optedIn && !safe) throw new Error('Gate 2.3D refuses non-disposable configuration');
@@ -59,6 +61,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   let moderation:ModerationDatabase;
   let cleanup:DataSource;
   let passwordReset:PasswordResetService;
+  let notifications:NotificationsService;
   const sendRecoveryCode=jest.fn<Promise<void>,[string,string]>().mockResolvedValue(undefined);
   let redis:Redis|undefined;
   const redisClients:Redis[]=[];
@@ -101,6 +104,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     app.useGlobalPipes(new ValidationPipe({whitelist:true,transform:true,forbidNonWhitelisted:true}));
     await app.listen(0,'127.0.0.1');
     passwordReset=moduleRef.get(PasswordResetService);
+    notifications=moduleRef.get(NotificationsService);
     // Keep outbox polling deterministic while exercising its real code and SQL.
     passwordReset.onModuleDestroy();
     const address=(app.getHttpServer() as {address():AddressInfo|string|null}).address();
@@ -166,6 +170,38 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await expect(db.query('SELECT created_at FROM refresh_tokens LIMIT 0'))
       .rejects.toMatchObject({code:'42501'});
     const at=login.tokens.accessToken,bt=b.tokens.accessToken,ct=outsider.tokens.accessToken;
+    const deviceToken='qa-device-'+randomUUID();
+    await request('POST','/notifications/device-token',401,undefined,{token:deviceToken,platform:'ios'});
+    await request('POST','/notifications/device-token',204,bt,{token:deviceToken,platform:'ios'});
+    await request('POST','/notifications/device-token',204,bt,{token:deviceToken,platform:'ios'});
+    const registered=()=>db.query(
+      'SELECT user_id, token FROM device_tokens WHERE token=$1',[deviceToken]);
+    expect(await registered()).toEqual([{user_id:b.user.id,token:deviceToken}]);
+    await request('DELETE','/notifications/device-token',204,ct,{token:deviceToken});
+    expect(await registered()).toEqual([{user_id:b.user.id,token:deviceToken}]);
+
+    const prefs='/notifications/preferences';
+    expect(await request('GET',prefs,200,bt)).toMatchObject({waves:true});
+    expect(await request('PATCH',prefs,200,bt,{preferences:{waves:false}})).toMatchObject({waves:false});
+    expect(await request('GET',prefs,200,ct)).toMatchObject({waves:true});
+    const notify=()=>notifications.notifyWave(b.user.id,{id:a.user.id,displayName:'QA Alpha'},'QA wave');
+    const caps=()=>db.query<Array<{send_count:number}>>(
+      "SELECT send_count FROM notification_frequency_caps WHERE user_id=$1 AND channel='waves' ORDER BY window_bucket",[b.user.id]);
+    await notify();
+    expect(await caps()).toEqual([]);
+    expect(await request('PATCH',prefs,200,bt,{preferences:{waves:true}})).toMatchObject({waves:true});
+    // Two sends exercise both the insert and conflict-update paths without push credentials.
+    await notify();
+    await notify();
+    expect((await caps()).reduce((total,row)=>total+row.send_count,0)).toBe(2);
+
+    await expect(db.query('SELECT platform FROM device_tokens LIMIT 0')).rejects.toMatchObject({code:'42501'});
+    await expect(db.query("UPDATE device_tokens SET platform='android' WHERE false")).rejects.toMatchObject({code:'42501'});
+    await expect(db.query('SELECT updated_at FROM notification_preferences LIMIT 0')).rejects.toMatchObject({code:'42501'});
+    await expect(db.query('UPDATE notification_frequency_caps SET window_bucket=window_bucket WHERE false'))
+      .rejects.toMatchObject({code:'42501'});
+    await request('DELETE','/notifications/device-token',204,bt,{token:deviceToken});
+    expect(await registered()).toEqual([]);
     await expect(db.query("UPDATE users SET verification_level='id' WHERE id=$1",[a.user.id]))
       .rejects.toMatchObject({code:'42501'});
     await request('POST','/reports',201,ct,{targetType:'user',targetId:b.user.id,reason:'spam'});

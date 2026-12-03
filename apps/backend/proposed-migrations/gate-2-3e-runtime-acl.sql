@@ -16,6 +16,19 @@ REVOKE SELECT, INSERT, UPDATE ON public.refresh_tokens FROM nexus_staging_runtim
 GRANT SELECT (id, user_id, token_hash, family, expires_at, revoked_at, auth_version),
   INSERT (user_id, token_hash, family, expires_at, auth_version), UPDATE (revoked_at)
   ON public.refresh_tokens TO nexus_staging_runtime;
+-- Runtime registers and prunes device tokens, persists opt-outs and consumes caps.
+REVOKE SELECT, INSERT, UPDATE ON public.device_tokens, public.notification_preferences,
+  public.notification_frequency_caps FROM nexus_staging_runtime;
+GRANT SELECT (user_id, token, last_seen_at),
+  INSERT (user_id, platform, token, last_seen_at), UPDATE (last_seen_at)
+  ON public.device_tokens TO nexus_staging_runtime;
+GRANT SELECT (user_id, channel, enabled),
+  INSERT (user_id, channel, enabled, updated_at), UPDATE (enabled, updated_at)
+  ON public.notification_preferences TO nexus_staging_runtime;
+GRANT SELECT (user_id, channel, window_bucket, send_count, expires_at),
+  INSERT (user_id, channel, window_bucket, send_count, expires_at, updated_at),
+  UPDATE (send_count, expires_at, updated_at)
+  ON public.notification_frequency_caps TO nexus_staging_runtime;
 -- Recovery reads challenge state, claims the encrypted outbox and prunes expiry.
 REVOKE SELECT, INSERT, UPDATE ON public.password_reset_requests, public.password_reset_rate_limits
   FROM nexus_staging_runtime;
