@@ -1,106 +1,145 @@
 import type { JwtService } from '@nestjs/jwt';
-import type { Socket } from 'socket.io';
-
+import type { DataSource } from 'typeorm';
+import { SessionRevocationNotifier } from '../../auth/session-revocation-notifier';
 import { IdVerificationGateway } from './id-verification.gateway';
 
-interface SocketHarness {
-  socket: Socket;
-  join: jest.Mock;
-  disconnect: jest.Mock;
-}
+const subject = '12345678-1234-4234-8234-123456789abc';
+type Client = Parameters<IdVerificationGateway['handleConnection']>[0];
 
-function createSocket(token?: string): SocketHarness {
-  const join = jest.fn().mockResolvedValue(undefined);
-  const disconnect = jest.fn();
-  const socket = {
-    handshake: { auth: token ? { token } : {} },
-    join,
-    disconnect,
-  } as unknown as Socket;
-  return { socket, join, disconnect };
-}
-
-describe('IdVerificationGateway admin authorization', () => {
-  const originalAdminIds = process.env.ADMIN_USER_IDS;
-  const originalJwtSecret = process.env.JWT_SECRET;
-  let verify: jest.Mock;
+describe('IdVerificationGateway admin session security', () => {
+  const savedIds = process.env.ADMIN_USER_IDS;
+  const savedSecret = process.env.JWT_SECRET;
+  const verify = jest.fn();
+  const query = jest.fn();
   let gateway: IdVerificationGateway;
-
+  let notifier: SessionRevocationNotifier;
+  const exp = () => Math.floor(Date.now() / 1000) + 60;
+  function client(token: unknown = 'token') {
+    const raw = { handshake: { auth: { token } }, data: {}, join: jest.fn(), disconnect: jest.fn() };
+    return { raw, socket: raw as unknown as Client };
+  }
+  function server(sockets: Client[] = []) {
+    const disconnectSockets = jest.fn();
+    const emit = jest.fn();
+    const to = jest.fn().mockReturnValue({ emit });
+    const use = jest.fn();
+    const on = jest.fn();
+    const off = jest.fn();
+    gateway.server = { local: { fetchSockets: jest.fn().mockResolvedValue(sockets), disconnectSockets },
+      to, use, on, off, serverSideEmit: jest.fn() } as unknown as IdVerificationGateway['server'];
+    return { disconnectSockets, emit, to, use, on, off };
+  }
   beforeEach(() => {
-    process.env.ADMIN_USER_IDS = 'admin-1';
+    jest.resetAllMocks();
+    process.env.ADMIN_USER_IDS = subject;
     process.env.JWT_SECRET = 'test-secret';
-    verify = jest.fn();
-    gateway = new IdVerificationGateway({ verify } as unknown as JwtService);
+    verify.mockReturnValue({ sub: subject, auth_version: 2, exp: exp() });
+    query.mockResolvedValue([{ id: subject, auth_version: 2 }]);
+    notifier = new SessionRevocationNotifier();
+    gateway = new IdVerificationGateway({ verify } as unknown as JwtService,
+      { query } as unknown as DataSource, notifier);
   });
-
   afterEach(() => {
-    if (originalAdminIds === undefined) delete process.env.ADMIN_USER_IDS;
-    else process.env.ADMIN_USER_IDS = originalAdminIds;
-    if (originalJwtSecret === undefined) delete process.env.JWT_SECRET;
-    else process.env.JWT_SECRET = originalJwtSecret;
+    gateway.onModuleDestroy();
+    if (savedIds === undefined) delete process.env.ADMIN_USER_IDS;
+    else process.env.ADMIN_USER_IDS = savedIds;
+    if (savedSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = savedSecret;
+    jest.useRealTimers();
   });
-
-  it('disconnects clients with no token', () => {
-    const { socket, join, disconnect } = createSocket();
-
+  it('joins only after epoch verification', async () => {
+    const { raw, socket } = client();
+    await gateway.authorizeHandshake(socket);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('auth_version = $2'), [subject, 2]);
     gateway.handleConnection(socket);
-
+    expect(raw.join).toHaveBeenCalledWith('admins');
+  });
+  it('rejects connection without verified data', () => {
+    const { raw, socket } = client();
+    gateway.handleConnection(socket);
+    expect(raw.disconnect).toHaveBeenCalledWith(true);
+    expect(raw.join).not.toHaveBeenCalled();
+  });
+  it.each([undefined, 0, 'bad', 1.5])('rejects invalid expiry %s', async expiry => {
+    verify.mockReturnValue({ sub: subject, auth_version: 2, exp: expiry });
+    await expect(gateway.authorizeHandshake(client().socket)).rejects.toThrow();
+    expect(query).not.toHaveBeenCalled();
+  });
+  it('rejects non-admin', async () => {
+    process.env.ADMIN_USER_IDS = '';
+    await expect(gateway.authorizeHandshake(client().socket)).rejects.toThrow();
+    expect(query).not.toHaveBeenCalled();
+  });
+  it('rejects missing token', async () => {
+    await expect(gateway.authorizeHandshake(client(null).socket)).rejects.toThrow();
     expect(verify).not.toHaveBeenCalled();
-    expect(join).not.toHaveBeenCalled();
-    expect(disconnect).toHaveBeenCalledWith(true);
   });
-
-  it('disconnects clients with an invalid JWT', () => {
-    verify.mockImplementation(() => {
-      throw new Error('invalid token');
-    });
-    const { socket, join, disconnect } = createSocket('bad-token');
-
-    gateway.handleConnection(socket);
-
-    expect(join).not.toHaveBeenCalled();
-    expect(disconnect).toHaveBeenCalledWith(true);
+  it('rejects invalid signature', async () => {
+    verify.mockImplementation(() => { throw new Error('invalid'); });
+    await expect(gateway.authorizeHandshake(client().socket)).rejects.toThrow();
   });
-
-  it('disconnects authenticated users who are not admins', () => {
-    verify.mockReturnValue({ sub: 'user-2' });
-    const { socket, join, disconnect } = createSocket('valid-token');
-
-    gateway.handleConnection(socket);
-
-    expect(join).not.toHaveBeenCalled();
-    expect(disconnect).toHaveBeenCalledWith(true);
+  it('rejects stale epoch or deleted account', async () => {
+    query.mockResolvedValue([]);
+    await expect(gateway.authorizeHandshake(client().socket)).rejects.toThrow();
   });
-
-  it('joins only configured admins to the admins room', () => {
-    verify.mockReturnValue({ sub: 'admin-1' });
-    const { socket, join, disconnect } = createSocket('valid-token');
-
-    gateway.handleConnection(socket);
-
-    expect(verify).toHaveBeenCalledWith('valid-token', { secret: 'test-secret' });
-    expect(join).toHaveBeenCalledWith('admins');
-    expect(disconnect).not.toHaveBeenCalled();
+  it('rejects handshake on database failure', async () => {
+    query.mockRejectedValue(new Error('database unavailable'));
+    await expect(gateway.authorizeHandshake(client().socket)).rejects.toThrow();
   });
-
-  it('emits verification updates only to the admins room', () => {
-    const roomEmit = jest.fn();
-    const to = jest.fn().mockReturnValue({ emit: roomEmit });
-    const globalEmit = jest.fn();
-    gateway.server = { to, emit: globalEmit } as unknown as IdVerificationGateway['server'];
-
-    gateway.emitVerificationUpdate({
-      id: 'verification-1',
-      userId: 'user-1',
-      status: 'pending',
-    });
-
+  it('evicts old epoch but retains renewed session', async () => {
+    const old = client(), fresh = client();
+    await gateway.authorizeHandshake(old.socket);
+    verify.mockReturnValue({ sub: subject, auth_version: 3, exp: exp() });
+    await gateway.authorizeHandshake(fresh.socket);
+    query.mockResolvedValue([{ id: subject, auth_version: 3 }]);
+    server([old.socket, fresh.socket]);
+    await gateway.sweepSessions();
+    expect(old.raw.disconnect).toHaveBeenCalledWith(true);
+    expect(fresh.raw.disconnect).not.toHaveBeenCalled();
+  });
+  it('evicts removed admin', async () => {
+    const {raw, socket} = client();
+    await gateway.authorizeHandshake(socket);
+    server([socket]);
+    process.env.ADMIN_USER_IDS = '';
+    await gateway.sweepSessions();
+    expect(raw.disconnect).toHaveBeenCalledWith(true);
+  });
+  it('fails closed on database error', async () => {
+    const {socket} = client();
+    await gateway.authorizeHandshake(socket);
+    const {disconnectSockets} = server([socket]);
+    query.mockRejectedValue(new Error('offline'));
+    await gateway.sweepSessions();
+    expect(disconnectSockets).toHaveBeenCalledWith(true);
+  });
+  it('bounds a stalled verification', async () => {
+    jest.useFakeTimers();
+    const {socket} = client();
+    await gateway.authorizeHandshake(socket);
+    const {disconnectSockets} = server([socket]);
+    let resolve!: (rows: Array<{id: string; auth_version: number}>) => void;
+    query.mockReturnValue(new Promise(res => { resolve = res; }));
+    const sweep = gateway.sweepSessions();
+    await Promise.resolve();
+    jest.advanceTimersByTime(2000);
+    expect(disconnectSockets).toHaveBeenCalledWith(true);
+    resolve([]);
+    await sweep;
+  });
+  it('installs middleware and removes revocation subscription on shutdown', () => {
+    const {use, on, off} = server();
+    gateway.afterInit();
+    expect(use).toHaveBeenCalledTimes(1);
+    expect(on).toHaveBeenCalledWith('auth:session-changed', expect.any(Function));
+    gateway.onModuleDestroy();
+    expect(off).toHaveBeenCalledWith('auth:session-changed', expect.any(Function));
+  });
+  it('broadcasts only to the admins room', () => {
+    const {to, emit} = server();
+    const update = { id: 'verification-1', userId: subject, status: 'pending' } as const;
+    gateway.emitVerificationUpdate(update);
     expect(to).toHaveBeenCalledWith('admins');
-    expect(roomEmit).toHaveBeenCalledWith('verification:updated', {
-      id: 'verification-1',
-      userId: 'user-1',
-      status: 'pending',
-    });
-    expect(globalEmit).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith('verification:updated', update);
   });
 });
