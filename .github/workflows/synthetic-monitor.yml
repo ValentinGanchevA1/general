@@ -18,12 +18,21 @@ env:
 
 jobs:
   offline-regression:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: '.nvmrc'
+          cache: pnpm
+      - name: Prove locked dependency resolution (no lifecycle scripts)
+        run: |
+          pnpm --filter @g88/mobile... install --frozen-lockfile --ignore-scripts
+          node -e "require('node:module').createRequire(require('node:path').resolve('apps/mobile/package.json')).resolve('socket.io-client')"
+          git diff --exit-code -- package.json apps/mobile/package.json pnpm-lock.yaml
       - run: node --check scripts/synthetic-monitor.mjs
       - run: node --test scripts/synthetic-monitor-security.test.mjs
 
