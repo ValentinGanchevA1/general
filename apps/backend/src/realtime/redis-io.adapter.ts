@@ -2,7 +2,17 @@ import { Logger } from '@nestjs/common';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import Redis from 'ioredis';
-import type { Server } from 'socket.io';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+// Structural boundary avoids coupling to Nest's separately resolved Socket.IO version.
+interface LocalTransport {
+  close(discard?: boolean): void;
+  once(event: 'close', listener: () => void): void;
+}
+interface LocalEngine {
+  use(middleware: (request: IncomingMessage, response: ServerResponse, next: (error?: Error) => void) => void): void;
+  on(event: 'connection', listener: (socket: LocalTransport) => void): void;
+}
 import { attachRedisErrorLogging, connectRedisForStartup, createRedisClient, type RedisEnvironment } from '../config/redis-client';
 import {
   assertSocketIoRedisConfiguration,
@@ -15,14 +25,13 @@ export class RedisIoAdapter extends IoAdapter {
   private publisher: Redis | null = null;
   private subscriber: Redis | null = null;
   private isolated = false;
-  private readonly servers = new Set<Server>();
+  private readonly transports = new Set<LocalTransport>();
 
   private isolate(): void {
     if (this.isolated) return;
     this.isolated = true;
-    for (const server of this.servers) {
-      for (const socket of server.engine.clients ? Object.values(server.engine.clients) : []) socket.close(true);
-    }
+    for (const socket of this.transports) socket.close(true);
+    this.transports.clear();
     this.redisLogger.error('Redis transport lost; realtime isolated until process restart');
   }
 
@@ -87,12 +96,14 @@ export class RedisIoAdapter extends IoAdapter {
 
     const server = super.createIOServer(port, options);
     server.adapter(adapterConstructor);
-    this.servers.add(server);
-    server.engine.use((_request, _response, next) => {
+    const engine: LocalEngine = server.engine;
+    engine.use((_request, _response, next) => {
       next(this.isRedisReady() ? undefined : new Error('Realtime unavailable'));
     });
-    server.engine.on('connection', socket => {
-      if (!this.isRedisReady()) socket.close(true);
+    engine.on('connection', socket => {
+      if (!this.isRedisReady()) { socket.close(true); return; }
+      this.transports.add(socket);
+      socket.once('close', () => this.transports.delete(socket));
     });
     return server;
   }
@@ -100,7 +111,7 @@ export class RedisIoAdapter extends IoAdapter {
   override async close(server: Parameters<IoAdapter['close']>[0]): Promise<void> {
     try {
       this.isolated = true;
-      this.servers.delete(server);
+      this.transports.clear();
       await super.close(server);
     } finally {
       await this.closeRedisConnections();
