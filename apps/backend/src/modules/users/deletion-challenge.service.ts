@@ -13,12 +13,14 @@ local n = tonumber(redis.call('GET', KEYS[3]) or '0')
 if n >= 5 then return 0 end
 if redis.call('INCR', KEYS[3]) == 1 then redis.call('EXPIRE', KEYS[3], 3600) end
 redis.call('SET', KEYS[2], '1', 'EX', 60)
-redis.call('HSET', KEYS[1], 'id', ARGV[1], 'digest', ARGV[2], 'epoch', ARGV[3], 'attempts', '0')
+redis.call('DEL', KEYS[1])
+redis.call('HSET', KEYS[1], 'id', ARGV[1], 'digest', ARGV[2], 'epoch', ARGV[3], 'attempts', '0', 'ready', '0')
 redis.call('EXPIRE', KEYS[1], 300)
 return 1
 `;
 const CONSUME = `
 if redis.call('HGET', KEYS[1], 'id') ~= ARGV[1] or redis.call('HGET', KEYS[1], 'epoch') ~= ARGV[3] then return 0 end
+if redis.call('HGET', KEYS[1], 'ready') ~= '1' then return 0 end
 local attempts = tonumber(redis.call('HGET', KEYS[1], 'attempts') or '5')
 if attempts >= 5 then return 0 end
 if redis.call('HGET', KEYS[1], 'digest') ~= ARGV[2] then
@@ -55,13 +57,15 @@ export class DeletionChallengeService {
     const digest = this.mailer.digest('account-delete:'+userId+':'+account.auth_version+':'+id+':'+code);
     const keys = this.keys(userId);
     const result = await this.redis.eval(ISSUE,3,...keys,id,digest,String(account.auth_version));
-    if (result !== 1) throw new TooManyRequestsException('Deletion challenge rate limit reached');
+    if (result !== 1) throw new HttpException('Deletion challenge rate limit reached',429);
     try {
       await this.mailer.send(account.email,code,'account-deletion');
     } catch {
       await this.redis.eval("if redis.call('HGET',KEYS[1],'id')==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",1,keys[0]!,id);
       throw new ServiceUnavailableException('Deletion email delivery unavailable');
     }
+    const ready = await this.redis.eval("if redis.call('HGET',KEYS[1],'id')==ARGV[1] then redis.call('HSET',KEYS[1],'ready','1'); return 1 end return 0",1,keys[0]!,id);
+    if (ready !== 1) throw new ServiceUnavailableException('Deletion challenge unavailable');
     return {challengeId:id,expiresIn:300};
   }
 
