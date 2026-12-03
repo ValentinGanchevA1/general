@@ -71,6 +71,12 @@ async function applyManifest(owner) {
     const rel = relationSql(r.relation);
     // Reset only the enumerated fixture objects; no global/remote grant.
     await owner.query('REVOKE ALL ON ' + rel + ' FROM ' + role);
+    const {rows: attributes} = await owner.query(
+      'SELECT attname FROM pg_attribute WHERE attrelid=$1::regclass AND attnum>0 AND NOT attisdropped',
+      ['public.' + r.relation],
+    );
+    const columnNames = attributes.map(a => quote(a.attname)).join(', ');
+    if (columnNames) await owner.query('REVOKE ALL (' + columnNames + ') ON ' + rel + ' FROM ' + role);
     for (const op of [...r.baseline, ...r.additions]) {
       assert.ok(permitted.includes(op));
       const cols = review.columnOverrides[r.relation]?.[op];
@@ -276,6 +282,10 @@ async function verifyGate23c(admin,owner,runtime,connect) {
       'SELECT filename FROM public.schema_migrations',
       'UPDATE public.schema_migrations SET filename=filename WHERE false',
       'DELETE FROM public.users WHERE false','DELETE FROM public.conversations WHERE false',
+      'SELECT created_at FROM public.refresh_tokens',
+      'UPDATE public.refresh_tokens SET token_hash=token_hash WHERE false',
+      'UPDATE public.refresh_tokens SET auth_version=0 WHERE false',
+      'INSERT INTO public.refresh_tokens(id) VALUES(gen_random_uuid())',
       'CREATE TABLE public.qa_forbidden_probe(id integer)','CREATE TABLE extensions.qa_forbidden_probe(id integer)',
       'CREATE TEMP TABLE qa_forbidden_probe(id integer)','TRUNCATE public.messages',
       'ALTER TABLE public.users ADD COLUMN qa_forbidden integer',
@@ -297,7 +307,7 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   process.stdout.write(JSON.stringify({
     gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:72,
     relationAclChecks:62,columnPrivilegeChecks:columns, applicationTriggers:4,
-    sequenceUsageVerified:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:16,
+    sequenceUsageVerified:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:20,
     analyticsQueueCascade:true, accountDeletionWaveFkBlockerReproduced:true,
     accountDeletionFixtureCascade:true, worldRegistryCount:10,
     disposition:'DISPOSABLE_SQL_REHEARSAL_ONLY_NO_REMOTE_AUTHORIZATION',
