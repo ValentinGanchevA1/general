@@ -238,6 +238,23 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
     }
   });
 
+  it('denies a send after a committed block without writing a message or receipt', async () => {
+    await db.query('INSERT INTO user_blocks VALUES ($1,$2)', [low, subject]);
+    await expect(chat.persist(dm, subject, 'denied')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(await db.query('SELECT id FROM messages WHERE conversation_id=$1', [dm])).toEqual([]);
+    expect(await db.query('SELECT * FROM conversation_reads')).toEqual([]);
+  });
+
+  it('redacts historical location on first and cursor pages after unfriend', async () => {
+    await db.query("INSERT INTO messages(conversation_id,sender_id,body,type,location,location_session_id) VALUES ($1,$2,'synthetic','location_session',$3::jsonb,$4)", [dm, low, JSON.stringify({ lat: 43.2, lng: 27.9 }), randomUUID()]);
+    await db.query('DELETE FROM friendships WHERE user_low_id=$1 AND user_high_id=$2', [low, subject]);
+    for (const cursor of [undefined, '2027-01-01T00:00:00Z']) {
+      const page = await chat.findMessages(dm, subject, cursor);
+      expect(page.messages).toHaveLength(1);
+      expect(page.messages[0]?.location).toBeNull();
+    }
+  });
+
   it('rejects malformed DM pairs in history and realtime even if the viewer is present', async () => {
     for (const ids of [[subject], [subject, subject], [subject, low, high], [subject, randomUUID()]]) {
       await db.query('UPDATE conversations SET participant_ids=$2::uuid[] WHERE id=$1', [dm, ids]);

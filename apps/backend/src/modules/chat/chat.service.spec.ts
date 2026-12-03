@@ -182,6 +182,21 @@ describe('ChatService', () => {
     });
   });
 
+  it('rejects a send when final insert authorization returns no row', async () => {
+    txQuery.mockResolvedValueOnce([{ kind: 'dm', participant_ids: ['me', 'other'], status: 'accepted', initiated_by: null }]).mockResolvedValueOnce([]);
+    await expect(service.persist('c1', 'me', 'hi')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(txQuery).toHaveBeenCalledTimes(2);
+    expect(String(txQuery.mock.calls[1]?.[0])).toContain('user_blocks');
+  });
+
+  it('redacts historical coordinates even if a driver returns legacy location', async () => {
+    query.mockResolvedValueOnce([{ ...MSG[0], type: 'location_session', location: { lat: 43.2, lng: 27.9 }, locationSessionId: 'session' }]);
+    const page = await service.findMessages('c1', 'me');
+    expect(page.messages[0]?.location).toBeNull();
+    expect(page.messages[0]?.locationSessionId).toBe('session');
+    expect(String(query.mock.calls[0]?.[0])).toContain('NULL::jsonb AS location');
+  });
+
   describe('findMessages', () => {
     it('forbids non-participants', async () => {
       // No authorized row: not a participant, not an authorized empty page.

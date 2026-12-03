@@ -36,7 +36,7 @@ export class ChatService {
 
       const [msg] = await tx.query<ChatMessage[]>(
         `INSERT INTO messages (conversation_id, sender_id, body, type)
-              VALUES ($1, $2, $3, 'text')
+              SELECT id, $2, $3, 'text' FROM (${CHAT_HISTORY_AUTHORIZATION_SQL}) AS authorized
            RETURNING id,
                      conversation_id AS "conversationId",
                      sender_id AS "senderId",
@@ -47,6 +47,8 @@ export class ChatService {
                      created_at AS "createdAt"`,
         [conversationId, senderId, body],
       );
+
+      if (!msg) throw new ForbiddenException({ code: 'chat.forbidden', message: 'Not a participant' });
 
       await tx.query(
         `UPDATE conversations SET last_message_at = NOW() WHERE id = $1`,
@@ -61,7 +63,7 @@ export class ChatService {
         [conversationId, senderId],
       );
 
-      return this.normalizeMessage(msg!);
+      return this.normalizeMessage(msg);
     });
 
     // Durable chat success is authoritative. Analytics is best-effort and must
@@ -85,8 +87,8 @@ export class ChatService {
 
       const [msg] = await tx.query<ChatMessage[]>(
         `INSERT INTO messages
-           (conversation_id, sender_id, body, type, location, location_session_id)
-         VALUES ($1, $2, $3, 'location_session', $4::jsonb, $5)
+           (conversation_id, sender_id, body, type, NULL::jsonb AS location, location_session_id)
+         SELECT id, $2, $3, 'location_session', $4::jsonb, $5 FROM (${CHAT_HISTORY_AUTHORIZATION_SQL}) AS authorized
          RETURNING id,
                    conversation_id AS "conversationId",
                    sender_id AS "senderId",
@@ -97,6 +99,8 @@ export class ChatService {
                    created_at AS "createdAt"`,
         [conversationId, senderId, body, JSON.stringify(location), sessionId],
       );
+
+      if (!msg) throw new ForbiddenException({ code: 'chat.forbidden', message: 'Not a participant' });
 
       await tx.query(
         `UPDATE conversations SET last_message_at = NOW() WHERE id = $1`,
@@ -111,7 +115,7 @@ export class ChatService {
         [conversationId, senderId],
       );
 
-      return this.normalizeMessage(msg!);
+      return this.normalizeMessage(msg);
     });
   }
 
@@ -440,7 +444,7 @@ export class ChatService {
     }
     const messages = rows.filter((row): row is ChatMessage => row.id !== null);
     const hasMore = messages.length > cap;
-    const page = messages.slice(0, cap).map(r => this.normalizeMessage(r));
+    const page = messages.slice(0, cap).map(r => this.normalizeMessage({ ...r, location: null }));
 
     return {
       messages: page,
