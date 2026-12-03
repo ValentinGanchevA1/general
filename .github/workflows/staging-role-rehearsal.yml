@@ -31,6 +31,7 @@ on:
       - 'apps/backend/scripts/migrate.js'
       - 'apps/backend/migrations/**'
       - 'apps/backend/proposed-migrations/**'
+      - 'apps/backend/scripts/gate-2-3e-provider-preflight*.cjs'
       - 'apps/backend/src/config/**'
       - 'apps/backend/src/modules/content-reports/**'
       - 'apps/backend/src/modules/id-verification/**'
@@ -100,6 +101,8 @@ jobs:
           PY
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Validate provider preflight offline
+        run: node --test apps/backend/scripts/gate-2-3e-provider-preflight.test.cjs
       - name: Build shared contracts
         run: pnpm --filter @g88/shared build
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
