@@ -321,7 +321,7 @@ export class EventsService {
     const qr = this.db.createQueryRunner();
     await qr.connect();
     await qr.startTransaction();
-    let committed = false;
+    let pollId: string;
     try {
       const [poll] = await qr.query(
         `INSERT INTO event_polls (event_id, question) VALUES ($1, $2) RETURNING id`,
@@ -339,17 +339,17 @@ export class EventsService {
         );
         position++;
       }
+      pollId = poll.id;
       await qr.commitTransaction();
-      committed = true;
-      const result = await this.pollResult(userId, poll.id);
-      await this.broadcastAfterWrite(() => this.realtime.emitEventPoll(this.toPollDelta(result)));
-      return result;
     } catch (err) {
-      if (!committed) await qr.rollbackTransaction();
+      await qr.rollbackTransaction();
       throw err;
     } finally {
       await qr.release();
     }
+    const result = await this.pollResult(userId, pollId);
+    await this.broadcastAfterWrite(() => this.realtime.emitEventPoll(this.toPollDelta(result)));
+    return result;
   }
 
   async listPolls(userId: string, eventId: string): Promise<PollResult[]> {
@@ -473,7 +473,7 @@ export class EventsService {
     const qr = this.db.createQueryRunner();
     await qr.connect();
     await qr.startTransaction();
-    let committed = false;
+    let saved: { eventId: string; upvotes: number; changed: boolean };
     try {
       const [question] = await qr.query(
         `SELECT q.event_id
@@ -521,23 +521,23 @@ export class EventsService {
       if (!row) {
         throw new NotFoundException({ code: 'question.not_found', message: 'Question not found.' });
       }
+      saved = { eventId: row.event_id, upvotes: row.upvotes, changed: inserted.length > 0 };
       await qr.commitTransaction();
-      committed = true;
-      // Only broadcast when this upvote actually changed the count (deduped).
-      if (inserted.length > 0) {
-        await this.broadcastAfterWrite(() => this.realtime.emitEventQuestionUpvote({
-          eventId: row.event_id,
-          questionId,
-          upvotes: row.upvotes,
-        }));
-      }
-      return { id: questionId, upvotes: row.upvotes };
     } catch (err) {
-      if (!committed) await qr.rollbackTransaction();
+      await qr.rollbackTransaction();
       throw err;
     } finally {
       await qr.release();
     }
+    // Only broadcast when this upvote actually changed the count (deduped).
+    if (saved.changed) {
+      await this.broadcastAfterWrite(() => this.realtime.emitEventQuestionUpvote({
+        eventId: saved.eventId,
+        questionId,
+        upvotes: saved.upvotes,
+      }));
+    }
+    return { id: questionId, upvotes: saved.upvotes };
   }
 
   // ─── helpers ────────────────────────────────────────────────────────────────
