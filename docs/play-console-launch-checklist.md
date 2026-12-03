@@ -1,5 +1,7 @@
 # NEXUS — Play Console closed-testing and production checklist
 
+> **Current readiness snapshot (2026-12-03):** [NEXUS Google Play release gate](qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md). This page is a procedural checklist; do not treat historical November Play Console counts or earlier AAB evidence as current. Production is **NO-GO** pending signed-device, security/staging, Terms/UGC, Child Safety and owner-side Console evidence. External counsel sign-off was waived as a required #592 gate on 2026-12-03; release-owner approval of exact Terms bytes is still required.
+
 > **Scope:** owner-side Google Play Console steps for shipping **NEXUS** while preserving the existing Android package `com.g88` for compatibility.
 > Core build/release automation is in place, but physical-device QA and the dedicated Terms requirement in #592 remain release gates.
 > Background + rationale: `DEPLOY.md` → "Mobile release". Paste-ready store copy:
