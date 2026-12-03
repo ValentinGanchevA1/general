@@ -67,18 +67,51 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   assert.deepEqual(routines, ['nexus_expire_stories', 'nexus_remove_owned_story'].map(proname => ({
     proname, prosecdef:true, proconfig:['search_path=pg_catalog'], expected_owner:true,
   })));
-  for (const role of ['anon', 'authenticated', 'service_role']) {
-    const { rows: [acl] } = await admin.query(`
-      SELECT has_schema_privilege($1, 'account_cleanup', 'USAGE') AS cleanup_schema,
-        has_function_privilege($1, 'public.nexus_remove_owned_story(uuid)', 'EXECUTE') AS story_remove,
-        has_function_privilege($1, 'public.nexus_expire_stories()', 'EXECUTE') AS story_expire,
-        has_any_column_privilege($1, 'public.v_discoverable_entity', 'SELECT') AS discovery_read,
-        has_table_privilege($1, 'account_cleanup.jobs', 'SELECT') AS cleanup_read,
-        has_column_privilege($1, 'public.user_id_verifications', 'selfie_url', 'SELECT') AS id_read,
-        has_column_privilege($1, 'public.content_abuse_reports', 'status', 'UPDATE') AS moderate
-    `, [role]);
-    assert.deepEqual(acl, {cleanup_schema:false, story_remove:false, story_expire:false, discovery_read:false, cleanup_read:false, id_read:false, moderate:false});
+  const attestSql=readFileSync(join(__dirname, 'nexus-data-api-acl-attestation.sql'), 'utf8');
+  const attest=async()=> (await admin.query(attestSql)).rows;
+  assert.deepEqual(await attest(), []);
+  // Probe future objects and poison only this transaction with direct,
+  // inherited, SET-only, and default grants. All changes roll back.
+  await admin.query('BEGIN');
+  try {
+    await admin.query(`
+      CREATE ROLE nexus_qa_api_inherited NOLOGIN;
+      CREATE ROLE nexus_qa_api_set_only NOLOGIN;
+      GRANT nexus_qa_api_inherited TO anon WITH INHERIT TRUE, SET FALSE;
+      GRANT nexus_qa_api_set_only TO authenticated WITH INHERIT FALSE, SET TRUE;
+      SET LOCAL ROLE nexus_staging_migrator;
+      CREATE TABLE public.qa_api_acl_probe(id integer);
+      CREATE VIEW public.qa_api_acl_probe_view AS SELECT id FROM public.qa_api_acl_probe;
+      CREATE SEQUENCE public.qa_api_acl_probe_seq;
+      CREATE FUNCTION public.qa_api_acl_probe_function() RETURNS integer
+        LANGUAGE sql AS 'SELECT 1';
+      RESET ROLE;
+    `);
+    assert.deepEqual(await attest(), []);
+    await admin.query(`
+      GRANT SELECT (id) ON public.qa_api_acl_probe TO nexus_qa_api_inherited;
+      GRANT SELECT ON public.qa_api_acl_probe_view TO nexus_qa_api_set_only;
+      GRANT USAGE ON SEQUENCE public.qa_api_acl_probe_seq TO anon;
+      GRANT EXECUTE ON FUNCTION public.qa_api_acl_probe_function() TO PUBLIC;
+      GRANT USAGE ON SCHEMA account_cleanup TO service_role;
+      ALTER DEFAULT PRIVILEGES FOR ROLE nexus_staging_migrator IN SCHEMA public
+        GRANT SELECT ON TABLES TO authenticated;
+    `);
+    const findings = await attest();
+    const found = (api_role, principal, surface, object) =>
+      assert.ok(findings.some(row =>
+        row.api_role===api_role && row.principal===principal && row.surface===surface && row.object===object
+      ), 'Expected ACL attestation to diagnose simulated drift');
+    found('anon','anon','relation','public.qa_api_acl_probe');
+    found('authenticated','nexus_qa_api_set_only','relation','public.qa_api_acl_probe_view');
+    found('anon','anon','sequence','public.qa_api_acl_probe_seq');
+    found('service_role','service_role','routine','public.qa_api_acl_probe_function()');
+    found('service_role','service_role','schema','account_cleanup');
+    found('authenticated','authenticated','default_acl','nexus_staging_migrator:public:r');
+  } finally {
+    await admin.query('ROLLBACK');
   }
+  assert.deepEqual(await attest(), []);
   // Check restrictive inbound edges across the full deletion cascade, not just
   // direct references to users and conversations.
   const { rows: restrictiveFks } = await owner.query(`
