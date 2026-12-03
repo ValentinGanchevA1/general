@@ -87,7 +87,10 @@ jobs:
               entries.append({'filename':name.decode(),'gitBlob':blob,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()})
           entries.sort(key=lambda item:item['filename'])
           digest = hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries).encode()).hexdigest()
-          assert len(entries) == 71 and manifest['files'] == entries
+          assert len(entries) == 72 and manifest['files'] == entries
+          assert entries[-1]['filename'] == '0077_account_cleanup_outbox.sql'
+          assert entries[-1]['gitBlob'] == 'a9163f2746ada5664663c5a6939e4d1efd53031f'
+          assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:-1]).encode()).hexdigest() == 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1'
           assert manifest['commit'] == git('rev-parse','HEAD').decode().strip()
           assert manifest['manifestSha256'] == digest
           print(json.dumps({'independentManifestVerified':True,'commit':manifest['commit'],'migrationCount':len(entries),'manifestSha256':digest}))
