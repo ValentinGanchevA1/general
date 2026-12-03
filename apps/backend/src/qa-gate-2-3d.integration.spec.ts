@@ -1,6 +1,4 @@
-import { PostHogPrivacyService } from './modules/analytics/posthog-privacy.service';
 import { AnalyticsPrivacyDatabase } from './config/analytics-privacy-database';
-import { ListingsExpiryService } from './modules/listings/listings-expiry.service';
 import { PasswordResetService } from './modules/auth/password-reset.service';
 import { PasswordResetDeliveryError, PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { RekognitionService } from './modules/id-verification/rekognition.service';
@@ -113,7 +111,9 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     passwordReset=moduleRef.get(PasswordResetService);
     // Keep outbox polling deterministic while exercising its real code and SQL.
     passwordReset.onModuleDestroy();
+    const { ListingsExpiryService }=await import('./modules/listings/listings-expiry.service');
     moduleRef.get(ListingsExpiryService).onModuleDestroy();
+    const { PostHogPrivacyService }=await import('./modules/analytics/posthog-privacy.service');
     moduleRef.get(PostHogPrivacyService).onModuleDestroy();
     const address=(app.getHttpServer() as {address():AddressInfo|string|null}).address();
     if(!address||typeof address==='string')throw new Error('Expected loopback HTTP address');
@@ -161,6 +161,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   }
 
   it('claims and reconciles analytics deletions through the separate restricted role',async()=>{
+    const { PostHogPrivacyService }=await import('./modules/analytics/posthog-privacy.service');
     const privacy=app!.get(PostHogPrivacyService);
     const queue=await app!.get(AnalyticsPrivacyDatabase).get();
     await expect(db.query('SELECT id FROM analytics_external_deletion_requests')).rejects.toMatchObject({code:'42501'});
@@ -593,6 +594,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
         RETURNING expires_at
       ) SELECT expires_at FROM expired`,[listing.id],
     );
+    const { ListingsExpiryService }=await import('./modules/listings/listings-expiry.service');
     const job=app!.get(ListingsExpiryService);
     const key=`discovery:listing-expiry:done:${listing.id}:${expired!.expires_at.getTime()}`;
     expect(await redis!.get(key)).toBeNull();
