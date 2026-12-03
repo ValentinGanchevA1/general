@@ -66,28 +66,42 @@ async function verifyDm(runtime, a, b) {
     [conversation.id],
   );
   assert.deepEqual(members.rows.map(row => row.user_id), ids);
+  const c = await fixtureUser(runtime);
+  const replacement = [a,c].sort((left,right) => left < right ? -1 : left > right ? 1 : 0);
+  await runtime.query('UPDATE public.conversation_members SET muted=true WHERE conversation_id=$1 AND user_id=$2',[conversation.id,b]);
+  await runtime.query('UPDATE public.conversations SET participant_ids=$2::uuid[] WHERE id=$1',[conversation.id,replacement]);
+  const active = async () => (await runtime.query('SELECT user_id FROM public.conversation_members WHERE conversation_id=$1 AND left_at IS NULL ORDER BY user_id',[conversation.id])).rows.map(row=>row.user_id);
+  assert.deepEqual(await active(),replacement);
+  assert.equal((await runtime.query('SELECT left_at IS NOT NULL AS departed FROM public.conversation_members WHERE conversation_id=$1 AND user_id=$2',[conversation.id,b])).rows[0].departed,true);
+  await runtime.query('UPDATE public.conversations SET participant_ids=$2::uuid[] WHERE id=$1',[conversation.id,ids]);
+  assert.deepEqual(await active(),ids);
+  assert.equal((await runtime.query('SELECT muted FROM public.conversation_members WHERE conversation_id=$1 AND user_id=$2',[conversation.id,b])).rows[0].muted,true);
   return conversation.id;
 }
 
 async function verifyDeletionTrigger(owner, runtime) {
   const hash = createHash('sha256').update(randomUUID()).digest('hex');
-  await runtime.query('BEGIN');
-  try {
-    const user = await fixtureUser(runtime);
-    await runtime.query('INSERT INTO public.analytics_subjects (user_id,subject_hash) VALUES ($1,$2)', [user,hash]);
-    assert.equal((await runtime.query('DELETE FROM public.analytics_subjects WHERE user_id=$1', [user])).rowCount, 1);
-    // Inspect the actual trigger result in the same transaction through a
-    // narrowly scoped temporary SELECT grant; revoke it before boundary checks.
-    const queued = await runtime.query(
-      'SELECT provider,kind,subject_hash FROM public.analytics_external_deletion_requests WHERE subject_hash=$1', [hash],
-    );
-    assert.deepEqual(queued.rows, [{provider:'posthog',kind:'subject',subject_hash:hash}]);
-  } finally {
-    await runtime.query('ROLLBACK');
+  const rollbackHash = createHash('sha256').update(randomUUID()).digest('hex');
+  const inspect = async (value) => (await owner.query(
+    'SELECT provider,kind,subject_hash FROM public.analytics_external_deletion_requests WHERE subject_hash=$1', [value],
+  )).rows;
+  await assert.rejects(runtime.query('SELECT subject_hash FROM public.analytics_external_deletion_requests LIMIT 0'), {code:'42501'});
+  for (const [value, commit] of [[rollbackHash,false],[hash,true]]) {
+    await runtime.query('BEGIN');
+    try {
+      const user = await fixtureUser(runtime);
+      await runtime.query('INSERT INTO public.analytics_subjects (user_id,subject_hash) VALUES ($1,$2)', [user,value]);
+      assert.equal((await runtime.query('DELETE FROM public.analytics_subjects WHERE user_id=$1', [user])).rowCount, 1);
+      assert.deepEqual(await inspect(value), []);
+      await runtime.query(commit ? 'COMMIT' : 'ROLLBACK');
+    } catch (error) {
+      await runtime.query('ROLLBACK');
+      throw error;
+    }
   }
-  assert.equal((await owner.query(
-    'SELECT id FROM public.analytics_external_deletion_requests WHERE subject_hash=$1', [hash],
-  )).rowCount, 0);
+  assert.deepEqual(await inspect(rollbackHash), []);
+  assert.deepEqual(await inspect(hash), [{provider:'posthog',kind:'subject',subject_hash:hash}]);
+  await assert.rejects(runtime.query('SELECT subject_hash FROM public.analytics_external_deletion_requests LIMIT 0'), {code:'42501'});
 }
 
 async function verifyRuntimeAclExpansion(owner, runtime) {
@@ -100,10 +114,9 @@ async function verifyRuntimeAclExpansion(owner, runtime) {
   await owner.query(`
     GRANT SELECT, INSERT, UPDATE ON public.chat_location_sessions TO nexus_staging_runtime;
     GRANT INSERT (provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_staging_runtime;
-    GRANT SELECT (provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_staging_runtime;
     GRANT EXECUTE ON FUNCTION public.g88_slugify(text) TO nexus_staging_runtime;
   `);
-  try {
+  {
     assert.equal((await runtime.query('SELECT public.g88_slugify($1) AS slug',[' QA Topic! '])).rows[0].slug,'qa-topic');
     await runtime.query('BEGIN');
     try {
@@ -116,8 +129,6 @@ async function verifyRuntimeAclExpansion(owner, runtime) {
       await runtime.query('ROLLBACK');
     }
     await verifyDeletionTrigger(owner,runtime);
-  } finally {
-    await owner.query('REVOKE SELECT (provider,kind,subject_hash) ON public.analytics_external_deletion_requests FROM nexus_staging_runtime');
   }
   for (const sql of [
     'DELETE FROM public.chat_location_sessions WHERE false',
@@ -138,7 +149,7 @@ async function verifyRuntimeAclExpansion(owner, runtime) {
   `);
   assert.equal(acl.unexpected,0);
   process.stdout.write(JSON.stringify({
-    liveLocationLifecycle:true,dmMembershipTrigger:true,analyticsDeletionTriggerRollback:true,
+    liveLocationLifecycle:true,dmMembershipTrigger:true,analyticsDeletionTriggerRollback:true,analyticsDeletionWithoutSelect:true,dmMembershipUpdateRejoin:true,
     discoveryRoutineAllowed:true,negativeRuntimeChecks:8,apiRoleGrantsDenied:true,
     disposition:'DISPOSABLE_ACL_EXPANSION_ONLY_NOT_REMOTE_AUTHORIZATION',
   },null,2)+'\n');
