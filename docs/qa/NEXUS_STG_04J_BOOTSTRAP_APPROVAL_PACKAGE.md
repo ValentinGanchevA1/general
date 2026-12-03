@@ -277,4 +277,10 @@ The ACL changes landed in `ce374cba`. [Run 47099236188](https://github.com/Valen
 
 [The exact-head SonarCloud Quality Gate](https://github.com/ValentinGanchevA1/general/runs/144229730279) passed with six annotations. They flag four repeated-literal findings in migration 0077, a Jest length assertion and cognitive complexity in `UsersService`. Their disposition remains open for C2 sign-off.
 
+The [subscriber-loss test](https://github.com/ValentinGanchevA1/general/actions/runs/47099488897/job/144229170332) confirmed that a missed cluster eviction leaves stale room membership until rejoin. The second node withheld the protected location update while a local fixture packet confirmed the peer was still reachable. Rejoin denied the peer and pruned the stale membership. After the subscription recovered, the first node could query the peer socket again and confirmed it remained outside the conversation room.
+
+**Open shutdown case.** The [first fault-injection run](https://github.com/ValentinGanchevA1/general/actions/runs/47098963432/job/144227344646) showed `Connection is closed` during adapter unsubscribe calls when the subscriber was forcibly disconnected. The passing test restores the disposable connection before teardown. Shutdown while Redis remains unavailable still needs verification.
+
+The [separate SonarCloud code-scanning check](https://github.com/ValentinGanchevA1/general/runs/144229735531) reported zero new code-scanning alerts on `15c1a95a`. The six Code Analysis annotations concern maintainability. Any edit to migration 0077 for the repeated literals would require a new pinned manifest and replay. The Jest assertion and `UsersService` complexity remain open for disposition.
+
 **Decision. STG-05 remains blocked. STG-04J-C2 has scoped disposable verification. Overall approval and C3–C6 remain open.**
