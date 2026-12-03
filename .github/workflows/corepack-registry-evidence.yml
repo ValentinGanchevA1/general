@@ -1,0 +1,60 @@
+name: Corepack registry evidence (isolated)
+on:
+  push:
+    branches:
+      - qa/corepack-11-1-3-registry-evidence
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      COREPACK_NPM_REGISTRY: https://registry.npmjs.org
+      COREPACK_DEFAULT_TO_LATEST: '0'
+      COREPACK_HOME: ${{ runner.temp }}/nexus-corepack-clean
+      CANDIDATE_SHA512: c85357fe17ca12dd23dd7071822666dfd7e3cb76fe214e3370b5ea2fb34f2a231185509b63e717f3cd0acb38dd3f8d82bcd5e8172400ae678b70ea4fbed0896d
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.11.1'
+          package-manager-cache: false
+      - name: Independently verify npm metadata and tarball (no package execution)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --retry 2 --max-time 60 https://registry.npmjs.org/pnpm/11.1.3 -o pnpm-meta.json
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --retry 2 --max-time 120 https://registry.npmjs.org/pnpm/-/pnpm-11.1.3.tgz -o pnpm-11.1.3.tgz
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const meta = JSON.parse(fs.readFileSync('pnpm-meta.json', 'utf8'));
+          assert.equal(meta.name, 'pnpm');
+          assert.equal(meta.version, '11.1.3');
+          assert.equal(meta.dist.tarball, 'https://registry.npmjs.org/pnpm/-/pnpm-11.1.3.tgz');
+          assert.match(meta.dist.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/);
+          const registry = Buffer.from(meta.dist.integrity.slice(7), 'base64').toString('hex');
+          const tarball = crypto.createHash('sha512').update(fs.readFileSync('pnpm-11.1.3.tgz')).digest('hex');
+          console.log('Registry SHA512:', registry);
+          console.log('Tarball SHA512:', tarball);
+          assert.match(process.env.CANDIDATE_SHA512, /^[a-f0-9]{128}$/);
+          assert.equal(registry, tarball);
+          assert.equal(registry, process.env.CANDIDATE_SHA512);
+          console.log('PASS: registry metadata, downloaded tarball and candidate agree');
+          NODE
+      - name: Corepack clean-cache bootstrap with verified pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset COREPACK_INTEGRITY_KEYS COREPACK_ENABLE_PROJECT_SPEC COREPACK_ENABLE_STRICT
+          export COREPACK_ENABLE_PROJECT_SPEC=1 COREPACK_ENABLE_STRICT=1
+          npm install --prefix "$RUNNER_TEMP/corepack-tool" --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund corepack@0.34.2
+          mkdir -p "$RUNNER_TEMP/corepack-project"
+          cd "$RUNNER_TEMP/corepack-project"
+          node -e 'require("node:fs").writeFileSync("package.json", JSON.stringify({private:true,packageManager:"pnpm@11.1.3+sha512."+process.env.CANDIDATE_SHA512}))'
+          cp="$RUNNER_TEMP/corepack-tool/node_modules/.bin/corepack"
+          test "$("$cp" --version)" = 0.34.2
+          test "$("$cp" pnpm --version)" = 11.1.3
+          echo 'PASS: Corepack 0.34.2 installed and ran pinned pnpm 11.1.3 with a clean cache'
