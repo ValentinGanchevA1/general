@@ -528,9 +528,19 @@ describe('UsersService — deleteAccount', () => {
     expect(runnerQuery).not.toHaveBeenCalled();
   });
 
+  it.each([undefined, 0, 1, Number.NaN, Number.POSITIVE_INFINITY, Math.floor(Date.now()/1000)+3600])('rejects missing or invalid recent authentication: %s', async (authenticatedAt) => {
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
+    await expect(service.deleteAccount(USER, 'DELETE', undefined, authenticatedAt)).rejects.toMatchObject({
+      response: { code: 'account.recent_auth_required' },
+    });
+    expect(runnerQuery).not.toHaveBeenCalled();
+    expect(markOffline).not.toHaveBeenCalled();
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+  });
+
   it('deletes an OAuth-only account (null hash) — purges external state + cascades', async () => {
     query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]); // SELECT user
-    await service.deleteAccount(USER, 'DELETE');
+    await service.deleteAccount(USER, 'DELETE', undefined, Math.floor(Date.now() / 1000));
 
     expect(markOffline).toHaveBeenCalledWith(USER);
     expect(deleteUserObjects).toHaveBeenCalledWith(USER);
@@ -548,7 +558,7 @@ describe('UsersService — deleteAccount', () => {
     query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
     const denied = new Error('permission denied');
     runnerQuery.mockResolvedValueOnce([]).mockRejectedValueOnce(denied);
-    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBe(denied);
+    await expect(service.deleteAccount(USER, 'DELETE', undefined, Math.floor(Date.now() / 1000))).rejects.toBe(denied);
     expect(rollbackTransaction).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
     expect(commitTransaction).not.toHaveBeenCalled();
@@ -560,7 +570,7 @@ describe('UsersService — deleteAccount', () => {
     query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
     const failure = new Error('commit failed');
     commitTransaction.mockRejectedValueOnce(failure);
-    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBe(failure);
+    await expect(service.deleteAccount(USER, 'DELETE', undefined, Math.floor(Date.now() / 1000))).rejects.toBe(failure);
     expect(rollbackTransaction).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
     expect(markOffline).not.toHaveBeenCalled();
@@ -573,7 +583,7 @@ describe('UsersService — deleteAccount', () => {
   ])('rejects changed credentials after initial verification', async (current) => {
     query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
     runnerQuery.mockReset().mockResolvedValueOnce([current]);
-    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toMatchObject({
+    await expect(service.deleteAccount(USER, 'DELETE', undefined, Math.floor(Date.now() / 1000))).rejects.toMatchObject({
       response: { code: 'account.credentials_changed' },
     });
     expect(runnerQuery).toHaveBeenCalledTimes(1);
@@ -588,7 +598,7 @@ describe('UsersService — deleteAccount', () => {
   it('rejects an account removed before the lock is acquired', async () => {
     query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
     runnerQuery.mockReset().mockResolvedValueOnce([]);
-    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.deleteAccount(USER, 'DELETE', undefined, Math.floor(Date.now() / 1000))).rejects.toBeInstanceOf(NotFoundException);
     expect(runnerQuery).toHaveBeenCalledTimes(1);
     expect(rollbackTransaction).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
