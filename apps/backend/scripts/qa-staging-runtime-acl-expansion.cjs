@@ -103,6 +103,10 @@ async function verifyDeletionTrigger(owner, runtime) {
   assert.deepEqual(await inspect(rollbackHash), []);
   assert.deepEqual(await inspect(hash), [{provider:'posthog',kind:'subject',subject_hash:hash}]);
   await assert.rejects(runtime.query('SELECT subject_hash FROM public.analytics_external_deletion_requests LIMIT 0'), {code:'42501'});
+  // The next rehearsal stage processes real queue rows with a controlled adapter.
+  assert.equal((await owner.query(
+    'DELETE FROM public.analytics_external_deletion_requests WHERE subject_hash=$1',[hash],
+  )).rowCount,1);
 }
 
 async function verifyRuntimeAclExpansion(owner, runtime) {

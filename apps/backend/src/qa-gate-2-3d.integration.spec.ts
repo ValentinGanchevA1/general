@@ -171,6 +171,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await expect(queue.query('DELETE FROM analytics_external_deletion_requests WHERE false'))
       .rejects.toMatchObject({code:'42501'});
 
+    expect(await queue.query('SELECT id FROM analytics_external_deletion_requests')).toEqual([]);
     const cutoff=new Date('2001-01-02T00:00:00Z');
     await privacy.enqueueRetentionDeletion(cutoff);
     const state=async()=> (await queue.query<Array<{
@@ -186,6 +187,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     };
     const previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
     const fetchMock=jest.spyOn(globalThis,'fetch')
+      .mockRejectedValue(new Error('Unexpected analytics fixture request'))
       .mockRejectedValueOnce(new Error('Synthetic connection lost after submission'))
       .mockResolvedValueOnce(Response.json({results:[{id:providerId,submission_id:pending!.submission_id}]}))
       .mockResolvedValueOnce(Response.json({id:providerId,status:'completed'}));
@@ -603,7 +605,9 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const before=await redis!.pexpire(key,30_000);
     expect(before).toBe(1);
     await job.sweep();
-    expect(await redis!.pttl(key)).toBeLessThanOrEqual(30_000);
+    const ttl=await redis!.pttl(key);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(30_000);
     expect(await redis!.get(key)).toBe('1');
     expect(await db.query('SELECT status FROM listings WHERE id=$1',[listing.id])).toEqual([{status:'active'}]);
     expect(await db.query('SELECT id FROM v_discoverable_entity WHERE id=$1',[listing.id])).toEqual([]);
