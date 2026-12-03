@@ -12,7 +12,7 @@ function verify(properties, jarBytes) {
     throw new Error('Gradle 8.13 distribution SHA-256 pin missing or invalid');
   }
   const urls = properties.split(/\r?\n/).filter(line => line.startsWith('distributionUrl='));
-  if (urls.length !== 1 || urls[0] !== 'distributionUrl=https\\://services.gradle.org/distributions/gradle-8.13-bin.zip') {
+  if (urls.length !== 1 || urls[0] !== String.raw`distributionUrl=https\://services.gradle.org/distributions/gradle-8.13-bin.zip`) {
     throw new Error('Unexpected Gradle distribution URL');
   }
   if (crypto.createHash('sha256').update(jarBytes).digest('hex') !== WRAPPER) {
