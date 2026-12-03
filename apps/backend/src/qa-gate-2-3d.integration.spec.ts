@@ -245,7 +245,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       'SET ROLE nexus_staging_billing',
       'UPDATE stories SET deleted_at=now() WHERE false',
       'SELECT public.nexus_expire_stories()',
-      'SELECT public.nexus_remove_owned_story(NULL,NULL)',
+      'SELECT public.nexus_remove_owned_story(NULL::uuid)',
     ]) await expect(db.query(statement)).rejects.toMatchObject({code:'42501'});
     for (const statement of [
       'SELECT password_hash FROM public.users WHERE false',
@@ -303,6 +303,16 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await request('DELETE','/stories/'+ownedStory,404,bt);
     const operations=await app!.get(StoryOperationsDatabase).get();
     await expect(operations.query('UPDATE stories SET deleted_at=now() WHERE false')).rejects.toMatchObject({code:'42501'});
+    await expect(operations.query(
+      'SELECT token_hash FROM account_cleanup.story_removal_requests',
+    )).rejects.toMatchObject({code:'42501'});
+    await expect(operations.query(
+      "INSERT INTO account_cleanup.story_removal_requests (token_hash, story_id, actor_id) VALUES ($1,$2,$3)",
+      [Buffer.alloc(32),ownedStory,a.user.id],
+    )).rejects.toMatchObject({code:'42501'});
+    expect(await operations.query(
+      'SELECT id FROM public.nexus_remove_owned_story($1)',[randomUUID()],
+    )).toEqual([]);
     expect(await operations.query('SELECT id FROM public.nexus_expire_stories()'))
       .not.toContainEqual({id:ownedStory});
     await request('DELETE','/stories/'+ownedStory,204,at);
@@ -480,14 +490,28 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       expect(await queue.snapshot()).toEqual({
         pending:1,ready:1,expiredLeases:1,retried:1,oldestSeconds:expect.any(Number),
       });
-      expect(await queue.runOnce()).toBe('complete');
+      expect(await queue.runOnce()).toBe('reconcile');
     } finally {
       release();
     }
     expect(await stale).toBe('lease_lost');
+    expect(await state()).toEqual([{user_id:a.user.id,attempts:3}]);
+    expect(await queue.runOnce()).toBe('idle');
+    await redis!.mset(presenceKey,'late',cellKey,'qa-cleanup',seenKey,'late');
+    await redis!.zadd(membership,1,a.user.id);
+    await cleanup.query(
+      "UPDATE account_cleanup.jobs SET first_sweep_at=now()-interval '25 hours', available_at=now() WHERE user_id=$1",
+      [a.user.id],
+    );
+    expect(await new AccountCleanupQueue(cleanup,async id=>{
+      await purgeAccountPresence(redis!,id);
+      await mediaCleanup(id);
+    }).runOnce()).toBe('complete');
+    expect(await redis!.mget(presenceKey,cellKey,seenKey)).toEqual([null,null,null]);
+    expect(await redis!.zscore(membership,a.user.id)).toBeNull();
     expect(await state()).toEqual([]);
     expect(await queue.runOnce()).toBe('idle');
-    expect(mediaCleanup.mock.calls).toEqual([[a.user.id],[a.user.id]]);
+    expect(mediaCleanup.mock.calls).toEqual([[a.user.id],[a.user.id],[a.user.id]]);
     await request('GET','/worlds',401,at);
   });
 

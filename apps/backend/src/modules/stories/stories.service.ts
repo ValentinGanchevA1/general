@@ -9,7 +9,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import type Redis from 'ioredis';
 import { DataSource } from 'typeorm';
 
@@ -416,9 +416,16 @@ export class StoriesService {
   }
 
   async remove(userId: string, storyId: string): Promise<void> {
-    const result = (await (await this.operations.get()).query(
-      `SELECT id FROM public.nexus_remove_owned_story($1, $2)`,
-      [storyId, userId],
+    const operations = await this.operations.get();
+    const token = randomUUID();
+    await this.db.query(
+      `INSERT INTO account_cleanup.story_removal_requests (token_hash, story_id, actor_id)
+       VALUES ($1, $2, $3)`,
+      [createHash('sha256').update(token).digest(), storyId, userId],
+    );
+    const result = (await operations.query(
+      `SELECT id FROM public.nexus_remove_owned_story($1)`,
+      [token],
     )) as Array<{ id: string }>;
     if (result.length === 0) {
       throw new NotFoundException({ code: 'story.not_found', message: 'Story not found.' });

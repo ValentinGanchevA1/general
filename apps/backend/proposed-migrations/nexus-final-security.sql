@@ -1,0 +1,52 @@
+BEGIN;
+
+CREATE TABLE account_cleanup.story_removal_requests (
+  token_hash bytea PRIMARY KEY,
+  story_id uuid NOT NULL,
+  actor_id uuid NOT NULL,
+  expires_at timestamptz NOT NULL DEFAULT (clock_timestamp() + interval '30 seconds')
+);
+CREATE INDEX story_removal_requests_expiry_idx
+  ON account_cleanup.story_removal_requests (expires_at);
+REVOKE ALL ON account_cleanup.story_removal_requests FROM PUBLIC, anon, authenticated, service_role;
+GRANT USAGE ON SCHEMA account_cleanup TO nexus_staging_runtime;
+GRANT INSERT (token_hash, story_id, actor_id)
+  ON account_cleanup.story_removal_requests TO nexus_staging_runtime;
+
+DROP FUNCTION public.nexus_remove_owned_story(uuid, uuid);
+CREATE FUNCTION public.nexus_remove_owned_story(removal_token uuid)
+RETURNS TABLE (id uuid)
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+  WITH request AS (
+    DELETE FROM account_cleanup.story_removal_requests AS r
+    WHERE r.token_hash = sha256(convert_to(removal_token::text, 'UTF8'))
+      AND r.expires_at > clock_timestamp()
+    RETURNING r.story_id, r.actor_id
+  )
+  UPDATE public.stories AS s SET deleted_at = now()
+  FROM request
+  WHERE s.id = request.story_id AND s.author_id = request.actor_id AND s.deleted_at IS NULL
+  RETURNING s.id
+$$;
+REVOKE ALL ON FUNCTION public.nexus_remove_owned_story(uuid)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.nexus_remove_owned_story(uuid) TO nexus_staging_story_operations;
+
+CREATE OR REPLACE FUNCTION public.nexus_expire_stories()
+RETURNS TABLE (id uuid, media_url text)
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog
+AS $$
+  WITH expired_requests AS (
+    DELETE FROM account_cleanup.story_removal_requests WHERE expires_at <= clock_timestamp()
+  )
+  UPDATE public.stories AS s SET deleted_at = now()
+  WHERE s.deleted_at IS NULL AND s.expires_at < now()
+  RETURNING s.id, s.media_url
+$$;
+
+ALTER TABLE account_cleanup.jobs ADD COLUMN first_sweep_at timestamptz;
+GRANT SELECT (first_sweep_at), UPDATE (first_sweep_at)
+  ON account_cleanup.jobs TO nexus_staging_account_cleanup;
+
+COMMIT;

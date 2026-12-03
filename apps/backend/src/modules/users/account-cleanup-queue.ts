@@ -29,7 +29,7 @@ export class AccountCleanupQueue {
     return metrics ?? { pending: 0, ready: 0, expiredLeases: 0, retried: 0, oldestSeconds: 0 };
   }
 
-  async runOnce(): Promise<'idle' | 'complete' | 'retry' | 'lease_lost'> {
+  async runOnce(): Promise<'idle' | 'complete' | 'reconcile' | 'retry' | 'lease_lost'> {
     const token = randomUUID();
     const [job] = await this.db.query<Array<{ user_id: string }>>(
       `WITH next_job AS (
@@ -61,13 +61,25 @@ export class AccountCleanupQueue {
       return rows.length ? 'retry' : 'lease_lost';
     }
 
-    const rows = await this.db.query<Array<{ user_id: string }>>(
-      `WITH completed AS (
+    // Keep a durable second pass for writes that complete after the first sweep.
+    const [result] = await this.db.query<Array<{ outcome: 'complete' | 'reconcile' }>>(
+      `WITH reconciled AS (
+         UPDATE account_cleanup.jobs
+         SET first_sweep_at = clock_timestamp(),
+             available_at = clock_timestamp() + interval '24 hours',
+             lease_token = NULL, lease_until = NULL
+         WHERE user_id = $1 AND lease_token = $2 AND lease_until > clock_timestamp()
+           AND first_sweep_at IS NULL
+         RETURNING user_id
+       ), completed AS (
          DELETE FROM account_cleanup.jobs
          WHERE user_id = $1 AND lease_token = $2 AND lease_until > clock_timestamp()
+           AND first_sweep_at <= clock_timestamp() - interval '24 hours'
          RETURNING user_id
-       ) SELECT user_id FROM completed`, [job.user_id, token],
+       )
+       SELECT 'reconcile' AS outcome FROM reconciled
+       UNION ALL SELECT 'complete' FROM completed`, [job.user_id, token],
     );
-    return rows.length ? 'complete' : 'lease_lost';
+    return result?.outcome ?? 'lease_lost';
   }
 }

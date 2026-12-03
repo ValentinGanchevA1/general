@@ -5,7 +5,7 @@ on:
   push:
     branches: [master, "claude/**"]
   pull_request:
-    branches: [master]
+    branches: [master, qa/gate-2-3f-privilege-provider]
 
 permissions:
   contents: read

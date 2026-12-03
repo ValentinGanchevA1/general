@@ -23,7 +23,7 @@ async function getStripe(): Promise<StripeClient | null> {
   return stripe;
 }
 
-// Tier → env var holding its Stripe price id. Reverse-mapped on webhook.
+// Tier в†’ env var holding its Stripe price id. Reverse-mapped on webhook.
 const PRICE_ENV: Record<PaidTier, string> = {
   basic: 'STRIPE_PRICE_BASIC',
   premium: 'STRIPE_PRICE_PREMIUM',
@@ -165,9 +165,19 @@ export class SubscriptionsService {
       email: rows[0].email,
       name: rows[0].display_name,
       metadata: { userId },
-    });
-    await (await this.billing.get()).query(`UPDATE users SET stripe_customer_id = $2 WHERE id = $1`, [userId, customer.id]);
-    return customer.id;
+    }, { idempotencyKey: `nexus-billing-customer-v1:${userId}` });
+    const [linked] = await (await this.billing.get()).query<Array<{ id: string }>>(
+      `WITH linked AS (
+         UPDATE users SET stripe_customer_id = $2
+         WHERE id = $1 AND deleted_at IS NULL AND stripe_customer_id IS NULL
+         RETURNING id
+       ) SELECT id FROM linked`,
+      [userId, customer.id],
+    );
+    if (linked) return customer.id;
+    const winner = await this.getCustomerId(userId);
+    if (winner) return winner;
+    throw new BadRequestException({ code: 'users.not_found', message: 'User not found' });
   }
 
   private async requireStripe(): Promise<StripeClient> {

@@ -37,6 +37,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-story-moderation.sql'), 'utf8'));
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3e-runtime-acl.sql'), 'utf8'));
   await owner.query(readFileSync(join(__dirname, '../proposed-migrations/gate-2-3f-privileges.sql'), 'utf8'));
+  await owner.query(readFileSync(join(__dirname, '../proposed-migrations/nexus-final-security.sql'), 'utf8'));
   for (const role of ['anon', 'authenticated', 'service_role']) {
     const { rows: [acl] } = await admin.query(`
       SELECT has_schema_privilege($1, 'account_cleanup', 'USAGE') AS cleanup_schema,
