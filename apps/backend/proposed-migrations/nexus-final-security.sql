@@ -79,4 +79,8 @@ GRANT SELECT (user_id, channel, window_bucket, send_count, expires_at),
   UPDATE (send_count, expires_at, updated_at)
   ON public.notification_frequency_caps TO nexus_staging_runtime;
 
+ALTER TABLE public.users ADD COLUMN stripe_reconcile_generation bigint NOT NULL DEFAULT 0;
+GRANT SELECT (stripe_reconcile_generation, subscription_tier, stripe_subscription_id),
+  UPDATE (stripe_reconcile_generation) ON public.users TO nexus_staging_billing;
+
 COMMIT;

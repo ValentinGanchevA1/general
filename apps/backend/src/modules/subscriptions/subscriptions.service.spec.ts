@@ -12,7 +12,7 @@ const mockStripe = {
   checkout: { sessions: { create: jest.fn() } },
   billingPortal: { sessions: { create: jest.fn() } },
   webhooks: { constructEvent: jest.fn() },
-  subscriptions: { retrieve: jest.fn() },
+  subscriptions: { list: jest.fn() },
   customers: { create: jest.fn() },
 };
 jest.mock('stripe', () => ({
@@ -51,6 +51,7 @@ describe('SubscriptionsService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockStripe.subscriptions.list.mockReset();
     process.env = {
       ...ORIGINAL_ENV,
       STRIPE_SECRET_KEY: 'sk_test_x',
@@ -102,64 +103,75 @@ describe('SubscriptionsService', () => {
   });
 
   describe('handleWebhook вЂ” tier reconciliation', () => {
-    it('upgrades the customer to the tier matching the active price', async () => {
+    it.each([
+      ['active', 'price_premium', 'premium', 'sub_123'],
+      ['trialing', 'price_basic', 'basic', 'sub_123'],
+      ['canceled', 'price_premium', 'free', null],
+      ['active', 'price_unknown', 'free', null],
+    ])('reconciles from current status %s and price %s', async (status, priceId, tier, id) => {
       mockStripe.webhooks.constructEvent.mockReturnValue({
         type: 'customer.subscription.updated',
-        data: { object: makeSub({ status: 'active', priceId: 'price_premium', customer: 'cus_42' }) },
+        data: { object: makeSub({ status: 'active', priceId: 'stale-price' }) },
       });
+      query.mockResolvedValueOnce([{ id: 'user-id', generation: '7' }]);
+      mockStripe.subscriptions.list.mockReturnValue([makeSub({ status, priceId })]);
 
       await service.handleWebhook(Buffer.from('{}'), 'sig');
 
-      expect(query).toHaveBeenCalledTimes(1);
-      const [sql, params] = query.mock.calls[0]!;
-      expect(sql).toContain('UPDATE users');
-      expect(sql).toContain('subscription_tier');
-      expect(params).toEqual(['cus_42', 'premium', 'sub_123']);
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(query.mock.calls[0]![0]).toContain('stripe_reconcile_generation + 1');
+      expect(query.mock.calls[0]![1]).toEqual(['cus_1']);
+      expect(mockStripe.subscriptions.list).toHaveBeenCalledWith({ customer: 'cus_1', limit: 100 });
+      expect(query.mock.calls[1]![0]).toContain('stripe_reconcile_generation = $3');
+      expect(query.mock.calls[1]![1]).toEqual(['user-id', 'cus_1', '7', tier, id]);
     });
 
-    it('treats a trialing subscription as active', async () => {
-      mockStripe.webhooks.constructEvent.mockReturnValue({
-        type: 'customer.subscription.updated',
-        data: { object: makeSub({ status: 'trialing', priceId: 'price_basic' }) },
-      });
-
-      await service.handleWebhook(Buffer.from('{}'), 'sig');
-      expect(query.mock.calls[0]![1]).toEqual(['cus_1', 'basic', 'sub_123']);
-    });
-
-    it('downgrades to free (and clears the subscription id) on deletion/cancellation', async () => {
+    it('uses the highest current tier when subscriptions overlap', async () => {
       mockStripe.webhooks.constructEvent.mockReturnValue({
         type: 'customer.subscription.deleted',
-        data: { object: makeSub({ status: 'canceled', priceId: 'price_premium' }) },
+        data: { object: makeSub({ status: 'canceled', id: 'sub_old' }) },
       });
-
+      query.mockResolvedValueOnce([{ id: 'user-id', generation: '7' }]);
+      mockStripe.subscriptions.list.mockReturnValue([
+        makeSub({ status: 'active', priceId: 'price_basic', id: 'sub_basic' }),
+        makeSub({ status: 'trialing', priceId: 'price_premium', id: 'sub_premium' }),
+      ]);
       await service.handleWebhook(Buffer.from('{}'), 'sig');
-      expect(query.mock.calls[0]![1]).toEqual(['cus_1', 'free', null]);
+      expect(query.mock.calls[1]![1]).toEqual(['user-id', 'cus_1', '7', 'premium', 'sub_premium']);
     });
 
-    it('grants no tier when the active price is not one we recognize', async () => {
+    it('waits for payment before processing a subscription checkout', async () => {
+      const session = { mode: 'subscription', customer: 'cus_9', payment_status: 'unpaid' };
+      mockStripe.webhooks.constructEvent.mockReturnValue({
+        type: 'checkout.session.completed', data: { object: session },
+      });
+      await service.handleWebhook(Buffer.from('{}'), 'sig');
+      expect(query).not.toHaveBeenCalled();
+
+      mockStripe.webhooks.constructEvent.mockReturnValue({
+        type: 'checkout.session.async_payment_succeeded',
+        data: { object: { ...session, payment_status: 'paid' } },
+      });
+      query.mockResolvedValueOnce([{ id: 'user-id', generation: '1' }]);
+      mockStripe.subscriptions.list.mockReturnValue([
+        makeSub({ status: 'active', priceId: 'price_basic', customer: 'cus_9' }),
+      ]);
+      await service.handleWebhook(Buffer.from('{}'), 'sig');
+      expect(query.mock.calls[1]![1]).toEqual(['user-id', 'cus_9', '1', 'basic', 'sub_123']);
+    });
+
+    it('keeps the existing entitlement when Stripe reads fail or the customer is unlinked', async () => {
       mockStripe.webhooks.constructEvent.mockReturnValue({
         type: 'customer.subscription.updated',
-        data: { object: makeSub({ status: 'active', priceId: 'price_unknown' }) },
+        data: { object: makeSub({ status: 'active' }) },
       });
-
       await service.handleWebhook(Buffer.from('{}'), 'sig');
-      expect(query.mock.calls[0]![1]).toEqual(['cus_1', 'free', null]);
-    });
+      expect(mockStripe.subscriptions.list).not.toHaveBeenCalled();
 
-    it('resolves the subscription before applying on checkout.session.completed', async () => {
-      mockStripe.webhooks.constructEvent.mockReturnValue({
-        type: 'checkout.session.completed',
-        data: { object: { subscription: 'sub_777' } },
-      });
-      mockStripe.subscriptions.retrieve.mockResolvedValue(
-        makeSub({ status: 'active', priceId: 'price_basic', customer: 'cus_9', id: 'sub_777' }),
-      );
-
-      await service.handleWebhook(Buffer.from('{}'), 'sig');
-
-      expect(mockStripe.subscriptions.retrieve).toHaveBeenCalledWith('sub_777');
-      expect(query.mock.calls[0]![1]).toEqual(['cus_9', 'basic', 'sub_777']);
+      query.mockResolvedValueOnce([{ id: 'user-id', generation: '2' }]);
+      mockStripe.subscriptions.list.mockImplementation(() => { throw new Error('Stripe unavailable'); });
+      await expect(service.handleWebhook(Buffer.from('{}'), 'sig')).rejects.toMatchObject({ status: 503 });
+      expect(query).toHaveBeenCalledTimes(2);
     });
 
     it('ignores unhandled event types without touching the database', async () => {

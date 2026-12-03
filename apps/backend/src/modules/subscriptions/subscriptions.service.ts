@@ -98,38 +98,71 @@ export class SubscriptionsService {
     }
 
     switch (event.type) {
-      case 'checkout.session.completed': {
+      case 'checkout.session.completed':
+      case 'checkout.session.async_payment_succeeded': {
         const session = event.data.object;
-        if (session.subscription && typeof session.subscription === 'string') {
-          await this.billing.get();
-          const sub = await client.subscriptions.retrieve(session.subscription);
-          await this.applySubscription(sub);
+        if (session.mode === 'subscription' && session.customer &&
+            (session.payment_status === 'paid' || session.payment_status === 'no_payment_required')) {
+          await this.reconcileSubscription(client, session.customer);
         }
         break;
       }
       case 'customer.subscription.created':
       case 'customer.subscription.updated':
-      case 'customer.subscription.deleted': {
-        await this.applySubscription(event.data.object);
+      case 'customer.subscription.deleted':
+        await this.reconcileSubscription(client, event.data.object.customer);
         break;
-      }
       default:
         break;
     }
   }
 
-  private async applySubscription(sub: import('stripe').Stripe.Subscription): Promise<void> {
-    const customerId = typeof sub.customer === 'string' ? sub.customer : sub.customer.id;
-    const active = sub.status === 'active' || sub.status === 'trialing';
-    const priceId = sub.items.data[0]?.price.id;
-    const tier: SubscriptionTier = active ? this.tierForPrice(priceId) : 'free';
-    const subscriptionId = tier === 'free' ? null : sub.id;
+  private async reconcileSubscription(
+    client: StripeClient,
+    customer: string | import('stripe').Stripe.Customer | import('stripe').Stripe.DeletedCustomer,
+  ): Promise<void> {
+    const customerId = typeof customer === 'string' ? customer : customer.id;
+    const db = await this.billing.get();
+    // Reserve a generation before network I/O. A slower response cannot
+    // overwrite a result from a later reconciliation of the same account.
+    const [claim] = await db.query<Array<{ id: string; generation: string }>>(
+      `WITH claimed AS (
+         UPDATE users SET stripe_reconcile_generation = stripe_reconcile_generation + 1
+          WHERE stripe_customer_id = $1 AND deleted_at IS NULL
+          RETURNING id, stripe_reconcile_generation AS generation
+       ) SELECT id, generation FROM claimed`,
+      [customerId],
+    );
+    if (!claim) return;
 
-    await (await this.billing.get()).query(
+    let tier: SubscriptionTier = 'free';
+    let subscriptionId: string | null = null;
+    // Signed event payloads identify the customer. Entitlements come from the
+    // current subscriptions, so delivery order and event timestamps are irrelevant.
+    try {
+      for await (const sub of client.subscriptions.list({ customer: customerId, limit: 100 })) {
+        if (sub.status !== 'active' && sub.status !== 'trialing') continue;
+        const candidate = this.tierForPrice(sub.items.data[0]?.price.id);
+        if (candidate === 'free') continue;
+        if (tier === 'free' || (candidate === 'premium' && tier === 'basic') ||
+            (candidate === tier && subscriptionId !== null && sub.id < subscriptionId)) {
+          tier = candidate;
+          subscriptionId = sub.id;
+        }
+      }
+    } catch {
+      throw new ServiceUnavailableException({
+        code: 'subscription.reconciliation_unavailable',
+        message: 'Subscription reconciliation is temporarily unavailable',
+      });
+    }
+    await db.query(
       `UPDATE users
-          SET subscription_tier = $2, stripe_subscription_id = $3, updated_at = NOW()
-        WHERE stripe_customer_id = $1 AND deleted_at IS NULL`,
-      [customerId, tier, subscriptionId],
+          SET subscription_tier = $4, stripe_subscription_id = $5, updated_at = NOW()
+        WHERE id = $1 AND stripe_customer_id = $2 AND stripe_reconcile_generation = $3
+          AND deleted_at IS NULL
+          AND (subscription_tier IS DISTINCT FROM $4 OR stripe_subscription_id IS DISTINCT FROM $5)`,
+      [claim.id, customerId, claim.generation, tier, subscriptionId],
     );
   }
 

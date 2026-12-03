@@ -24,6 +24,20 @@ import { validateDeletionTarget } from './modules/users/account-deletion-worker'
 
 import { SocketIoWireClient } from './realtime/socket-io-wire-test-client';
 
+const mockStripeList=jest.fn();
+jest.mock('stripe',()=>{
+  const {Stripe}=jest.requireActual<typeof import('stripe')>('stripe');
+  return {
+    __esModule:true,
+    default:jest.fn((key:string)=>{
+      const client=new Stripe(key);
+      client.subscriptions.list=mockStripeList;
+      return client;
+    }),
+  };
+});
+
+
 
 
 function safeDb(raw: string | undefined, user: string): boolean {
@@ -347,6 +361,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       "UPDATE users SET stripe_customer_id='fixture' WHERE false",
       "UPDATE users SET stripe_subscription_id='fixture' WHERE false",
       'SELECT stripe_customer_id FROM users WHERE false',
+      'SELECT stripe_reconcile_generation FROM users WHERE false',
+      'UPDATE users SET stripe_reconcile_generation=0 WHERE false',
       'SET ROLE nexus_staging_billing',
       'UPDATE stories SET deleted_at=now() WHERE false',
       'SELECT public.nexus_expire_stories()',
@@ -371,24 +387,62 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       process.env.STRIPE_SECRET_KEY='sk_test_disposable_fixture';
       process.env.STRIPE_WEBHOOK_SECRET='whsec_disposable_fixture';
       process.env.STRIPE_PRICE_PREMIUM='price_disposable';
-      const timestamp=Math.floor(Date.now()/1000);
-      const digest=createHmac('sha256',process.env.STRIPE_WEBHOOK_SECRET)
-        .update(timestamp+'.'+JSON.stringify(webhook)).digest('hex');
       const path='/subscriptions/webhook';
-      const signed={'stripe-signature':'t='+timestamp+',v1='+digest};
-      await request('POST',path,400,undefined,webhook,{'stripe-signature':'t='+timestamp+',v1=invalid'});
+      const signed=(event:object)=>{
+        const timestamp=Math.floor(Date.now()/1000);
+        const digest=createHmac('sha256',process.env.STRIPE_WEBHOOK_SECRET!)
+          .update(timestamp+'.'+JSON.stringify(event)).digest('hex');
+        return {'stripe-signature':'t='+timestamp+',v1='+digest};
+      };
+      mockStripeList.mockImplementation(()=>{throw new Error('Unexpected Stripe fixture request');});
+      await request('POST',path,400,undefined,webhook,{'stripe-signature':'t=1,v1=invalid'});
       try {
         process.env.BILLING_DATABASE_URL=process.env.DATABASE_URL!;
-        await request('POST',path,503,undefined,webhook,signed);
+        await request('POST',path,503,undefined,webhook,signed(webhook));
       } finally {
         process.env.BILLING_DATABASE_URL=billingUrl;
       }
-      expect(await db.query('SELECT subscription_tier FROM users WHERE id=$1',[a.user.id]))
-        .toEqual([{subscription_tier:'free'}]);
-      expect(await request('POST',path,200,undefined,webhook,signed)).toEqual({received:true});
-      expect(await db.query('SELECT subscription_tier FROM users WHERE id=$1',[a.user.id]))
-        .toEqual([{subscription_tier:'premium'}]);
+      expect(mockStripeList).not.toHaveBeenCalled();
+      const tier=()=>db.query('SELECT subscription_tier FROM users WHERE id=$1',[a.user.id]);
+      expect(await tier()).toEqual([{subscription_tier:'free'}]);
+      mockStripeList.mockReturnValueOnce([webhook.data.object]);
+      expect(await request('POST',path,200,undefined,webhook,signed(webhook))).toEqual({received:true});
+      expect(await tier()).toEqual([{subscription_tier:'premium'}]);
+
+      let began!:()=>void;
+      let release!:()=>void;
+      const started=new Promise<void>(resolve=>{began=resolve;});
+      const blocked=new Promise<void>(resolve=>{release=resolve;});
+      mockStripeList.mockReturnValueOnce((async function*(){
+        began();
+        await blocked;
+        yield webhook.data.object;
+      })());
+      const slower=request('POST',path,200,undefined,webhook,signed(webhook));
+      const cancellation={...webhook,type:'customer.subscription.deleted'};
+      try {
+        await Promise.race([started,slower.then(()=>{throw new Error('Expected concurrent Stripe read');})]);
+        mockStripeList.mockReturnValueOnce([]);
+        await request('POST',path,200,undefined,cancellation,signed(cancellation));
+        expect(await tier()).toEqual([{subscription_tier:'free'}]);
+      } finally {
+        release();
+        await slower;
+      }
+      expect(await tier()).toEqual([{subscription_tier:'free'}]);
+      // Replay the old signed active snapshot after cancellation. A current
+      // provider read still determines the locally stored entitlement.
+      const replaySignature=signed(webhook);
+      mockStripeList.mockReturnValueOnce([]).mockReturnValueOnce([]);
+      await request('POST',path,200,undefined,webhook,replaySignature);
+      await request('POST',path,200,undefined,webhook,replaySignature);
+      expect(await tier()).toEqual([{subscription_tier:'free'}]);
+
+      await request('POST',path,503,undefined,webhook,signed(webhook));
+      expect(await tier()).toEqual([{subscription_tier:'free'}]);
+      expect(mockStripeList).toHaveBeenLastCalledWith({customer:'cus_disposable',limit:100});
     } finally {
+      mockStripeList.mockReset();
       for (const [key,value] of Object.entries(previousStripeEnv)) {
         if (value === undefined) delete process.env[key];
         else process.env[key]=value;
