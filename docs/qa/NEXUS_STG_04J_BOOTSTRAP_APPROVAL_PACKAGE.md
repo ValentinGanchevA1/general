@@ -425,3 +425,5 @@ The exact [NEXUS-STAGING project](https://supabase.com/dashboard/project/dvpgvch
 3. Review how to reconcile changes and external cleanup jobs created after the snapshot. Verify the worker and routing state before traffic or cleanup resumes. Any managed restore, migration or routing action requires a separate owner decision.
 
 **Decision. The disposable post-commit restore and replay passed. Managed staging recovery evidence remains open. STG-05 remains blocked.**
+
+A fresh read-only check on 2026-12-03 matched all 71 tracked filenames in application order to the baseline of #1228 at `0974b929`. Migration `0077` and the cleanup outbox table are absent. Counts for application users, Auth users, Storage buckets and Storage objects were all zero at the time of the query. These counts establish a baseline for comparing a future export and restore. The connected Supabase tool can query the catalog and tracker but does not expose a logical dump operation. A secure staging PostgreSQL connection or an existing authorized archive is still required. STG-05 remains blocked.
