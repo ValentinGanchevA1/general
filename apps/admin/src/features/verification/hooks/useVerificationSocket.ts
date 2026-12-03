@@ -25,7 +25,7 @@ function resolveAdminWsUrl(): string {
   } catch {
     // fall through
   }
-  if (typeof globalThis.location !== 'undefined' && globalThis.location?.hostname) {
+  if (globalThis.location?.hostname) {
     return `${globalThis.location.protocol}//${globalThis.location.hostname}:3001/admin`;
   }
   return 'http://127.0.0.1:3001/admin';

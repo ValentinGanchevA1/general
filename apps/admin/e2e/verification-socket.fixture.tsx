@@ -30,7 +30,7 @@ function markFresh(): void {
   queryClient.setQueryData(key, { items: [], total: 0 });
 }
 
-Object.assign(window, {
+Object.assign(globalThis, {
   nexusAdminE2E: {
     start(accessToken: string, refreshToken: string, id: string) {
       flushSync(() => root.render(null));

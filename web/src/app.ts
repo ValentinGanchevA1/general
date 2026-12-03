@@ -534,7 +534,7 @@ window.addEventListener('pageshow', () => {
   clearConnectionPresence();
   if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();
 });
-window.setInterval(() => {
+globalThis.setInterval(() => {
   clearConnectionPresence();
   if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();
 }, 30_000);
