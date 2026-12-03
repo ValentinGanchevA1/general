@@ -188,7 +188,24 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await expect(db.query('DELETE FROM conversations WHERE false')).rejects.toMatchObject({code:'42501'});
     await request('DELETE','/users/me',401,at,{confirm:'DELETE',password:'incorrect'});
     expect(mediaCleanup).not.toHaveBeenCalled();
+    const workerUrl = process.env.ACCOUNT_DELETION_DATABASE_URL!;
+    try {
+      delete process.env.ACCOUNT_DELETION_DATABASE_URL;
+      expect(await request<{code:string}>('DELETE','/users/me',503,at,{confirm:'DELETE',password}))
+        .toMatchObject({code:'account.deletion_unavailable'});
+      process.env.ACCOUNT_DELETION_DATABASE_URL = process.env.DATABASE_URL!;
+      expect(await request<{code:string}>('DELETE','/users/me',503,at,{confirm:'DELETE',password}))
+        .toMatchObject({code:'account.deletion_unavailable'});
+    } finally {
+      process.env.ACCOUNT_DELETION_DATABASE_URL = workerUrl;
+    }
+    expect(mediaCleanup).not.toHaveBeenCalled();
+    await request('GET','/worlds',200,at);
+    expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
+    expect(await db.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id]))
+      .toEqual([{reviewed_by:a.user.id}]);
     await request('DELETE','/users/me',204,at,{confirm:'DELETE',password});
+    expect(mediaCleanup).toHaveBeenCalledTimes(1);
     expect(mediaCleanup).toHaveBeenCalledWith(a.user.id);
     expect((await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).length).toBe(0);
     expect((await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).length).toBe(1);
