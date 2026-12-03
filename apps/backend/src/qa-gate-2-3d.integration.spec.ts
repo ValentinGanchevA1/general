@@ -28,6 +28,7 @@ const optedIn=process.env.NEXUS_GATE_23D_DISPOSABLE==='1';
 const safe=process.env.GITHUB_ACTIONS==='true' && optedIn
   && safeDb(process.env.DATABASE_URL,'nexus_staging_runtime')
   && safeDb(process.env.ACCOUNT_DELETION_DATABASE_URL,'nexus_staging_deletion_worker')
+  && safeDb(process.env.QA_CLEANUP_OBSERVER_URL,'nexus_qa_cleanup_observer')
   && process.env.REDIS_URL==='redis://127.0.0.1:6379/15'
   && process.env.ACCOUNT_DELETION_REQUIRE_WORKER==='true';
 if(optedIn && !safe) throw new Error('Gate 2.3D refuses non-disposable configuration');
@@ -217,6 +218,18 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(await db.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id])).toEqual([{reviewed_by:a.user.id}]);
     expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(1);
     await request('GET','/worlds',200,at);
+    const observer = new DataSource({type:'postgres',url:process.env.QA_CLEANUP_OBSERVER_URL,entities:[],synchronize:false});
+    try {
+      await observer.initialize();
+      expect(await observer.query("SELECT session_user::text AS login,current_user::text AS role,current_database() AS db"))
+        .toEqual([{login:'nexus_qa_cleanup_observer',role:'nexus_qa_cleanup_observer',db:'nexa_qa_bootstrap'}]);
+      expect(await observer.query('SELECT user_id,status FROM public.account_cleanup_outbox WHERE user_id=$1',[a.user.id])).toEqual([]);
+      await expect(observer.query("UPDATE public.account_cleanup_outbox SET status='failed' WHERE false")).rejects.toMatchObject({code:'42501'});
+      await expect(db.query('SELECT user_id FROM public.account_cleanup_outbox')).rejects.toMatchObject({code:'42501'});
+      process.stdout.write('Intermediate queue rollback verified before retry\n');
+    } finally {
+      if(observer.isInitialized) await observer.destroy();
+    }
     await db.query("UPDATE users SET display_name='QA Alpha' WHERE id=$1",[a.user.id]);
     await request('DELETE','/users/me',204,at,{confirm:'DELETE',password});
     expect(await db.query('SELECT kind,participant_ids,created_by FROM conversations WHERE id=$1',[group!.id])).toEqual([{kind:'group',participant_ids:[],created_by:null}]);
