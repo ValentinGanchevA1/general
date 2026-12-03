@@ -80,3 +80,105 @@ describe('RealtimeGateway — idle credential epoch revocation', () => {
     expect(query).not.toHaveBeenCalled();
   });
 });
+
+describe('RealtimeGateway — subject hints and privacy boundaries', () => {
+  const subject = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const peer = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  type Client = Parameters<RealtimeGateway['onConversationJoin']>[0];
+  const conversationId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  function setup() {
+    const room = 'convo:' + conversationId;
+    const client = {
+      data: { userId: subject, rooms: new Set<string>() },
+      rooms: new Set<string>(),
+      join: jest.fn().mockResolvedValue(undefined),
+      leave: jest.fn().mockResolvedValue(undefined),
+      disconnect: jest.fn(),
+    };
+    const getRecipientIds = jest.fn().mockResolvedValue([subject, peer]);
+    const canView = jest.fn().mockResolvedValue(true);
+    const emit = jest.fn();
+    const to = jest.fn().mockReturnValue({ emit });
+    const update = jest.fn().mockResolvedValue({ conversationId, updatedAt: '2026-12-03T00:00:00Z' });
+    const start = jest.fn();
+    const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
+    Object.assign(gateway, { chatRealtimeAccess: { getRecipientIds }, eventRoomAccess: { canView },
+      locationShare: { start, update }, server: { to }, logger: { error: jest.fn(), warn: jest.fn() } });
+    return { gateway, client, socket: client as unknown as Client, room, getRecipientIds, canView, emit, to, start, update };
+  }
+
+  it('removes a stale conversation subscription when authorization is denied', async () => {
+    const h = setup();
+    h.client.data.rooms.add(h.room);
+    h.getRecipientIds.mockResolvedValueOnce([peer]);
+    expect(await h.gateway.onConversationJoin(h.socket, { conversationId })).toMatchObject({ ok: false, code: 'chat.forbidden' });
+    expect(h.client.join).not.toHaveBeenCalled();
+    expect(h.client.leave).toHaveBeenCalledWith(h.room);
+    expect(h.client.data.rooms.has(h.room)).toBe(false);
+  });
+
+  it('rolls back a conversation join if access changes during adapter join', async () => {
+    const h = setup();
+    h.getRecipientIds.mockResolvedValueOnce([subject]).mockResolvedValueOnce([peer]);
+    expect(await h.gateway.onConversationJoin(h.socket, { conversationId })).toMatchObject({ ok: false });
+    expect(h.client.join).toHaveBeenCalledWith(h.room);
+    expect(h.client.leave).toHaveBeenCalledWith(h.room);
+    expect(h.client.data.rooms.has(h.room)).toBe(false);
+  });
+
+  it('disconnects when a revoked event join cannot be rolled back', async () => {
+    const h = setup();
+    h.canView.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    h.client.leave.mockRejectedValueOnce(new Error('adapter unavailable'));
+    expect(await h.gateway.onEventJoin(h.socket, { eventId: conversationId })).toMatchObject({ ok: false });
+    expect(h.client.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('rejects location sharing start outside the conversation room', async () => {
+    const h = setup();
+    const payload = { conversationId } as Parameters<RealtimeGateway['onLocationShareStart']>[1];
+    expect(await h.gateway.onLocationShareStart(h.socket, payload)).toMatchObject({ ok: false, code: 'chat.forbidden' });
+    expect(h.start).not.toHaveBeenCalled();
+    expect(h.to).not.toHaveBeenCalled();
+  });
+
+  it('routes location updates only to fresh DM-authorized recipients', async () => {
+    const h = setup();
+    h.getRecipientIds.mockResolvedValueOnce([peer]);
+    const payload = { sessionId: conversationId, location: { lat: 43.2, lng: 27.9 } } as Parameters<RealtimeGateway['onLocationShareUpdate']>[1];
+    expect(await h.gateway.onLocationShareUpdate(h.socket, payload)).toMatchObject({ ok: true });
+    expect(h.getRecipientIds).toHaveBeenCalledWith(conversationId, true);
+    expect(h.to).toHaveBeenCalledTimes(1);
+    expect(h.to).toHaveBeenCalledWith('user:' + peer);
+    expect(h.emit).toHaveBeenCalledWith('location:share:update', expect.objectContaining({ sessionId: conversationId }));
+  });
+
+  it('never falls back to room broadcast when location authorization fails', async () => {
+    const h = setup();
+    h.getRecipientIds.mockRejectedValueOnce(new Error('authorization unavailable'));
+    const payload = { sessionId: conversationId, location: { lat: 43.2, lng: 27.9 } } as Parameters<RealtimeGateway['onLocationShareUpdate']>[1];
+    expect(await h.gateway.onLocationShareUpdate(h.socket, payload)).toMatchObject({ ok: false });
+    expect(h.to).not.toHaveBeenCalled();
+  });
+
+  it('subject hint evicts stale sockets, retains renewed ones and fails closed on DB error', async () => {
+    const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
+    const expiry = Math.floor(Date.now() / 1000) + 60;
+    const old = { data: { userId: subject, credentialVersion: 1, credentialExpiresAt: expiry }, disconnect: jest.fn() };
+    const fresh = { data: { userId: subject, credentialVersion: 2, credentialExpiresAt: expiry }, disconnect: jest.fn() };
+    const localRoom = { fetchSockets: jest.fn().mockResolvedValue([old, fresh]), disconnectSockets: jest.fn() };
+    const query = jest.fn().mockResolvedValue([{ id: subject, auth_version: 2 }]);
+    const inRoom = jest.fn().mockReturnValue(localRoom);
+    Object.assign(gateway, { server: { local: { in: inRoom } }, db: { query }, sessionSubjectChecks: new Set<string>() });
+    const recheck = (gateway as unknown as { recheckSessionSubject(subject: unknown): Promise<void> }).recheckSessionSubject.bind(gateway);
+    await recheck('invalid-subject');
+    expect(inRoom).not.toHaveBeenCalled();
+    await recheck(subject);
+    expect(inRoom).toHaveBeenCalledWith('user:' + subject);
+    expect(old.disconnect).toHaveBeenCalledWith(true);
+    expect(fresh.disconnect).not.toHaveBeenCalled();
+    query.mockRejectedValueOnce(new Error('offline'));
+    await recheck(subject);
+    expect(localRoom.disconnectSockets).toHaveBeenCalledWith(true);
+  });
+});

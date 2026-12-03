@@ -287,6 +287,68 @@ describe('UsersService — public profile trust fields', () => {
     service = mod.get(UsersService);
   });
 
+  it('denies blocked viewers before reading profile or location data', async () => {
+    const viewer = '99999999-9999-4999-9999-999999999999';
+    isBlocked.mockResolvedValueOnce(true);
+    await expect(service.getPublicProfile(USER, viewer)).rejects.toBeInstanceOf(NotFoundException);
+    expect(query).not.toHaveBeenCalled();
+    expect(whichAreOnline).not.toHaveBeenCalled();
+    expect(permissionFor).not.toHaveBeenCalled();
+  });
+
+  it('omits all hidden personal fields even when stored values exist', async () => {
+    query.mockResolvedValueOnce([{ id: USER, display_name: 'Fixture', avatar_url: null, cover_url: null,
+      verification_level: 'none', goals: [], occupation: 'Private occupation', age: 30,
+      hometown_city: 'Private city', hometown_country: 'BG', gender: 'self_describe',
+      gender_self_describe: 'Private gender', sexual_orientation: 'self_describe',
+      orientation_self_describe: 'Private orientation', nationality: 'BG',
+      show_occupation: false, show_age: false, show_hometown: false,
+      show_gender: false, show_orientation: false, show_nationality: false }]);
+    const profile = await service.getPublicProfile(USER);
+    for (const field of ['occupation', 'age', 'hometownCity', 'hometownCountry', 'gender',
+      'genderSelfDescribe', 'sexualOrientation', 'orientationSelfDescribe', 'nationality']) {
+      expect(profile).not.toHaveProperty(field);
+    }
+  });
+
+  it('rejects public visibility with a removed date of birth without database mutation', async () => {
+    await expect(service.updateProfile(USER, { visibility: 'public', dateOfBirth: null }))
+      .rejects.toMatchObject({ response: { code: 'profile.age_required' } });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it.each([['invalid-date', 'profile.invalid_dob'], ['2099-01-01', 'profile.underage']])(
+    'rejects invalid or underage date %s before mutation', async (dateOfBirth, code) => {
+      await expect(service.updateProfile(USER, { dateOfBirth })).rejects.toMatchObject({ response: { code } });
+      expect(query).not.toHaveBeenCalled();
+    });
+
+  it('forces private visibility when date of birth is removed', async () => {
+    const read = jest.spyOn(service, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
+    try {
+      await service.updateProfile(USER, { dateOfBirth: null });
+      expect(query).toHaveBeenCalledWith(expect.stringContaining("visibility = 'private'"), [USER, null]);
+    } finally { read.mockRestore(); }
+  });
+
+  it('uses an atomic adult-age predicate when enabling public visibility', async () => {
+    await expect(service.updateProfile(USER, { visibility: 'public' }))
+      .rejects.toMatchObject({ response: { code: 'profile.age_required' } });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("date_of_birth <= (CURRENT_DATE - INTERVAL '18 years')"), [USER, 'public']);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not expose non-finite map coordinates or invalid distances', async () => {
+    const viewer = '99999999-9999-4999-9999-999999999999';
+    query.mockResolvedValueOnce([{ id: USER, display_name: 'Fixture', avatar_url: null, cover_url: null,
+      verification_level: 'none', goals: [] }])
+      .mockResolvedValueOnce([{ meters: -1 }]).mockResolvedValueOnce([{ lat: 'NaN', lng: '27.9' }]);
+    const profile = await service.getPublicProfile(USER, viewer);
+    expect(profile).not.toHaveProperty('distanceMeters');
+    expect(profile).not.toHaveProperty('mapLat');
+    expect(profile).not.toHaveProperty('mapLng');
+  });
+
   it('exposes verificationScore + idVerified derived from the ladder/ID status', async () => {
     query.mockResolvedValueOnce([
       {
