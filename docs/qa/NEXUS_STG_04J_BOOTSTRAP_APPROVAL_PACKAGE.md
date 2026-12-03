@@ -305,3 +305,17 @@ The Redis outage test closes a NestJS node with an active socket while both dedi
 - **SonarCloud Quality Gate passed.** Six findings and zero security hotspots. Disposition of the findings and C3–C6 evidence remain open. [Code Analysis check](https://github.com/ValentinGanchevA1/general/runs/144241651374)
 
 **Decision. The Redis outage shutdown case has scoped disposable verification. Overall approval remains open and STG-05 remains blocked.**
+
+## STG-04J-C2 guarded HTTP moderation — 2026-12-03
+
+Commit `0156bee87f49ca7f6ddafe5e87e542b81ea5de5e` exercises both moderation controllers through the real JWT and admin guards with disposable accounts and the restricted PostgreSQL runtime.
+
+- ID verification checks 401 without a JWT and 403 for a non-admin on the queue, detail and decision routes. The fixture admin lists the pending submission, reads synthetic verification media metadata, approves it, repeats the same decision successfully and receives 409 for a contradictory decision. The test checks the reviewer attribution and the applicant's updated status. Media URL generation remains an in-process fixture.
+- Content reports are submitted and promoted through the public HTTP route. A non-admin receives 403 on queue and decision requests. The fixture admin sees the promoted report and records its review.
+- Both controllers still share the default database identity. ID submission and review both write `users.id_verification_status`, and report submission uses `ON CONFLICT` to update `reason` on open reports. A role split must preserve those user paths while moving the admin evidence reads and decision writes behind a distinct identity. The HTTP guard evidence does not establish that database separation.
+
+[Initial run 47103521372](https://github.com/ValentinGanchevA1/general/actions/runs/47103521372/job/144243165142) found an application defect on the first successful admin decision. TypeORM returned an UPDATE result tuple, while the service read the result as an array of rows. The HTTP response omitted the verification ID, and the zero-row path could misread a replay as a fresh decision. Commit `3c378368` keeps the conditional update atomic and selects the returned ID from a CTE so the service receives the expected rows.
+
+[Final rehearsal 47103840328](https://github.com/ValentinGanchevA1/general/actions/runs/47103840328/job/144244252337) passed at `3c3783687fb7198a8ca73f0d9dca9c022872c59b`. Both guarded HTTP scenarios passed within the 84-test run. The job reports 1,503 column checks and 34 negative SQL checks. Both rollback markers and all seven outbox markers passed. The independent 72-file manifest reproduced SHA-256 `20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a` on checkout `5e41016fe4166ddd122a55513a02d552caf56790`. Offline isolation, build regression and Web Preview CI passed at the same head. [SonarCloud Quality Gate](https://github.com/ValentinGanchevA1/general/runs/144244794376) passed with six annotations. The [code-scanning check](https://github.com/ValentinGanchevA1/general/runs/144244801804) reported zero new alerts.
+
+**Decision.** The listed moderation HTTP flows have scoped disposable verification. The database role split, provider ACL evidence and C3–C6 remain open. STG-05 remains blocked.
