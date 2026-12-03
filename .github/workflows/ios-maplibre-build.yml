@@ -6,6 +6,8 @@ on:
     branches: [master]
     paths:
       - 'apps/mobile/ios/**'
+      - 'apps/mobile/App.tsx'
+      - 'apps/mobile/src/features/auth/authSlice.ts'
       - 'apps/mobile/package.json'
       - 'apps/mobile/app.json'
       - 'apps/mobile/index.js'

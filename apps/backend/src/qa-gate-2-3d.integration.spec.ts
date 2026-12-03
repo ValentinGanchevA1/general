@@ -178,6 +178,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await request('POST','/reports',201,ct,{targetType:'user',targetId:b.user.id,reason:'child_safety'});
     await request('GET','/admin/content-reports',403,ct);
     process.env.ADMIN_USER_IDS=a.user.id;
+    process.env.MODERATOR_USER_IDS=a.user.id;
+    process.env.ID_REVIEWER_USER_IDS=a.user.id;
     const moderationUrl=process.env.MODERATION_DATABASE_URL!;
     try {
       delete process.env.MODERATION_DATABASE_URL;
@@ -373,6 +375,12 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect((await request<Array<{id:string}>>('POST','/marketplace/browse',200,bt,browse)).map(x=>x.id)).not.toContain(listing.id);
     await request('DELETE','/blocks/'+a.user.id,200,bt);
     await Promise.all(clients.map(client => client.close()));
+    const [group] = await db.query<Array<{id:string}>>(
+      "INSERT INTO conversations(participant_ids,status,kind,title,created_by) VALUES(ARRAY[]::uuid[],'accepted','group','QA deletion group',$1) RETURNING id",
+      [a.user.id],
+    );
+    await db.query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,'owner'),($1,$3,'admin'),($1,$4,'member')",
+      [group!.id,a.user.id,b.user.id,c.user.id]);
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
     const moderator=await moderation.get();
@@ -439,6 +447,9 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect((await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).length).toBeGreaterThan(0);
     expect(mediaCleanup).not.toHaveBeenCalled();
     await request('DELETE','/users/me',204,at,{confirm:'DELETE',password});
+    expect(await db.query('SELECT id FROM conversations WHERE id=$1',[group!.id])).toEqual([{id:group!.id}]);
+    expect(await db.query('SELECT user_id,role FROM conversation_members WHERE conversation_id=$1 ORDER BY role DESC',[group!.id]))
+      .toEqual([{user_id:b.user.id,role:'owner'},{user_id:c.user.id,role:'member'}]);
     expect(mediaCleanup).not.toHaveBeenCalled();
     expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toHaveLength(0);
     expect(await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).toHaveLength(1);

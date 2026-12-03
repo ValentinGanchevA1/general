@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGua
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
-import { AdminGuard } from '../id-verification/admin.guard';
+import { ModeratorGuard } from '../id-verification/admin.guard';
 import { EventReviewsService } from './event-reviews.service';
 import { ReportEventReviewDto, ReviewPageDto, SaveEventReviewDto } from './review.dto';
 
@@ -30,7 +30,7 @@ export class EventReviewsController {
 }
 
 @Controller('admin/event-reviews')
-@UseGuards(JwtAuthGuard, AdminGuard)
+@UseGuards(JwtAuthGuard, ModeratorGuard)
 @Throttle({ default: { ttl: 60_000, limit: 30 } })
 export class AdminEventReviewsController {
   constructor(private readonly service: EventReviewsService) {}

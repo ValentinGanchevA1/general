@@ -11,7 +11,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
-import { AdminGuard } from './admin.guard';
+import { IdReviewerGuard } from './admin.guard';
 import { IdVerificationService } from './id-verification.service';
 import { ListPendingVerificationsDto } from './dto/list-pending-verifications.dto';
 import { ListPendingResponseDto } from './dto/list-pending-response.dto';
@@ -20,11 +20,11 @@ import { DecideIdVerificationDto } from './dto/decide-id-verification.dto';
 
 /**
  * Admin-only ID verification review queue.
- * All routes require an authenticated admin (JwtAuthGuard + AdminGuard),
+ * All routes require an authenticated admin (JwtAuthGuard + IdReviewerGuard),
  * checked once at the class level rather than per-route.
  */
 @Controller('admin/verifications')
-@UseGuards(JwtAuthGuard, AdminGuard)
+@UseGuards(JwtAuthGuard, IdReviewerGuard)
 export class AdminIdVerificationController {
   constructor(private readonly service: IdVerificationService) {}
 

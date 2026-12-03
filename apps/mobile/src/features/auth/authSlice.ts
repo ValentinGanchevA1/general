@@ -12,6 +12,7 @@ import type {
 } from '@g88/shared';
 
 import { api, getJson, postJson } from '@/api/client';
+import { Config } from '@/config';
 import { tokenStore } from '@/api/tokenStore';
 import { resetRankBaseline } from '@/features/gamification/rankBaseline';
 import { resetInboxSeen } from '@/features/interactions/inboxSeen';
@@ -88,6 +89,7 @@ export const loginWithGoogle = createAsyncThunk(
   'auth/loginWithGoogle',
   async (_, { rejectWithValue }) => {
     try {
+      GoogleSignin.configure({ webClientId: Config.GOOGLE_WEB_CLIENT_ID });
       await GoogleSignin.hasPlayServices();
       const response = await GoogleSignin.signIn();
       if (!isSuccessResponse(response)) {

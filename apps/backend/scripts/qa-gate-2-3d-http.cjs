@@ -17,7 +17,8 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await admin.query('GRANT USAGE ON SCHEMA public, extensions TO nexus_staging_deletion_worker');
   // FOR UPDATE needs one UPDATE column; do not grant full-table UPDATE.
   await owner.query('GRANT SELECT(id,password_hash,auth_version,deleted_at), UPDATE(updated_at), DELETE ON public.users TO nexus_staging_deletion_worker');
-  await owner.query('GRANT SELECT(id,participant_ids), UPDATE(last_message_at), DELETE ON public.conversations TO nexus_staging_deletion_worker');
+  await owner.query('GRANT SELECT(conversation_id,user_id,role,left_at,joined_at), UPDATE(role) ON public.conversation_members TO nexus_staging_deletion_worker');
+  await owner.query('GRANT SELECT(id,participant_ids,kind), UPDATE(last_message_at), DELETE ON public.conversations TO nexus_staging_deletion_worker');
   await owner.query('GRANT SELECT(conversation_id), UPDATE(conversation_id) ON public.waves TO nexus_staging_deletion_worker');
   await owner.query('GRANT SELECT(reviewed_by), UPDATE(reviewed_by) ON public.user_id_verifications TO nexus_staging_deletion_worker');
   await owner.query('GRANT INSERT(provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_staging_deletion_worker');
@@ -90,7 +91,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     SENDGRID_API_KEY:'synthetic-fixture',SENDGRID_FROM_EMAIL:'nexus@example.invalid',
     PASSWORD_RESET_SECRET:randomBytes(32).toString('hex'),
     POSTHOG_ENABLED:'false',POSTHOG_PRIVACY_ENABLED:'false',SOCKET_IO_REDIS_ADAPTER:'false'};
-  const result=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/qa-gate-2-3d.integration.spec.ts','src/modules/stories/stories-cleanup.service.spec.ts','src/common/s3.service.spec.ts','src/config/postgres-ssl.spec.ts','src/modules/auth/auth.service.spec.ts','src/modules/content-reports/content-reports.service.spec.ts','src/config/account-cleanup-target.spec.ts','src/modules/subscriptions/subscriptions.service.spec.ts'],{cwd:join(__dirname,'..'),env,stdio:'inherit',timeout:240000});
+  const result=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/qa-gate-2-3d.integration.spec.ts','src/modules/stories/stories-cleanup.service.spec.ts','src/common/s3.service.spec.ts','src/config/postgres-ssl.spec.ts','src/modules/auth/auth.service.spec.ts','src/modules/content-reports/content-reports.service.spec.ts','src/config/account-cleanup-target.spec.ts','src/modules/subscriptions/subscriptions.service.spec.ts','src/modules/id-verification/admin.guard.spec.ts','src/modules/id-verification/gateways/id-verification.gateway.spec.ts','src/modules/content-reports/content-reports.controller.spec.ts'],{cwd:join(__dirname,'..'),env,stdio:'inherit',timeout:240000});
   if(result.error||result.status!==0) {
     process.stderr.write('Gate 2.3D child exit: '+JSON.stringify({status:result.status,signal:result.signal,errorCode:result.error?.code??null})+'\n');
     throw new Error('Gate 2.3D HTTP/socket rehearsal failed');

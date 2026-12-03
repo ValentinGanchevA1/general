@@ -4,7 +4,6 @@ import { AppState, StatusBar, StyleSheet, View } from 'react-native';
 import { Provider } from 'react-redux';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { GoogleSignin } from '@react-native-google-signin/google-signin';
 
 import { scrubSentryPayload } from '@g88/shared';
 
@@ -46,8 +45,6 @@ Sentry.init({
   beforeSend: (event) => scrubSentryPayload(event),
   beforeBreadcrumb: (breadcrumb) => scrubSentryPayload(breadcrumb),
 });
-
-GoogleSignin.configure({ webClientId: Config.GOOGLE_WEB_CLIENT_ID });
 
 function AppShell(): React.JSX.Element {
   const restoring = useAppSelector((state) => state.auth.restoring);

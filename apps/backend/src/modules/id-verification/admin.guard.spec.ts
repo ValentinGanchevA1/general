@@ -1,6 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { ExecutionContext } from '@nestjs/common';
-import { AdminGuard } from './admin.guard';
+import { AdminGuard, ModeratorGuard, IdReviewerGuard } from './admin.guard';
 
 interface RequestUser {
   id?: string;
@@ -79,5 +79,21 @@ describe('AdminGuard', () => {
     expect(() => guard.canActivate(createContext({ id: 'user-a' })))
       .toThrow(ForbiddenException);
     expect(guard.canActivate(createContext({ id: 'user-b' }))).toBe(true);
+  });
+});
+
+describe('scoped admin authorization',()=>{
+  const keys=['ADMIN_USER_IDS','MODERATOR_USER_IDS','ID_REVIEWER_USER_IDS'] as const;
+  const original=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+  beforeEach(()=>{process.env.ADMIN_USER_IDS='legacy';process.env.MODERATOR_USER_IDS='mod';process.env.ID_REVIEWER_USER_IDS='review';});
+  afterEach(()=>{for(const key of keys){const value=original[key];if(value===undefined)delete process.env[key];else process.env[key]=value;}});
+  it('separates scopes with no legacy fallback',()=>{
+    expect(new ModeratorGuard().canActivate(createContext({id:'mod'}))).toBe(true);
+    expect(new IdReviewerGuard().canActivate(createContext({id:'review'}))).toBe(true);
+    for(const id of ['review','legacy'])expect(()=>new ModeratorGuard().canActivate(createContext({id}))).toThrow(ForbiddenException);
+    for(const id of ['mod','legacy'])expect(()=>new IdReviewerGuard().canActivate(createContext({id}))).toThrow(ForbiddenException);
+    expect(()=>new IdReviewerGuard().canActivate(createContext({sub:'review'}))).toThrow(ForbiddenException);
+    delete process.env.ID_REVIEWER_USER_IDS;
+    expect(()=>new IdReviewerGuard().canActivate(createContext({id:'review'}))).toThrow(ForbiddenException);
   });
 });
