@@ -13,7 +13,7 @@ const html = `<!doctype html><html lang="en">
 precise chat location, account deletion.</section></body></html>`;
 const approval = {
   status: 'approved', version, effectiveDate: '2026-11-10',
-  approvedAt: '2026-11-09', approvedBy: { name: 'Reviewer Example', role: 'Legal Counsel' },
+  approvedAt: '2026-11-09', approvedBy: { name: 'Reviewer Example', role: 'Release Owner' },
   contentSha256: sha256(html),
 };
 
@@ -48,16 +48,16 @@ test('rejects active scripts or publication of a noindex preview', () => {
   }).join(' '), /index,follow/);
 });
 
-test('rejects impossible calendar dates and backdated legal approval', () => {
+test('rejects impossible calendar dates and accepts later approval of existing Terms', () => {
   assert.match(validateApprovedTerms(html, {
     ...approval, effectiveDate: '2026-02-31',
   }).join(' '), /effectiveDate/);
   assert.match(validateApprovedTerms(html, {
     ...approval, approvedAt: '2026-11-31',
   }).join(' '), /approvedAt/);
-  assert.match(validateApprovedTerms(html, {
+  assert.deepEqual(validateApprovedTerms(html, {
     ...approval, approvedAt: '2026-11-11',
-  }).join(' '), /after effectiveDate/);
+  }), []);
   assert.match(validateApprovedTerms(html, {
     ...approval, effectiveDate: '2025-02-29',
   }).join(' '), /effectiveDate/);
