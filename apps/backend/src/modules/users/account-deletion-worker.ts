@@ -18,13 +18,25 @@ export async function deleteAccountTransaction(db: DataSource, userId: string, s
     if (current.auth_version !== snapshot.auth_version || current.password_hash !== snapshot.password_hash) {
       throw new UnauthorizedException({ code: 'account.credentials_changed', message: 'Account credentials changed. Please authenticate again before deleting your account.' });
     }
+    // Serialize ownership transfer with the existing group membership operations.
+    await runner.query("SELECT c.id FROM conversations c JOIN conversation_members m ON m.conversation_id=c.id WHERE c.kind='group' AND m.user_id=$1 AND m.left_at IS NULL ORDER BY c.id FOR UPDATE OF c", [userId]);
+    await runner.query(`WITH successors AS (
+      SELECT DISTINCT ON (m.conversation_id) m.conversation_id, m.user_id
+      FROM conversation_members departing
+      JOIN conversations c ON c.id=departing.conversation_id AND c.kind='group'
+      JOIN conversation_members m ON m.conversation_id=c.id
+      WHERE departing.user_id=$1 AND departing.role='owner' AND departing.left_at IS NULL
+        AND m.user_id<>$1 AND m.left_at IS NULL
+      ORDER BY m.conversation_id, CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, m.joined_at, m.user_id
+    ) UPDATE conversation_members m SET role='owner' FROM successors s
+      WHERE m.conversation_id=s.conversation_id AND m.user_id=s.user_id AND m.left_at IS NULL AND m.role<>'owner'`, [userId]);
     // Lock the conversation keys before unlinking the NO ACTION wave FK.
     // New references cannot be inserted between unlink and delete.
-    await runner.query('SELECT id FROM conversations WHERE $1=ANY(participant_ids) ORDER BY id FOR UPDATE', [userId]);
-    await runner.query('UPDATE waves SET conversation_id=NULL WHERE conversation_id IN (SELECT id FROM conversations WHERE $1=ANY(participant_ids))', [userId]);
+    await runner.query("SELECT id FROM conversations WHERE kind='dm' AND $1=ANY(participant_ids) ORDER BY id FOR UPDATE", [userId]);
+    await runner.query("UPDATE waves SET conversation_id=NULL WHERE conversation_id IN (SELECT id FROM conversations WHERE kind='dm' AND $1=ANY(participant_ids))", [userId]);
     // Preserve other users' verification decisions while removing the reviewer FK.
     await runner.query('UPDATE user_id_verifications SET reviewed_by=NULL WHERE reviewed_by=$1', [userId]);
-    await runner.query('DELETE FROM conversations WHERE $1 = ANY(participant_ids)', [userId]);
+    await runner.query("DELETE FROM conversations WHERE kind='dm' AND $1 = ANY(participant_ids)", [userId]);
     await runner.query('DELETE FROM users WHERE id = $1', [userId]);
     await runner.commitTransaction();
   } catch (error) {
