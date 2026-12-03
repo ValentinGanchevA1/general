@@ -20,6 +20,24 @@ export function parseSocketSessionEpoch(payload: unknown): SocketSessionEpoch {
   return { ...epoch, expiresAt };
 }
 
+/** Bind server-owned credentials to the admitted socket identity and namespace policy. */
+export function boundSocketSessionEpoch(
+  data: unknown,
+  allowSubject: (subject: string) => boolean,
+): SocketSessionEpoch | undefined {
+  if (typeof data !== 'object' || data === null) return;
+  const { userId, sessionEpoch } = data as { userId?: unknown; sessionEpoch?: Partial<SocketSessionEpoch> };
+  if (typeof userId !== 'string' || sessionEpoch?.subject !== userId || !allowSubject(userId)) return;
+  try {
+    if (sessionEpoch.version === undefined) return;
+    return parseSocketSessionEpoch({
+      sub: userId, auth_version: sessionEpoch.version, exp: sessionEpoch.expiresAt,
+    });
+  } catch {
+    return;
+  }
+}
+
 const MAX_BATCH_SIZE = 256;
 
 type IndexedSession = { index: number; session: SocketSessionEpoch };

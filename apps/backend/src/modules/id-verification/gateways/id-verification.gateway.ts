@@ -12,7 +12,8 @@ import { Server, Socket } from 'socket.io';
 import type { VerificationUpdatedEvent } from '@g88/shared';
 import { corsOrigins } from '../../../common/cors-origins';
 import { assertCurrentAccessTokenEpoch } from '../../auth/access-token-epoch';
-import { currentSocketSessionIndexes, parseSocketSessionEpoch } from '../../../realtime/socket-session-epoch';
+import { boundSocketSessionEpoch, currentSocketSessionIndexes, parseSocketSessionEpoch } from '../../../realtime/socket-session-epoch';
+import { SocketEpochSweep } from '../../auth/socket-epoch-sweep';
 import { isAdminUserId } from '../admin.guard';
 
 /**
@@ -32,8 +33,7 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
   server!: Server;
 
   private readonly logger = new Logger(IdVerificationGateway.name);
-  private sweepTimer: ReturnType<typeof setInterval> | null = null;
-  private sweepRunning = false;
+  private sessionSweep: SocketEpochSweep | null = null;
 
   constructor(
     private readonly jwt: JwtService,
@@ -42,40 +42,22 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
 
   afterInit(): void {
     this.logger.log('Admin WS ready');
-    if (this.sweepTimer === null) {
-      this.sweepTimer = setInterval(() => { void this.sweepAdminSessions(); }, 10_000);
-      this.sweepTimer.unref?.();
-    }
+    this.getSessionSweep().start();
   }
 
   onModuleDestroy(): void {
-    if (this.sweepTimer !== null) {
-      clearInterval(this.sweepTimer);
-      this.sweepTimer = null;
-    }
+    this.sessionSweep?.stop();
+    this.sessionSweep = null;
   }
 
   async sweepAdminSessions(): Promise<void> {
-    if (this.sweepRunning || !this.server) return;
-    this.sweepRunning = true;
-    try {
-      const sockets = await this.server.local.in('admins').fetchSockets();
-      const allowed = await currentSocketSessionIndexes(this.db, sockets.map(socket => {
-        const session: unknown = socket.data.sessionEpoch;
-        return session;
-      }));
-      for (const [index, socket] of sockets.entries()) {
-        const subject: unknown = socket.data.sessionEpoch?.subject;
-        if (!allowed.has(index) || typeof subject !== 'string' || !isAdminUserId(subject)) {
-          socket.disconnect(true);
-        }
-      }
-    } catch {
-      this.logger.error('Admin credential sweep unavailable');
-      this.server.local.in('admins').disconnectSockets(true);
-    } finally {
-      this.sweepRunning = false;
-    }
+    if (this.server) await this.getSessionSweep().run();
+  }
+
+  private getSessionSweep(): SocketEpochSweep {
+    this.sessionSweep ??= new SocketEpochSweep(this.server.local.in('admins'), this.db,
+      () => this.logger.error('Admin credential sweep unavailable'), isAdminUserId);
+    return this.sessionSweep;
   }
 
   async handleConnection(client: Socket): Promise<void> {
@@ -119,13 +101,10 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
     if (!this.server) return;
     try {
       const sockets = await this.server.in('admins').fetchSockets();
-      const allowed = await currentSocketSessionIndexes(this.db, sockets.map(socket => {
-        const session: unknown = socket.data.sessionEpoch;
-        return session;
-      }));
+      const candidates = sockets.map(socket => boundSocketSessionEpoch(socket.data, isAdminUserId));
+      const allowed = await currentSocketSessionIndexes(this.db, candidates);
       for (const [index, socket] of sockets.entries()) {
-        const subject: unknown = socket.data.sessionEpoch?.subject;
-        if (allowed.has(index) && typeof subject === 'string' && isAdminUserId(subject)) {
+        if (allowed.has(index) && boundSocketSessionEpoch(socket.data, isAdminUserId)) {
           this.server.to(socket.id).emit('verification:updated', update);
         }
       }

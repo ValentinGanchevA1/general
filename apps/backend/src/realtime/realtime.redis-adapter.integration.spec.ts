@@ -22,6 +22,7 @@ import type {
 } from '@g88/shared';
 
 import { GroupConversationsController } from '../modules/chat/group-conversations.controller';
+import { SocketEpochSweep } from '../modules/auth/socket-epoch-sweep';
 import { JwtStrategy } from '../modules/auth/jwt.strategy';
 import { ChatRealtimeAccessService } from '../modules/chat/chat-realtime-access.service';
 import { GroupConversationsService } from '../modules/chat/group-conversations.service';
@@ -283,6 +284,46 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
     }
   });
 
+
+  it('evicts stale account sessions independently on both Redis nodes', async () => {
+    const channelKey = `nexa:test:socket-epoch:${process.pid}`;
+    const nodeA = await createRedisBackedNode(channelKey, 'epoch-a');
+    let nodeB: RedisBackedNode | undefined;
+    const clients: TestSocketClient[] = [];
+    try {
+      nodeB = await createRedisBackedNode(channelKey, 'epoch-b');
+      const realtimeA = nodeA.io.of('/realtime');
+      const realtimeB = nodeB.io.of('/realtime');
+      const unaffected = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+      for (const namespace of [realtimeA, realtimeB]) {
+        namespace.on('connection', socket => {
+          const subject = String(socket.handshake.auth['userId']);
+          socket.data.userId = subject;
+          socket.data.sessionEpoch = { subject, version: 1, expiresAt: Math.floor(Date.now() / 1000) + 60 };
+        });
+      }
+      clients.push(await connectUser(`http://127.0.0.1:${nodeA.port}/realtime`));
+      clients.push(await connectUser(`http://127.0.0.1:${nodeB.port}/realtime`));
+      clients.push(await connectUser(`http://127.0.0.1:${nodeB.port}/realtime`, unaffected));
+
+      const query = jest.fn().mockResolvedValue([{ id: userId, auth_version: 1 }, { id: unaffected, auth_version: 1 }]);
+      const onFailure = jest.fn();
+      const sweeps = [realtimeA, realtimeB].map(namespace => new SocketEpochSweep(namespace.local, { query }, onFailure));
+      await Promise.all(sweeps.map(sweep => sweep.run()));
+      expect([realtimeA.sockets.size, realtimeB.sockets.size]).toEqual([1, 2]);
+
+      query.mockResolvedValue([{ id: userId, auth_version: 2 }, { id: unaffected, auth_version: 1 }]);
+      await Promise.all(sweeps.map(sweep => sweep.run()));
+
+      expect(realtimeA.sockets.size).toBe(0);
+      expect([...realtimeB.sockets.values()].map(socket => socket.data.userId)).toEqual([unaffected]);
+      expect(onFailure).not.toHaveBeenCalled();
+    } finally {
+      for (const client of clients) client.close();
+      await closeNode(nodeA);
+      if (nodeB) await closeNode(nodeB);
+    }
+  });
 
   it('fans out user events and remotely evicts a revoked conversation room', async () => {
     const channelKey = `nexa:test:socket.io:${process.pid}`;

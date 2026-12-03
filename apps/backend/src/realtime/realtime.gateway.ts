@@ -67,11 +67,12 @@ import { NotificationsService } from '../modules/notifications/notifications.ser
 import { ChallengesService } from '../modules/challenges/challenges.service';
 import { FriendsService } from '../modules/friends/friends.service';
 import { assertCurrentAccessTokenEpoch } from '../modules/auth/access-token-epoch';
-import { currentSocketSessionIndexes, parseSocketSessionEpoch } from './socket-session-epoch';
+import { boundSocketSessionEpoch, currentSocketSessionIndexes, parseSocketSessionEpoch } from './socket-session-epoch';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
 import { UgcTermsAcceptanceService, ugcTermsAcceptanceEnabled } from '../modules/auth/ugc-terms-acceptance.service';
 import { corsOrigins } from '../common/cors-origins';
 import { datingFeatureEnabled } from '../modules/dating/dating-feature';
+import { SocketEpochSweep } from '../modules/auth/socket-epoch-sweep';
 
 type G88Server = Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
 type G88Socket = Socket<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
@@ -120,9 +121,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private static readonly AGE_SWEEP_MS = 10_000;
   private ageSweepTimer: ReturnType<typeof setInterval> | null = null;
   private ageSweepRunning = false;
-  private static readonly SESSION_SWEEP_MS = 10_000;
-  private sessionSweepTimer: ReturnType<typeof setInterval> | null = null;
-  private sessionSweepRunning = false;
+  private sessionSweep: SocketEpochSweep | null = null;
 
   // Property injection preserves the existing gateway constructor contract.
   @Inject(AdultEligibilityService)
@@ -149,12 +148,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   ) {}
 
   afterInit(): void {
-    if (this.sessionSweepTimer === null) {
-      this.sessionSweepTimer = setInterval(() => {
-        void this.sweepCredentialSessions();
-      }, RealtimeGateway.SESSION_SWEEP_MS);
-      this.sessionSweepTimer.unref?.();
-    }
+    this.getSessionSweep().start();
     if (!adultAgeGateEnabled() || this.ageSweepTimer !== null) return;
 
     this.ageSweepTimer = setInterval(() => {
@@ -164,10 +158,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   onModuleDestroy(): void {
-    if (this.sessionSweepTimer !== null) {
-      clearInterval(this.sessionSweepTimer);
-      this.sessionSweepTimer = null;
-    }
+    this.sessionSweep?.stop();
+    this.sessionSweep = null;
     if (this.ageSweepTimer !== null) {
       clearInterval(this.ageSweepTimer);
       this.ageSweepTimer = null;
@@ -205,24 +197,13 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   /** Independent of age policy. Each node checks its local sessions. */
   async sweepCredentialSessions(): Promise<void> {
-    if (this.sessionSweepRunning || !this.server) return;
-    this.sessionSweepRunning = true;
-    try {
-      const sockets = await this.server.local.fetchSockets();
-      const candidates = sockets.map(socket => {
-        const session = socket.data.sessionEpoch;
-        return session?.subject === socket.data.userId ? session : undefined;
-      });
-      const allowed = await currentSocketSessionIndexes(this.sessionDb, candidates);
-      for (const [index, socket] of sockets.entries()) {
-        if (!allowed.has(index)) socket.disconnect(true);
-      }
-    } catch {
-      this.logger.error('Socket credential sweep unavailable; disconnecting local sockets');
-      this.server.local.disconnectSockets(true);
-    } finally {
-      this.sessionSweepRunning = false;
-    }
+    if (this.server) await this.getSessionSweep().run();
+  }
+
+  private getSessionSweep(): SocketEpochSweep {
+    this.sessionSweep ??= new SocketEpochSweep(this.server.local, this.sessionDb,
+      () => this.logger.error('Socket credential sweep unavailable; disconnecting local sockets'));
+    return this.sessionSweep;
   }
 
   async handleConnection(client: G88Socket): Promise<void> {
@@ -828,14 +809,11 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     try {
       const recipients = new Set(recipientIds);
       const sockets = await this.server.in([...recipients].map(id => this.userRoom(id))).fetchSockets();
-      const candidates = sockets.map(socket => {
-        const session = socket.data.sessionEpoch;
-        return recipients.has(socket.data.userId) && session?.subject === socket.data.userId
-          ? session : undefined;
-      });
+      const allowsRecipient = (subject: string) => recipients.has(subject);
+      const candidates = sockets.map(socket => boundSocketSessionEpoch(socket.data, allowsRecipient));
       const allowed = await currentSocketSessionIndexes(this.sessionDb, candidates);
       for (const [index, socket] of sockets.entries()) {
-        if (allowed.has(index)) deliver(socket.id);
+        if (allowed.has(index) && boundSocketSessionEpoch(socket.data, allowsRecipient)) deliver(socket.id);
       }
     } catch {
       this.logger.error('Private realtime delivery authorization unavailable');
