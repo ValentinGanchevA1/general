@@ -39,7 +39,7 @@ describe('ContentReportsService', () => {
       .mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     await expect(service.decide(admin, target, { decision: 'hide_story', note: 'Unsafe content.' }))
       .resolves.toEqual({ status: 'hidden' });
-    expect(query.mock.calls[1]?.[0]).toContain('UPDATE stories SET deleted_at');
+    expect(query.mock.calls[1]?.[0]).toContain('UPDATE stories SET moderated_at');
     expect(query.mock.calls[2]?.[1]).toEqual([target, 'hidden', admin, 'Unsafe content.']);
   });
 

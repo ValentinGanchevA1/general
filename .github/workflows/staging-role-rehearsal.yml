@@ -34,6 +34,7 @@ on:
       - 'apps/backend/scripts/gate-2-3e-provider-preflight*.cjs'
       - 'apps/backend/src/config/**'
       - 'apps/backend/src/modules/content-reports/**'
+      - 'apps/backend/src/modules/stories/**'
       - 'apps/backend/src/modules/id-verification/**'
       - 'apps/backend/src/account-cleanup-main.ts'
       - 'apps/backend/webpack.config.js'

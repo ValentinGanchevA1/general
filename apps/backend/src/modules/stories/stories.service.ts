@@ -415,9 +415,9 @@ export class StoriesService {
 
   async remove(userId: string, storyId: string): Promise<void> {
     const result = (await this.db.query(
-      `UPDATE stories SET deleted_at = NOW()
+      `WITH removed AS (UPDATE stories SET deleted_at = NOW()
         WHERE id = $1 AND author_id = $2 AND deleted_at IS NULL
-        RETURNING id`,
+        RETURNING id) SELECT id FROM removed`,
       [storyId, userId],
     )) as Array<{ id: string }>;
     if (result.length === 0) {
