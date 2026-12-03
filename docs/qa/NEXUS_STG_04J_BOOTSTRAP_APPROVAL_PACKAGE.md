@@ -126,3 +126,11 @@ Recovery: require verified restorable empty baseline or disposable replacement s
 - [ ] Obtain explicit owner approval for exact target, roles, change set, source SHA, manifest, recovery and execution window.
 
 **Decision: STG-04J-A audit evidence prepared; STG-04J approval remains blocked. STG-05 remote bootstrap NO-GO.** No remote SQL writes, merge, deployment, provider changes or credentials in this package. This PR is documentation only; it does not modify either implementation stack.
+
+## STG-04J-B evidence update — 2026-12-03
+
+- #1214 head a6c9724: disposable run [47050649083](https://github.com/ValentinGanchevA1/general/actions/runs/47050649083), job 144061424560, SUCCESS; log explicitly reports analyticsDeletionWithoutSelect and dmMembershipUpdateRejoin true. Sonar Quality Gate passed at that observation. These are scoped SQL tests, not provider authorization.
+- Discovery fixture head 3a3da51: run [47050848172](https://github.com/ValentinGanchevA1/general/actions/runs/47050848172), job 144062100772, FAILED: event fixture omitted mandatory location_h3_r4. Corrected fixture supplies resolutions 4–10 with h3-js. New #1214 head 5c2c9c4c1b1f28668ec4b1daeb72455e26f7f778 awaits fresh CI. Viewer-specific authorization remains open.
+- #1217 shared Socket.IO helper refactor head 32ef27e9: [47050557966](https://github.com/ValentinGanchevA1/general/actions/runs/47050557966), job 144061127105 SUCCESS; 2 suites, 4 tests, 71 migrations, HTTP/socket marker true. Fresh Sonar result unavailable; do not treat duplication as closed. Existing realtime test suite needs separate execution evidence.
+- Combined rehearsal prepared on #1217 (no branch merge): copied identical ACL regression helper, executes baseline ACL checks before Gate 2.3C applies its narrower manifest, then Gate 2.3D. Final current head 4ca7be7037aeea4bececbfc4c09e8e61ce48380f. Independent Python SHA-256 recomputation compares committed Git blobs, filenames, sizes, per-file hashes, commit and ordered aggregate to Node manifest on same checkout; CI step added, successful output not yet observed. This is not integrated master acceptance. No digest asserted yet.
+- No remote SQL, merges, deployment, provider changes. STG-04J-B remains pending final fresh CI and Sonar. Remote bootstrap NO-GO.
