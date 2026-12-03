@@ -259,22 +259,26 @@ export class IdVerificationService {
 
     // Atomic conditional update: prevents double-process race between two admins.
     // Notification stays outside the transaction (side-effect convention).
+    // The final SELECT makes TypeORM return rows instead of the UPDATE result tuple.
     const result = await this.db.transaction(async (manager) => {
       const updated = await manager.query<{ id: string }[]>(
-        `UPDATE user_id_verifications
-         SET status = $1::id_verification_status,
-             reviewed_by = $2::uuid,
-             reviewed_at = now(),
-             rejection_reason = $3
-         WHERE user_id = $4::uuid
-           AND status = 'pending'::id_verification_status
-           AND id = (
-             SELECT id FROM user_id_verifications
-             WHERE user_id = $4::uuid AND status = 'pending'::id_verification_status
-             ORDER BY created_at DESC
-             LIMIT 1
-           )
-         RETURNING id`,
+        `WITH reviewed AS (
+           UPDATE user_id_verifications
+           SET status = $1::id_verification_status,
+               reviewed_by = $2::uuid,
+               reviewed_at = now(),
+               rejection_reason = $3
+           WHERE user_id = $4::uuid
+             AND status = 'pending'::id_verification_status
+             AND id = (
+               SELECT id FROM user_id_verifications
+               WHERE user_id = $4::uuid AND status = 'pending'::id_verification_status
+               ORDER BY created_at DESC
+               LIMIT 1
+             )
+           RETURNING id
+         )
+         SELECT id FROM reviewed`,
         [newStatus, adminId, rejectionReason, targetUserId],
       );
 
