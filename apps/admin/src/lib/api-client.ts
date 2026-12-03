@@ -26,7 +26,7 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 
 let refreshPromise: Promise<string | null> | null = null;
 
-async function refreshAccessToken(): Promise<string | null> {
+async function performRefresh(): Promise<string | null> {
   const refreshToken = getRefreshToken();
   if (!refreshToken) return null;
 
@@ -34,18 +34,28 @@ async function refreshAccessToken(): Promise<string | null> {
     const { data } = await axios.post<AuthTokens>(`${baseURL}/auth/refresh`, {
       refreshToken,
     });
+    // A logout or another login while refresh is pending must not restore the old session.
+    if (getRefreshToken() !== refreshToken) return null;
     const user = getStoredUser();
     if (user) {
       setSession(user, data);
     } else {
       localStorage.setItem('adminToken', data.accessToken);
       localStorage.setItem('adminRefreshToken', data.refreshToken);
+      window.dispatchEvent(new Event('admin:auth-changed'));
     }
     return data.accessToken;
   } catch {
-    clearSession();
+    if (getRefreshToken() === refreshToken) clearSession();
     return null;
   }
+}
+
+export function refreshAccessToken(): Promise<string | null> {
+  if (!refreshPromise) {
+    refreshPromise = performRefresh().finally(() => { refreshPromise = null; });
+  }
+  return refreshPromise;
 }
 
 apiClient.interceptors.response.use(
@@ -58,13 +68,7 @@ apiClient.interceptors.response.use(
     if (error.response?.status === 401 && original && !original._retry) {
       original._retry = true;
 
-      if (!refreshPromise) {
-        refreshPromise = refreshAccessToken().finally(() => {
-          refreshPromise = null;
-        });
-      }
-
-      const newToken = await refreshPromise;
+      const newToken = await refreshAccessToken();
       if (newToken) {
         original.headers.Authorization = `Bearer ${newToken}`;
         return apiClient(original);

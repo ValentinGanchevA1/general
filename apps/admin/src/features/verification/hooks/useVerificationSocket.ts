@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
 import type { ListPendingResponseDto, VerificationUpdatedEvent } from '@g88/shared';
-import { getAccessToken } from '@/lib/auth-storage';
+import { AUTH_CHANGED_EVENT, getAccessToken } from '@/lib/auth-storage';
+import { refreshAccessToken } from '@/lib/api-client';
 import { pendingVerificationsPrefix } from '../query-keys';
 
 /**
@@ -35,7 +36,7 @@ export function useVerificationSocket() {
   const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
-    const token = getAccessToken();
+    let token = getAccessToken();
     if (!token) {
       setIsConnected(false);
       return;
@@ -51,13 +52,48 @@ export function useVerificationSocket() {
       transports: ['websocket'],
     });
 
-    socket.on('connect', () => setIsConnected(true));
-    socket.on('disconnect', () => setIsConnected(false));
+    let disposed = false;
+    let recovering = false;
+    let recoveryAttempted = false;
+    const syncAuth = (): void => {
+      const next = getAccessToken();
+      if (disposed || next === token) return;
+      token = next;
+      socket.disconnect();
+      setIsConnected(false);
+      if (next) {
+        socket.auth = { token: next };
+        socket.connect();
+      }
+    };
+    const recover = async (): Promise<void> => {
+      if (disposed || recovering || recoveryAttempted || !getAccessToken()) return;
+      recoveryAttempted = true;
+      recovering = true;
+      try {
+        const next = await refreshAccessToken();
+        if (!disposed && next && next === getAccessToken()) syncAuth();
+      } finally {
+        recovering = false;
+      }
+    };
+    window.addEventListener(AUTH_CHANGED_EVENT, syncAuth);
+    window.addEventListener('storage', syncAuth);
+    socket.on('connect', () => {
+      recoveryAttempted = false;
+      setIsConnected(true);
+      void queryClient.invalidateQueries({ queryKey: [...pendingVerificationsPrefix] });
+    });
+    socket.on('disconnect', reason => {
+      setIsConnected(false);
+      if (reason === 'io server disconnect') void recover();
+    });
     socket.on('connect_error', (err) => {
       if (import.meta.env.DEV) {
         console.warn('[admin-ws] connect_error', err.message, 'url=', url);
       }
       setIsConnected(false);
+      if (!socket.active) void recover();
     });
 
     socket.on('verification:updated', (data: VerificationUpdatedEvent) => {
@@ -88,6 +124,9 @@ export function useVerificationSocket() {
     });
 
     return () => {
+      disposed = true;
+      window.removeEventListener(AUTH_CHANGED_EVENT, syncAuth);
+      window.removeEventListener('storage', syncAuth);
       socket.disconnect();
     };
   }, [queryClient]);
