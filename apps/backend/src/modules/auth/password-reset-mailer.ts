@@ -100,7 +100,7 @@ export class PasswordResetMailer implements OnModuleInit {
     return Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString('utf8');
   }
 
-  async send(email: string, resetCode: string): Promise<void> {
+  async send(email: string, resetCode: string, purpose: 'password-reset' | 'account-deletion' = 'password-reset'): Promise<void> {
     this.assertConfigured();
     const signal = AbortSignal.timeout(10_000);
     let response: Response;
@@ -113,8 +113,8 @@ export class PasswordResetMailer implements OnModuleInit {
         body: JSON.stringify({
           personalizations: [{ to: [{ email }] }],
           from: { email: process.env.SENDGRID_FROM_EMAIL!, name: 'NEXUS' },
-          subject: 'Reset your NEXUS password',
-          content: [{ type: 'text/plain', value: `Your NEXUS password reset code is ${resetCode}.\n\nReturn to NEXUS and enter this code with your new password. It expires 15 minutes after your request. Only the latest code works. Never share it.\n\nIf you did not request this, ignore this email. Your password has not changed.` }],
+          subject: purpose === 'account-deletion' ? 'Confirm NEXUS account deletion' : 'Reset your NEXUS password',
+          content: [{ type: 'text/plain', value: purpose === 'account-deletion' ? `Your NEXUS account deletion code is ${resetCode}. It expires in 5 minutes. Enter it only if you intend to permanently delete your account. Never share it. If you did not request deletion, ignore this email.` : `Your NEXUS password reset code is ${resetCode}.\n\nReturn to NEXUS and enter this code with your new password. It expires 15 minutes after your request. Only the latest code works. Never share it.\n\nIf you did not request this, ignore this email. Your password has not changed.` }],
           tracking_settings: { click_tracking: { enable: false }, open_tracking: { enable: false } },
         }),
       });
