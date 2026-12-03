@@ -124,7 +124,20 @@ async function verifyRuntimeAclExpansion(owner, runtime) {
       const b = await fixtureUser(runtime);
       const conversation = await verifyDm(runtime,a,b);
       await verifyLocation(runtime,conversation,a);
-      await runtime.query("SELECT id FROM public.v_discoverable_entity WHERE public.g88_slugify(meta->>'title')=$1",['qa-topic']);
+      const title = 'QA Topic ' + randomUUID();
+      const {rows:[event]} = await runtime.query(
+        "INSERT INTO public.events (host_id,title,starts_at,location) VALUES ($1,$2,NOW()+interval '1 hour',ST_SetSRID(ST_MakePoint(0,0),4326)::geography) RETURNING id",
+        [a,title],
+      );
+      const slug = title.toLowerCase().replaceAll(' ','-');
+      const matches = await runtime.query(
+        "SELECT id,kind FROM public.v_discoverable_entity WHERE public.g88_slugify(meta->>'title')=$1",[slug],
+      );
+      assert.deepEqual(matches.rows,[{id:event.id,kind:'event'}]);
+      await runtime.query('UPDATE public.events SET deleted_at=NOW() WHERE id=$1',[event.id]);
+      assert.equal((await runtime.query(
+        'SELECT id FROM public.v_discoverable_entity WHERE id=$1',[event.id],
+      )).rowCount,0);
     } finally {
       await runtime.query('ROLLBACK');
     }
@@ -150,7 +163,7 @@ async function verifyRuntimeAclExpansion(owner, runtime) {
   assert.equal(acl.unexpected,0);
   process.stdout.write(JSON.stringify({
     liveLocationLifecycle:true,dmMembershipTrigger:true,analyticsDeletionTriggerRollback:true,analyticsDeletionWithoutSelect:true,dmMembershipUpdateRejoin:true,
-    discoveryRoutineAllowed:true,negativeRuntimeChecks:8,apiRoleGrantsDenied:true,
+    discoveryRoutineAllowed:true,discoverySyntheticFixture:true,negativeRuntimeChecks:8,apiRoleGrantsDenied:true,
     disposition:'DISPOSABLE_ACL_EXPANSION_ONLY_NOT_REMOTE_AUTHORIZATION',
   },null,2)+'\n');
 }
