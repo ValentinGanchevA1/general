@@ -133,6 +133,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const login=await request<LoginResponse>('POST','/auth/login',200,undefined,{email:emailA,password});
     expect(login.user.id).toBe(a.user.id);
     const at=login.tokens.accessToken,bt=b.tokens.accessToken,ct=outsider.tokens.accessToken;
+    await expect(db.query("UPDATE users SET verification_level='id' WHERE id=$1",[a.user.id]))
+      .rejects.toMatchObject({code:'42501'});
     await request('POST','/reports',201,ct,{targetType:'user',targetId:b.user.id,reason:'spam'});
     await request('POST','/reports',201,ct,{targetType:'user',targetId:b.user.id,reason:'child_safety'});
     await request('GET','/admin/content-reports',403,ct);
@@ -201,7 +203,11 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
     const moderator=await moderation.get();
-    const [verification]=await moderator.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status,reviewed_by) VALUES($1,'qa-fixture','qa-fixture','verified',$2) RETURNING id",[b.user.id,a.user.id]);
+    const [verification]=await moderator.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status) VALUES($1,'qa-fixture','qa-fixture','pending') RETURNING id",[b.user.id]);
+    const decisionPath='/admin/verifications/pending/'+b.user.id+'/decide';
+    await request('POST',decisionPath,403,ct,{decision:'approved'});
+    expect(await request('POST',decisionPath,201,at,{decision:'approved'}))
+      .toEqual({status:'verified',verificationId:verification!.id});
     // Chat records analytics asynchronously using the real HMAC subject.
     // Wait for that specific event and reuse the canonical subject, not a
     // competing synthetic primary key. Also exercise the actual ingest API.
@@ -240,6 +246,14 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
     expect(await moderator.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id]))
       .toEqual([{reviewed_by:a.user.id}]);
+    await request('DELETE','/users/me',500,at,{confirm:'DELETE',password});
+    expect(await cleanup.query('SELECT user_id FROM account_cleanup.jobs WHERE user_id=$1',[a.user.id])).toEqual([]);
+    expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toEqual([{id:a.user.id}]);
+    expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
+    expect(await moderator.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id]))
+      .toEqual([{reviewed_by:a.user.id}]);
+    expect((await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).length).toBeGreaterThan(0);
+    expect(mediaCleanup).not.toHaveBeenCalled();
     await request('DELETE','/users/me',204,at,{confirm:'DELETE',password});
     expect(mediaCleanup).not.toHaveBeenCalled();
     expect((await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).length).toBe(0);

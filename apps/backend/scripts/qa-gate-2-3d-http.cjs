@@ -33,6 +33,22 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     await owner.query(readFileSync(join(__dirname, '../proposed-migrations', file), 'utf8'));
   }
   await admin.query('REVOKE CREATE ON DATABASE nexa_qa_bootstrap FROM nexus_staging_migrator');
+  // Sequence increments survive rollback, so the first real enqueue fails exactly once.
+  await owner.query(`
+    CREATE SEQUENCE account_cleanup.qa_enqueue_attempt;
+    GRANT USAGE ON SEQUENCE account_cleanup.qa_enqueue_attempt TO nexus_staging_deletion_worker;
+    CREATE FUNCTION account_cleanup.qa_fail_first_enqueue() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+    BEGIN
+      IF nextval('account_cleanup.qa_enqueue_attempt') = 1 THEN
+        RAISE EXCEPTION 'Disposable enqueue failure';
+      END IF;
+      RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER qa_fail_first_enqueue BEFORE INSERT ON account_cleanup.jobs
+      FOR EACH ROW EXECUTE FUNCTION account_cleanup.qa_fail_first_enqueue();
+  `);
   const db=(user,password)=>'postgresql://'+user+':'+password+'@127.0.0.1:5432/nexa_qa_bootstrap';
   // Whitelist environment: no inherited provider/production secrets or endpoints.
   const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',

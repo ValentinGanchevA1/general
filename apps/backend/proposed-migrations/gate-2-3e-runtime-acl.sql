@@ -33,7 +33,7 @@ GRANT SELECT (id, reporter_id, target_type, target_id, reason, status, created_a
   ON public.content_abuse_reports TO nexus_staging_moderation;
 GRANT SELECT (id, author_id, caption, media_url, deleted_at), UPDATE (deleted_at)
   ON public.stories TO nexus_staging_moderation;
-GRANT SELECT (id, display_name), UPDATE (id_verification_status, id_verified_at, verification_level, updated_at)
+GRANT SELECT (id, display_name, id_verified_at, verification_level), UPDATE (id_verification_status, id_verified_at, verification_level, updated_at)
   ON public.users TO nexus_staging_moderation;
 GRANT SELECT (id, review_id, reason, created_at) ON public.event_review_reports TO nexus_staging_moderation;
 GRANT SELECT (id, event_id, hidden_at), UPDATE (hidden_at) ON public.event_reviews TO nexus_staging_moderation;
