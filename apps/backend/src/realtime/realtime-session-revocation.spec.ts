@@ -251,3 +251,163 @@ describe('RealtimeGateway — outbound authorization regressions', () => {
     expect(h.to).not.toHaveBeenCalled();
   });
 });
+
+describe('RealtimeGateway — presence, chat and notification privacy', () => {
+  const subject = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const peer = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const revoked = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const conversationId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  type Client = Parameters<RealtimeGateway['onChatSend']>[0];
+  function setup() {
+    const room = 'convo:' + conversationId;
+    const client = {
+      id: 'socket-1', data: { userId: subject, rooms: new Set<string>([room]), friendPresenceAnnounced: false },
+      rooms: new Set<string>([room]), join: jest.fn().mockResolvedValue(undefined),
+      leave: jest.fn().mockResolvedValue(undefined), disconnect: jest.fn(),
+    };
+    const emit = jest.fn();
+    const to = jest.fn().mockReturnValue({ emit });
+    const fetchSockets = jest.fn().mockResolvedValue([]);
+    const inRoom = jest.fn().mockReturnValue({ fetchSockets });
+    const getRecipientIds = jest.fn().mockResolvedValue([subject, peer]);
+    const notifyMessageFrom = jest.fn().mockResolvedValue(undefined);
+    const friendsSeeOnlineStatus = jest.fn().mockResolvedValue(false);
+    const listFriendIds = jest.fn().mockResolvedValue([peer]);
+    const markOffline = jest.fn().mockResolvedValue(undefined);
+    const clear = jest.fn();
+    const heartbeat = jest.fn().mockResolvedValue({ cellId: 'new', prevCellId: 'old', lat: 43.213456, lng: 27.934567 });
+    const publishHeartbeat = jest.fn().mockResolvedValue(undefined);
+    const message = { conversationId, body: 'fixture' };
+    const persist = jest.fn().mockResolvedValue(message);
+    const increment = jest.fn().mockResolvedValue(undefined);
+    const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
+    Object.assign(gateway, { server: { to, in: inRoom }, chatRealtimeAccess: { getRecipientIds },
+      notifications: { notifyMessageFrom }, friends: { friendsSeeOnlineStatus, listFriendIds },
+      presence: { markOffline, heartbeat }, discoveryPresence: { clear, publishHeartbeat },
+      chat: { persist }, challenges: { increment }, logger: { error: jest.fn(), warn: jest.fn(), log: jest.fn() } });
+    return { gateway, client, socket: client as unknown as Client, room, emit, to, fetchSockets, inRoom,
+      getRecipientIds, notifyMessageFrom, friendsSeeOnlineStatus, listFriendIds, markOffline, clear, heartbeat,
+      publishHeartbeat, message, persist, increment };
+  }
+
+  it('does not announce online presence when the user opted out', async () => {
+    const h = setup();
+    const notify = (h.gateway as unknown as { notifyFriendsPresence(id: string, online: boolean): Promise<void> }).notifyFriendsPresence.bind(h.gateway);
+    await notify(subject, true);
+    expect(h.friendsSeeOnlineStatus).toHaveBeenCalledWith(subject);
+    expect(h.listFriendIds).not.toHaveBeenCalled();
+    expect(h.to).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the friend privacy lookup fails', async () => {
+    const h = setup();
+    h.friendsSeeOnlineStatus.mockRejectedValueOnce(new Error('privacy lookup failed'));
+    const notify = (h.gateway as unknown as { notifyFriendsPresence(id: string, online: boolean): Promise<void> }).notifyFriendsPresence.bind(h.gateway);
+    await notify(subject, true);
+    expect(h.to).not.toHaveBeenCalled();
+    expect(h.listFriendIds).not.toHaveBeenCalled();
+  });
+
+  it('announces allowed presence only to returned friend IDs', async () => {
+    const h = setup();
+    h.friendsSeeOnlineStatus.mockResolvedValueOnce(true);
+    const notify = (h.gateway as unknown as { notifyFriendsPresence(id: string, online: boolean): Promise<void> }).notifyFriendsPresence.bind(h.gateway);
+    await notify(subject, true);
+    expect(h.to.mock.calls).toEqual([['user:' + peer]]);
+    expect(h.emit).toHaveBeenCalledWith('friend:presence', { userId: subject, online: true });
+  });
+
+  it('publishes approximate cell deltas and removes old cell subscriptions', async () => {
+    const h = setup();
+    h.client.data.rooms.add('cell:old');
+    const payload = { location: { lat: 43.213456, lng: 27.934567 } } as Parameters<RealtimeGateway['onPresenceUpdate']>[1];
+    expect(await h.gateway.onPresenceUpdate(h.socket, payload)).toMatchObject({ ok: true, data: { cellId: 'new' } });
+    expect(h.client.leave).toHaveBeenCalledWith('cell:old');
+    expect(h.client.data.rooms.has('cell:old')).toBe(false);
+    expect(h.client.data.rooms.has('cell:new')).toBe(true);
+    expect(h.client.data.rooms.has(h.room)).toBe(true);
+    expect(h.emit).toHaveBeenCalledWith('presence:delta', { cellId: 'old', added: [], removed: [subject] });
+    const added = h.emit.mock.calls.find((args) => args[0] === 'presence:delta' && args[1].cellId === 'new')?.[1].added;
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ userId: subject });
+    expect(added[0]).not.toMatchObject({ lat: 43.213456, lng: 27.934567 });
+  });
+
+  it('does not emit presence when heartbeat fails', async () => {
+    const h = setup();
+    h.heartbeat.mockRejectedValueOnce(new Error('heartbeat unavailable'));
+    const payload = { location: { lat: 43.2, lng: 27.9 } } as Parameters<RealtimeGateway['onPresenceUpdate']>[1];
+    expect(await h.gateway.onPresenceUpdate(h.socket, payload)).toMatchObject({ ok: false, code: 'presence.failed' });
+    expect(h.to).not.toHaveBeenCalled();
+    expect(h.publishHeartbeat).not.toHaveBeenCalled();
+  });
+
+  it('rejects chat before persistence without the conversation subscription', async () => {
+    const h = setup();
+    h.client.rooms.clear();
+    expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture' })).toMatchObject({ ok: false, code: 'chat.forbidden' });
+    expect(h.persist).not.toHaveBeenCalled();
+    expect(h.to).not.toHaveBeenCalled();
+  });
+
+  it('delivers persisted chat only to fresh recipients and never to stale conversation rooms', async () => {
+    const h = setup();
+    h.getRecipientIds.mockResolvedValueOnce([peer]).mockResolvedValueOnce([]);
+    expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture' })).toMatchObject({ ok: true });
+    expect(h.persist).toHaveBeenCalledWith(conversationId, subject, 'fixture');
+    expect(h.to.mock.calls).toEqual([['user:' + peer]]);
+    expect(h.emit).toHaveBeenCalledWith('chat:message', h.message);
+    expect(h.notifyMessageFrom).not.toHaveBeenCalled();
+  });
+
+  it('does not fall back to chat broadcast or push on failed recipient lookup', async () => {
+    const h = setup();
+    h.getRecipientIds.mockRejectedValueOnce(new Error('recipient lookup failed'));
+    expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture' })).toMatchObject({ ok: false });
+    expect(h.to).not.toHaveBeenCalled();
+    expect(h.notifyMessageFrom).not.toHaveBeenCalled();
+  });
+
+  it('notifies only authorized offline peers, never sender, online peer or revoked peer', async () => {
+    const h = setup();
+    const offline = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    h.getRecipientIds.mockResolvedValueOnce([subject, peer, offline]);
+    h.fetchSockets.mockResolvedValueOnce([{ id: 'online-socket' }]).mockResolvedValueOnce([]);
+    const push = (h.gateway as unknown as { pushToOfflineParticipants(id: string, sender: string, body: string, dmOnly?: boolean): Promise<void> }).pushToOfflineParticipants.bind(h.gateway);
+    await push(conversationId, subject, 'fixture', true);
+    expect(h.getRecipientIds).toHaveBeenCalledWith(conversationId, true);
+    expect(h.inRoom.mock.calls).toEqual([['user:' + peer], ['user:' + offline]]);
+    expect(h.notifyMessageFrom.mock.calls).toEqual([[offline, subject, 'fixture', conversationId]]);
+    expect(h.notifyMessageFrom).not.toHaveBeenCalledWith(revoked, subject, 'fixture', conversationId);
+  });
+
+  it('suppresses offline notification on recipient or cluster presence lookup failure', async () => {
+    const h = setup();
+    const push = (h.gateway as unknown as { pushToOfflineParticipants(id: string, sender: string, body: string): Promise<void> }).pushToOfflineParticipants.bind(h.gateway);
+    h.getRecipientIds.mockRejectedValueOnce(new Error('authorization unavailable'));
+    await push(conversationId, subject, 'fixture');
+    expect(h.inRoom).not.toHaveBeenCalled();
+    h.fetchSockets.mockRejectedValueOnce(new Error('cluster unavailable'));
+    await push(conversationId, subject, 'fixture');
+    expect(h.notifyMessageFrom).not.toHaveBeenCalled();
+  });
+
+  it('keeps presence when another socket is connected or cluster presence is unknown', async () => {
+    const h = setup();
+    h.fetchSockets.mockResolvedValueOnce([{ id: 'other-socket' }]).mockRejectedValueOnce(new Error('cluster unavailable'));
+    await h.gateway.handleDisconnect(h.socket);
+    await h.gateway.handleDisconnect(h.socket);
+    expect(h.markOffline).not.toHaveBeenCalled();
+    expect(h.clear).not.toHaveBeenCalled();
+    expect(h.to).not.toHaveBeenCalled();
+  });
+
+  it('clears presence only after the last socket and suppresses unannounced friend status', async () => {
+    const h = setup();
+    h.fetchSockets.mockResolvedValueOnce([{ id: h.client.id }]);
+    await h.gateway.handleDisconnect(h.socket);
+    expect(h.markOffline).toHaveBeenCalledWith(subject);
+    expect(h.clear).toHaveBeenCalledWith(subject);
+    expect(h.to).not.toHaveBeenCalled();
+  });
+});
