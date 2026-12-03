@@ -140,16 +140,17 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     return { app: nodeApp, url, gateway: nodeApp.get(RealtimeGateway), blocks: nodeApp.get(BlocksService) };
   }
 
-  async function createNodeWithRedisSubscriber(channel: string) {
+  async function createNodeWithRedisClients(channel: string) {
     const duplicate = jest.spyOn(Redis.prototype, 'duplicate');
     try {
       const node = await createNode(channel);
+      const publisher = duplicate.mock.contexts[0];
       const subscriber = duplicate.mock.results[0]?.value;
-      if (!(subscriber instanceof Redis)) {
+      if (!(publisher instanceof Redis) || !(subscriber instanceof Redis)) {
         await node.app.close();
-        throw new Error('Expected the Socket.IO adapter to create a Redis subscriber');
+        throw new Error('Expected the Socket.IO adapter to create dedicated Redis clients');
       }
-      return { ...node, subscriber };
+      return { ...node, publisher, subscriber };
     } finally {
       duplicate.mockRestore();
     }
@@ -416,7 +417,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     const channel = 'nexus-qa-socket-' + randomUUID();
     const first = await createNode(channel);
     try {
-      const second = await createNodeWithRedisSubscriber(channel);
+      const second = await createNodeWithRedisClients(channel);
       const sharer = new SocketIoWireClient(second.url);
       const peer = new SocketIoWireClient(second.url);
       const room = `convo:${conversationId}`;
@@ -466,18 +467,36 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
           await Promise.all([sharer.close(), peer.close()]);
           await sleep(50);
         } finally {
-          // Restore the subscriber before the adapter unsubscribes during shutdown.
-          try {
-            if (second.subscriber.status === 'end') await second.subscriber.connect();
-          } finally {
-            await second.app.close();
-          }
+          await second.app.close();
         }
       }
     } finally {
       blocked = false;
       await first.app.close();
     }
+  });
+
+  clusterTest('closes the NestJS node with an active socket while both Redis clients are offline', async () => {
+    const node = await createNodeWithRedisClients('nexus-qa-socket-' + randomUUID());
+    const client = new SocketIoWireClient(node.url);
+    const presence = node.app.get(PresenceService);
+    try {
+      await client.connect(peerId);
+      await expect(roomUserIds(node.gateway, `user:${peerId}`)).resolves.toEqual([peerId]);
+
+      const clients = [node.publisher, node.subscriber];
+      const disconnected = Promise.all(clients.map(redis => once(redis, 'end')));
+      for (const redis of clients) redis.disconnect();
+      await disconnected;
+    } finally {
+      try {
+        await node.app.close();
+      } finally {
+        await client.close();
+      }
+    }
+
+    expect(presence.markOffline).not.toHaveBeenCalled();
   });
 
 });

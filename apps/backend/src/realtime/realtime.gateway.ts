@@ -212,7 +212,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   async handleDisconnect(client: G88Socket): Promise<void> {
     const userId = client.data.userId;
     if (!userId) return;
-    const remaining = await this.server.in(this.userRoom(userId)).fetchSockets();
+    const remaining = await this.server.in(this.userRoom(userId)).fetchSockets().catch(() => {
+      // Presence expires by TTL when the cluster cannot confirm that this was the last socket.
+      this.logger.warn('Socket.IO could not check cluster presence during disconnect');
+      return undefined;
+    });
+    if (!remaining) return;
     const others = remaining.filter((s) => s.id !== client.id);
     if (others.length === 0) {
       await this.presence.markOffline(userId);

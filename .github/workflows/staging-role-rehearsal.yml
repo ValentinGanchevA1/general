@@ -10,6 +10,8 @@ on:
       - 'packages/shared/src/api.ts'
       - 'apps/backend/src/realtime/socket-io-wire-test-client.ts'
       - 'apps/backend/src/realtime/realtime.gateway.socket-integration.spec.ts'
+      - 'apps/backend/src/realtime/realtime.gateway.ts'
+      - 'apps/backend/src/realtime/redis-io.adapter.ts'
       - 'apps/backend/src/qa-gate-2-3d.integration.spec.ts'
       - 'apps/backend/scripts/qa-staging-runtime-matrix.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-extension.cjs'
