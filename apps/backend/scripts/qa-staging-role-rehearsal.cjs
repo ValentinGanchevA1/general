@@ -12,6 +12,7 @@ const { verifyRuntimeExtension } = require('./qa-staging-runtime-extension.cjs')
 const { verifyDeletionOutbox } = require('./qa-staging-deletion-outbox.cjs');
 
 const assert = require('node:assert/strict');
+const { verifyAccountCleanup } = require('./qa-account-cleanup-recovery.cjs');
 const { verifyMigrationBytes, verifyGate23c } = require('./qa-gate-2-3c-runtime.cjs');
 const { verifyRuntimeAclExpansion } = require('./qa-staging-runtime-acl-expansion.cjs');
 const { verifyGate23d } = require('./qa-gate-2-3d-http.cjs');
@@ -226,6 +227,7 @@ async function verifyIndependentLogins(admin) {
     for (const [label, verify] of [
       ['runtime ACL expansion', () => verifyRuntimeAclExpansion(migrator, runtime)],
       ['Gate 2.3C restricted SQL', () => verifyGate23c(admin, migrator, runtime, fixtureConnection)],
+      ['Application cleanup recovery', () => verifyAccountCleanup(admin, migrator, runtime)],
       ['Gate 2.3D restricted HTTP and Socket.IO', () => verifyGate23d(admin, migrator, runtimePassword)],
     ]) {
       try {
