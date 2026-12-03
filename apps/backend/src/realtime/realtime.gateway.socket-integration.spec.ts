@@ -2,7 +2,9 @@ import type { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
+import Redis from 'ioredis';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 
 import type { AckResult, EventPollDelta, LocationShareUpdateEvent } from '@g88/shared';
@@ -136,6 +138,21 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     }
     const url = `ws://127.0.0.1:${address.port}/socket.io/?EIO=4&transport=websocket`;
     return { app: nodeApp, url, gateway: nodeApp.get(RealtimeGateway), blocks: nodeApp.get(BlocksService) };
+  }
+
+  async function createNodeWithRedisSubscriber(channel: string) {
+    const duplicate = jest.spyOn(Redis.prototype, 'duplicate');
+    try {
+      const node = await createNode(channel);
+      const subscriber = duplicate.mock.results[0]?.value;
+      if (!(subscriber instanceof Redis)) {
+        await node.app.close();
+        throw new Error('Expected the Socket.IO adapter to create a Redis subscriber');
+      }
+      return { ...node, subscriber };
+    } finally {
+      duplicate.mockRestore();
+    }
   }
 
   beforeAll(async () => {
@@ -379,6 +396,66 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
           .resolves.toEqual({ ok: true, data: { updatedAt } });
         await sleep(100);
         expect(updates).toHaveLength(1);
+      } finally {
+        unsubscribe();
+        try {
+          await Promise.all([sharer.close(), peer.close()]);
+          await sleep(50);
+        } finally {
+          await second.app.close();
+        }
+      }
+    } finally {
+      blocked = false;
+      await first.app.close();
+    }
+  });
+
+  clusterTest('withholds location and removes stale membership on rejoin when Redis misses a block eviction', async () => {
+    blocked = false;
+    const channel = 'nexus-qa-socket-' + randomUUID();
+    const first = await createNode(channel);
+    try {
+      const second = await createNodeWithRedisSubscriber(channel);
+      const sharer = new SocketIoWireClient(second.url);
+      const peer = new SocketIoWireClient(second.url);
+      const room = `convo:${conversationId}`;
+      const join = { conversationId };
+      const updates: LocationShareUpdateEvent[] = [];
+      const unsubscribe = peer.on<LocationShareUpdateEvent>('location:share:update', (update) => {
+        updates.push(update);
+      });
+      try {
+        await Promise.all([sharer.connect(sharerId), peer.connect(peerId)]);
+        for (const client of [sharer, peer]) {
+          await expect(client.emitWithAck<AckResult<{ joined: true }>>('conversation:join', join))
+            .resolves.toEqual({ ok: true, data: { joined: true } });
+        }
+        await expect(roomUserIds(first.gateway, room)).resolves.toEqual([sharerId, peerId]);
+
+        const subscriberEnded = once(second.subscriber, 'end');
+        second.subscriber.disconnect();
+        await subscriberEnded;
+        await first.blocks.block(peerId, sharerId);
+
+        const localUserIds = async () => (await second.gateway.server.local.in(room).fetchSockets())
+          .map(socket => socket.data.userId).sort();
+        await expect(localUserIds()).resolves.toEqual([sharerId, peerId]);
+        await expect(sharer.emitWithAck<AckResult<{ updatedAt: string }>>('location:share:update', {
+          sessionId,
+          location,
+        })).resolves.toEqual({ ok: true, data: { updatedAt } });
+
+        // A direct local test message proves the peer can still receive packets.
+        // Its arrival also lets us check the earlier update without a fixed wait.
+        const marker = { sessionId: randomUUID(), conversationId, location, updatedAt };
+        second.gateway.server.local.to(`user:${peerId}`).emit('location:share:update', marker);
+        await waitFor(async () => updates.some(update => update.sessionId === marker.sessionId));
+        expect(updates).toEqual([marker]);
+
+        await expect(peer.emitWithAck<AckResult<{ joined: true }>>('conversation:join', join))
+          .resolves.toMatchObject({ ok: false, code: 'chat.forbidden' });
+        await expect(localUserIds()).resolves.toEqual([sharerId]);
       } finally {
         unsubscribe();
         try {
