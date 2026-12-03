@@ -863,7 +863,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     try {
       const recipients = await this.friends.listPresenceInvalidationRecipients(userId);
       for (const recipient of recipients) {
-        this.server.to(this.userRoom(recipient)).emit('friend:presence:invalidated', { userId });
+        this.server.to(this.userRoom(recipient)).emit('friend:presence:invalidated');
       }
     } catch {
       this.logger.warn('Friend presence invalidation failed; clients must reconcile via REST');

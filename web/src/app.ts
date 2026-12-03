@@ -308,9 +308,9 @@ async function connectRealtime(): Promise<void> {
       onFriendRequest: () => scheduleConnectionsRefresh(),
       onFriendAccepted: () => scheduleConnectionsRefresh(),
       onFriendPresence: handleFriendPresence,
-      onFriendPresenceInvalidated: ({ userId }) => {
-        clearConnectionPresence(userId);
-        scheduleConnectionsRefresh();
+      onFriendPresenceInvalidated: () => {
+        clearConnectionPresence();
+        if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();
       },
       onWaveReceived: () => scheduleConnectionsRefresh(),
       onWaveMutual: () => scheduleConnectionsRefresh(),

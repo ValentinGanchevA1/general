@@ -297,7 +297,7 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     await invalidate(subject);
     expect(listPresenceInvalidationRecipients).toHaveBeenCalledWith(subject);
     expect(h.to.mock.calls).toEqual([['user:' + peer]]);
-    expect(h.emit).toHaveBeenCalledWith('friend:presence:invalidated', { userId: subject });
+    expect(h.emit.mock.calls).toEqual([['friend:presence:invalidated']]);
     h.emit.mockClear();
     listPresenceInvalidationRecipients.mockRejectedValueOnce(new Error('unavailable'));
     await invalidate(subject);

@@ -659,9 +659,11 @@ export class UsersService {
       const ageGate = req.visibility === 'public'
         ? ` AND ${effectiveDob} <= (CURRENT_DATE - INTERVAL '18 years')::date`
         : '';
-      const returning = req.visibility === 'public' || req.friendsSeeOnlineStatus !== undefined ? ' RETURNING id' : '';
+      const returnsId = req.visibility === 'public' || req.friendsSeeOnlineStatus !== undefined;
+      const updateSql = `UPDATE users SET ${setClauses.join(', ')}, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL${ageGate}`;
+      // SELECT around RETURNING yields rows consistently, unlike the driver-specific UPDATE tuple.
       const updated = await this.db.query<Array<{ id: string }>>(
-        `UPDATE users SET ${setClauses.join(', ')}, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL${ageGate}${returning}`,
+        returnsId ? `WITH updated AS (${updateSql} RETURNING id) SELECT id FROM updated` : updateSql,
         params,
       );
       if (req.visibility === 'public' && updated.length === 0) {
@@ -670,7 +672,7 @@ export class UsersService {
           message: 'You must be at least 18 years old to enable public visibility.',
         });
       }
-      if (req.friendsSeeOnlineStatus !== undefined && updated.length > 0) {
+      if (req.friendsSeeOnlineStatus !== undefined && updated.some(row => row.id === userId)) {
         this.presencePrivacy?.notify(userId);
       }
     }

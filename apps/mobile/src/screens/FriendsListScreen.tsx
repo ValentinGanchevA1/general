@@ -135,17 +135,24 @@ export function FriendsListScreen(): React.JSX.Element {
     const unsubPresence = on('friend:presence', (e) =>
       dispatch(friendOnlineChanged({ userId: e.userId, online: e.online })),
     );
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     const unsubInvalidation = on('friend:presence:invalidated', () => {
       dispatch(invalidateFriendPresence());
-      if (focused && AppState.currentState === 'active') load(tab);
+      if (refreshTimer !== null) clearTimeout(refreshTimer);
+      if (focused && tab === 'friends' && firstPageOnly && AppState.currentState === 'active') {
+        refreshTimer = setTimeout(() => {
+          if (AppState.currentState === 'active') load(tab);
+        }, 180);
+      }
     });
     const unsubRequest = on('friend:request', (e) => dispatch(pendingCountSet(e.pendingCount)));
     return () => {
       unsubPresence();
       unsubInvalidation();
       unsubRequest();
+      if (refreshTimer !== null) clearTimeout(refreshTimer);
     };
-  }, [on, dispatch, focused, load, tab]);
+  }, [on, dispatch, focused, load, tab, firstPageOnly]);
 
   useEffect(() => () => { dispatch(invalidateFriendPresence()); }, [dispatch]);
 

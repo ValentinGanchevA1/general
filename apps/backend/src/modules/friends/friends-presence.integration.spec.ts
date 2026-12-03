@@ -4,6 +4,10 @@ import type { BlocksService } from '../blocks/blocks.service';
 import type { PresenceService } from '../presence/presence.service';
 import type { FriendsNotifyService } from './friends-notify.service';
 import { FriendsService } from './friends.service';
+import { UsersService } from '../users/users.service';
+import { PresencePrivacyNotifier } from '../auth/presence-privacy-notifier';
+import type { MessagingService } from '../messaging/messaging.service';
+import type { S3Service } from '../../common/s3.service';
 
 const enabled = process.env.NEXUS_DISPOSABLE_FRIENDS_PRESENCE === '1';
 const suite = enabled ? describe : describe.skip;
@@ -44,7 +48,8 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       CREATE TABLE users (
         id uuid PRIMARY KEY,
         deleted_at timestamptz,
-        friends_see_online_status boolean
+        friends_see_online_status boolean,
+        updated_at timestamptz NOT NULL DEFAULT NOW()
       );
       CREATE TABLE friendships (
         user_low_id uuid NOT NULL REFERENCES users(id),
@@ -92,6 +97,36 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
     await db.query('UPDATE users SET deleted_at=NOW() WHERE id=$1', [subject]);
     expect(await service.friendsSeeOnlineStatus(subject)).toBe(false);
     expect(await recipients()).toEqual([]);
+  });
+
+  it('publishes the committed profile update only for an existing live row', async () => {
+    const notifier = new PresencePrivacyNotifier();
+    const users = new UsersService(db, {} as PresenceService, {} as MessagingService, {} as S3Service,
+      {} as BlocksService, undefined, undefined, undefined, notifier);
+    jest.spyOn(users, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
+    const observations: Array<Promise<string[]>> = [];
+    const notify = jest.fn((id: string) => { observations.push(service.listAuthorizedPresenceRecipients(id)); });
+    const unsubscribe = notifier.subscribe(notify);
+    try {
+      await users.updateProfile(subject, { friendsSeeOnlineStatus: false });
+      expect(notify.mock.calls).toEqual([[subject]]);
+      expect(await Promise.all(observations)).toEqual([[]]);
+      await users.updateProfile(randomUUID(), { friendsSeeOnlineStatus: false });
+      await db.query('UPDATE users SET deleted_at=NOW() WHERE id=$1', [subject]);
+      await users.updateProfile(subject, { friendsSeeOnlineStatus: true });
+      expect(notify).toHaveBeenCalledTimes(1);
+    } finally { unsubscribe(); }
+  });
+
+  it('keeps neutral invalidation eligible after opt-out without granting presence', async () => {
+    await db.query('UPDATE users SET friends_see_online_status=false WHERE id=$1', [subject]);
+    expect(await recipients()).toEqual([]);
+    expect(await service.listPresenceInvalidationRecipients(subject)).toEqual([low, high]);
+    await db.query('INSERT INTO user_blocks VALUES ($1,$2)', [low, subject]);
+    expect(await service.listPresenceInvalidationRecipients(subject)).toEqual([high]);
+    await db.query('UPDATE users SET deleted_at=NOW() WHERE id=$1', [high]);
+    expect(await service.listPresenceInvalidationRecipients(subject)).toEqual([]);
+    expect(await service.listPresenceInvalidationRecipients(randomUUID())).toEqual([]);
   });
 
   it('excludes deleted peers', async () => {
