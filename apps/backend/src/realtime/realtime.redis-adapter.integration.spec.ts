@@ -216,7 +216,13 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
       const http = createServer();
       const adapter = new RedisIoAdapter(http);
       await adapter.connectToRedis({ REDIS_HOST: '127.0.0.1', REDIS_PORT: String(useProxy ? proxyPort : 6379), SOCKET_IO_REDIS_CHANNEL_PREFIX: channelKey });
-      const io = adapter.createIOServer(0, { transports: ['websocket'] });
+      let io: ReturnType<RedisIoAdapter['createIOServer']>;
+      try {
+        io = adapter.createIOServer(0, { transports: ['websocket'] });
+      } catch (error) {
+        await adapter.disconnectRedis();
+        throw error;
+      }
       const namespace = io.of('/realtime') as SocketIoServer['sockets'];
       namespace.use((socket, next) => {
         admissions++;

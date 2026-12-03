@@ -75,15 +75,17 @@ export class RedisIoAdapter extends IoAdapter {
         key: channelKey,
         publishOnSpecificResponseChannel: true,
       });
-      this.adapterConstructor = (...args: Parameters<typeof factory>) => {
+      // Socket.IO invokes its adapter factory with new, so an arrow is not valid.
+      const owner = this;
+      this.adapterConstructor = function (...args: Parameters<typeof factory>) {
         const adapter = factory(...args);
         const broadcast = adapter.broadcast.bind(adapter);
         adapter.broadcast = (...packet: Parameters<typeof adapter.broadcast>) => {
-          if (this.isRedisReady()) broadcast(...packet);
+          if (owner.isRedisReady()) broadcast(...packet);
         };
         const broadcastWithAck = adapter.broadcastWithAck.bind(adapter);
         adapter.broadcastWithAck = (...args: Parameters<typeof adapter.broadcastWithAck>) => {
-          if (this.isRedisReady()) broadcastWithAck(...args);
+          if (owner.isRedisReady()) broadcastWithAck(...args);
           else args[2](0);
         };
         return adapter;
@@ -139,6 +141,11 @@ export class RedisIoAdapter extends IoAdapter {
     } finally {
       await this.closeRedisConnections();
     }
+  }
+
+  async disconnectRedis(): Promise<void> {
+    this.isolate();
+    await this.closeRedisConnections();
   }
 
   private async closeRedisConnections(): Promise<void> {
