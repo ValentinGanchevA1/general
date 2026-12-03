@@ -948,6 +948,75 @@
       "UPDATE": [
         "revoked_at"
       ]
+    },
+    "user_id_verifications": {
+      "SELECT": [
+        "id",
+        "user_id",
+        "status",
+        "selfie_url",
+        "id_front_url",
+        "id_back_url",
+        "created_at",
+        "reviewed_by",
+        "reviewed_at",
+        "rejection_reason",
+        "face_similarity",
+        "selfie_face_count",
+        "id_front_face_count",
+        "selfie_face_confidence",
+        "id_front_face_confidence",
+        "rekognition_status",
+        "rekognition_error",
+        "rekognition_at"
+      ],
+      "INSERT": [
+        "user_id",
+        "selfie_url",
+        "id_front_url",
+        "id_back_url",
+        "status",
+        "face_similarity",
+        "selfie_face_count",
+        "id_front_face_count",
+        "selfie_face_confidence",
+        "id_front_face_confidence",
+        "rekognition_status",
+        "rekognition_error",
+        "rekognition_at",
+        "reviewed_by"
+      ],
+      "UPDATE": [
+        "status",
+        "reviewed_by",
+        "reviewed_at",
+        "rejection_reason"
+      ]
+    },
+    "content_abuse_reports": {
+      "SELECT": [
+        "id",
+        "reporter_id",
+        "target_type",
+        "target_id",
+        "reason",
+        "status",
+        "created_at",
+        "reviewed_at"
+      ],
+      "INSERT": [
+        "reporter_id",
+        "target_type",
+        "target_id",
+        "reason"
+      ],
+      "UPDATE": [
+        "reason",
+        "status",
+        "reviewed_by",
+        "reviewed_at",
+        "review_note"
+      ]
     }
   },
   "held": [
