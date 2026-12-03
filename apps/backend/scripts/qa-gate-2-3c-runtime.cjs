@@ -286,7 +286,7 @@ async function verifyGate23c(admin,owner,runtime,connect) {
       'UPDATE public.users SET email=email WHERE false',
       'UPDATE public.users SET deleted_at=NOW() WHERE false',
       'INSERT INTO public.users(id) VALUES(gen_random_uuid())',
-      'SELECT reviewer_id FROM public.user_id_verifications',
+      'SELECT updated_at FROM public.user_id_verifications',
       'UPDATE public.user_id_verifications SET selfie_url=selfie_url WHERE false',
       'UPDATE public.user_id_verifications SET face_similarity=0 WHERE false',
       'INSERT INTO public.user_id_verifications(id) VALUES(gen_random_uuid())',
