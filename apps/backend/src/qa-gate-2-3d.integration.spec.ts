@@ -1,3 +1,4 @@
+import { RekognitionService } from './modules/id-verification/rekognition.service';
 import { purgeAccountPresence } from './modules/users/purge-account-presence';
 import { AccountCleanupQueue } from './modules/users/account-cleanup-queue';
 import { ModerationDatabase } from './config/moderation-database';
@@ -60,6 +61,12 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   let origin:string;
   const clients:SocketIoWireClient[]=[];
   const mediaCleanup=jest.fn(async(_userId:string)=>0);
+  const uploadVerification=jest.fn(async(id:string,kind:string)=>`verifications/${id}/${kind}.jpg`);
+  const analyzeVerification=jest.fn(async()=>({
+    status:'error',
+    faceSimilarity:null,selfieFaceCount:null,idFrontFaceCount:null,
+    selfieFaceConfidence:null,idFrontFaceConfidence:null,error:'fixture-outage',
+  }));
   beforeAll(async()=>{
     // Dynamic import after the guarded fixture environment has been checked.
     const {AppModule}=await import('./app.module');
@@ -75,7 +82,12 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await redis.ping();
     const moduleRef=await Test.createTestingModule({imports:[AppModule]})
       .overrideProvider(REDIS_CLIENT).useValue(redis)
-      .overrideProvider(S3Service).useValue({deleteUserObjects:mediaCleanup,mediaReadUrl:jest.fn(async(url:string)=>url)})
+      .overrideProvider(S3Service).useValue({
+        deleteUserObjects:mediaCleanup,mediaReadUrl:jest.fn(async(url:string)=>url),
+        uploadVerificationBuffer:uploadVerification,
+        verificationReadUrl:jest.fn(async(key:string)=>'https://mock.invalid/'+key),
+      })
+      .overrideProvider(RekognitionService).useValue({analyzeVerification})
       .compile();
     app=moduleRef.createNestApplication();
     app.setGlobalPrefix('api/v1');
@@ -204,11 +216,21 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
     const moderator=await moderation.get();
-    const [verification]=await moderator.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status) VALUES($1,'qa-fixture','qa-fixture','pending') RETURNING id",[b.user.id]);
+    const image=Buffer.from('synthetic image payload').toString('base64');
+    const pending=await request<{status:string;verificationId:string}>('POST','/verification/id/submit',201,bt,{
+      selfie:image,idFront:image,selfieContentType:'image/jpeg',idFrontContentType:'image/jpeg',
+    });
+    expect(pending.status).toBe('pending');
+    expect(pending.verificationId).toBeTruthy();
+    expect(uploadVerification).toHaveBeenCalledTimes(2);
+    expect(analyzeVerification).toHaveBeenCalledWith(image,image);
+    const verification={id:pending.verificationId};
+    const detail=await request<{rekognition:{status:string}}>('GET','/admin/verifications/pending/'+b.user.id,200,at);
+    expect(detail.rekognition.status).toBe('error');
     const decisionPath='/admin/verifications/pending/'+b.user.id+'/decide';
     await request('POST',decisionPath,403,ct,{decision:'approved'});
     expect(await request('POST',decisionPath,201,at,{decision:'approved'}))
-      .toEqual({status:'verified',verificationId:verification!.id});
+      .toEqual({status:'verified',verificationId:verification.id});
     // Chat records analytics asynchronously using the real HMAC subject.
     // Wait for that specific event and reuse the canonical subject, not a
     // competing synthetic primary key. Also exercise the actual ingest API.
@@ -245,13 +267,13 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(mediaCleanup).not.toHaveBeenCalled();
     await request('GET','/worlds',200,at);
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
-    expect(await moderator.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id]))
+    expect(await moderator.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification.id]))
       .toEqual([{reviewed_by:a.user.id}]);
     await request('DELETE','/users/me',500,at,{confirm:'DELETE',password});
     expect(await cleanup.query('SELECT user_id FROM account_cleanup.jobs WHERE user_id=$1',[a.user.id])).toEqual([]);
     expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toEqual([{id:a.user.id}]);
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
-    expect(await moderator.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id]))
+    expect(await moderator.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification.id]))
       .toEqual([{reviewed_by:a.user.id}]);
     expect((await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).length).toBeGreaterThan(0);
     expect(mediaCleanup).not.toHaveBeenCalled();
@@ -260,7 +282,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect((await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).length).toBe(0);
     expect((await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).length).toBe(1);
     expect((await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).length).toBe(0);
-    expect((await moderator.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification!.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
+    expect((await moderator.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
     expect((await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).length).toBe(0);
     expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(0);
     const state=()=>cleanup.query<Array<{user_id:string; attempts:number}>>(
