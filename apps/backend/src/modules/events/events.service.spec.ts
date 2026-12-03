@@ -426,6 +426,7 @@ describe('EventsService', () => {
       expect(runner.rollbackTransaction).not.toHaveBeenCalled();
       expect(runner.release).toHaveBeenCalledTimes(1);
       expect(realtime.emitEventPoll).toHaveBeenCalledTimes(1);
+      expect(runner.release.mock.invocationCallOrder[0]).toBeLessThan(realtime.emitEventPoll.mock.invocationCallOrder[0]!);
       assertRedactedWarning();
     });
 
@@ -479,6 +480,7 @@ describe('EventsService', () => {
       expect(runner.rollbackTransaction).not.toHaveBeenCalled();
       expect(runner.release).toHaveBeenCalledTimes(1);
       expect(realtime.emitEventQuestionUpvote).toHaveBeenCalledTimes(1);
+      expect(runner.release.mock.invocationCallOrder[0]).toBeLessThan(realtime.emitEventQuestionUpvote.mock.invocationCallOrder[0]!);
       assertRedactedWarning();
     });
   });
