@@ -141,3 +141,29 @@ Recovery: require verified restorable empty baseline or disposable replacement s
 - **Verified independent manifest**: actual CI JSON reports independentManifestVerified=true, checkout 2cfcdc13918353570c44698da0333f027c395965, migrationCount=71, manifestSha256=b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1. This supersedes the earlier unverified digest status for that checkout only; recompute on final candidate. Node/Python matched file metadata and per-file hashes. No remote authorization.
 - Source review of migration 0023 shows slugify truncates to 30 characters. The fixture used a longer title while expected slug did not truncate. This is the identified likely assertion failure (CI redacts assertion details; no direct assertion stack). #1214 correction commit 53467398f08d62c06a201c3850fa93111549403d uses a 29-character title. #1217 had independently advanced to c5ab5f23b22d3f0effdbd5095678d8c60d060168 with a 27-character title; left intact. Both preserve unique synthetic IDs and no migration/ACL changes. Retests [47051566397](https://github.com/ValentinGanchevA1/general/actions/runs/47051566397) and [47051462350](https://github.com/ValentinGanchevA1/general/actions/runs/47051462350) in progress at observation. #1217 latest Sonar comment PASS; #1214 fresh analysis pending. Helpers now differ in title generation; do not claim identical blobs.
 - STG-04J-B remains VALIDATION PENDING; earlier confirmed analytics/DM markers remain historical evidence. Review remaining Sonar findings and full CI including original realtime suite before approval. No merges, deployments, remote SQL writes or provider changes performed. Remote bootstrap NO-GO.
+
+## STG-04J-B final scoped acceptance — 2026-12-03
+
+This section supersedes earlier pending retest status; historical failures retained for traceability. **ACCEPTED for disposable regression scope only.**
+
+- #1214 head 53467398f08d62c06a201c3850fa93111549403d: all seven observed workflows SUCCESS (47051566362, 47051566608, 47051566492, 47051566397, 47051566378, 47051566335, 47051566389). [Rehearsal job 144064516879](https://github.com/ValentinGanchevA1/general/actions/runs/47051566397/job/144064516879) reports analyticsDeletionWithoutSelect=true, dmMembershipUpdateRejoin=true, discoverySyntheticFixture=true, migrationCount=71. Latest Sonar comment PASS, updated 06:39:35Z, two new issues, zero hotspots and duplication.
+- #1217 head c5ab5f23b22d3f0effdbd5095678d8c60d060168: sole observed workflow [47051462350, job 144064159550](https://github.com/ValentinGanchevA1/general/actions/runs/47051462350/job/144064159550) SUCCESS. Same three ACL markers true, 61 relation ACL checks, 71 migrations, two Jest suites/four tests passed, httpSocketTestsPassed=true. Latest Sonar comment PASS, updated 06:38:18Z, eight new issues, zero hotspots and duplication. Both Sonar comments report 0% measured new-code coverage. Original realtime suite separate execution and full master-target CI are not established for this stacked head.
+- Independent manifest verification succeeded again on actual CI checkout 4a1c7d2f20987105217967c0e7e648169d563fc2: independentManifestVerified=true, migrationCount=71, manifestSha256=b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1. Digest matches prior independent execution. Pin and recompute on eventual integrated candidate.
+- Both implementation PRs remain draft/unmerged; no remote SQL, deployments, provider changes or merge. This is not full provider ACL, durable external deletion, or release approval.
+
+## STG-04J-C — final approval preparation (OPEN / NO-GO)
+
+Current master observed c7e0d161f83b931ab573d4eb9832081cc180f447. The accepted disposable heads above are evidence references, not an integrated release candidate. Target remains NEXUS-STAGING project dvpgvchvackudnjyosag only. No live provider state refreshed in this step.
+
+| Gate | Required evidence | Status |
+|---|---|---|
+| C1 candidate integration | Review #1215/#1217 stack and #1214 overlap; select exact final SHA, complete master-target CI including original realtime suite, recompute manifest and combined rehearsal | OPEN |
+| C2 security findings | Classify remaining 2/8 Sonar findings; review final runtime column ACL, admin/worker boundaries, duplicate helper differences, provider routine/default/type grants, viewer and location authorization; document deletion durability/concurrency limitations and resolve blockers | OPEN |
+| C3 read-only provider preflight | Exact staging ref and verified TLS, empty inventory, role identity/ownership, effective ACL and Data API disabled evidence; verify extensions and managed schema boundaries | OPEN |
+| C4 service isolation | Independently attest staging-only DB/Redis TLS, distinct JWT, CORS and sandbox/no external side effects; auto-deploy remains off | OPEN |
+| C5 recovery | Disposable partial-migration failure rehearsal; restorable empty baseline or replacement plan, preserve tracker/logs, no blind rerun or production restore | OPEN |
+| C6 owner decision | Review exact ordered staging-only change set, roles, final SHA/digest, recovery, execution window and explicit authorization | NOT GRANTED |
+
+Proposed approval record (not authorization): target ref; exact integrated source SHA; manifest SHA-256; evidence links; reviewed role/ACL change-set reference; provider preflight timestamp; recovery evidence and stop conditions; owner decision/date. All fields except historical target and digest evidence remain pending final review. No executable remote change set is approved or added here.
+
+**Current decision: STG-04J-B scoped ACCEPTED; STG-04J-C PREPARED / OPEN; STG-05 NO-GO.** No remote action is authorized by green CI or this document. The earlier checklist remains open for integrated and provider acceptance, not for the now-completed scoped regressions.
