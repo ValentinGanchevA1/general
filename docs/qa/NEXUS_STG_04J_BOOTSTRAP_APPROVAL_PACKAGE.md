@@ -530,3 +530,31 @@ node apps/backend/scripts/staging-logical-archive.cjs \
 The helper verifies the pinned manifest, host and certificate, login and effective role, the 71 tracker names in order and the absence of the outbox. The archive uses the same exported PostgreSQL snapshot as the catalog and tracker checks. It writes one custom-format `public` archive and an evidence JSON with SHA-256, tracker and aggregate Auth and Storage counts. The archive scope is application schema and data. Role provisioning and provider-managed schemas and objects remain separate recovery inputs. Keep the archive and detailed evidence in the approved private location. Record the digest and isolated restore result in this package.
 
 **Decision. The archive procedure is ready for an approved runner.** The current environment does not have the protected PostgreSQL connection or an authorized archive. Managed capture and restore, application runtime login and host-verified TLS, and owner execution approval remain open. STG-05 remains blocked.
+
+
+## STG-04J-C2 priority gate reconciliation — 2026-12-03
+
+Candidate [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) head `224c7f4ecad1bf398c0762d69990c9ddfa14dee4`; CI merge checkout `f1a902fe54accf210ba9f74dd2397e94bf6e76d5`. This is a scoped evidence update, not execution approval.
+
+| Priority | Disposition | Evidence / remaining acceptance |
+| --- | --- | --- |
+| P0 sensitive runtime column ACL | PASS, disposable scope | Source-to-column review above; latest rehearsal reports 1,503 column checks and 34 negative SQL checks. Managed effective ACL, dedicated login and moderation/cleanup role provisioning are not approved or verified. |
+| P0 full transaction rollback | PASS, disposable scope | Latest job explicitly reports accountTransactionRollbackVerified, intermediateQueueRollbackVerified, committedCleanupJobVerified and all seven outbox recovery markers. Upgrade rollback and post-commit restore/replay passed independently. |
+| P1 passwordless recent authentication | PASS, disposable challenge scope | Earlier detailed challenge evidence includes expiry, cooldown, issuance/attempt limits, account and epoch binding, concurrent single consumption, replay rejection and delivery failure. Latest regression passed; actual provider delivery and mobile step-up UX still need acceptance. |
+| P1 multi-node Redis session revocation | OPEN | Two-node block eviction, missed eviction with denied rejoin, location recipient filtering and shutdown with Redis offline passed. These tests are not credential-epoch/session revocation tests. |
+| Final gate | OPEN / NO-GO | Four workflows passed; 86 Jest tests in six suites; Sonar PR report passed with six new findings and zero hotspots. Latest individual finding disposition and credential-epoch WebSocket acceptance remain open. |
+
+### P1 source review: WebSocket credential epoch
+
+At the pinned head, [HTTP JwtStrategy](https://github.com/ValentinGanchevA1/general/blob/224c7f4ecad1bf398c0762d69990c9ddfa14dee4/apps/backend/src/modules/auth/jwt.strategy.ts) calls the shared `parseAccessTokenEpoch` and `assertCurrentAccessTokenEpoch` helpers. In contrast, [WsJwtGuard](https://github.com/ValentinGanchevA1/general/blob/224c7f4ecad1bf398c0762d69990c9ddfa14dee4/apps/backend/src/realtime/ws-jwt.guard.ts) verifies signature and adult eligibility but does not check the epoch. [RealtimeGateway](https://github.com/ValentinGanchevA1/general/blob/224c7f4ecad1bf398c0762d69990c9ddfa14dee4/apps/backend/src/realtime/realtime.gateway.ts) similarly checks signature on connection and its periodic sweep checks adult eligibility only when that gate is enabled. The [two-node test](https://github.com/ValentinGanchevA1/general/blob/224c7f4ecad1bf398c0762d69990c9ddfa14dee4/apps/backend/src/realtime/realtime.gateway.socket-integration.spec.ts) exercises block/room revocation with fixture-controlled authorization, not session epoch changes. This is a source-confirmed missing check, not an observed exploitation or a completed runtime failure reproduction.
+
+Required follow-up on an isolated implementation branch: reuse shared epoch validation at handshake and inbound authorization; retain verified per-socket epoch and expiry; provide bounded, fail-closed eviction of idle sockets independently of the age gate, including Redis invalidation failure and recovery. Confirm policy for single-session logout versus account-wide password reset/deletion. Exercise old-token reconnect and inbound denial, idle outbound delivery after revocation, unaffected current-epoch sessions, database failure, missed Redis invalidation and recovery across two nodes. Do not equate room eviction with session revocation. No remote writes or changes to the immutable 72-file migration manifest are authorized.
+
+### Current evidence links
+
+- [Disposable role rehearsal](https://github.com/ValentinGanchevA1/general/actions/runs/47145808320/job/144393378956), [offline isolation](https://github.com/ValentinGanchevA1/general/actions/runs/47145808083), [Render supply-chain regression](https://github.com/ValentinGanchevA1/general/actions/runs/47145807983), [Web Preview CI](https://github.com/ValentinGanchevA1/general/actions/runs/47145808437).
+- [Latest Sonar PR report](https://github.com/ValentinGanchevA1/general/pull/1228#issuecomment-7384193875) at 16:03:50Z: Quality Gate PASS, six new findings, zero hotspots. Individual findings not independently classified at this head.
+- Independent 72-file manifest: SHA-256 `20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a`.
+- [Alternative consolidated candidate #1231](https://github.com/ValentinGanchevA1/general/pull/1231) has a separate failed Sonar gate (security B, reliability D). Do not combine its acceptance with #1228.
+
+**Decision: C2 overall OPEN; STG-05 NO-GO.** No merge, deployment, provider role activation, migration execution, secrets or remote SQL changes. C3–C6 and managed target acceptance remain separate gates.
