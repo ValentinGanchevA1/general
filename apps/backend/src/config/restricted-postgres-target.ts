@@ -17,5 +17,3 @@ export function validateRestrictedTarget(runtimeRaw: string, workerRaw: string, 
     return role;
   } catch { throw new Error('Invalid restricted database target'); }
 }
-
-

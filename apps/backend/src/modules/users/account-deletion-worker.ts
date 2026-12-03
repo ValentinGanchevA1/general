@@ -1,8 +1,9 @@
-import { validateRestrictedTarget } from '../../config/restricted-postgres-target';
 import { Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { resolvePostgresConnection } from '../../config/postgres-ssl';
+import { assertRestrictedRole } from '../../config/restricted-postgres-role';
+import { validateRestrictedTarget } from '../../config/restricted-postgres-target';
 
 type CredentialSnapshot = { password_hash: string | null; auth_version: number };
 const ROLE = 'nexus_staging_deletion_worker';
@@ -28,7 +29,7 @@ export async function deleteAccountTransaction(db: DataSource, userId: string, s
     await runner.query('DELETE FROM conversations WHERE $1 = ANY(participant_ids)', [userId]);
     await runner.query('DELETE FROM users WHERE id = $1', [userId]);
     if (durable) {
-      await runner.query('INSERT INTO account_cleanup.jobs(user_id) VALUES () ON CONFLICT (user_id) DO NOTHING', [userId]);
+      await runner.query('INSERT INTO account_cleanup.jobs(user_id) VALUES ($1)', [userId]);
     }
     await runner.commitTransaction();
   } catch (error) {
@@ -56,7 +57,7 @@ export function validateDeletionTarget(runtimeRaw: string, workerRaw: string): s
  */
 @Injectable()
 export class AccountDeletionWorker implements OnModuleDestroy {
-  private connection?: Promise<DataSource>;
+  private connection?: { url: string; database: Promise<DataSource> };
 
   constructor(@InjectDataSource() private readonly runtime: DataSource) {}
 
@@ -68,11 +69,15 @@ export class AccountDeletionWorker implements OnModuleDestroy {
       return false;
     }
     const expected = validateDeletionTarget(process.env.DATABASE_URL ?? '', raw);
-    if (!this.connection) this.connection = this.connect(raw, expected).catch(() => {
-      this.connection = undefined;
-      throw unavailable();
-    });
-    const worker = await this.connection;
+    if (this.connection && this.connection.url !== raw) throw unavailable();
+    this.connection ??= {
+      url: raw,
+      database: this.connect(raw, expected).catch(() => {
+        this.connection = undefined;
+        throw unavailable();
+      }),
+    };
+    const worker = await this.connection.database;
     await deleteAccountTransaction(worker, userId, snapshot, true);
     return true;
   }
@@ -82,9 +87,7 @@ export class AccountDeletionWorker implements OnModuleDestroy {
       entities: [], synchronize: false, extra: { max: 2, connectionTimeoutMillis: 5000 } });
     try {
       await db.initialize();
-      const [row] = await db.query<Array<{ login: string; effective: string; restricted: boolean; no_memberships: boolean }>>(
-        'SELECT session_user::text AS login, current_user::text AS effective, NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication) AS restricted, NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid) AS no_memberships FROM pg_roles WHERE rolname=current_user');
-      if (row?.login !== expected || row.effective !== expected || !row.restricted || !row.no_memberships) throw unavailable();
+      await assertRestrictedRole(db, expected);
       return db;
     } catch (error) {
       if (db.isInitialized) await db.destroy();
@@ -93,7 +96,7 @@ export class AccountDeletionWorker implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    const db = await this.connection?.catch(() => undefined);
+    const db = await this.connection?.database.catch(() => undefined);
     if (db?.isInitialized) await db.destroy();
   }
 }
