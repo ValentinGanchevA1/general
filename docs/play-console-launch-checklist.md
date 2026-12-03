@@ -1,7 +1,9 @@
 # NEXUS — Play Console closed-testing and production checklist
 
+> **Current readiness snapshot (2026-12-03):** [NEXUS Google Play release gate](qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md). Production is **NO-GO**. Exact owner-approved Terms v1.0 hosted bytes are verified; #1188 is merged, but staging migration 0079, runtime parity and signed-device QA remain open. Historical Console counts and AAB evidence are not current.
+
 > **Scope:** owner-side Google Play Console steps for shipping **NEXUS** while preserving the existing Android package `com.g88` for compatibility.
-> Core release automation exists, but Terms/Child Safety approval, real Console declarations, and the current signed-AAB device check remain open. The latest master is `27b6ae2` (NEXUS 1.0.1 RC2); the connected device has an older sideload APK, not that AAB.
+> Core release automation exists, but live Terms enforcement, Child Safety evidence, real Console declarations and the current signed-AAB device check remain open. The 26 November device observation below is historical.
 > Background + rationale: `DEPLOY.md` → "Mobile release". Paste-ready store copy:
 > `docs/play-store-listing.md` and `docs/play-release-notes.md`.
 
