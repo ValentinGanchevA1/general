@@ -223,9 +223,20 @@ async function verifyIndependentLogins(admin) {
     await verifyRuntimeExtension(migrator, runtime);
     await rehearseDeletionQueue(admin, migrator, runtime);
     // Exercise baseline ACL candidates before Gate 2.3C replaces them with its narrower manifest.
-    await verifyRuntimeAclExpansion(migrator, runtime);
-    await verifyGate23c(admin, migrator, runtime, fixtureConnection);
-    await verifyGate23d(admin, migrator, runtimePassword);
+    for (const [label, verify] of [
+      ['runtime ACL expansion', () => verifyRuntimeAclExpansion(migrator, runtime)],
+      ['Gate 2.3C restricted SQL', () => verifyGate23c(admin, migrator, runtime, fixtureConnection)],
+      ['Gate 2.3D restricted HTTP and Socket.IO', () => verifyGate23d(admin, migrator, runtimePassword)],
+    ]) {
+      try {
+        await verify();
+      } catch (error) {
+        const code = error?.code;
+        const safeCode = code === 'ERR_ASSERTION' || (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code));
+        process.stderr.write('Disposable verification failed: ' + label + (safeCode ? ' (' + code + ')' : '') + '\n');
+        throw error;
+      }
+    }
     // The mock API role must remain denied after adding runtime-only grants.
     await admin.query('SET ROLE anon');
     try {
