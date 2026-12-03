@@ -391,7 +391,8 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
   it('notifies only authorized offline peers, never sender, online peer or revoked peer', async () => {
     const h = setup();
     const offline = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-    h.getRecipientIds.mockResolvedValueOnce([subject, peer, offline]);
+    h.getRecipientIds.mockResolvedValueOnce([subject, peer, offline])
+      .mockResolvedValueOnce([subject, peer, offline]);
     h.fetchSockets.mockResolvedValueOnce([{ id: 'online-socket' }]).mockResolvedValueOnce([]);
     const push = (h.gateway as unknown as { pushToOfflineParticipants(id: string, sender: string, body: string, dmOnly?: boolean): Promise<void> }).pushToOfflineParticipants.bind(h.gateway);
     await push(conversationId, subject, 'fixture', true);
@@ -399,6 +400,48 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     expect(h.inRoom.mock.calls).toEqual([['user:' + peer], ['user:' + offline]]);
     expect(h.notifyMessageFrom.mock.calls).toEqual([[offline, subject, 'fixture', conversationId]]);
     expect(h.notifyMessageFrom).not.toHaveBeenCalledWith(revoked, subject, 'fixture', conversationId);
+  });
+
+  it('does not push to a peer removed while the cluster presence lookup is pending', async () => {
+    const h = setup();
+    let currentRecipients = [subject, peer];
+    h.getRecipientIds.mockImplementation(async () => [...currentRecipients]);
+    let release!: (sockets: unknown[]) => void;
+    let entered!: () => void;
+    const lookupStarted = new Promise<void>(resolve => { entered = resolve; });
+    h.fetchSockets.mockImplementationOnce(() => new Promise<unknown[]>(resolve => {
+      release = resolve;
+      entered();
+    }));
+    const push = (h.gateway as unknown as { pushToOfflineParticipants(id: string, sender: string, body: string, dmOnly?: boolean): Promise<void> }).pushToOfflineParticipants.bind(h.gateway);
+    const delivery = push(conversationId, subject, 'fixture', true);
+    await lookupStarted;
+    try {
+      currentRecipients = [subject];
+    } finally {
+      release([]);
+      await delivery;
+    }
+    expect(h.getRecipientIds.mock.calls).toEqual([[conversationId, true], [conversationId, true]]);
+    expect(h.notifyMessageFrom).not.toHaveBeenCalled();
+  });
+
+  it('does not push to any peer if the sender lost membership after the initial lookup', async () => {
+    const h = setup();
+    h.getRecipientIds.mockResolvedValueOnce([subject, peer]).mockResolvedValueOnce([peer]);
+    const push = (h.gateway as unknown as { pushToOfflineParticipants(id: string, sender: string, body: string): Promise<void> }).pushToOfflineParticipants.bind(h.gateway);
+    await push(conversationId, subject, 'fixture');
+    expect(h.getRecipientIds).toHaveBeenCalledTimes(2);
+    expect(h.notifyMessageFrom).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the final offline recipient authorization lookup fails', async () => {
+    const h = setup();
+    h.getRecipientIds.mockResolvedValueOnce([subject, peer]).mockRejectedValueOnce(new Error('authorization unavailable'));
+    const push = (h.gateway as unknown as { pushToOfflineParticipants(id: string, sender: string, body: string): Promise<void> }).pushToOfflineParticipants.bind(h.gateway);
+    await push(conversationId, subject, 'fixture');
+    expect(h.getRecipientIds).toHaveBeenCalledTimes(2);
+    expect(h.notifyMessageFrom).not.toHaveBeenCalled();
   });
 
   it('suppresses offline notification on recipient or cluster presence lookup failure', async () => {

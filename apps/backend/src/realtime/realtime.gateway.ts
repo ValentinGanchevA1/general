@@ -894,6 +894,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         if (recipientId === senderId) continue;
         const sockets = await this.server.in(this.userRoom(recipientId)).fetchSockets();
         if (sockets.length === 0) {
+          // The cluster lookup is asynchronous: membership or blocks may have changed.
+          // Reauthorize before handing off to push delivery; this is not an atomic
+          // guarantee across PostgreSQL, Redis and the external notification provider.
+          const currentRecipients = await this.authorizedConversationRecipients(conversationId, dmOnly);
+          if (!currentRecipients.includes(senderId)) return;
+          if (!currentRecipients.includes(recipientId)) continue;
           await this.notifications.notifyMessageFrom(recipientId, senderId, body, conversationId);
         }
       }
