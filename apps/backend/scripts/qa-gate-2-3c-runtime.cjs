@@ -277,35 +277,38 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   assert.equal((await runtime.query('SHOW search_path')).rows[0].search_path,'pg_catalog, public, extensions');
   await applyManifest(owner);
   const columns=await verifyCatalog(owner);
+  const deniedStatements = [
+    'SELECT filename FROM public.schema_migrations',
+    'UPDATE public.schema_migrations SET filename=filename WHERE false',
+    'DELETE FROM public.users WHERE false','DELETE FROM public.conversations WHERE false',
+    'SELECT stripe_subscription_id FROM public.users',
+    'UPDATE public.users SET id=id WHERE false',
+    'UPDATE public.users SET email=email WHERE false',
+    'UPDATE public.users SET deleted_at=NOW() WHERE false',
+    'INSERT INTO public.users(id) VALUES(gen_random_uuid())',
+    'SELECT updated_at FROM public.user_id_verifications',
+    'UPDATE public.user_id_verifications SET selfie_url=selfie_url WHERE false',
+    'UPDATE public.user_id_verifications SET face_similarity=0 WHERE false',
+    'INSERT INTO public.user_id_verifications(id) VALUES(gen_random_uuid())',
+    'INSERT INTO public.user_id_verifications(reviewed_by) VALUES(NULL)',
+    'SELECT review_note FROM public.content_abuse_reports',
+    'UPDATE public.content_abuse_reports SET reporter_id=reporter_id WHERE false',
+    'UPDATE public.content_abuse_reports SET target_id=target_id WHERE false',
+    'INSERT INTO public.content_abuse_reports(status) VALUES(\'reviewed\')',
+    'SELECT created_at FROM public.refresh_tokens',
+    'UPDATE public.refresh_tokens SET token_hash=token_hash WHERE false',
+    'UPDATE public.refresh_tokens SET auth_version=0 WHERE false',
+    'INSERT INTO public.refresh_tokens(id) VALUES(gen_random_uuid())',
+    'CREATE TABLE public.qa_forbidden_probe(id integer)','CREATE TABLE extensions.qa_forbidden_probe(id integer)',
+    'CREATE TEMP TABLE qa_forbidden_probe(id integer)','TRUNCATE public.messages',
+    'ALTER TABLE public.users ADD COLUMN qa_forbidden integer',
+    'SET ROLE nexus_staging_migrator','SET ROLE nexa_qa',
+    'SELECT id FROM auth.users','SELECT id FROM storage.objects','SELECT id FROM vault.secrets',
+    "SELECT setval('public.analytics_events_id_seq', 1)",
+    'SELECT public.g88_slugify(null::text) FROM public.schema_migrations'
+  ];
   await transaction(runtime,async()=>{
-    for(const sql of [
-      'SELECT filename FROM public.schema_migrations',
-      'UPDATE public.schema_migrations SET filename=filename WHERE false',
-      'DELETE FROM public.users WHERE false','DELETE FROM public.conversations WHERE false',
-      'UPDATE public.users SET id=id WHERE false',
-      'UPDATE public.users SET email=email WHERE false',
-      'UPDATE public.users SET deleted_at=NOW() WHERE false',
-      'INSERT INTO public.users(id) VALUES(gen_random_uuid())',
-      'SELECT updated_at FROM public.user_id_verifications',
-      'UPDATE public.user_id_verifications SET selfie_url=selfie_url WHERE false',
-      'UPDATE public.user_id_verifications SET face_similarity=0 WHERE false',
-      'INSERT INTO public.user_id_verifications(id) VALUES(gen_random_uuid())',
-      'SELECT review_note FROM public.content_abuse_reports',
-      'UPDATE public.content_abuse_reports SET reporter_id=reporter_id WHERE false',
-      'UPDATE public.content_abuse_reports SET target_id=target_id WHERE false',
-      'INSERT INTO public.content_abuse_reports(status) VALUES(\'reviewed\')',
-      'SELECT created_at FROM public.refresh_tokens',
-      'UPDATE public.refresh_tokens SET token_hash=token_hash WHERE false',
-      'UPDATE public.refresh_tokens SET auth_version=0 WHERE false',
-      'INSERT INTO public.refresh_tokens(id) VALUES(gen_random_uuid())',
-      'CREATE TABLE public.qa_forbidden_probe(id integer)','CREATE TABLE extensions.qa_forbidden_probe(id integer)',
-      'CREATE TEMP TABLE qa_forbidden_probe(id integer)','TRUNCATE public.messages',
-      'ALTER TABLE public.users ADD COLUMN qa_forbidden integer',
-      'SET ROLE nexus_staging_migrator','SET ROLE nexa_qa',
-      'SELECT id FROM auth.users','SELECT id FROM storage.objects','SELECT id FROM vault.secrets',
-      "SELECT setval('public.analytics_events_id_seq', 1)",
-      'SELECT public.g88_slugify(null::text) FROM public.schema_migrations'
-    ]) await expectedFailure(runtime,sql,'42501');
+    for(const sql of deniedStatements) await expectedFailure(runtime,sql,'42501');
     assert.equal((await runtime.query("SELECT public.g88_slugify('QA Test') AS slug")).rows[0].slug,'qa-test');
   });
   const domainChecks=await exerciseDomain(runtime);
@@ -319,7 +322,7 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   process.stdout.write(JSON.stringify({
     gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:72,
     relationAclChecks:62,columnPrivilegeChecks:columns, applicationTriggers:4,
-    sequenceUsageVerified:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:32,
+    sequenceUsageVerified:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:deniedStatements.length,
     analyticsQueueCascade:true, accountDeletionWaveFkBlockerReproduced:true,
     accountDeletionFixtureCascade:true, worldRegistryCount:10,
     disposition:'DISPOSABLE_SQL_REHEARSAL_ONLY_NO_REMOTE_AUTHORIZATION',

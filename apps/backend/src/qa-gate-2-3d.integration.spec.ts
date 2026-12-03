@@ -13,6 +13,7 @@ import type { LoginResponse, DiscoveryResponse, AckResult, WorldDefinition, Dele
 import { REDIS_CLIENT } from './config/redis.provider';
 import { PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { DeletionChallengeService } from './modules/users/deletion-challenge.service';
+import { ContentReportsService } from './modules/content-reports/content-reports.service';
 import { S3Service } from './common/s3.service';
 import { validateDeletionTarget } from './modules/users/account-deletion-worker';
 
@@ -174,7 +175,17 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await Promise.all(clients.map(client => client.close()));
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
     await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
-    const [verification]=await db.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status,reviewed_by) VALUES($1,'qa-fixture','qa-fixture','verified',$2) RETURNING id",[b.user.id,a.user.id]);
+    const [verification]=await db.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status) VALUES($1,'qa-fixture','qa-fixture','verified') RETURNING id",[b.user.id]);
+    await db.query('UPDATE user_id_verifications SET reviewed_by=$2 WHERE id=$1',[verification!.id,a.user.id]);
+
+    const reports=app!.get(ContentReportsService);
+    await reports.submit(b.user.id,{targetType:'user',targetId:a.user.id,reason:'harassment'});
+    await reports.submit(b.user.id,{targetType:'user',targetId:a.user.id,reason:'child_safety'});
+    const {items}=await reports.list({status:'open'});
+    const report=items.find(item=>item.reporterId===b.user.id && item.targetId===a.user.id);
+    expect(report?.reason).toBe('child_safety');
+    expect(await reports.decide(outsider.user.id,report!.id,{decision:'review',note:'Disposable review'}))
+      .toEqual({status:'reviewed'});
     // Chat records analytics asynchronously using the real HMAC subject.
     // Wait for that specific event and reuse the canonical subject, not a
     // competing synthetic primary key. Also exercise the actual ingest API.
