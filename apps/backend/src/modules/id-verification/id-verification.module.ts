@@ -1,3 +1,4 @@
+import { ModerationDatabaseModule } from '../../config/moderation-database.module';
 import { Module } from '@nestjs/common';
 import { IdVerificationController } from './id-verification.controller';
 import { AdminIdVerificationController } from './admin-id-verification.controller';
@@ -9,7 +10,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { AuthModule } from '../auth/auth.module';
 
 @Module({
-  imports: [NotificationsModule, AuthModule],
+  imports: [ModerationDatabaseModule, NotificationsModule, AuthModule],
   controllers: [IdVerificationController, AdminIdVerificationController],
   providers: [
     IdVerificationService,

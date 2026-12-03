@@ -1,3 +1,4 @@
+import { ModerationDatabase } from '../../config/moderation-database';
 // apps/backend/src/modules/id-verification/id-verification.service.spec.ts
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
@@ -53,6 +54,7 @@ describe('IdVerificationService', () => {
     const mod = await Test.createTestingModule({
       providers: [
         IdVerificationService,
+         { provide: ModerationDatabase, useValue: { get: async () => ({ query, transaction }) } },
         {
           provide: getDataSourceToken(),
           useValue: { query, transaction } as unknown as DataSource,

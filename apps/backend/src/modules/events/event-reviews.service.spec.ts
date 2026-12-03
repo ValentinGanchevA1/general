@@ -1,3 +1,4 @@
+import { ModerationDatabase } from '../../config/moderation-database';
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 import { validate } from 'class-validator';
@@ -11,7 +12,7 @@ function setup(results: unknown[]) {
   const query = jest.fn().mockImplementation(() => Promise.resolve(results.shift() ?? []));
   const tx = { query } as unknown as EntityManager;
   const db = { transaction: jest.fn((first: string | ((m: EntityManager) => Promise<unknown>), cb?: (m: EntityManager) => Promise<unknown>) => (typeof first === 'string' ? cb! : first)(tx)) } as unknown as DataSource;
-  return { service: new EventReviewsService(db), query };
+  return { service: new EventReviewsService(db, { get: async () => db } as unknown as ModerationDatabase), query };
 }
 describe('Event review authorization and timing', () => {
   it.each([

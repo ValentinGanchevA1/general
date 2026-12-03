@@ -1,3 +1,4 @@
+import { ModerationDatabaseModule } from '../../config/moderation-database.module';
 import { EventReviewsService } from './event-reviews.service';
 import { EventReviewsController, AdminEventReviewsController } from './event-reviews.controller';
 import { Module } from '@nestjs/common';
@@ -10,7 +11,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { RealtimeModule } from '../../realtime/realtime.module';
 
 @Module({
-  imports: [FeedModule, NotificationsModule, RealtimeModule],
+  imports: [ModerationDatabaseModule, FeedModule, NotificationsModule, RealtimeModule],
   controllers: [EventsController, EventReviewsController, AdminEventReviewsController],
   providers: [
     EventPulseShareService,

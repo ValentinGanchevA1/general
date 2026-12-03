@@ -1,3 +1,4 @@
+import { ModerationDatabase } from '../../config/moderation-database';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ContentReportsService } from './content-reports.service';
 
@@ -10,7 +11,7 @@ describe('ContentReportsService', () => {
     const query = jest.fn();
     const transaction = jest.fn(async (fn: (tx: { query: typeof query }) => Promise<unknown>) => fn({ query }));
     const db = { query, transaction };
-    const service = new ContentReportsService(db as never);
+    const service = new ContentReportsService(db as never, { get: async () => db } as unknown as ModerationDatabase);
     return { query, transaction, service };
   };
 

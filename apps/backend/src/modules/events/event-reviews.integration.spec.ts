@@ -1,3 +1,4 @@
+import { ModerationDatabase } from '../../config/moderation-database';
 /** Isolated PostgreSQL schema; CI supplies a disposable PostgreSQL service. */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -27,7 +28,7 @@ suite('Event reviews PostgreSQL integration', () => {
     await db.query(migration);
     // Regression: a release can retry after objects exist but schema_migrations lacks 0052.
     await db.query(migration);
-    service = new EventReviewsService(db);
+    service = new EventReviewsService(db, { get: async () => db } as unknown as ModerationDatabase);
   }, 30_000);
   afterAll(async () => {
     if (db?.isInitialized) await db.destroy();

@@ -1,3 +1,4 @@
+import { ModerationDatabase } from '../../config/moderation-database';
 /**
  * Full migration + moderation lifecycle against disposable PostgreSQL.
  * CI runs this in an isolated schema; never point EVENT_REVIEWS_TEST_DATABASE_URL
@@ -58,7 +59,7 @@ suite('content reports migration and moderation PostgreSQL integration', () => {
     await db.query(childSafetyMigration);
     // Migration retries must not recreate, truncate or lose pending reports.
     await db.query(migration);
-    reports = new ContentReportsService(db);
+    reports = new ContentReportsService(db, { get: async () => db } as unknown as ModerationDatabase);
   }, 30_000);
 
   afterAll(async () => {
