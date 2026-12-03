@@ -19,3 +19,6 @@ RUN set -eux; apt-get update; apt-get install -y --no-install-recommends \
     test -s "$(pg_config --sharedir)/extension/postgis--3.3.7.sql"; \
     test -s "$(pg_config --pkglibdir)/postgis-3.so"; \
     rm -rf /tmp/postgis
+
+# Build dependencies require root; the disposable database runtime does not.
+USER postgres
