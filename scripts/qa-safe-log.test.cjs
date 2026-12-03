@@ -20,7 +20,9 @@ test('operational scripts do not log remote bodies or account identifiers', () =
     .map(file => fs.readFileSync(path.join(__dirname, file), 'utf8'));
   for (const source of sources) {
     for (const line of source.split('\n').filter(line => /console\.(?:log|error|warn)\(/.test(line))) {
-      assert.doesNotMatch(line, /\b(?:login|result|email|userId|displayName|cellId|body|message|password|token)\s*(?:[.,?}\)])/i);
+      // Ignore fixed quoted message text; inspect executable interpolation and arguments.
+      const expressions = line.replace(/'[^']*'|"[^"]*"/g, '');
+      assert.doesNotMatch(expressions, /\b(?:login|result|email|userId|displayName|cellId|body|message|password|token)\s*(?:[.,?}\)])/i);
       assert.doesNotMatch(line, /\.data\b|JSON\.stringify|\bdetail\b/);
     }
   }
