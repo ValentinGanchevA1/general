@@ -23,3 +23,7 @@ Commit 5f65684 failed Main CI and Redis topology typecheck with TS2341 (private 
 ## REDIS-04 first correction
 
 1f454bb topology runtime failed after isolation because upstream RedisAdapter.broadcast publishes without observing rejected promises. Guard broadcast at the adapter boundary and observe Redis sendCommand rejections while preserving rejection semantics for awaiting callers. This is a scoped candidate; acknowledged broadcasts, other adapter methods, asymmetric partitions and real JWT reauthentication remain to be tested. No deployment or remote SQL.
+
+## REDIS-04B/D candidate
+
+1c328c2: Main CI and topology failed TS18046; five other workflows and SonarCloud passed. Observe unknown sendCommand results through Promise.resolve without changing returned value. Guard acknowledged broadcast with zero local recipients when isolated; full acknowledgement behavior remains unverified. Parameterize existing actual-adapter proxy test for symmetric and asymmetric link failures, preserving both cases; healthy node remains connected in asymmetric case and emits while peer is isolated. This does not prove packet confidentiality before outage detection. JWT gateway on this base verifies signatures but does not check access-token epoch; coordinate with PR #1211 rather than duplicate its session lifecycle. Real JWT reauthentication and final acceptance remain open. No deployment or remote SQL.

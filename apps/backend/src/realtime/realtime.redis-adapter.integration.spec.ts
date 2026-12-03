@@ -190,7 +190,7 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
   jest.setTimeout(30_000);
   const itPostgres = process.env.NEXA_ROOM_TEST_DATABASE_URL ? it : it.skip;
 
-  it('isolates two actual RedisIoAdapters after a loopback Redis link outage and requires fresh admission after restart', async () => {
+  it.each([true, false])('isolates RedisIoAdapter links (symmetric=%s) and requires fresh admission after restart', async symmetric => {
     // Fault injection is restricted to the disposable CI Redis service.
     const { createServer: createTcpServer, connect } = await import('node:net');
     const links = new Set<import('node:net').Socket>();
@@ -212,10 +212,10 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
     const clients: TestSocketClient[] = [];
     let revoked = false;
     let admissions = 0;
-    async function startNode() {
+    async function startNode(useProxy = true) {
       const http = createServer();
       const adapter = new RedisIoAdapter(http);
-      await adapter.connectToRedis({ REDIS_HOST: '127.0.0.1', REDIS_PORT: String(proxyPort), SOCKET_IO_REDIS_CHANNEL_PREFIX: channelKey });
+      await adapter.connectToRedis({ REDIS_HOST: '127.0.0.1', REDIS_PORT: String(useProxy ? proxyPort : 6379), SOCKET_IO_REDIS_CHANNEL_PREFIX: channelKey });
       const io = adapter.createIOServer(0, { transports: ['websocket'] });
       const namespace = io.of('/realtime') as SocketIoServer['sockets'];
       namespace.use((socket, next) => {
@@ -230,7 +230,7 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
     }
     const event = { sessionId, conversationId, location: { lat: 43.214, lng: 27.935 }, updatedAt: '2026-10-28T20:00:00.000Z' };
     try {
-      const a = await startNode();
+      const a = await startNode(symmetric);
       const b = await startNode();
       const old = await connectUser('http://127.0.0.1:' + b.port + '/realtime');
       clients.push(old);
@@ -241,12 +241,14 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
       await waitFor(() => events.length === 1);
       blocked = true;
       for (const socket of links) socket.destroy();
-      await waitFor(() => !a.adapter.isRedisReady() && !b.adapter.isRedisReady() && !old.connected);
+      await waitFor(() => !b.adapter.isRedisReady() && !old.connected && (!symmetric || !a.adapter.isRedisReady()));
+      expect(a.adapter.isRedisReady()).toBe(!symmetric);
       revoked = true;
+      b.io.of('/realtime').to(conversationRoom).emit('location:share:update', event);
       a.io.of('/realtime').to(conversationRoom).emit('location:share:update', event);
       blocked = false;
       await new Promise<void>(resolve => setTimeout(resolve, 300));
-      expect(a.adapter.isRedisReady()).toBe(false);
+      expect(a.adapter.isRedisReady()).toBe(!symmetric);
       expect(b.adapter.isRedisReady()).toBe(false);
       expect(events).toHaveLength(1);
       const replacement = await startNode();

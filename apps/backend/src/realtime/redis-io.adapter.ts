@@ -67,7 +67,7 @@ export class RedisIoAdapter extends IoAdapter {
         const send = client.sendCommand.bind(client);
         client.sendCommand = (...args: Parameters<Redis['sendCommand']>) => {
           const result = send(...args);
-          void result.catch(() => this.isolate());
+          void Promise.resolve(result).catch(() => this.isolate());
           return result;
         };
       }
@@ -80,6 +80,11 @@ export class RedisIoAdapter extends IoAdapter {
         const broadcast = adapter.broadcast.bind(adapter);
         adapter.broadcast = (...packet: Parameters<typeof adapter.broadcast>) => {
           if (this.isRedisReady()) broadcast(...packet);
+        };
+        const broadcastWithAck = adapter.broadcastWithAck.bind(adapter);
+        adapter.broadcastWithAck = (...args: Parameters<typeof adapter.broadcastWithAck>) => {
+          if (this.isRedisReady()) broadcastWithAck(...args);
+          else args[2](0);
         };
         return adapter;
       };
