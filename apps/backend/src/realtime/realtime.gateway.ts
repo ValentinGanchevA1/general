@@ -11,6 +11,8 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import {
   ConnectedSocket,
   MessageBody,
@@ -64,7 +66,8 @@ import { LocationShareService } from '../modules/chat/location-share.service';
 import { NotificationsService } from '../modules/notifications/notifications.service';
 import { ChallengesService } from '../modules/challenges/challenges.service';
 import { FriendsService } from '../modules/friends/friends.service';
-import type { JwtPayload } from '../modules/auth/jwt.strategy';
+import { assertCurrentAccessTokenEpoch } from '../modules/auth/access-token-epoch';
+import { currentSocketSessionIndexes, parseSocketSessionEpoch } from './socket-session-epoch';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
 import { UgcTermsAcceptanceService, ugcTermsAcceptanceEnabled } from '../modules/auth/ugc-terms-acceptance.service';
 import { corsOrigins } from '../common/cors-origins';
@@ -117,10 +120,16 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private static readonly AGE_SWEEP_MS = 10_000;
   private ageSweepTimer: ReturnType<typeof setInterval> | null = null;
   private ageSweepRunning = false;
+  private static readonly SESSION_SWEEP_MS = 10_000;
+  private sessionSweepTimer: ReturnType<typeof setInterval> | null = null;
+  private sessionSweepRunning = false;
 
   // Property injection preserves the existing gateway constructor contract.
   @Inject(AdultEligibilityService)
   private readonly adultEligibility!: AdultEligibilityService;
+
+  @InjectDataSource()
+  private readonly sessionDb!: DataSource;
 
   @Inject(UgcTermsAcceptanceService)
   private readonly ugcTermsAcceptance!: UgcTermsAcceptanceService;
@@ -140,6 +149,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   ) {}
 
   afterInit(): void {
+    if (this.sessionSweepTimer === null) {
+      this.sessionSweepTimer = setInterval(() => {
+        void this.sweepCredentialSessions();
+      }, RealtimeGateway.SESSION_SWEEP_MS);
+      this.sessionSweepTimer.unref?.();
+    }
     if (!adultAgeGateEnabled() || this.ageSweepTimer !== null) return;
 
     this.ageSweepTimer = setInterval(() => {
@@ -149,6 +164,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   onModuleDestroy(): void {
+    if (this.sessionSweepTimer !== null) {
+      clearInterval(this.sessionSweepTimer);
+      this.sessionSweepTimer = null;
+    }
     if (this.ageSweepTimer !== null) {
       clearInterval(this.ageSweepTimer);
       this.ageSweepTimer = null;
@@ -184,34 +203,60 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
-  async handleConnection(client: G88Socket): Promise<void> {
-    const token = client.handshake.auth?.['token'] as string | undefined;
-    if (!token) {
-      client.disconnect(true);
-      return;
-    }
+  /** Independent of age policy. Each node checks its local sessions. */
+  async sweepCredentialSessions(): Promise<void> {
+    if (this.sessionSweepRunning || !this.server) return;
+    this.sessionSweepRunning = true;
     try {
-      const payload = this.jwt.verify<JwtPayload>(token, { secret: process.env.JWT_SECRET! });
-      client.data.userId = payload.sub;
+      const sockets = await this.server.local.fetchSockets();
+      const candidates = sockets.map(socket => {
+        const session = socket.data.sessionEpoch;
+        return session?.subject === socket.data.userId ? session : undefined;
+      });
+      const allowed = await currentSocketSessionIndexes(this.sessionDb, candidates);
+      for (const [index, socket] of sockets.entries()) {
+        if (!allowed.has(index)) socket.disconnect(true);
+      }
     } catch {
+      this.logger.error('Socket credential sweep unavailable; disconnecting local sockets');
+      this.server.local.disconnectSockets(true);
+    } finally {
+      this.sessionSweepRunning = false;
+    }
+  }
+
+  async handleConnection(client: G88Socket): Promise<void> {
+    const token: unknown = client.handshake.auth?.['token'];
+    if (typeof token !== 'string' || !token) {
       client.disconnect(true);
       return;
     }
-
-    const userId = client.data.userId;
-    if (adultAgeGateEnabled()) {
-      try {
-        // No user/cell/conversation room is joined before eligibility succeeds.
-        await this.adultEligibility.assertEligible(userId);
-      } catch {
+    // Initialize connection-scoped state before the first asynchronous check.
+    client.data.rooms = new Set();
+    client.data.friendPresenceAnnounced = false;
+    try {
+      const payload: unknown = this.jwt.verify(token, { secret: process.env.JWT_SECRET! });
+      const epoch = parseSocketSessionEpoch(payload);
+      await assertCurrentAccessTokenEpoch(this.sessionDb, epoch);
+      if (adultAgeGateEnabled()) {
+        await this.adultEligibility.assertEligible(epoch.subject);
+      }
+      if (!client.connected) return;
+      client.data.userId = epoch.subject;
+      await client.join(this.userRoom(epoch.subject));
+      // Adapter join can yield; recheck the epoch before considering the
+      // connection admitted. On denial, disconnect removes all joined rooms.
+      await assertCurrentAccessTokenEpoch(this.sessionDb, epoch);
+      if (!client.connected) return;
+      if (epoch.expiresAt <= Math.floor(Date.now() / 1000)) {
         client.disconnect(true);
         return;
       }
+      client.data.sessionEpoch = epoch;
+      this.logger.log(`socket connected: user=${epoch.subject} sid=${client.id}`);
+    } catch {
+      client.disconnect(true);
     }
-    client.data.rooms = new Set();
-    client.data.friendPresenceAnnounced = false;
-    client.join(this.userRoom(userId));
-    this.logger.log(`socket connected: user=${userId} sid=${client.id}`);
   }
 
   async handleDisconnect(client: G88Socket): Promise<void> {
@@ -490,10 +535,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         payload.conversationId,
         true,
       );
-      for (const userId of recipients) {
-        this.server.to(this.userRoom(userId)).emit('location:share:started', { session, message });
-        this.server.to(this.userRoom(userId)).emit('chat:message', message);
-      }
+      await this.deliverToCurrentSessions(recipients, socketId => {
+        this.server.to(socketId).emit('location:share:started', { session, message });
+        this.server.to(socketId).emit('chat:message', message);
+      });
       void this.pushToOfflineParticipants(
         payload.conversationId,
         client.data.userId,
@@ -525,14 +570,15 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         payload.sessionId,
         payload.location,
       );
-      for (const userId of await this.authorizedConversationRecipients(conversationId, true)) {
-        this.server.to(this.userRoom(userId)).emit('location:share:update', {
+      await this.deliverToCurrentSessions(
+        await this.authorizedConversationRecipients(conversationId, true),
+        socketId => this.server.to(socketId).emit('location:share:update', {
           sessionId: payload.sessionId,
           conversationId,
           location: payload.location,
           updatedAt,
-        });
-      }
+        }),
+      );
       return { ok: true, data: { updatedAt } };
     } catch (err) {
       const { code, message } = extractApiError(err);
@@ -554,14 +600,15 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         client.data.userId,
         payload.sessionId,
       );
-      for (const userId of await this.authorizedConversationRecipients(conversationId, true)) {
-        this.server.to(this.userRoom(userId)).emit('location:share:ended', {
+      await this.deliverToCurrentSessions(
+        await this.authorizedConversationRecipients(conversationId, true),
+        socketId => this.server.to(socketId).emit('location:share:ended', {
           sessionId: payload.sessionId,
           conversationId,
           reason: 'stopped',
           endedAt,
-        });
-      }
+        }),
+      );
       return { ok: true, data: { ended: true } };
     } catch (err) {
       const { code, message } = extractApiError(err);
@@ -679,14 +726,14 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     endedAt: string,
   ): Promise<void> {
     const recipients = await this.authorizedConversationRecipients(conversationId, true);
-    for (const userId of recipients) {
-      this.server.to(this.userRoom(userId)).emit('location:share:ended', {
+    await this.deliverToCurrentSessions(recipients, socketId => {
+      this.server.to(socketId).emit('location:share:ended', {
         sessionId,
         conversationId,
         reason,
         endedAt,
       });
-    }
+    });
   }
 
   async emitFriendRequest(toUserId: string, evt: FriendRequestEvent): Promise<void> {
@@ -767,8 +814,31 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private async emitChatMessageToParticipants(message: ChatMessageEvent): Promise<void> {
     // Never fall back to a stale conversation room after authorization lookup fails.
     const recipients = await this.authorizedConversationRecipients(message.conversationId);
-    for (const userId of recipients) {
-      this.server.to(this.userRoom(userId)).emit('chat:message', message);
+    await this.deliverToCurrentSessions(recipients, socketId => {
+      this.server.to(socketId).emit('chat:message', message);
+    });
+  }
+
+  /** Best-effort fanout after persistence: never fall back to a user room on failure. */
+  private async deliverToCurrentSessions(
+    recipientIds: readonly string[],
+    deliver: (socketId: string) => void,
+  ): Promise<void> {
+    if (recipientIds.length === 0) return;
+    try {
+      const recipients = new Set(recipientIds);
+      const sockets = await this.server.in([...recipients].map(id => this.userRoom(id))).fetchSockets();
+      const candidates = sockets.map(socket => {
+        const session = socket.data.sessionEpoch;
+        return recipients.has(socket.data.userId) && session?.subject === socket.data.userId
+          ? session : undefined;
+      });
+      const allowed = await currentSocketSessionIndexes(this.sessionDb, candidates);
+      for (const [index, socket] of sockets.entries()) {
+        if (allowed.has(index)) deliver(socket.id);
+      }
+    } catch {
+      this.logger.error('Private realtime delivery authorization unavailable');
     }
   }
 

@@ -266,7 +266,11 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       _conversationId: string,
       _dmOnly?: boolean,
     ): Promise<string[]> => blocked ? [] : [sharerId, peerId]);
-    const dbQuery = jest.fn(async (sql: string): Promise<unknown[]> => {
+    const dbQuery = jest.fn(async (sql: string, params?: unknown[]): Promise<unknown[]> => {
+      if (sql.includes('deleted_at IS NULL AND auth_version = $2')) return [{ id: params?.[0] }];
+      if (sql.includes('id = ANY($1::uuid[])') && Array.isArray(params?.[0])) {
+        return (params[0] as string[]).map(id => ({ id, auth_version: 0 }));
+      }
       if (sql.includes('INSERT INTO user_blocks')) {
         blocked = true;
         return [];
@@ -322,7 +326,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         { provide: FriendsService, useValue: friends },
         {
           provide: JwtService,
-          useValue: { verify: jest.fn((token: string) => ({ sub: token })) },
+          useValue: { verify: jest.fn((token: string) => ({ sub: token, exp: Math.floor(Date.now() / 1000) + 3600 })) },
         },
         { provide: getDataSourceToken(), useValue: { query: dbQuery } },
       ],
