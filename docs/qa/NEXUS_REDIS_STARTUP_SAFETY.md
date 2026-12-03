@@ -11,3 +11,7 @@ Initial run e9dcc64: 6/7 workflows and SonarCloud passed; Backend failed because
 ## REDIS-03 first batch
 
 REDIS-02 Main CI failed on stalled TCP cleanup (997 passed, 1 failed, 27 skipped). Force destroy the captured transport after disconnect on startup failure, and drain the loopback fixture's input. Correct RESP CRLF in AUTH fixture. Active primary Redis readiness PING bounded at 500 ms, sharing concurrent probes; add Nest shutdown regression. Readiness timeout does not cancel an in-flight Redis command; adapter state still connection-only. Mid-session transport isolation and two-node interruption tests remain open. No deployment or remote SQL.
+
+## REDIS-03 transport isolation candidate
+
+Commit 5f65684 failed Main CI and Redis topology typecheck with TS2341 (private connector). Use public disconnect() with disconnectTimeout and drain stalled fixture. On observed publisher/subscriber close, reconnecting, end or error, latch isolation for the process lifetime, close local Engine.IO transports, reject new engine requests, disable offline command queue/resend for adapter clients. Recovery deliberately requires process restart rather than trusting stale memberships. This is a conservative availability tradeoff. Full two-node outage execution and handshake race, transport coverage, shutdown and adapter compatibility still require validation. No infrastructure changes.

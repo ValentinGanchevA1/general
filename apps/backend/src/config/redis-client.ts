@@ -31,12 +31,7 @@ export async function connectRedisForStartup(clients: readonly Redis[], deadline
       }),
     ]);
   } catch {
-    for (const client of clients) {
-      // A stalled peer may never finish a graceful TCP close.
-      const stream = client.connector.stream;
-      client.disconnect();
-      stream?.destroy();
-    }
+    for (const client of clients) client.disconnect();
     throw new Error('Redis startup failed; required dependency unavailable');
   } finally {
     if (timer !== undefined) clearTimeout(timer);
@@ -56,6 +51,7 @@ export function createRedisClient(
     lazyConnect: false,
     maxRetriesPerRequest: 3,
     connectTimeout: 5_000,
+    disconnectTimeout: 500,
     retryStrategy: (attempt) => Math.min(attempt * 200, 5_000),
     ...options,
   };
