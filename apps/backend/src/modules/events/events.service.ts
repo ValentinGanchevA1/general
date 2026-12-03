@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -52,11 +53,24 @@ interface EventRow {
 
 @Injectable()
 export class EventsService {
+  private readonly logger = new Logger(EventsService.name);
+
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly notifications: NotificationsService,
     private readonly realtime: RealtimeGateway,
   ) {}
+
+  /** Persistence has already succeeded. Realtime delivery is best effort;
+   * never turn a broadcast rejection into a failed write or a rollback. */
+  private async broadcastAfterWrite(send: () => Promise<void>): Promise<void> {
+    try {
+      await send();
+    } catch {
+      // Do not log recipient identifiers, payloads or provider errors.
+      this.logger.warn('Event realtime broadcast failed after persistence');
+    }
+  }
 
   // ─── Create / read ─────────────────────────────────────────────────────────
 
@@ -307,6 +321,7 @@ export class EventsService {
     const qr = this.db.createQueryRunner();
     await qr.connect();
     await qr.startTransaction();
+    let committed = false;
     try {
       const [poll] = await qr.query(
         `INSERT INTO event_polls (event_id, question) VALUES ($1, $2) RETURNING id`,
@@ -325,11 +340,12 @@ export class EventsService {
         position++;
       }
       await qr.commitTransaction();
+      committed = true;
       const result = await this.pollResult(userId, poll.id);
-      this.realtime.emitEventPoll(this.toPollDelta(result));
+      await this.broadcastAfterWrite(() => this.realtime.emitEventPoll(this.toPollDelta(result)));
       return result;
     } catch (err) {
-      await qr.rollbackTransaction();
+      if (!committed) await qr.rollbackTransaction();
       throw err;
     } finally {
       await qr.release();
@@ -385,7 +401,7 @@ export class EventsService {
     );
 
     const result = await this.pollResult(userId, pollId);
-    this.realtime.emitEventPoll(this.toPollDelta(result));
+    await this.broadcastAfterWrite(() => this.realtime.emitEventPoll(this.toPollDelta(result)));
     return result;
   }
 
@@ -414,7 +430,7 @@ export class EventsService {
       createdAt: new Date(row.created_at).toISOString(),
     };
 
-    this.realtime.emitEventQuestion(this.toQuestionDelta(question));
+    await this.broadcastAfterWrite(() => this.realtime.emitEventQuestion(this.toQuestionDelta(question)));
     return question;
   }
 
@@ -457,6 +473,7 @@ export class EventsService {
     const qr = this.db.createQueryRunner();
     await qr.connect();
     await qr.startTransaction();
+    let committed = false;
     try {
       const [question] = await qr.query(
         `SELECT q.event_id
@@ -505,17 +522,18 @@ export class EventsService {
         throw new NotFoundException({ code: 'question.not_found', message: 'Question not found.' });
       }
       await qr.commitTransaction();
+      committed = true;
       // Only broadcast when this upvote actually changed the count (deduped).
       if (inserted.length > 0) {
-        this.realtime.emitEventQuestionUpvote({
+        await this.broadcastAfterWrite(() => this.realtime.emitEventQuestionUpvote({
           eventId: row.event_id,
           questionId,
           upvotes: row.upvotes,
-        });
+        }));
       }
       return { id: questionId, upvotes: row.upvotes };
     } catch (err) {
-      await qr.rollbackTransaction();
+      if (!committed) await qr.rollbackTransaction();
       throw err;
     } finally {
       await qr.release();
