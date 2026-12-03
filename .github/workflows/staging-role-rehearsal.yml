@@ -5,6 +5,7 @@ on:
     paths:
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
+      - 'apps/backend/scripts/qa-socket-sigterm.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-acl-expansion.cjs'
       - 'apps/backend/scripts/staging-migration-manifest.cjs'
       - 'packages/shared/src/api.ts'

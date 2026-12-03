@@ -6,8 +6,7 @@ import Redis from 'ioredis';
 import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import type { Server as HttpServer } from 'node:http';
-import nodeProcess from 'node:process';
+import { resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 
 import type { AckResult, EventPollDelta, LocationShareUpdateEvent } from '@g88/shared';
@@ -43,9 +42,6 @@ async function sleep(ms: number): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-const signalFixture = process.env.NEXUS_DISPOSABLE_SOCKET_SIGNAL_CHILD === '1';
-const signalFixtureName = 'runs the isolated Socket.IO SIGTERM fixture';
-
 jest.setTimeout(15_000);
 
 describe('RealtimeGateway real Socket.IO revocation integration', () => {
@@ -58,10 +54,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   let getRecipientIds: jest.Mock<Promise<string[]>, [string, boolean?]>;
   const clients: SocketIoWireClient[] = [];
 
-  async function createNode(
-    redisChannel?: string,
-    onApplicationShutdown?: (signal?: string) => Promise<void>,
-  ) {
+  async function createNode(redisChannel?: string) {
     locationUpdate = jest.fn(async () => ({ conversationId, updatedAt }));
     getRecipientIds = jest.fn(async (
       _conversationId: string,
@@ -87,7 +80,6 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         RealtimeGateway,
-        { provide: 'SignalFixtureShutdownHook', useValue: { onApplicationShutdown } },
         {
           provide: EventRoomAccessService,
           useValue: {
@@ -150,13 +142,10 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     return { app: nodeApp, url, gateway: nodeApp.get(RealtimeGateway), blocks: nodeApp.get(BlocksService) };
   }
 
-  async function createNodeWithRedisClients(
-    channel: string,
-    onApplicationShutdown?: (signal?: string) => Promise<void>,
-  ) {
+  async function createNodeWithRedisClients(channel: string) {
     const duplicate = jest.spyOn(Redis.prototype, 'duplicate');
     try {
-      const node = await createNode(channel, onApplicationShutdown);
+      const node = await createNode(channel);
       const publisher = duplicate.mock.contexts[0];
       const subscriber = duplicate.mock.results[0]?.value;
       if (!(publisher instanceof Redis) || !(subscriber instanceof Redis)) {
@@ -170,14 +159,12 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   }
 
   beforeAll(async () => {
-    if (signalFixture) return;
     const node = await createNode();
     ({ app, gateway, blocks } = node);
     socketUrl = node.url;
   });
 
   afterAll(async () => {
-    if (signalFixture) return;
     await Promise.all(clients.map(client => client.close()));
     await sleep(25);
     await app.close();
@@ -499,7 +486,10 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       await client.connect(peerId);
       await expect(roomUserIds(node.gateway, `user:${peerId}`)).resolves.toEqual([peerId]);
 
-      await disconnectRedisClients(node.publisher, node.subscriber);
+      const clients = [node.publisher, node.subscriber];
+      const disconnected = Promise.all(clients.map(redis => once(redis, 'end')));
+      for (const redis of clients) redis.disconnect();
+      await disconnected;
     } finally {
       try {
         await node.app.close();
@@ -511,76 +501,28 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     expect(presence.markOffline).not.toHaveBeenCalled();
   });
 
-  if (signalFixture) {
-    clusterTest(signalFixtureName, async () => {
-      let httpServer: HttpServer | undefined;
-      const node = await createNodeWithRedisClients('nexus-qa-sigterm-' + randomUUID(), async signal => {
-        expect(signal).toBe('SIGTERM');
-        expect(httpServer?.listening).toBe(false);
-        await reportSignalFixture('shutdown complete');
-      });
-      httpServer = node.app.getHttpServer() as HttpServer;
-      // Jest's sandbox process does not receive operating-system signals.
-      // Nest registers its listeners on the global process in this isolated child.
-      globalThis.process = nodeProcess;
-      node.app.enableShutdownHooks(['SIGTERM']);
-      const client = new SocketIoWireClient(node.url);
-      await client.connect(peerId);
-      await expect(roomUserIds(node.gateway, `user:${peerId}`)).resolves.toEqual([peerId]);
-      await disconnectRedisClients(node.publisher, node.subscriber);
-      await reportSignalFixture('ready for SIGTERM');
+  clusterTest('completes NestJS SIGTERM shutdown with an active socket and Redis offline', async () => {
+    const child = fork(resolve(__dirname, '../../scripts/qa-socket-sigterm.cjs'), [], {
+      execArgv: ['--unhandled-rejections=strict'],
+    });
+    const deadline = AbortSignal.timeout(15_000);
+    const exited = once(child, 'exit', { signal: deadline });
+    try {
+      expect(await Promise.race([
+        once(child, 'message', { signal: deadline }),
+        exited,
+      ])).toEqual(['ready for SIGTERM']);
 
-      // The parent sends SIGTERM after both Redis connections have ended.
-      await once(nodeProcess, 'disconnect');
-    }, 30_000);
-  } else {
-    clusterTest('completes NestJS SIGTERM shutdown with an active socket and Redis offline', async () => {
-      const child = fork(require.resolve('jest/bin/jest'), [
-        '--runInBand', '--runTestsByPath', __filename, '--testNamePattern', signalFixtureName,
-      ], {
-        env: { ...process.env, NEXUS_DISPOSABLE_SOCKET_SIGNAL_CHILD: '1' },
-        execArgv: ['--unhandled-rejections=strict'],
-      });
-      const deadline = AbortSignal.timeout(25_000);
-      const exited = once(child, 'exit', { signal: deadline });
-      try {
-        expect(await Promise.race([
-          once(child, 'message', { signal: deadline }),
-          exited,
-        ])).toEqual(['ready for SIGTERM']);
-
-        const completion = Promise.all([
-          once(child, 'message', { signal: deadline }),
-          exited,
-        ]);
-        if (!child.kill('SIGTERM')) throw new Error('Socket.IO fixture exited before SIGTERM was sent');
-        expect(await completion).toEqual([['shutdown complete'], [null, 'SIGTERM']]);
-      } finally {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      }
-    }, 30_000);
-  }
+      const shutdown = once(child, 'message', { signal: deadline });
+      if (!child.kill('SIGTERM')) throw new Error('Socket.IO fixture exited before SIGTERM was sent');
+      expect(await Promise.race([shutdown, exited])).toEqual(['shutdown complete']);
+      expect(await exited).toEqual([null, 'SIGTERM']);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }
+  }, 20_000);
 
 });
-
-async function disconnectRedisClients(...clients: Redis[]): Promise<void> {
-  const disconnected = Promise.all(clients.map(redis => once(redis, 'end')));
-  for (const redis of clients) redis.disconnect();
-  await disconnected;
-}
-
-function reportSignalFixture(message: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (!nodeProcess.send) {
-      reject(new Error('Socket.IO shutdown fixture requires a parent IPC channel'));
-      return;
-    }
-    nodeProcess.send(message, (error: Error | null) => {
-      if (error) reject(error);
-      else resolve();
-    });
-  });
-}
 
 async function waitFor(condition: () => Promise<boolean>): Promise<void> {
   const deadline = Date.now() + 2_000;
