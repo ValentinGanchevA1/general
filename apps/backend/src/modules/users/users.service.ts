@@ -1,3 +1,4 @@
+import { recentAuthenticationTime } from '../auth/recent-auth';
 import {
   BadRequestException,
   Injectable,
@@ -155,7 +156,7 @@ export class UsersService {
     @Optional() private readonly deletionWorker?: AccountDeletionWorker,
   ) {}
 
-  async deleteAccount(userId: string, confirm: string, password?: string): Promise<void> {
+  async deleteAccount(userId: string, confirm: string, password?: string, authenticatedAt?: number): Promise<void> {
     if (confirm !== 'DELETE') {
       throw new BadRequestException({
         code: 'account.confirm_required',
@@ -178,6 +179,10 @@ export class UsersService {
           message: 'Password is incorrect.',
         });
       }
+    }
+
+    if (!user.password_hash && recentAuthenticationTime(authenticatedAt) === undefined) {
+      throw new UnauthorizedException({ code: 'account.recent_auth_required', message: 'Authenticate again before deleting your account.' });
     }
 
     if (this.deletionWorker) {
