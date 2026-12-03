@@ -86,19 +86,22 @@ describe('Admin namespace real Redis Socket.IO revocation', () => {
       await Promise.all([oldA.connect(oldToken), oldB.connect(oldToken), unaffected.connect(sign(other, 0))]);
       await waitFor(async () => (await b.gateway.server.local.in('admins').fetchSockets()).length === 2);
       const received: VerificationUpdatedEvent[] = [], revoked: VerificationUpdatedEvent[] = [];
+      const renewedEvents: VerificationUpdatedEvent[] = [];
       unaffected.on<VerificationUpdatedEvent>('verification:updated', event => received.push(event));
       oldB.on<VerificationUpdatedEvent>('verification:updated', event => revoked.push(event));
       const update = { id: randomUUID(), userId: subject, status: 'pending' } as const;
       a.gateway.emitVerificationUpdate(update);
       await waitFor(async () => received.length === 1 && revoked.length === 1);
       epochs.set(subject, 1);
+      renewed.on<VerificationUpdatedEvent>('verification:updated', event => renewedEvents.push(event));
       await renewed.connect(sign(subject, 1));
       a.app.get(SessionRevocationNotifier).notify(subject);
       await waitFor(async () => (await a.gateway.server.local.in('admins').fetchSockets()).length === 0
         && (await b.gateway.server.local.in('admins').fetchSockets()).length === 2);
       await expect(client(a.url).connect(oldToken)).rejects.toThrow('namespace connect failed');
       a.gateway.emitVerificationUpdate(update);
-      await waitFor(async () => received.length === 2);
+      await waitFor(async () => received.length === 2 && renewedEvents.length === 1);
+      expect(renewedEvents).toEqual([update]);
       expect(revoked).toHaveLength(1);
       const ended = once(b.subscriber, 'end');
       b.subscriber.disconnect();
@@ -112,8 +115,21 @@ describe('Admin namespace real Redis Socket.IO revocation', () => {
       await waitFor(async () => (await b.gateway.server.local.in('admins').fetchSockets()).length === 1, 12_500);
       expect(Date.now() - fallbackStartedAt).toBeLessThanOrEqual(12_500);
       await expect(client(b.url).connect(sign(subject, 1))).rejects.toThrow('namespace connect failed');
-      await client(b.url).connect(sign(subject, 2));
+      await expect(client(a.url).connect(sign(subject, 1))).rejects.toThrow('namespace connect failed');
+      const reconnected = client(b.url);
+      const reconnectedEvents: VerificationUpdatedEvent[] = [];
+      reconnected.on<VerificationUpdatedEvent>('verification:updated', event => reconnectedEvents.push(event));
+      await reconnected.connect(sign(subject, 2));
       await waitFor(async () => (await b.gateway.server.local.in('admins').fetchSockets()).length === 2);
+      // Even with the Redis subscriber offline, a fresh local admin session must receive
+      // updates, while both revoked epochs remain excluded.
+      const postReconnectUpdate = { id: randomUUID(), userId: subject, status: 'pending' } as const;
+      b.gateway.emitVerificationUpdate(postReconnectUpdate);
+      await waitFor(async () => received.length === 3 && reconnectedEvents.length === 1);
+      expect(reconnectedEvents).toEqual([postReconnectUpdate]);
+      expect(received[2]).toEqual(postReconnectUpdate);
+      expect(revoked).toHaveLength(1);
+      expect(renewedEvents).toEqual([update]);
     } finally {
       await Promise.allSettled(clients.map(c => c.close()));
       for (const app of apps.reverse()) await app.close();
