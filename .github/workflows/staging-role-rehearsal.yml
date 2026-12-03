@@ -145,6 +145,7 @@ jobs:
             cmp /tmp/nexus-disposable-source-ledger /tmp/nexus-disposable-restored-ledger
             test "$(wc -l < /tmp/nexus-disposable-restored-ledger)" -eq 71
             test "$(psql -XAt -v ON_ERROR_STOP=1 -c "SELECT user_id FROM account_cleanup.jobs")" = "$fixture"
-            test -z "$(psql -XAt -v ON_ERROR_STOP=1 -f -)"
+            findings="$(psql -XAt -v ON_ERROR_STOP=1 -f -)"
+            test -z "$findings"
             printf "%s\n" "Disposable restore preserved the 71-entry ledger, queued fixture and tested Data API ACL."
           ' < apps/backend/scripts/nexus-data-api-acl-attestation.sql
