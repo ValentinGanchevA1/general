@@ -65,6 +65,9 @@ const state = {
   joinedConversation: null,
   sentBodies: [],
   handshakeTokens: [],
+  peerOnline: true,
+  conversationReads: 0,
+  presenceLabel: 'Initial peer message',
 };
 
 const backendRequire = createRequire(new URL('../../apps/backend/package.json', import.meta.url));
@@ -218,6 +221,45 @@ try {
     'ack + chat:message duplicate rendered the outgoing message twice',
   );
 
+  // Model a missed Redis invalidation: the authenticated browser socket remains
+  // connected, but the server's next REST authorization hides the peer's status.
+  const onlineDot = () => evaluate(runtime.cdp, tab, "document.querySelector('.conversation-row .online-dot') !== null");
+  await waitFor(onlineDot, 3_000, 'initial authorized presence');
+  const handshakes = state.handshakeTokens.length;
+  const reads = state.conversationReads;
+  state.peerOnline = null;
+  state.presenceLabel = 'Privacy reconciled by REST';
+  // Intentionally do not emit any invalidation or disconnect the socket.
+  await waitFor(async () =>
+    state.conversationReads > reads && await evaluate(runtime.cdp, tab,
+      "document.querySelector('.conversation-row')?.textContent.includes('Privacy reconciled by REST') === true && document.querySelector('.conversation-row .online-dot') === null"),
+    38_000, 'periodic cache reconciliation after lost hint');
+  assert(state.handshakeTokens.length === handshakes, 'unexpected realtime reconnect during lost hint scenario');
+  assert(socketServer.of('/realtime').sockets.size === 1, 'fixture realtime socket was not retained');
+
+  // A stale legacy boolean is not authorization. Observe actual DOM mutations
+  // until the follow-up REST request has rendered its latest hidden status.
+  await evaluate(runtime.cdp, tab, `(() => {
+    window.__presenceResurrections = 0;
+    window.__presenceObserver = new MutationObserver(() => {
+      if (document.querySelector('.conversation-row .online-dot')) window.__presenceResurrections++;
+    });
+    window.__presenceObserver.observe(document.getElementById('app'), { childList: true, subtree: true });
+  })()`);
+  state.presenceLabel = 'Privacy reconciled after stale event';
+  socketServer.of('/realtime').emit('friend:presence', { userId: PEER_ID, online: true });
+  await waitFor(async () => await evaluate(runtime.cdp, tab,
+    "document.querySelector('.conversation-row')?.textContent.includes('Privacy reconciled after stale event') === true"),
+    4_000, 'legacy hint triggers authorized REST reconciliation');
+  assert(!await onlineDot(), 'stale legacy event restored hidden presence');
+  assert(await evaluate(runtime.cdp, tab, 'window.__presenceResurrections === 0'), 'hidden presence appeared during a DOM update');
+  await evaluate(runtime.cdp, tab, 'window.__presenceObserver.disconnect()');
+
+  // A new authorized REST response can reveal presence again.
+  state.peerOnline = true;
+  socketServer.of('/realtime').emit('friend:presence:invalidated');
+  await waitFor(onlineDot, 4_000, 'fresh authorized presence after neutral hint');
+  console.log('PASS: browser presence cache reconciles a missed hint, rejects stale boolean and accepts fresh REST authorization.');
   console.log('NEXUS Connections E2E passed: friend accept, wave-back, history/read, room join, chat send, event dedupe and peer receive.');
 } catch (error) {
   const chromeErrors = runtime.errors();
@@ -294,6 +336,7 @@ async function handleRequest(request, response) {
     return;
   }
   if (request.method === 'GET' && parsed.pathname === '/api/v1/conversations') {
+    state.conversationReads += 1;
     sendJson(response, 200, [conversationSummary()]);
     return;
   }
@@ -341,11 +384,11 @@ function conversationSummary() {
       { id: PEER_ID, displayName: 'Peer Friend', avatarUrl: null },
     ],
     lastMessageAt: new Date(Date.now() - 60_000).toISOString(),
-    lastMessage: { senderId: PEER_ID, body: 'Initial peer message' },
+    lastMessage: { senderId: PEER_ID, body: state.presenceLabel },
     status: 'accepted',
     initiatedBy: PEER_ID,
     isFriend: true,
-    peerOnline: true,
+    peerOnline: state.peerOnline,
     unreadCount: 1,
   };
 }
