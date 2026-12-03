@@ -245,6 +245,21 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
     expect(await db.query('SELECT * FROM conversation_reads')).toEqual([]);
   });
 
+  it('persists authorized location-session messages and hides coordinates in history', async () => {
+    const sessionId = randomUUID();
+    const location = { lat: 1.23, lng: 4.56 };
+    const written = await chat.persistLocationSession(dm, subject, sessionId, 'synthetic location session', location);
+    expect(written.locationSessionId).toBe(sessionId);
+    expect(await db.query('SELECT location FROM messages WHERE id=$1', [written.id])).toEqual([{ location }]);
+    const page = await chat.findMessages(dm, low);
+    expect(page.messages).toHaveLength(1);
+    expect(page.messages[0]?.location).toBeNull();
+    expect(page.messages[0]?.locationSessionId).toBe(sessionId);
+    await db.query('INSERT INTO user_blocks VALUES ($1,$2)', [low, subject]);
+    await expect(chat.persistLocationSession(dm, subject, sessionId, 'denied', location)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(await db.query('SELECT id FROM messages WHERE conversation_id=$1', [dm])).toEqual([{ id: written.id }]);
+  });
+
   it('redacts historical location on first and cursor pages after unfriend', async () => {
     await db.query("INSERT INTO messages(conversation_id,sender_id,body,type,location,location_session_id) VALUES ($1,$2,'synthetic','location_session',$3::jsonb,$4)", [dm, low, JSON.stringify({ lat: 43.2, lng: 27.9 }), randomUUID()]);
     await db.query('DELETE FROM friendships WHERE user_low_id=$1 AND user_high_id=$2', [low, subject]);
@@ -302,6 +317,105 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       expect(spy).toHaveBeenCalledTimes(1);
     } finally { spy.mockRestore(); }
   });
+
+  it('profiles indexed history and batched authorization with 32 peers and 32000 synthetic messages', async () => {
+    await db.query(`
+      WITH peers AS (
+        INSERT INTO users(id,friends_see_online_status)
+        SELECT gen_random_uuid(), true FROM generate_series(1,30)
+        RETURNING id
+      ), edges AS (
+        INSERT INTO friendships(user_low_id,user_high_id)
+        SELECT LEAST(id,$1::uuid), GREATEST(id,$1::uuid) FROM peers
+      )
+      INSERT INTO conversations(id,kind,participant_ids,status)
+      SELECT gen_random_uuid(),'dm',ARRAY[$1::uuid,id],'accepted' FROM peers
+    `, [subject]);
+    await db.query(`
+      INSERT INTO messages(conversation_id,sender_id,body,created_at)
+      SELECT c.id, $1, 'synthetic message', NOW() - n * INTERVAL '1 second'
+        FROM conversations c CROSS JOIN generate_series(1,1000) n
+    `, [subject]);
+    await db.query('ANALYZE users, friendships, user_blocks, conversations, messages, conversation_reads, conversation_members');
+
+    interface PlanNode {
+      'Node Type': string;
+      'Relation Name'?: string;
+      'Index Name'?: string;
+      Plans?: PlanNode[];
+    }
+    interface Explain {
+      Plan: PlanNode;
+      'Execution Time': number;
+      'Planning Time': number;
+    }
+    const flatten = (root: PlanNode): PlanNode[] => [root, ...(root.Plans ?? []).flatMap(flatten)];
+    const spy = jest.spyOn(db, 'query');
+    const captured: Array<{ label: string; sql: string; params: unknown[] }> = [];
+    function capture(label: string): void {
+      const first = spy.mock.calls[0];
+      if (!first) throw new Error('Expected service query');
+      captured.push({ label, sql: first[0], params: first[1] ?? [] });
+    }
+    try {
+      expect((await service.listFriends(subject, undefined, 100)).items).toHaveLength(32);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(whichAreOnline).toHaveBeenCalledTimes(1);
+      capture('friends');
+      spy.mockClear(); whichAreOnline.mockClear();
+
+      expect(await chat.findConversations(subject)).toHaveLength(32);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(whichAreOnline).toHaveBeenCalledTimes(1);
+      capture('connections');
+      spy.mockClear();
+
+      const first = await chat.findMessages(dm, subject, undefined, 50);
+      expect(first.messages).toHaveLength(50);
+      expect(first.nextCursor).not.toBeNull();
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockClear();
+
+      const next = await chat.findMessages(dm, subject, first.nextCursor ?? undefined, 50);
+      expect(next.messages).toHaveLength(50);
+      expect(next.messages.every(row => !first.messages.some(previous => previous.id === row.id))).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(1);
+      capture('history_cursor');
+    } finally { spy.mockRestore(); }
+
+    // Only read-only statements were captured. Never EXPLAIN ANALYZE a receipt write.
+    for (const { label, sql, params } of captured) {
+      expect(sql).not.toMatch(/\b(?:INSERT|UPDATE|DELETE)\b/i);
+      const rows = await db.query<Array<{ 'QUERY PLAN': Explain[] }>>(
+        'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ' + sql, params,
+      );
+      const plan = rows[0]?.['QUERY PLAN'][0];
+      if (!plan) throw new Error('Missing PostgreSQL JSON plan: ' + label);
+      const nodes = flatten(plan.Plan);
+      const indexes = [...new Set(nodes.flatMap(node => node['Index Name'] ? [node['Index Name']] : []))];
+      expect(Number.isFinite(plan['Execution Time'])).toBe(true);
+      if (label === 'history_cursor') {
+        expect(indexes).toContain('messages_convo_created_idx');
+        expect(nodes.some(node => node['Node Type'] === 'Seq Scan' && node['Relation Name'] === 'messages')).toBe(false);
+      }
+      console.log('QA_CHAT_QUERY_PLAN ' + JSON.stringify({
+        label, peers: 32, messages: 32000, indexes,
+        executionMs: plan['Execution Time'], planningMs: plan['Planning Time'],
+      }));
+    }
+
+    await db.query('UPDATE users SET friends_see_online_status=false WHERE id<>$1', [subject]);
+    const hiddenSpy = jest.spyOn(db, 'query');
+    whichAreOnline.mockClear();
+    try {
+      expect((await service.listFriends(subject, undefined, 100)).items.every(row => row.online === null)).toBe(true);
+      expect(hiddenSpy).toHaveBeenCalledTimes(1);
+      hiddenSpy.mockClear();
+      expect((await chat.findConversations(subject)).every(row => row.peerOnline === null)).toBe(true);
+      expect(hiddenSpy).toHaveBeenCalledTimes(1);
+      expect(whichAreOnline).not.toHaveBeenCalled();
+    } finally { hiddenSpy.mockRestore(); }
+  }, 30_000);
 
   it('excludes deleted peers', async () => {
     await db.query('UPDATE users SET deleted_at=NOW() WHERE id=$1', [low]);

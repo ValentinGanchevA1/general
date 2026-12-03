@@ -87,7 +87,7 @@ export class ChatService {
 
       const [msg] = await tx.query<ChatMessage[]>(
         `INSERT INTO messages
-           (conversation_id, sender_id, body, type, NULL::jsonb AS location, location_session_id)
+           (conversation_id, sender_id, body, type, location, location_session_id)
          SELECT id, $2, $3, 'location_session', $4::jsonb, $5 FROM (${CHAT_HISTORY_AUTHORIZATION_SQL}) AS authorized
          RETURNING id,
                    conversation_id AS "conversationId",
@@ -427,7 +427,7 @@ export class ChatService {
            SELECT id,
                   conversation_id AS "conversationId",
                   sender_id AS "senderId",
-                  body, type, location,
+                  body, type, NULL::jsonb AS location,
                   location_session_id AS "locationSessionId",
                   created_at AS "createdAt"
              FROM messages
