@@ -263,7 +263,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(mediaCleanup).not.toHaveBeenCalled();
     await request('GET','/worlds',200,at);
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
-    expect(await db.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id]))
+    expect(await reviewer.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification.id]))
       .toEqual([{reviewed_by:a.user.id}]);
     await request('DELETE','/users/me',204,at,{confirm:'DELETE',password});
     expect(mediaCleanup).toHaveBeenCalledTimes(1);
