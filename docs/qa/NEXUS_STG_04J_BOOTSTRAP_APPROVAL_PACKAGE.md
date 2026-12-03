@@ -2,7 +2,7 @@
 
 **2026-12-03 EET | Review only | Remote bootstrap NO-GO.** This package is evidence and proposed acceptance criteria, not permission to execute SQL, activate logins, merge, or deploy. It supplements the existing fresh bootstrap gate.
 
-**Current C3 hold.** The exact NEXUS-STAGING project contains an application schema and a repository migration tracker. The earlier empty-inventory evidence is historical. See the latest C3 provider inventory below.
+**Current C3 hold.** NEXUS-STAGING has 71 tracked migrations in the candidate order. Only `0077_account_cleanup_outbox.sql` is absent from the tracker. See the existing-staging reconciliation below. STG-05 remains blocked.
 
 ## 1. Pinned evidence snapshot
 
@@ -356,3 +356,19 @@ Read-only Supabase catalog calls, using the exact [NEXUS-STAGING project](https:
 | Effective roles, direct database TLS and Data API exposure | Open. Project/catalog access does not attest role grants, the runtime's TLS connection or the configured Data API exposure. |
 
 **Decision. STG-05 remains blocked.** Reconcile the existing staging tracker and catalog with the pinned manifest before deciding the next migration path. The current staging database is outside the fresh-bootstrap prerequisite. C4–C6 and the provider ACL evidence remain open.
+
+## STG-04J-C3 existing staging migration reconciliation — 2026-12-03
+
+Read-only provider queries against [NEXUS-STAGING](https://supabase.com/dashboard/project/dvpgvchvackudnjyosag) reconciled the live `public.schema_migrations` tracker against the ordered Git inventory from [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) at `88c83870850d7253c00928beae09a6d87cc5a2a6`. The [disposable rehearsal](https://github.com/ValentinGanchevA1/general/actions/runs/47107824197/job/144258227110) pinned the 72-file manifest to SHA-256 `20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a`.
+
+| Evidence | Observation |
+| --- | --- |
+| Tracked names and order | 71 distinct names, no unexpected or duplicate entries. Ordered by `applied_at`, every name matches the first 71 files in the manifest. The timestamps are distinct. The range is `0001_initial.sql` to `0076_child_safety_report_reason.sql`. |
+| Pending manifest entry | Only [`0077_account_cleanup_outbox.sql`](https://github.com/ValentinGanchevA1/general/blob/88c83870850d7253c00928beae09a6d87cc5a2a6/apps/backend/migrations/0077_account_cleanup_outbox.sql) is absent from the tracker. `public.account_cleanup_outbox` and `public.claim_account_cleanup()` are also absent. The candidate file is 3193 bytes, Git blob `a9163f2746ada5664663c5a6939e4d1efd53031f`, SHA-256 `87a3cbe09e30a64bab3bd85e1eb8d4bb02beb2cae9d8058e8c2d8e95b00f4b02`. |
+| Tracker scope | The tracker stores `filename` and `applied_at`. Historical file bytes and exact post-migration schema parity are unverified. |
+| Ownership and baseline | PostgreSQL 17.12. All 62 non-extension relations in `public`, including 60 base tables, are owned by `nexus_staging_migrator`. The catalog query counted zero Supabase Auth users, Storage buckets and objects, and published `public` tables in `supabase_realtime`. |
+| Staging identities | `nexus_staging_migrator` has LOGIN. `nexus_staging_runtime` has NOLOGIN and one direct login-role membership. Neither has elevated role flags or schema USAGE in `auth` or `storage`. The planned deletion and cleanup worker roles are absent. The disposable-only moderation identity is also absent. |
+| Effective grant summary | The runtime role has read grants on at least one column of 37 application tables and some write grant on 27. `anon`, `authenticated` and `service_role` had zero such table grants and zero EXECUTE grants on current non-extension `public` SECURITY DEFINER routines. The migrator's global function default ACL contains zero PUBLIC or API-role grant entries. These are aggregate ACL observations. |
+| Remaining checks | Verify the actual runtime login and role mapping over the application connection with verified TLS, review the final per-object ACL and worker identities, and attest the provider Data API settings and recovery path. |
+
+**Decision. STG-05 remains blocked.** The observed tracker supports review of an existing-staging upgrade with `0077` as the sole pending manifest entry. Fresh bootstrap is out of scope for this target. No migration, grant, role activation, configuration change or deployment was performed.
