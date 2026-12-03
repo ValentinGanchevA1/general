@@ -416,6 +416,8 @@ This demonstrates logical restore and replay on disposable PostgreSQL. It uses r
 
 ### Managed NEXUS-STAGING recovery evidence
 
+The operator-provided Supabase Dashboard screenshot confirms that Scheduled backups are unavailable on the current Free plan. No managed recovery point was identified. The screenshot covers Scheduled backups only.
+
 The exact [NEXUS-STAGING project](https://supabase.com/dashboard/project/dvpgvchvackudnjyosag) was healthy and its organization was on Supabase Free when checked on 2026-12-03. Supabase recommends logical exports for Free projects. The provider's database backup guidance excludes Storage object bodies and documents credential handling for custom roles. The disposable restore uses roles already present in the same PostgreSQL cluster. [Supabase backup guidance](https://supabase.com/docs/guides/platform/backups)
 
 1. Record a verified TLS connection to the exact staging ref and a secure logical export with its timestamp, SHA-256, and schema and role scope. Confirm the snapshot has the expected 71 tracker rows and record aggregate Storage and Auth inventory separately.
