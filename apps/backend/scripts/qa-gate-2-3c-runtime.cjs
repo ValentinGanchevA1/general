@@ -34,6 +34,7 @@ function verifyMigrationBytes() {
   const digest = createHash('sha256').update(entries.slice(0,71).join('')).digest('hex');
   assert.equal(names[71], '0077_account_cleanup_outbox.sql');
   assert.equal(digest, 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1', 'Migration bytes differ from reviewed manifest');
+  assert.equal(createHash('sha256').update(entries.join('')).digest('hex'), '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a', 'Full C2 migration manifest mismatch');
   assert.equal(review.relations.length, 62);
   assert.equal(new Set(review.relations.map((r) => r.relation)).size, 62);
 }
