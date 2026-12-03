@@ -249,3 +249,51 @@ it('classifies retry-state persistence failure and stops the current poll withou
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('"stage":"outbox_retry_update"'));
   expect(JSON.stringify(warn.mock.calls)).not.toContain('private persistence details');
 });
+
+it('starts the outbox poll and cancels future polls on shutdown', async () => {
+  jest.useFakeTimers();
+  const poll = jest.spyOn(service, 'deliverPending').mockResolvedValue(undefined);
+  try {
+    service.onModuleInit();
+    jest.advanceTimersByTime(4999);
+    expect(poll).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(poll).toHaveBeenCalledTimes(1);
+    service.onModuleDestroy();
+    jest.advanceTimersByTime(15000);
+    expect(poll).toHaveBeenCalledTimes(1);
+  } finally { service.onModuleDestroy(); jest.useRealTimers(); }
+});
+
+it('does not overlap pending polls on the same instance', async () => {
+  let release!: (rows: unknown[]) => void;
+  db.query.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const pending = service.deliverPending();
+  try {
+    await service.deliverPending();
+    expect(db.query).toHaveBeenCalledTimes(1);
+  } finally { release([]); await pending; }
+  await service.deliverPending();
+  expect(db.query).toHaveBeenCalledTimes(4);
+});
+
+it('recovers on the next poll after a database failure without leaking error details', async () => {
+  const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  const send = jest.spyOn(mailer, 'send').mockResolvedValue(undefined);
+  db.query.mockRejectedValueOnce(new Error('private database connection detail'));
+  await expect(service.deliverPending()).resolves.toBeUndefined();
+  expect(send).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledWith('Password reset outbox processing failed; retrying on next poll');
+  expect(JSON.stringify(warn.mock.calls)).not.toContain('private database connection detail');
+  queued();
+  await service.deliverPending();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('does not claim or send outbox mail when delivery configuration is absent', async () => {
+  delete process.env.SENDGRID_API_KEY;
+  const send = jest.spyOn(mailer, 'send');
+  await service.deliverPending();
+  expect(db.query).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});

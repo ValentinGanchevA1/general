@@ -349,6 +349,47 @@ describe('UsersService — public profile trust fields', () => {
     expect(profile).not.toHaveProperty('mapLng');
   });
 
+  it('writes explicit privacy opt-outs without coercing false to defaults', async () => {
+    const read = jest.spyOn(service, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
+    try {
+      await service.updateProfile(USER, { showOccupation: false, showAge: false, showHometown: false,
+        showGender: false, showOrientation: false, showNationality: false, friendsSeeOnlineStatus: false });
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(query).toHaveBeenCalledWith(expect.stringContaining('show_occupation = $2'),
+        [USER, false, false, false, false, false, false, false]);
+      expect(String(query.mock.calls[0]?.[0])).toContain('friends_see_online_status = $8');
+    } finally { read.mockRestore(); }
+  });
+
+  it('clears stale self-description when gender and orientation are removed', async () => {
+    const read = jest.spyOn(service, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
+    try {
+      await service.updateProfile(USER, { gender: null, genderSelfDescribe: 'must not persist',
+        sexualOrientation: null, orientationSelfDescribe: 'must not persist' });
+      expect(query).toHaveBeenCalledWith(expect.stringContaining('gender_self_describe = $3'), [USER, null, null, null, null]);
+      expect(String(query.mock.calls[0]?.[0])).toContain('orientation_self_describe = $5');
+    } finally { read.mockRestore(); }
+  });
+
+  it('checks a replacement DOB in the same statement that enables public visibility', async () => {
+    const read = jest.spyOn(service, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
+    query.mockResolvedValueOnce([{ id: USER }]);
+    try {
+      await service.updateProfile(USER, { visibility: 'public', dateOfBirth: '1990-01-01' });
+      expect(query).toHaveBeenCalledWith(expect.stringContaining("$3::date <= (CURRENT_DATE - INTERVAL '18 years')"), [USER, 'public', '1990-01-01']);
+    } finally { read.mockRestore(); }
+  });
+
+  it('returns only snapped pin coordinates and kilometer-bucketed distance', async () => {
+    const viewer = '99999999-9999-4999-9999-999999999999';
+    query.mockResolvedValueOnce([{ id: USER, display_name: 'Fixture', avatar_url: null, cover_url: null,
+      verification_level: 'none', goals: [] }])
+      .mockResolvedValueOnce([{ meters: '1499' }]).mockResolvedValueOnce([{ lat: '43.20', lng: '27.90' }]);
+    const profile = await service.getPublicProfile(USER, viewer);
+    expect(profile).toMatchObject({ distanceMeters: 1000, mapLat: 43.2, mapLng: 27.9 });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('ST_SnapToGrid(location::geometry, 0.02)'), [USER]);
+  });
+
   it('exposes verificationScore + idVerified derived from the ladder/ID status', async () => {
     query.mockResolvedValueOnce([
       {

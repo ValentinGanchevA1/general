@@ -182,3 +182,72 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     expect(localRoom.disconnectSockets).toHaveBeenCalledWith(true);
   });
 });
+
+describe('RealtimeGateway — outbound authorization regressions', () => {
+  const subject = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const peer = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const eventId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  function setup() {
+    const emit = jest.fn();
+    const to = jest.fn().mockReturnValue({ emit });
+    const fetchSockets = jest.fn().mockResolvedValue([
+      { id: 'allowed-socket', data: { userId: subject } },
+      { id: 'revoked-socket', data: { userId: peer } },
+    ]);
+    const inRoom = jest.fn().mockReturnValue({ fetchSockets });
+    const authorizedViewerIds = jest.fn().mockResolvedValue(new Set([subject]));
+    const getRecipientIds = jest.fn().mockResolvedValue([subject]);
+    const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
+    Object.assign(gateway, { server: { to, in: inRoom }, eventRoomAccess: { authorizedViewerIds },
+      chatRealtimeAccess: { getRecipientIds }, logger: { error: jest.fn() } });
+    return { gateway, emit, to, fetchSockets, inRoom, authorizedViewerIds, getRecipientIds };
+  }
+
+  it('sends poll deltas to authorized sockets, not stale event rooms', async () => {
+    const h = setup();
+    const delta = { eventId } as Parameters<RealtimeGateway['emitEventPoll']>[0];
+    await h.gateway.emitEventPoll(delta);
+    expect(h.inRoom).toHaveBeenCalledWith('event:' + eventId);
+    expect(h.authorizedViewerIds).toHaveBeenCalledWith(eventId, [subject, peer], undefined);
+    expect(h.to).toHaveBeenCalledTimes(1);
+    expect(h.to).toHaveBeenCalledWith('allowed-socket');
+    expect(h.emit).toHaveBeenCalledWith('event:poll', delta);
+  });
+
+  it('passes question author and question ID restrictions to recipient authorization', async () => {
+    const h = setup();
+    const question = { eventId, userId: peer } as Parameters<RealtimeGateway['emitEventQuestion']>[0];
+    const upvote = { eventId, questionId: 'question-1' } as Parameters<RealtimeGateway['emitEventQuestionUpvote']>[0];
+    await h.gateway.emitEventQuestion(question);
+    await h.gateway.emitEventQuestionUpvote(upvote);
+    expect(h.authorizedViewerIds).toHaveBeenNthCalledWith(1, eventId, [subject, peer], { authorId: peer });
+    expect(h.authorizedViewerIds).toHaveBeenNthCalledWith(2, eventId, [subject, peer], { questionId: 'question-1' });
+    expect(h.to.mock.calls).toEqual([['allowed-socket'], ['allowed-socket']]);
+  });
+
+  it('drops event deltas if authorization fails or there are no sockets', async () => {
+    const h = setup();
+    const delta = { eventId } as Parameters<RealtimeGateway['emitEventPoll']>[0];
+    h.authorizedViewerIds.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(h.gateway.emitEventPoll(delta)).resolves.toBeUndefined();
+    h.fetchSockets.mockResolvedValueOnce([]);
+    await h.gateway.emitEventPoll(delta);
+    expect(h.authorizedViewerIds).toHaveBeenCalledTimes(1);
+    expect(h.to).not.toHaveBeenCalled();
+  });
+
+  it('routes location revocation only to freshly authorized DM recipients', async () => {
+    const h = setup();
+    await h.gateway.emitLocationShareEnded(eventId, 'session-1', 'blocked', '2026-12-03T00:00:00Z');
+    expect(h.getRecipientIds).toHaveBeenCalledWith(eventId, true);
+    expect(h.to.mock.calls).toEqual([['user:' + subject]]);
+    expect(h.emit).toHaveBeenCalledWith('location:share:ended', expect.objectContaining({ reason: 'blocked', sessionId: 'session-1' }));
+  });
+
+  it('does not disclose location revocation when recipient lookup fails', async () => {
+    const h = setup();
+    h.getRecipientIds.mockRejectedValueOnce(new Error('authorization unavailable'));
+    await expect(h.gateway.emitLocationShareEnded(eventId, 'session-1', 'blocked', '2026-12-03T00:00:00Z')).rejects.toThrow();
+    expect(h.to).not.toHaveBeenCalled();
+  });
+});

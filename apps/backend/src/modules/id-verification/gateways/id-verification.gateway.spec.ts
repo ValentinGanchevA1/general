@@ -191,4 +191,53 @@ describe('IdVerificationGateway admin session security', () => {
     await Promise.resolve();
     expect(raw.emit).not.toHaveBeenCalled();
   });
+
+  it('bounds concurrent recipient checks and disconnects on overload', async () => {
+    const {raw, socket} = client();
+    await gateway.authorizeHandshake(socket);
+    const {disconnectSockets} = server([socket]);
+    query.mockClear();
+    const pending: Array<(rows: Array<{id: string; auth_version: number}>) => void> = [];
+    query.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+    const update = { id: 'verification-1', userId: subject, status: 'pending' } as const;
+    for (let i = 0; i < 9; i++) gateway.emitVerificationUpdate(update);
+    expect(query).toHaveBeenCalledTimes(8);
+    expect(disconnectSockets).toHaveBeenCalledWith(true);
+    raw.connected = false;
+    for (const resolve of pending) resolve([{ id: subject, auth_version: 2 }]);
+    await Promise.resolve();
+    expect(raw.emit).not.toHaveBeenCalled();
+  });
+
+  it('keeps authorized local delivery when Redis fanout throws', async () => {
+    const previous = process.env.SOCKET_IO_REDIS_ADAPTER;
+    process.env.SOCKET_IO_REDIS_ADAPTER = 'enabled';
+    try {
+      const {raw, socket} = client();
+      await gateway.authorizeHandshake(socket);
+      server([socket]);
+      const fanout = jest.spyOn(gateway.server, 'serverSideEmit').mockImplementation(() => { throw new Error('Redis unavailable'); });
+      const update = { id: 'verification-1', userId: subject, status: 'pending' } as const;
+      expect(() => gateway.emitVerificationUpdate(update)).not.toThrow();
+      await Promise.resolve();
+      expect(fanout).toHaveBeenCalledWith('admin:verification-update', update);
+      expect(raw.emit).toHaveBeenCalledWith('verification:updated', update);
+    } finally {
+      if (previous === undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
+      else process.env.SOCKET_IO_REDIS_ADAPTER = previous;
+    }
+  });
+
+  it('suppresses pending delivery if shutdown begins before epoch verification returns', async () => {
+    const {raw, socket} = client();
+    await gateway.authorizeHandshake(socket);
+    server([socket]);
+    let resolve!: (rows: Array<{id: string; auth_version: number}>) => void;
+    query.mockReturnValueOnce(new Promise(res => { resolve = res; }));
+    gateway.emitVerificationUpdate({ id: 'verification-1', userId: subject, status: 'pending' });
+    gateway.onModuleDestroy();
+    resolve([{id: subject, auth_version: 2}]);
+    await Promise.resolve();
+    expect(raw.emit).not.toHaveBeenCalled();
+  });
 });
