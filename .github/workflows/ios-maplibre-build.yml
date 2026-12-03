@@ -166,8 +166,11 @@ jobs:
           fi
 
           sleep 5
-          if ! xcrun simctl spawn "$SIM_UDID" ps -p "$PID" -o pid= >/dev/null 2>&1; then
-            echo "NEXUS exited during the launch smoke window." >&2
+          # Simulator app PIDs belong to the macOS host process table.
+          if ! /bin/ps -p "$PID" -o comm= | grep -Eq '(^|/)G88$'; then
+            echo "The simulator app PID is missing or no longer identifies G88." >&2
+            /bin/ps -p "$PID" -o pid=,stat=,comm= || true
+            find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name 'G88*.ips' -mmin -5 -print 2>/dev/null || true
             xcrun simctl spawn "$SIM_UDID" log show \
               --last 2m \
               --style compact \
@@ -243,7 +246,7 @@ jobs:
               exit 0
             fi
 
-            if ! xcrun simctl spawn "$SIM_UDID" ps -p "$PID" -o pid= >/dev/null 2>&1; then
+            if ! /bin/ps -p "$PID" -o comm= | grep -Eq '(^|/)G88$'; then
               echo "MapLibre smoke app exited before reporting ready." >&2
               xcrun simctl spawn "$SIM_UDID" log show \
                 --last 2m \
