@@ -9,11 +9,10 @@ import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import Redis from 'ioredis';
-import type { LoginResponse, DiscoveryResponse, AckResult, WorldDefinition, DeleteAccountRequest, IssueDeletionChallengeResponse } from '@g88/shared';
+import type { AdminContentReportPage, LoginResponse, DiscoveryResponse, AckResult, WorldDefinition, DeleteAccountRequest, IssueDeletionChallengeResponse } from '@g88/shared';
 import { REDIS_CLIENT } from './config/redis.provider';
 import { PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { DeletionChallengeService } from './modules/users/deletion-challenge.service';
-import { ContentReportsService } from './modules/content-reports/content-reports.service';
 import { RekognitionService } from './modules/id-verification/rekognition.service';
 import { S3Service } from './common/s3.service';
 import { validateDeletionTarget } from './modules/users/account-deletion-worker';
@@ -85,6 +84,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       .overrideProvider(PasswordResetMailer).useValue({assertConfigured:()=>undefined,digest:(value:string)=>createHmac('sha256','disposable-deletion-test-secret').update(value).digest('hex'),send:sendDeletionEmail})
       .overrideProvider(S3Service).useValue({
         deleteUserObjects: mediaCleanup, mediaReadUrl: jest.fn(async (url: string) => url),
+        verificationReadUrl: jest.fn(async (key: string) => 'https://verification.example.invalid/' + key),
         uploadVerificationBuffer, deleteObjectsByKeys: jest.fn(async () => undefined),
       })
       .overrideProvider(RekognitionService).useValue({ analyzeVerification })
@@ -134,7 +134,18 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     return (status===204?undefined:JSON.parse(response.body)) as T;
   }
 
-  it('starts and submits synthetic ID verification through HTTP with the restricted runtime', async () => {
+  async function withFixtureAdmin(adminId: string, exercise: () => Promise<void>): Promise<void> {
+    const previous = process.env.ADMIN_USER_IDS;
+    process.env.ADMIN_USER_IDS = adminId;
+    try {
+      await exercise();
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_USER_IDS;
+      else process.env.ADMIN_USER_IDS = previous;
+    }
+  }
+
+  it('submits and moderates synthetic ID verification over HTTP with the restricted runtime', async () => {
     const path = '/verification/id';
     const account = await request<LoginResponse>('POST', '/auth/register', 201, undefined, {
       email: 'qa-' + randomUUID() + '@example.invalid',
@@ -168,6 +179,42 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       user_id: account.user.id, status: 'pending', id_back_url: 'qa-verification/id-back',
       reviewed_by: null, rekognition_status: 'skipped',
     }]);
+
+    const admin = await request<LoginResponse>('POST', '/auth/register', 201, undefined, {
+      email: 'qa-' + randomUUID() + '@example.invalid',
+      password: 'QaFixture-' + randomUUID(),
+      displayName: 'QA Verification Reviewer',
+      dateOfBirth: '1990-01-01',
+    });
+    const queue = '/admin/verifications/pending';
+    const detail = queue + '/' + account.user.id;
+    const decide = detail + '/decide';
+    const approval = { decision: 'approved' };
+    await withFixtureAdmin(admin.user.id, async () => {
+      await request('GET', queue, 401);
+      await request('GET', queue, 403, token);
+      await request('GET', detail, 403, token);
+      await request('POST', decide, 403, token, approval);
+
+      const adminToken = admin.tokens.accessToken;
+      const pending = await request<{ items: Array<{ id: string }> }>('GET', queue, 200, adminToken);
+      expect(pending.items).toContainEqual(expect.objectContaining({ id: result.verificationId, userId: account.user.id }));
+      expect(await request('GET', detail, 200, adminToken)).toMatchObject({
+        id: result.verificationId, status: 'pending', reviewedBy: null,
+        selfieUrl: 'https://verification.example.invalid/qa-verification/selfie',
+      });
+
+      const approved = { status: 'verified', verificationId: result.verificationId };
+      expect(await request('POST', decide, 201, adminToken, approval)).toEqual(approved);
+      expect(await request('POST', decide, 201, adminToken, approval)).toEqual(approved);
+      await request('POST', decide, 409, adminToken, { decision: 'rejected', reason: 'Fixture conflict' });
+      expect(await request('GET', detail, 200, adminToken)).toMatchObject({
+        status: 'verified', reviewedBy: admin.user.id, reviewedAt: expect.any(String), rejectionReason: null,
+      });
+    });
+    expect(await request('GET', path + '/status', 200, token)).toEqual({
+      status: 'verified', verifiedAt: expect.any(String),
+    });
   });
 
   it('registers, logs in, discovers, chats, RSVPs, trades, blocks and deletes via the worker',async()=>{
@@ -224,14 +271,20 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const [verification]=await db.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status) VALUES($1,'qa-fixture','qa-fixture','verified') RETURNING id",[b.user.id]);
     await db.query('UPDATE user_id_verifications SET reviewed_by=$2 WHERE id=$1',[verification!.id,a.user.id]);
 
-    const reports=app!.get(ContentReportsService);
-    await reports.submit(b.user.id,{targetType:'user',targetId:a.user.id,reason:'harassment'});
-    await reports.submit(b.user.id,{targetType:'user',targetId:a.user.id,reason:'child_safety'});
-    const {items}=await reports.list({status:'open'});
-    const report=items.find(item=>item.reporterId===b.user.id && item.targetId===a.user.id);
-    expect(report?.reason).toBe('child_safety');
-    expect(await reports.decide(outsider.user.id,report!.id,{decision:'review',note:'Disposable review'}))
-      .toEqual({status:'reviewed'});
+    const reportTarget = {targetType:'user',targetId:a.user.id};
+    await request('POST','/reports',201,bt,{...reportTarget,reason:'harassment'});
+    await request('POST','/reports',201,bt,{...reportTarget,reason:'child_safety'});
+    await withFixtureAdmin(outsider.user.id, async () => {
+      const queue = '/admin/content-reports';
+      await request('GET', queue, 403, bt);
+      const {items} = await request<AdminContentReportPage>('GET', queue, 200, ct);
+      const report = items.find(item => item.reporterId === b.user.id && item.targetId === a.user.id);
+      expect(report?.reason).toBe('child_safety');
+      const decide = queue + '/' + report!.id + '/decide';
+      const review = {decision:'review',note:'Disposable review'};
+      await request('POST', decide, 403, bt, review);
+      expect(await request('POST', decide, 201, ct, review)).toEqual({status:'reviewed'});
+    });
     // Chat records analytics asynchronously using the real HMAC subject.
     // Wait for that specific event and reuse the canonical subject, not a
     // competing synthetic primary key. Also exercise the actual ingest API.
