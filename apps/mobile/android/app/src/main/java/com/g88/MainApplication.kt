@@ -29,6 +29,10 @@ class MainApplication : Application(), ReactApplication, OnMapsSdkInitializedCal
 
   override fun onCreate() {
     super.onCreate()
+    if (BuildConfig.WORLDS_MOCK) {
+      loadReactNative(this)
+      return
+    }
     try {
       MapsInitializer.initialize(applicationContext, Renderer.LATEST, this)
     } catch (e: Exception) {
