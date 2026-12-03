@@ -9,6 +9,7 @@
     "dev": "nest start --watch",
     "build": "nest build",
     "start": "node dist/main",
+    "start:account-cleanup": "node dist/account-cleanup-main",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src --ext .ts --fix",
     "test": "jest",

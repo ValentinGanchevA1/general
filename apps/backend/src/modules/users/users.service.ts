@@ -181,7 +181,7 @@ export class UsersService {
     }
 
     if (this.deletionWorker) {
-      await this.deletionWorker.delete(userId, user);
+      if (await this.deletionWorker.delete(userId, user)) return;
     } else {
       // Compatibility for isolated test modules. Full UsersModule always supplies the worker.
       if (process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true') {

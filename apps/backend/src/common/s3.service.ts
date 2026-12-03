@@ -273,12 +273,13 @@ export class S3Service {
           .map((o) => o.Key)
           .filter((k): k is string => Boolean(k));
         if (objects.length > 0) {
-          await this.client.send(
+          const result = await this.client.send(
             new DeleteObjectsCommand({
               Bucket: this.bucket,
               Delete: { Objects: objects.map((Key) => ({ Key })), Quiet: true },
             }),
           );
+          if (result.Errors?.length) throw new Error('Object cleanup incomplete');
           deleted += objects.length;
         }
         continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;

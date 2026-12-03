@@ -1,3 +1,4 @@
+import { validateRestrictedTarget } from '../../config/restricted-postgres-target';
 import { Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -7,7 +8,7 @@ type CredentialSnapshot = { password_hash: string | null; auth_version: number }
 const ROLE = 'nexus_staging_deletion_worker';
 
 /** One DB transaction; external cleanup belongs after the commit. */
-export async function deleteAccountTransaction(db: DataSource, userId: string, snapshot: CredentialSnapshot): Promise<void> {
+export async function deleteAccountTransaction(db: DataSource, userId: string, snapshot: CredentialSnapshot, durable = false): Promise<void> {
   const runner = db.createQueryRunner();
   try {
     await runner.connect();
@@ -26,6 +27,9 @@ export async function deleteAccountTransaction(db: DataSource, userId: string, s
     await runner.query('UPDATE user_id_verifications SET reviewed_by=NULL WHERE reviewed_by=$1', [userId]);
     await runner.query('DELETE FROM conversations WHERE $1 = ANY(participant_ids)', [userId]);
     await runner.query('DELETE FROM users WHERE id = $1', [userId]);
+    if (durable) {
+      await runner.query('INSERT INTO account_cleanup.jobs(user_id) VALUES () ON CONFLICT (user_id) DO NOTHING', [userId]);
+    }
     await runner.commitTransaction();
   } catch (error) {
     if (runner.isTransactionActive !== false) await runner.rollbackTransaction();
@@ -39,29 +43,15 @@ function unavailable(): ServiceUnavailableException {
   return new ServiceUnavailableException({ code: 'account.deletion_unavailable', message: 'Account deletion is temporarily unavailable.' });
 }
 
-/** Only an explicitly configured distinct, same-target connection is accepted. */
 export function validateDeletionTarget(runtimeRaw: string, workerRaw: string): string {
   try {
-    const runtime = new URL(runtimeRaw);
-    const worker = new URL(workerRaw);
-    const user = decodeURIComponent(worker.username);
-    const runtimeUser = decodeURIComponent(runtime.username);
-    const pooler = worker.hostname.endsWith('.pooler.supabase.com');
-    const suffix = pooler ? '.' + runtimeUser.split('.').at(-1) : '';
-    if (!['postgres:', 'postgresql:'].includes(worker.protocol) ||
-        worker.protocol !== runtime.protocol || worker.hostname !== runtime.hostname ||
-        (worker.port || '5432') !== (runtime.port || '5432') || worker.pathname !== runtime.pathname ||
-        worker.hash || runtime.hash || !worker.password || worker.password === runtime.password ||
-        user !== ROLE + suffix || user === runtimeUser ||
-        (pooler && !/^[a-z0-9]{20}$/.test(suffix.slice(1))) ||
-        [...worker.searchParams.keys()].some(key => key !== 'sslmode')) throw unavailable();
-    return ROLE;
-  } catch { throw unavailable(); }
+    return validateRestrictedTarget(runtimeRaw, workerRaw, ROLE);
+  } catch {
+    throw unavailable();
+  }
 }
-
 /**
- * Dedicated connection pool, not a separate process or a durable media-cleanup
- * queue. Legacy mode remains until an operator explicitly requires the worker.
+ * Dedicated deletion pool. The separate cleanup process consumes its durable jobs.
  * A configured worker never silently falls back to the general runtime.
  */
 @Injectable()
@@ -70,11 +60,12 @@ export class AccountDeletionWorker implements OnModuleDestroy {
 
   constructor(@InjectDataSource() private readonly runtime: DataSource) {}
 
-  async delete(userId: string, snapshot: CredentialSnapshot): Promise<void> {
+  async delete(userId: string, snapshot: CredentialSnapshot): Promise<boolean> {
     const raw = process.env.ACCOUNT_DELETION_DATABASE_URL?.trim();
     if (!raw) {
       if (process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true') throw unavailable();
-      return deleteAccountTransaction(this.runtime, userId, snapshot);
+      await deleteAccountTransaction(this.runtime, userId, snapshot);
+      return false;
     }
     const expected = validateDeletionTarget(process.env.DATABASE_URL ?? '', raw);
     if (!this.connection) this.connection = this.connect(raw, expected).catch(() => {
@@ -82,7 +73,8 @@ export class AccountDeletionWorker implements OnModuleDestroy {
       throw unavailable();
     });
     const worker = await this.connection;
-    await deleteAccountTransaction(worker, userId, snapshot);
+    await deleteAccountTransaction(worker, userId, snapshot, true);
+    return true;
   }
 
   private async connect(raw: string, expected: string): Promise<DataSource> {
