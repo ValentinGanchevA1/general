@@ -3,7 +3,7 @@ name: Staging Role Disposable Rehearsal
 on:
   # Isolated branch validation is independent of GitHub's PR test merge.
   push:
-    branches: [qa/stg-04j-c2-security-hardening]
+    branches: [qa/stg-04j-c2-location-ci-42fe6b50]
   pull_request:
     paths:
       - 'apps/mobile/src/features/friends/**'

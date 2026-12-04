@@ -565,6 +565,8 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     blocked = false;
     const channel = 'nexus-qa-location-fence-' + randomUUID();
     const first = await createNode(channel);
+    const previousMode = process.env.SOCKET_IO_REDIS_ADAPTER;
+    process.env.SOCKET_IO_REDIS_ADAPTER = 'enabled';
     try {
       const second = await createNode(channel);
       const sharer = new SocketIoWireClient(first.url);
@@ -615,7 +617,10 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       }
     } finally {
       blocked = false;
-      await first.app.close();
+      try { await first.app.close(); } finally {
+        if (previousMode === undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
+        else process.env.SOCKET_IO_REDIS_ADAPTER = previousMode;
+      }
     }
   });
 
@@ -731,6 +736,8 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     blocked = false;
     const channel = 'nexus-qa-socket-' + randomUUID();
     const first = await createNode(channel);
+    const previousMode = process.env.SOCKET_IO_REDIS_ADAPTER;
+    process.env.SOCKET_IO_REDIS_ADAPTER = 'enabled';
     try {
       const second = await createNode(channel);
       const sharer = new SocketIoWireClient(first.url);
@@ -779,7 +786,10 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       }
     } finally {
       blocked = false;
-      await first.app.close();
+      try { await first.app.close(); } finally {
+        if (previousMode === undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
+        else process.env.SOCKET_IO_REDIS_ADAPTER = previousMode;
+      }
     }
   });
 
@@ -787,6 +797,8 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     blocked = false;
     const channel = 'nexus-qa-socket-' + randomUUID();
     const first = await createNode(channel);
+    const previousMode = process.env.SOCKET_IO_REDIS_ADAPTER;
+    process.env.SOCKET_IO_REDIS_ADAPTER = 'enabled';
     try {
       const second = await createNodeWithRedisClients(channel);
       const sharer = new SocketIoWireClient(second.url);
@@ -843,7 +855,10 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       }
     } finally {
       blocked = false;
-      await first.app.close();
+      try { await first.app.close(); } finally {
+        if (previousMode === undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
+        else process.env.SOCKET_IO_REDIS_ADAPTER = previousMode;
+      }
     }
   });
 
