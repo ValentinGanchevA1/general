@@ -4,7 +4,6 @@ import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import Redis from 'ioredis';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import type { VerificationUpdatedEvent } from '@g88/shared';
 import { RedisIoAdapter } from '../../../realtime/redis-io.adapter';
@@ -14,6 +13,16 @@ import { IdVerificationGateway } from './id-verification.gateway';
 
 const clusterTest = process.env.NEXUS_DISPOSABLE_SOCKET_REHEARSAL === '1' ? it : it.skip;
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+/** Drop incoming Pub/Sub messages without changing Redis connection health. */
+function suppressRedisHints(subscriber: Redis): () => void {
+  const emit = subscriber.emit.bind(subscriber);
+  const spy = jest.spyOn(subscriber, 'emit').mockImplementation((event, ...args) => {
+    if (event === 'message' || event === 'messageBuffer' || event === 'pmessage' || event === 'pmessageBuffer') return false;
+    return emit(event, ...args);
+  });
+  return () => spy.mockRestore();
+}
+
 async function waitFor(check: () => Promise<boolean>, timeoutMs = 3000): Promise<void> {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
@@ -108,9 +117,9 @@ describe('Admin namespace real Redis Socket.IO revocation', () => {
       await waitFor(async () => received.length === 3 && renewedEvents.length === 2);
       expect(renewedEvents).toEqual([update, update]);
       expect(revoked).toHaveLength(1);
-      const ended = once(b.subscriber, 'end');
-      b.subscriber.disconnect();
-      await ended;
+      const restoreHints = suppressRedisHints(b.subscriber);
+      try {
+      expect(b.subscriber.status).toBe('ready');
       epochs.set(subject, 2);
       a.app.get(SessionRevocationNotifier).notify(subject);
       // The lost hint must not be confused with a successful remote eviction.
@@ -135,6 +144,7 @@ describe('Admin namespace real Redis Socket.IO revocation', () => {
       expect(received[3]).toEqual(postReconnectUpdate);
       expect(revoked).toHaveLength(1);
       expect(renewedEvents).toEqual([update, update]);
+      } finally { restoreHints(); }
     } finally {
       await Promise.allSettled(clients.map(c => c.close()));
       for (const app of apps.reverse()) await app.close();
