@@ -6,6 +6,12 @@ Map-first, real-time, identity-verified social + local marketplace monorepo.
 > **Live implementation/release state:** `docs/STATUS_CURRENT.md`. This file owns durable architecture, not per-PR progress.  
 > **Last identity/docs pass:** 2026-11-10 (group chat P4.G shipped; mobile IA v3 Map / Experiences / Opportunities / Connections / Identity).
 
+## Release-sensitive architecture boundaries (2026-12-04)
+
+- Terms acceptance is a server-side version/hash contract (#1188 merged, migration 0079); mandatory UGC enforcement is opt-in until runtime/device release gates pass. Reporting, blocking and account deletion remain accessible. See [publication guide](docs/legal-review/NEXUS_TERMS_PUBLICATION_GUIDE.md).
+- Managed staging requires independent database/Redis identity, TLS, restricted runtime role and separately authorized migrations; disposable CI does not establish these. See [staging gate](docs/staging-v8-isolation.md).
+- Worlds are presentation context, not an authorization or visibility grant; see [privacy contract](docs/worlds/W2-5-PRIVACY-REALTIME-ABUSE-CONTRACT.md). Draft candidates are not deployed architecture.
+
 ## 1. Monorepo layout
 
 | Path | Role |

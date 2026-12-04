@@ -1,7 +1,7 @@
 # NEXUS navigation v3 — canonical map-first information architecture
 
 > Runtime authority: `apps/mobile/src/navigation/AppNavigator.tsx`, `nexaTabIdentity.ts` and `nexaSpatialLens.store.ts`.
-> Updated: 2026-11-04.
+> Original navigation contract: 2026-11-04. Source reconciliation: 2026-12-04; [tab identity](../apps/mobile/src/navigation/nexaTabIdentity.ts) and [session lens store](../apps/mobile/src/features/map/nexaSpatialLens.store.ts) retain five visible controls and lens-aware selection. World Fusion #1198 is an isolated draft, not a change to this shipped contract.
 
 ## Five visible destinations
 
@@ -50,4 +50,4 @@ The CI typecheck/unit tests and the web 320px emulator are necessary but do **no
 5. Verify Connections unread badge, Identity → Trust Center, and map contextual Create remain reachable.
 6. Repeat with permissions denied or location unavailable: show a recoverable state, not a blank screen.
 
-Record device/Android version, test evidence and failures on this PR before release sign-off.
+Record device/Android version, exact commit and artifact SHA-256, test evidence and failures on #580 before release sign-off. Partial Alpha 13 evidence in #1242 does not certify every step above.

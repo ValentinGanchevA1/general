@@ -1,7 +1,11 @@
 # NEXUS Web Production Map Stack — proposed ADR
 
-Status: **Proposed — no runtime/provider switch is authorized by this document**  
+Status: **Source implementation present; public provider rollout gated — no activation authorized**  
 Reviewed against public provider documentation: **2026-10-25**
+
+## Implementation reconciliation — 2026-12-04
+
+Pinned master `1138d428` declares MapLibre GL JS 6.15.0 in the [web manifest](../web/package.json). The [runtime resolver](../web/src/map-runtime.ts) uses OSM raster only on loopback; other origins require HTTPS and validated build-generated MapTiler configuration, otherwise the map is blocked rather than falling back to OSM. This implements the renderer choice, not approval of a commercial plan, deployed provider, or production performance. PMTiles remains an option, not an active provider. Pricing and provider terms below are historical planning inputs. Follow [web release gates](WEB_CLIENT_V1.md).
 
 ## Context
 
@@ -167,9 +171,9 @@ Current Protomaps documentation describes:
 - Protomaps basemap downloads: https://docs.protomaps.com/basemaps/downloads
 - Protomaps licensing/attribution: https://protomaps.com/legal
 
-## Acceptance gate for an implementation PR
+## Acceptance gate for public provider activation
 
-Do not replace the preview renderer until the implementation PR includes:
+Keep the loopback preview separate. Before public provider activation, record evidence for:
 
 1. explicit provider account/key configuration and origin restrictions;
 2. CSP changes limited to required map asset origins;

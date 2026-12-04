@@ -2,7 +2,14 @@
 
 Status: evidence only / NO-GO for live staging deployment. No production data restore.
 
-## Observations (2026-12-02 EET)
+## Reconciliation — 2026-12-04 (no authorization)
+
+- Pinned [master 1138d428](https://github.com/ValentinGanchevA1/general/commit/1138d4286a62f42612d69f2905a5d4577a319b29) contains 72 SQL files under apps/backend/migrations; highest prefix 0079 is not a count. [#1188](https://github.com/ValentinGanchevA1/general/pull/1188) reports disposable application of 0079 and rerun skip. Source inventory does not establish a remote migration ledger.
+- [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) reports a managed staging catalog snapshot of 71 tracker records and no public.account_cleanup_outbox; the effective role grants differed from the disposable rehearsal. Actual runtime credential/role and TLS remain unverified. These observations supersede the earlier empty-schema inventory below; do not assume the target is still fresh.
+- [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) reports staging Data API Off per operator and separate Redis configuration; the disposable run at b74183fc passed 19 realtime tests, 7 admin browser tests, 1,515 column checks, 34 baseline and 3 Terms negatives. These are revision-specific results, not current-head or managed-environment certification.
+- C2 OPEN / STG-05 NO-GO. Re-attest the exact target and its current ledger before proposing any further migration; never replay a fresh-bootstrap sequence on a nonempty target.
+
+## Historical observations (2026-12-02 EET)
 - Existing Supabase NEXUS-STAGING ref `dvpgvchvackudnjyosag`: PostgreSQL 17.12, ACTIVE_HEALTHY; read-only catalog query found zero non-extension public relations and routines, no migration tracker; pgcrypto and PostGIS installed, citext not listed. This is not a full database inventory.
 - Render staging API exists at `nexus-staging-api-mp3g.onrender.com`; last inspected billing-suspended, auto-deploy off. Render lists only production g88-redis (also suspended). Dedicated external staging Redis is not independently attested.
 - Existing disposable CI evidence: 70/70 source migrations on PostgreSQL 17/PostGIS (run 45013449398, 2026-11-22). Repeat against the selected commit before authorizing a remote bootstrap. Production tracker historically contained 85 names; do not copy, stamp, or reconcile it here.

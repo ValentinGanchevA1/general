@@ -2,6 +2,10 @@
 
 Status: draft, no deployment authorization. Reviewed source at 21977cf01750aa6d223ce690617e02a557c17f91. This PR changes HTTP JWT issuance and Passport JWT validation, without schema changes. Migration 0051_password_reset.sql defines users.auth_version integer NOT NULL DEFAULT 0. PasswordResetService locks the user row, increments auth_version and revokes refresh tokens. AuthService already checks refresh-token epoch and uses FOR SHARE at issuance.
 
+## Current source reconciliation — 2026-12-04
+
+At [master 1138d428](https://github.com/ValentinGanchevA1/general/commit/1138d4286a62f42612d69f2905a5d4577a319b29), the shared [epoch policy](../../apps/backend/src/modules/auth/access-token-epoch.ts), [realtime gateway](../../apps/backend/src/realtime/realtime.gateway.ts) and [socket sweep](../../apps/backend/src/modules/auth/socket-epoch-sweep.ts) are present. #1211 merged; the gateway starts the credential sweep separately from the adult-age sweep. The 10-second interval is not a guaranteed maximum revocation latency. The historical draft and incomplete CI observations below are retained as evidence for their revisions, not current implementation status. Delivery-time races, actual installed-client refresh/reconnect and managed staging acceptance remain gated. See [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) for the separate C2 candidate.
+
 ## HTTP behavior
 - Every newly issued access token carries the version from the existing credential snapshot, including login, refresh, registration and Google login through issueTokens. Response body remains unchanged.
 - Passport verifies signature/expiration as before. JwtStrategy validates UUID subject and integer version, then requires an existing active user with matching version via parameterized indexed primary-key lookup. Do not cache stale authorization; database failure denies authentication.

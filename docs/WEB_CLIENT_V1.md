@@ -4,6 +4,10 @@
 
 The browser client is the `@g88/web` pnpm workspace. Its [manifest](../web/package.json) declares the map and realtime clients. The [web guide](../web/README.md) covers local startup and deployment configuration.
 
+## Source reconciliation — 2026-12-04
+
+The [web manifest](../web/package.json) pins MapLibre GL JS 6.15.0 and Socket.IO client 4.8.4. The [runtime resolver](../web/src/map-runtime.ts) blocks non-loopback HTTP or invalid provider configuration; loopback raster is not a public fallback. The [World switcher](../web/src/world-switcher.ts) uses the shared registry and explicit `manyWorlds=1` preview flag; the selected World is visual context, not API authorization. [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) records additional candidate Web viewport/privacy regression evidence, not merged or deployed acceptance. Public HTTPS/provider and browser gates below remain open.
+
 ## Canonical IA
 
 | Surface | Web role |

@@ -1,10 +1,10 @@
 # NEXUS Worlds 2.0 — Mobile acceptance and device QA
 
-Current implementation: [PR #1147](https://github.com/ValentinGanchevA1/general/pull/1147)
+Historical implementation baseline: [PR #1147](https://github.com/ValentinGanchevA1/general/pull/1147). Current World Fusion candidate: [#1198](https://github.com/ValentinGanchevA1/general/pull/1198), open draft; see [QA checklist](../worlds/W2-6-ANDROID-QA-CHECKLIST.md).
 
 ## Release safety
 
-- `WORLD_MODES_ENABLED = __DEV__`. Production APK/AAB keeps the selector and decorative World accents disabled.
+- Pinned master [worldModes.ts](../../apps/mobile/src/features/worldModes/worldModes.ts) enables the selector only for `__DEV__` or explicit `NEXUS_WORLDS_QA=1`. The normal production build must omit the QA flag; the isolated QA package is not a production artifact.
 - World selection is a local, account-scoped preference. It does not grant trust, identity verification, subscription entitlement, visibility or access.
 - Early-version scope is disclosed in the selector: decorative accents and portal entry only; no ranking, visibility, permissions or access changes.
 - World accents are dark-appearance-only until every palette is separately contrast-validated for light appearance.
@@ -71,7 +71,7 @@ The existing Radiant Eye launch is retained. Do not alter animation timings from
 - CI: mobile lint, typecheck, Jest, backend checks, CodeQL, Semgrep and Android Release APK.
 - Android physical-device record: device/OS/build SHA and pass/fail per applicable row.
 - iOS simulator/device record when available.
-- Redacted selector, Map, Discover and Identity screenshots.
+- Redacted selector, Map, Experiences/Opportunities lenses and Identity screenshots; legacy Discover is not a visible tab.
 - Explicit product review of world labels and visual treatment.
 
 A green CI or a successful Release APK build alone is not physical-device QA.

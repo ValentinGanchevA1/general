@@ -1,4 +1,4 @@
-# NEXA Product Analytics v1
+# NEXUS Product Analytics v1
 
 ## Purpose
 
@@ -180,6 +180,8 @@ ORDER BY c.cohort_date DESC;
 Only evaluate a cohort's D1/D7 after the corresponding day has fully elapsed; otherwise the metric is right-censored.
 
 ## Operational rollout
+
+2026-12-04 source reconciliation: [AnalyticsService](../apps/backend/src/modules/analytics/analytics.service.ts) retains default 90-day retention (bounded 30–365 days), canonical subject/event persistence and the PostHog retention-deletion queue integration. The [PostHog contract](POSTHOG_ANALYTICS_V1_1.md) governs optional backend-only mirroring; keep capture disabled until its own staging/provider gates pass. Example cohort dates in this document are historical placeholders; select the actual approved cohort start and evaluate only mature D1/D7 cohorts. No production query, deletion or provider activation was performed.
 
 1. Apply migration `0050_product_analytics.sql`.
 2. Generate a dedicated stable `ANALYTICS_HMAC_KEY` (for example `openssl rand -hex 32`).

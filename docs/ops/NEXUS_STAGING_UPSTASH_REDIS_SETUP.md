@@ -2,6 +2,10 @@
 
 Status: operational runbook; no provider credentials are stored in this repository.
 
+## Evidence and gate — 2026-12-04
+
+[#1228](https://github.com/ValentinGanchevA1/general/pull/1228) reports distinct staging and production Redis configuration. [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) records recovered TypeORM and Redis Pub/Sub logs but no runtime endpoint or role attestation. Do not equate configuration separation, liveness or connection logs with effective TLS/credential isolation. STG-05 remains NO-GO. The target below is a design/runbook, not proof of provisioning. Do not save environment changes or deploy without separate authorization.
+
 ## Target
 
 - Render service: `nexus-staging-api`
@@ -66,11 +70,11 @@ The existing multi-node Socket.IO integration test is in `apps/backend/src/realt
 
 ## 4. Existing startup blockers — separate from Redis
 
-The last recorded staging deployment built successfully but exited during startup because the required HTTPS CORS origin was absent. The bootstrap currently validates CORS before importing the Nest application module. After fixing CORS, the next production-mode checks require:
+An earlier staging deployment built successfully but exited during startup because the required HTTPS CORS origin was absent. The 2026-12-04 evidence above supersedes that startup observation. The bootstrap currently validates CORS before importing the Nest application module. After fixing CORS, the next production-mode checks require:
 
 - `CORS_ORIGINS` or `PUBLIC_WEB_ORIGIN`: a real, explicit HTTPS **frontend/browser origin**. Use a bare origin only (no path, query or trailing route). Do not invent one and do not use the API origin unless it is actually the frontend origin.
 - `JWT_SECRET`: a staging-only secret, at least 64 characters in production mode. Never reuse the production secret.
-- `DATABASE_URL`: the dedicated `nexus-staging-db` connection string, never the production database.
+- `DATABASE_URL`: the independently attested dedicated staging database connection string, never the production database. Do not choose between Render and Supabase by name alone.
 - `REDIS_URL`: the dedicated Upstash staging connection string described above.
 
 The Postgres migration reconciliation gate remains separate and unresolved. Do not run migrations, stamp migration history, replay SQL, or seed data until the staging database's migration provenance and reconciliation plan are approved.
