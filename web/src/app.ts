@@ -367,9 +367,14 @@ async function loadDiscovery(): Promise<void> {
   discoveryController?.abort();
   discoveryController = null;
   const viewerId = state.user?.id;
-  const queryKey = JSON.stringify([state.mapViewport, state.mapCamera.zoom, [...state.kinds].sort()]);
+  const getQueryKey = () => JSON.stringify([
+    state.mapViewport,
+    state.mapCamera.zoom,
+    [...state.kinds].sort((a, b) => a.localeCompare(b)),
+  ]);
+  const queryKey = getQueryKey();
   const isCurrent = () => generation === discoveryGeneration && state.user?.id === viewerId && Boolean(token())
-    && queryKey === JSON.stringify([state.mapViewport, state.mapCamera.zoom, [...state.kinds].sort()]);
+    && queryKey === getQueryKey();
   if (!token()) {
     state.points = demoPoints;
     return;
