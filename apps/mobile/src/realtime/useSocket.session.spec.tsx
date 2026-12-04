@@ -65,14 +65,19 @@ describe('socket transport session generation', () => {
       await waitFor(() => expect(mockIo).toHaveBeenCalledTimes(1));
       const options = mockIo.mock.calls[0]?.[1] as {
         auth: (callback: (auth: { token: string | null }) => void) => Promise<void>;
-      };
+      } | undefined;
+      if (options == null || typeof options.auth !== 'function') {
+        throw new Error('Expected socket authentication callback');
+      }
       let finish!: (token: string) => void;
       mockGetAccessToken.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
       const handshake = jest.fn();
       const pendingHandshake = options.auth(handshake);
       const pendingMessage = socketSendMessage('conversation-a', 'synthetic', 'client-a');
-      const acknowledge = socket.emit.mock.calls[0]?.[2];
-      expect(typeof acknowledge).toBe('function');
+      const acknowledge: unknown = socket.emit.mock.calls[0]?.[2];
+      if (typeof acknowledge !== 'function') {
+        throw new Error('Expected pending chat acknowledgement callback');
+      }
       act(() => replaceSession());
       expect(socket.disconnect).toHaveBeenCalledTimes(1);
       expect(socket.removeAllListeners).toHaveBeenCalledTimes(1);
