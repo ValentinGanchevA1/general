@@ -103,6 +103,27 @@ describe('useDiscovery request-budget recovery', () => {
 });
 
 describe('useDiscovery viewport wire generation', () => {
+  it.each(['missing', 'wrong'] as const)('rejects realtime deltas with a %s authenticated viewer acknowledgement', mode => {
+    mockViewerId = 'viewer-a';
+    mockConnected = true;
+    mockSocket.emit.mockClear();
+    mockDispatch.mockClear();
+    mockHandlers.clear();
+    const { unmount } = renderHook(() => useDiscovery({ viewport: VIEWPORT_A, zoom: 16, debounceMs: 10000 }));
+    try {
+      const call = mockSocket.emit.mock.calls.filter(item => item[0] === 'discovery:subscribe').at(-1);
+      expect(call?.[1]).toMatchObject({ expectedViewerId: 'viewer-a' });
+      const generation = call?.[1]?.clientGeneration;
+      const point = { kind: 'user', id: 'synthetic', lat: 42.5, lng: 27.5, meta: { displayName: 'QA', verification: 'none' } };
+      mockDispatch.mockClear();
+      act(() => {
+        call?.[2]({ ok: true, data: { subscribed: true, ...(mode === 'wrong' ? { viewerId: 'viewer-b' } : {}) } });
+        mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: generation });
+      });
+      expect(mockDispatch).not.toHaveBeenCalled();
+    } finally { unmount(); mockConnected = false; }
+  });
+
   it('rejects queued old and untagged deltas after overlapping viewport replacement', () => {
     mockConnected = true;
     mockSocket.emit.mockClear();
@@ -124,7 +145,7 @@ describe('useDiscovery viewport wire generation', () => {
       const point = { kind: 'user', id: 'synthetic', lat: 42.5, lng: 27.5, meta: { displayName: 'QA', verification: 'none' } };
       mockDispatch.mockClear();
       act(() => {
-        firstCall?.[2]({ ok: true, data: { subscribed: true } });
+        firstCall?.[2]({ ok: true, data: { subscribed: true, viewerId: 'viewer-a' } });
         mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: second });
         mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: first });
         mockHandlers.get('discovery:entity:leave')?.({ key: 'user:synthetic', clientGeneration: first });
@@ -132,7 +153,7 @@ describe('useDiscovery viewport wire generation', () => {
       });
       expect(mockDispatch).not.toHaveBeenCalled();
       act(() => {
-        secondCall?.[2]({ ok: true, data: { subscribed: true } });
+        secondCall?.[2]({ ok: true, data: { subscribed: true, viewerId: 'viewer-a' } });
         mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: second });
       });
       expect(mockDispatch).toHaveBeenCalledTimes(1);
@@ -176,7 +197,7 @@ describe('useDiscovery account isolation', () => {
       await waitFor(() => expect(result.current.data?.viewportHash).toBe('old-snapshot'));
       const oldSubscription = mockSocket.emit.mock.calls.filter(call => call[0] === 'discovery:subscribe').at(-1);
       const oldGeneration = oldSubscription?.[1]?.clientGeneration;
-      act(() => oldSubscription?.[2]({ ok: true, data: { subscribed: true } }));
+      act(() => oldSubscription?.[2]({ ok: true, data: { subscribed: true, viewerId: 'viewer-a' } }));
       act(() => result.current.refresh());
       await waitFor(() => expect(mockPostJson).toHaveBeenCalledTimes(2));
       const oldSignal = mockPostJson.mock.calls[1]?.[2]?.signal as AbortSignal;

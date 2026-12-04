@@ -17,7 +17,7 @@ export type MarketplaceDiscoveryQuery = DiscoveryQuery & MarketplaceDiscoveryFil
 export type MarketplaceDiscoverySubscriptionPayload = Omit<
   MarketplaceDiscoveryQuery,
   'prevViewportHash'
-> & { clientGeneration?: string };
+> & { clientGeneration?: string; expectedViewerId?: string };
 
 /** Listing discovery metadata after the first-class Marketplace taxonomy migration. */
 export type MarketplaceListingMeta = ListingMeta & {
