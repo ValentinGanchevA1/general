@@ -576,25 +576,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @ConnectedSocket() client: G88Socket,
     @MessageBody() payload: ChatSendDto,
   ): Promise<AckResult<ChatMessageEvent>> {
-    if (ugcTermsAcceptanceEnabled()) {
-      try {
-        const accepted = await this.ugcTermsAcceptance.hasCurrentAcceptance(client.data.userId);
-        if (!accepted) {
-          return {
-            ok: false,
-            code: 'legal.terms_acceptance_required',
-            message: 'Accept the current NEXUS Terms before sending a message.',
-          };
-        }
-      } catch {
-        this.logger.error('chat Terms acceptance check failed');
-        return {
-          ok: false,
-          code: 'legal.terms_acceptance_unavailable',
-          message: 'Could not verify the current Terms. Try again.',
-        };
-      }
-    }
+    const termsDenial = await this.termsDenial(client.data.userId);
+    if (termsDenial) return termsDenial;
     if (!client.rooms.has(this.conversationRoom(payload.conversationId))) {
       return { ok: false, code: 'chat.forbidden', message: 'Join the conversation first' };
     }
@@ -622,7 +605,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
-  private async locationTermsDenial(
+  private async termsDenial(
     userId: string,
   ): Promise<{ ok: false; code: string; message: string } | null> {
     if (!ugcTermsAcceptanceEnabled()) return null;
@@ -631,10 +614,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       return {
         ok: false,
         code: 'legal.terms_acceptance_required',
-        message: 'Accept the current NEXUS Terms before sharing live location.',
+        message: 'Accept the current NEXUS Terms before creating user content.',
       };
     } catch {
-      this.logger.error('location Terms acceptance check failed');
+      this.logger.error('Socket Terms acceptance verification unavailable');
       return {
         ok: false,
         code: 'legal.terms_acceptance_unavailable',
@@ -649,7 +632,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @ConnectedSocket() client: G88Socket,
     @MessageBody() payload: LocationShareStartDto,
   ): Promise<AckResult<LocationShareSession>> {
-    const termsDenial = await this.locationTermsDenial(client.data.userId);
+    const termsDenial = await this.termsDenial(client.data.userId);
     if (termsDenial) return termsDenial;
 
     if (!client.rooms.has(this.conversationRoom(payload.conversationId))) {
@@ -689,7 +672,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @ConnectedSocket() client: G88Socket,
     @MessageBody() payload: LocationShareUpdateDto,
   ): Promise<AckResult<{ updatedAt: string }>> {
-    const termsDenial = await this.locationTermsDenial(client.data.userId);
+    const termsDenial = await this.termsDenial(client.data.userId);
     if (termsDenial) return termsDenial;
 
     try {
@@ -1030,7 +1013,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       const candidates = sockets.map(socket => boundSocketSessionEpoch(socket.data, allowsRecipient));
       const allowed = await currentSocketSessionIndexes(this.db, candidates);
       for (const [index, socket] of sockets.entries()) {
-        if (allowed.has(index) && boundSocketSessionEpoch(socket.data, allowsRecipient)) deliver(socket.id);
+        const admitted = candidates[index];
+        const current = boundSocketSessionEpoch(socket.data, allowsRecipient);
+        if (!allowed.has(index) || !admitted || !current) continue;
+        if (current.subject !== admitted.subject || current.version !== admitted.version
+          || current.expiresAt !== admitted.expiresAt) continue;
+        deliver(socket.id);
       }
     } catch {
       this.logger.error('Private realtime delivery authorization unavailable');
