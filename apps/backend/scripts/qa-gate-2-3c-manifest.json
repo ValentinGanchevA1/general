@@ -290,6 +290,10 @@
     {
       "filename": "0077_account_cleanup_outbox.sql",
       "gitBlob": "a9163f2746ada5664663c5a6939e4d1efd53031f"
+    },
+    {
+      "filename": "0079_user_ugc_terms_acceptances.sql",
+      "gitBlob": "1145b9490b1bfa7b6f80d64996ca977c57f16601"
     }
   ],
   "relations": [
@@ -809,6 +813,14 @@
       ]
     },
     {
+      "relation": "user_ugc_terms_acceptances",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT"
+      ]
+    },
+    {
       "relation": "users",
       "baseline": [
         "SELECT",
@@ -1129,6 +1141,19 @@
         "stripe_subscription_id",
         "subscription_tier",
         "story_suspended_until"
+      ]
+    },
+    "user_ugc_terms_acceptances": {
+      "SELECT": [
+        "user_id",
+        "terms_version",
+        "terms_sha256",
+        "accepted_at"
+      ],
+      "INSERT": [
+        "user_id",
+        "terms_version",
+        "terms_sha256"
       ]
     }
   },

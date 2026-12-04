@@ -22,7 +22,7 @@ function verifyMigrationBytes() {
   assert.equal(review.status, 'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION');
   const dir = join(__dirname, '..', 'migrations');
   const names = readdirSync(dir).filter((name) => name.endsWith('.sql')).sort(compareAscii);
-  assert.equal(names.length, 72);
+  assert.equal(names.length, 73);
   assert.deepEqual(names, review.migrations.map((entry) => entry.filename).sort(compareAscii));
   // Pin exact worktree SQL bytes with the independently verified SHA-256
   // manifest. Git blob IDs remain historical metadata, not security hashes.
@@ -34,9 +34,10 @@ function verifyMigrationBytes() {
   const digest = createHash('sha256').update(entries.slice(0,71).join('')).digest('hex');
   assert.equal(names[71], '0077_account_cleanup_outbox.sql');
   assert.equal(digest, 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1', 'Migration bytes differ from reviewed manifest');
-  assert.equal(createHash('sha256').update(entries.join('')).digest('hex'), '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a', 'Full C2 migration manifest mismatch');
-  assert.equal(review.relations.length, 62);
-  assert.equal(new Set(review.relations.map((r) => r.relation)).size, 62);
+  assert.equal(createHash('sha256').update(entries.slice(0,72).join('')).digest('hex'), '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a', 'Full C2 migration manifest mismatch');
+  assert.equal(entries[72], 'ce208f190495900173af036da760c239bf93191b1490563ea63f9d9840e95ddd  0079_user_ugc_terms_acceptances.sql\n', '0079 Terms migration bytes mismatch');
+  assert.equal(review.relations.length, 63);
+  assert.equal(new Set(review.relations.map((r) => r.relation)).size, 63);
 }
 
 async function identity(client, expected) {
@@ -151,6 +152,12 @@ async function fixtureEvent(runtime, a, b) {
 async function exerciseDomain(runtime) {
   return transaction(runtime, async () => {
     const a=await fixtureUser(runtime,'a'), b=await fixtureUser(runtime,'b');
+    const termsHash = 'a'.repeat(64);
+    await runtime.query("INSERT INTO user_ugc_terms_acceptances(user_id,terms_version,terms_sha256) VALUES ($1,'qa-v1',$2) ON CONFLICT (user_id,terms_version) DO NOTHING",[a,termsHash]);
+    assert.equal((await runtime.query("SELECT terms_sha256 FROM user_ugc_terms_acceptances WHERE user_id=$1 AND terms_version='qa-v1'",[a])).rows[0].terms_sha256,termsHash);
+    await expectedFailure(runtime,"UPDATE user_ugc_terms_acceptances SET terms_sha256=$1 WHERE user_id=$2",'42501',[termsHash,a]);
+    await expectedFailure(runtime,"DELETE FROM user_ugc_terms_acceptances WHERE user_id=$1",'42501',[a]);
+    await expectedFailure(runtime,"INSERT INTO user_ugc_terms_acceptances(user_id,terms_version,terms_sha256,accepted_at) VALUES ($1,'qa-v2',$2,now())",'42501',[a,termsHash]);
     const dm=await fixtureDm(runtime,a,b);
     const { rows:[loc] }=await runtime.query("INSERT INTO chat_location_sessions(conversation_id,sharer_id,duration,ends_at,last_lat,last_lng) VALUES ($1,$2,'15m',now()+interval '15 minutes',0,0) RETURNING *",[dm,a]);
     await runtime.query("UPDATE chat_location_sessions SET last_lat=1,last_lng=1,last_updated_at=now() WHERE id=$1",[loc.id]);
@@ -320,9 +327,9 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   assert.ok(worlds.WORLD_IDS.filter(x=>x!=='nexus').every(x=>worlds.WORLD_DEFINITIONS[x].status==='preview'));
   assert.ok(worlds.WORLD_IDS.every(x=>!worlds.isWorldEnabled(x,{manyWorldsEnabled:false,enabledWorlds:[x]})));
   process.stdout.write(JSON.stringify({
-    gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:72,
-    relationAclChecks:62,columnPrivilegeChecks:columns, applicationTriggers:4,
-    sequenceUsageVerified:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:deniedStatements.length,
+    gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:73,
+    relationAclChecks:63,columnPrivilegeChecks:columns, applicationTriggers:4,
+    sequenceUsageVerified:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:deniedStatements.length, termsNegativeSqlChecks:3,
     analyticsQueueCascade:true, accountDeletionWaveFkBlockerReproduced:true,
     accountDeletionFixtureCascade:true, worldRegistryCount:10,
     disposition:'DISPOSABLE_SQL_REHEARSAL_ONLY_NO_REMOTE_AUTHORIZATION',

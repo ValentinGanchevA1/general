@@ -122,12 +122,14 @@ jobs:
               entries.append({'filename':name.decode(),'gitBlob':blob,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()})
           entries.sort(key=lambda item:item['filename'])
           digest = hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries).encode()).hexdigest()
-          assert len(entries) == 72 and manifest['files'] == entries
+          assert len(entries) == 73 and manifest['files'] == entries
           assert entries[-1]['filename'] == '0077_account_cleanup_outbox.sql'
           assert entries[-1]['gitBlob'] == 'a9163f2746ada5664663c5a6939e4d1efd53031f'
-          assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:-1]).encode()).hexdigest() == 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1'
+          assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:71]).encode()).hexdigest() == 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1'
           assert manifest['commit'] == git('rev-parse','HEAD').decode().strip()
-          assert manifest['manifestSha256'] == digest == '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a'
+          assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:72]).encode()).hexdigest() == '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a'
+          assert entries[72]['filename'] == '0079_user_ugc_terms_acceptances.sql' and entries[72]['gitBlob'] == '1145b9490b1bfa7b6f80d64996ca977c57f16601' and entries[72]['sha256'] == 'ce208f190495900173af036da760c239bf93191b1490563ea63f9d9840e95ddd'
+          assert manifest['manifestSha256'] == digest
           print(json.dumps({'independentManifestVerified':True,'commit':manifest['commit'],'migrationCount':len(entries),'manifestSha256':digest}))
           PY
       - name: Test staging archive capture guards
