@@ -139,7 +139,7 @@ jobs:
       - name: Build shared contracts
         run: pnpm --filter @g88/shared build
       - name: Verify UGC Terms service contract
-        run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/ugc-terms-acceptance.service.spec.ts
+        run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/ugc-terms-acceptance.service.spec.ts src/modules/auth/ugc-terms-acceptance.guard.spec.ts src/modules/auth/ugc-terms.controller.spec.ts
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
         env:
           NEXUS_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}

@@ -1,3 +1,4 @@
+import { UgcTermsAcceptanceService, ugcTermsAcceptanceEnabled } from '../modules/auth/ugc-terms-acceptance.service';
 import { PresencePrivacyNotifier } from '../modules/auth/presence-privacy-notifier';
 import {
   ForbiddenException,
@@ -584,6 +585,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
 
     try {
+      if (ugcTermsAcceptanceEnabled()) await new UgcTermsAcceptanceService(this.db).assertCurrentAcceptance(client.data.userId);
       const msg = await this.chat.persist(
         payload.conversationId,
         client.data.userId,
@@ -617,6 +619,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
 
     try {
+      if (ugcTermsAcceptanceEnabled()) await new UgcTermsAcceptanceService(this.db).assertCurrentAcceptance(client.data.userId);
       const { session, message } = await this.locationShare.start(
         client.data.userId,
         payload.conversationId,
@@ -650,6 +653,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @MessageBody() payload: LocationShareUpdateDto,
   ): Promise<AckResult<{ updatedAt: string }>> {
     try {
+      if (ugcTermsAcceptanceEnabled()) await new UgcTermsAcceptanceService(this.db).assertCurrentAcceptance(client.data.userId);
       const { updatedAt, conversationId } = await this.locationShare.update(
         client.data.userId,
         payload.sessionId,

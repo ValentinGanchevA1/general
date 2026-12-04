@@ -1,5 +1,5 @@
-import type { ForgotPasswordRequest, ResetPasswordRequest } from '@g88/shared';
-import { IsEmail, IsString, IsOptional, MinLength, MaxLength, Matches, IsByteLength } from 'class-validator';
+import type { ForgotPasswordRequest, ResetPasswordRequest, AcceptUgcTermsRequest } from '@g88/shared';
+import { IsEmail, IsString, IsOptional, MinLength, MaxLength, Matches, IsByteLength, Equals } from 'class-validator';
 
 export class RegisterDto {
   @IsEmail()
@@ -68,4 +68,17 @@ export class ResetPasswordDto extends ForgotPasswordDto implements ResetPassword
   @MaxLength(72)
   @IsByteLength(0, 72)
   newPassword!: string;
+}
+
+export class AcceptUgcTermsDto implements AcceptUgcTermsRequest {
+  @Equals(true)
+  accepted!: boolean;
+
+  @IsString()
+  @Matches(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+  termsVersion!: string;
+
+  @IsString()
+  @Matches(/^[a-fA-F0-9]{64}$/)
+  termsSha256!: string;
 }
