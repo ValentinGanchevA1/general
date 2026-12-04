@@ -128,7 +128,7 @@ Do not treat an old PR-scoped preview as authoritative production evidence.
 
 | Gate | State | Why it remains open |
 |---|---|---|
-| **#592 — dedicated NEXUS Terms of Service** | 🔴 open (P1) | [Mobile configuration](../apps/mobile/src/constants/app.ts) uses distinct `/terms/` and `/privacy/` paths. Record approval and verify the hosted content, expected version and SHA-256 through the [production gate](../apps/mobile/scripts/check-production-legal-urls.mjs). See the [publication guide](legal-review/NEXUS_TERMS_PUBLICATION_GUIDE.md). |
+| **#592 — dedicated NEXUS Terms of Service** | 🔴 open (P1) | [Mobile configuration](../apps/mobile/src/constants/app.ts) uses distinct `/terms/` and `/privacy/` paths. Record approval and verify the hosted content, expected version and SHA-256 through the [production gate](../apps/mobile/scripts/check-production-legal-urls.mjs). Draft #1188 adds version/hash acceptance and server UGC checks behind the opt-in flag `NEXUS_REQUIRE_UGC_TERMS`. Verify migration 0079 against staging and test acceptance, reacceptance, reporting, blocking and account deletion on the signed release candidate. See the [publication guide](legal-review/NEXUS_TERMS_PUBLICATION_GUIDE.md). |
 | **#580 — physical Android release audit** | 🟡 external/device | Requires RC installation and focused QA on a real Android device, including Friends/429, privacy, accessibility, visual/interaction checks, and **group chat** smoke. |
 | **#669 — launch calibration** | 🟡 external/device | Requires physical-device recordings + telemetry before changing launch timing constants. |
 | **#616 — Play Store visual set** | 🟡 sequenced | Final screenshots follow physical-device sign-off; live UI evidence must come from an approved audited RC/device capture. |
@@ -164,7 +164,7 @@ Conversation refresh diagnostics (#805) use the same privacy principle: fixed cl
 ## 7. Current priorities
 
 1. **Physical-device release QA** — complete #580 and #669 without changing launch constants from subjective feel alone; include group create/send/leave/kick.
-2. **Legal production gate (#592)** — complete legal review, production publication checks and device acceptance QA before enabling mandatory UGC Terms acceptance.
+2. **Legal production gate (#592)** — record release-owner approval of the exact Terms version and hosted SHA-256, reconcile migration 0079 with staging, and complete device acceptance QA before enabling mandatory UGC Terms acceptance.
 3. **Controlled MapLibre rollout evidence** — complete live remote-policy proof, manual provider canaries and physical-device validation before any production opt-in.
 4. **Play Store visuals** — finish #616 only after the approved device baseline has no open P0/P1 release blocker.
 5. **Web production topology** — confirm the final hostname, edge routing and MapTiler configuration and run deployed HTTPS validation against the final topology.

@@ -19,7 +19,11 @@ describe('DiscoveryEntityResolver', () => {
   let whichAreOnline: jest.Mock;
   let lastSeenMap: jest.Mock;
 
+  const originalEnv = process.env;
+  afterEach(() => { process.env = originalEnv; });
+
   beforeEach(async () => {
+    process.env = { ...originalEnv, NEXUS_DATING_ENABLED: 'true', NEXUS_DATING_RC1_APPROVED: 'true' };
     query = jest.fn().mockResolvedValue([]);
     listFriendIds = jest.fn().mockResolvedValue([]);
     listWhoAllowFriendsOnline = jest.fn().mockResolvedValue(new Set<string>());
@@ -159,6 +163,14 @@ describe('DiscoveryEntityResolver', () => {
         context: { ...context, datingOnly: true },
       }),
     ).resolves.toBeNull();
+  });
+
+  it('returns null for Dating subscription while disabled', async () => {
+    delete process.env.NEXUS_DATING_ENABLED;
+    await expect(resolver.resolveForViewer({
+      viewerId: 'viewer', kind: 'user', entityId: 'u1', context: { ...context, datingOnly: true },
+    })).resolves.toBeNull();
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('returns null when the entity is not visible to the viewer', async () => {

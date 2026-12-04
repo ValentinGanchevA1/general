@@ -22,10 +22,12 @@ import type {
 } from '@g88/shared';
 
 import { GroupConversationsController } from '../modules/chat/group-conversations.controller';
+import { SocketEpochSweep } from '../modules/auth/socket-epoch-sweep';
 import { JwtStrategy } from '../modules/auth/jwt.strategy';
 import { ChatRealtimeAccessService } from '../modules/chat/chat-realtime-access.service';
 import { GroupConversationsService } from '../modules/chat/group-conversations.service';
 import { createRedisClient } from '../config/redis-client';
+import { RedisIoAdapter } from './redis-io.adapter';
 import { RealtimeEmitterService } from './realtime-emitter.service';
 import { RealtimeGateway } from './realtime.gateway';
 
@@ -38,6 +40,7 @@ const userRoom = `user:${userId}`;
 const conversationRoom = `convo:${conversationId}`;
 
 interface TestSocketClient {
+  readonly connected: boolean;
   once(event: 'connect', listener: () => void): this;
   once(event: 'connect_error', listener: (error: Error) => void): this;
   on(event: 'friend:presence', listener: (event: FriendPresenceEvent) => void): this;
@@ -187,6 +190,140 @@ async function closeNode(node: RedisBackedNode): Promise<void> {
 describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
   jest.setTimeout(30_000);
   const itPostgres = process.env.NEXA_ROOM_TEST_DATABASE_URL ? it : it.skip;
+
+  it.each([true, false])('isolates RedisIoAdapter links (symmetric=%s) and requires fresh admission after restart', async symmetric => {
+    // Fault injection is restricted to the disposable CI Redis service.
+    const { createServer: createTcpServer, connect } = await import('node:net');
+    const links = new Set<import('node:net').Socket>();
+    let blocked = false;
+    const proxy = createTcpServer(socket => {
+      if (blocked) { socket.destroy(); return; }
+      const upstream = connect(6379, '127.0.0.1');
+      links.add(socket); links.add(upstream);
+      socket.on('error', () => upstream.destroy());
+      upstream.on('error', () => socket.destroy());
+      socket.once('close', () => { links.delete(socket); upstream.destroy(); });
+      upstream.once('close', () => { links.delete(upstream); socket.destroy(); });
+      socket.pipe(upstream); upstream.pipe(socket);
+    });
+    await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    const proxyPort = (proxy.address() as AddressInfo).port;
+    const channelKey = 'nexa:test:outage:' + randomBytes(12).toString('hex');
+    const nodes: { adapter: RedisIoAdapter; io: ReturnType<RedisIoAdapter['createIOServer']>; port: number }[] = [];
+    const clients: TestSocketClient[] = [];
+    let revoked = false;
+    let admissions = 0;
+    async function startNode(useProxy = true) {
+      const http = createServer();
+      const adapter = new RedisIoAdapter(http);
+      await adapter.connectToRedis({ REDIS_HOST: '127.0.0.1', REDIS_PORT: String(useProxy ? proxyPort : 6379), SOCKET_IO_REDIS_CHANNEL_PREFIX: channelKey });
+      let io: ReturnType<RedisIoAdapter['createIOServer']>;
+      try {
+        io = adapter.createIOServer(0, { transports: ['websocket'] });
+      } catch (error) {
+        await adapter.disconnectRedis();
+        throw error;
+      }
+      const namespace = io.of('/realtime') as SocketIoServer['sockets'];
+      namespace.use((socket, next) => {
+        admissions++;
+        if (revoked && socket.handshake.auth.userId === userId) { next(new Error('revoked')); return; }
+        next();
+      });
+      namespace.on('connection', socket => { void socket.join(conversationRoom); });
+      const node = { adapter, io, port: await listen(http) };
+      nodes.push(node);
+      return node;
+    }
+    const event = { sessionId, conversationId, location: { lat: 43.214, lng: 27.935 }, updatedAt: '2026-10-28T20:00:00.000Z' };
+    try {
+      const a = await startNode(symmetric);
+      const b = await startNode();
+      const old = await connectUser('http://127.0.0.1:' + b.port + '/realtime');
+      clients.push(old);
+      const events: LocationShareUpdateEvent[] = [];
+      old.on('location:share:update', e => events.push(e));
+      await waitFor(() => b.io.of('/realtime').adapter.rooms.get(conversationRoom)?.size === 1);
+      a.io.of('/realtime').to(conversationRoom).emit('location:share:update', event);
+      await waitFor(() => events.length === 1);
+      blocked = true;
+      for (const socket of links) socket.destroy();
+      await waitFor(() => !b.adapter.isRedisReady() && !old.connected && (!symmetric || !a.adapter.isRedisReady()));
+      expect(a.adapter.isRedisReady()).toBe(!symmetric);
+      revoked = true;
+      b.io.of('/realtime').to(conversationRoom).emit('location:share:update', event);
+      a.io.of('/realtime').to(conversationRoom).emit('location:share:update', event);
+      blocked = false;
+      await new Promise<void>(resolve => setTimeout(resolve, 300));
+      expect(a.adapter.isRedisReady()).toBe(!symmetric);
+      expect(b.adapter.isRedisReady()).toBe(false);
+      expect(events).toHaveLength(1);
+      const replacement = await startNode();
+      const denied = socketIoClient.io('http://127.0.0.1:' + replacement.port + '/realtime', {
+        transports: ['websocket'], auth: { userId, conversationId }, forceNew: true, reconnection: false,
+      });
+      clients.push(denied);
+      await expect(new Promise<void>((resolve, reject) => {
+        denied.once('connect', resolve); denied.once('connect_error', reject);
+      })).rejects.toThrow('revoked');
+      const fresh = await connectUser('http://127.0.0.1:' + replacement.port + '/realtime', 'active-user');
+      clients.push(fresh);
+      const freshEvents: LocationShareUpdateEvent[] = [];
+      fresh.on('location:share:update', e => freshEvents.push(e));
+      await new Promise<void>(resolve => setTimeout(resolve, 300));
+      expect(freshEvents).toEqual([]);
+      expect(admissions).toBe(3);
+      replacement.io.of('/realtime').to(conversationRoom).emit('location:share:update', event);
+      await waitFor(() => freshEvents.length === 1);
+      expect(events).toHaveLength(1);
+    } finally {
+      for (const client of clients) client.close();
+      for (const node of nodes) await node.adapter.close(node.io);
+      for (const socket of links) socket.destroy();
+      await new Promise<void>(resolve => proxy.close(() => resolve()));
+    }
+  });
+
+
+  it('evicts stale account sessions independently on both Redis nodes', async () => {
+    const channelKey = `nexa:test:socket-epoch:${process.pid}`;
+    const nodeA = await createRedisBackedNode(channelKey, 'epoch-a');
+    let nodeB: RedisBackedNode | undefined;
+    const clients: TestSocketClient[] = [];
+    try {
+      nodeB = await createRedisBackedNode(channelKey, 'epoch-b');
+      const realtimeA = nodeA.io.of('/realtime');
+      const realtimeB = nodeB.io.of('/realtime');
+      const unaffected = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+      for (const namespace of [realtimeA, realtimeB]) {
+        namespace.on('connection', socket => {
+          const subject = String(socket.handshake.auth['userId']);
+          socket.data.userId = subject;
+          socket.data.sessionEpoch = { subject, version: 1, expiresAt: Math.floor(Date.now() / 1000) + 60 };
+        });
+      }
+      clients.push(await connectUser(`http://127.0.0.1:${nodeA.port}/realtime`));
+      clients.push(await connectUser(`http://127.0.0.1:${nodeB.port}/realtime`));
+      clients.push(await connectUser(`http://127.0.0.1:${nodeB.port}/realtime`, unaffected));
+
+      const query = jest.fn().mockResolvedValue([{ id: userId, auth_version: 1 }, { id: unaffected, auth_version: 1 }]);
+      const onFailure = jest.fn();
+      const sweeps = [realtimeA, realtimeB].map(namespace => new SocketEpochSweep(namespace.local, { query }, onFailure));
+      await Promise.all(sweeps.map(sweep => sweep.run()));
+      expect([realtimeA.sockets.size, realtimeB.sockets.size]).toEqual([1, 2]);
+
+      query.mockResolvedValue([{ id: userId, auth_version: 2 }, { id: unaffected, auth_version: 1 }]);
+      await Promise.all(sweeps.map(sweep => sweep.run()));
+
+      expect(realtimeA.sockets.size).toBe(0);
+      expect([...realtimeB.sockets.values()].map(socket => socket.data.userId)).toEqual([unaffected]);
+      expect(onFailure).not.toHaveBeenCalled();
+    } finally {
+      for (const client of clients) client.close();
+      await closeNode(nodeA);
+      if (nodeB) await closeNode(nodeB);
+    }
+  });
 
   it('fans out user events and remotely evicts a revoked conversation room', async () => {
     const channelKey = `nexa:test:socket.io:${process.pid}`;
@@ -375,6 +512,82 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
     }
   });
 
+
+  it('denies passive location recipients across adapter nodes after credential epoch changes', async () => {
+    const activeId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const key = `nexa:test:socket.io:epoch:${process.pid}`;
+    const nodeA = await createRedisBackedNode(key, 'epoch-a');
+    const nodeB = await createRedisBackedNode(key, 'epoch-b');
+    const realtimeA = nodeA.io.of('/realtime');
+    const realtimeB = nodeB.io.of('/realtime');
+    const clients: TestSocketClient[] = [];
+    const sockets: RealtimeServerSocket[] = [];
+    let revokedVersion = 0;
+    const join = async (socket: RealtimeServerSocket): Promise<void> => {
+      const subject: unknown = socket.handshake.auth.userId;
+      if (subject !== userId && subject !== activeId) {
+        socket.disconnect(true);
+        return;
+      }
+      socket.data.userId = subject;
+      socket.data.rooms = new Set<string>();
+      socket.data.sessionEpoch = { subject, version: 0, expiresAt: Math.floor(Date.now() / 1000) + 3600 };
+      await socket.join(`user:${subject}`);
+      sockets.push(socket);
+    };
+    realtimeA.on('connection', socket => { void join(socket); });
+    realtimeB.on('connection', socket => { void join(socket); });
+    const query = jest.fn(async (_sql: string, params: [string[]]) =>
+      params[0].map(id => ({ id, auth_version: id === userId ? revokedVersion : 0 })),
+    );
+    // Real Redis adapter and sockets; deterministic credential storage fixture.
+    const gateway = Object.assign(Object.create(RealtimeGateway.prototype) as object, {
+      server: realtimeA,
+      db: { query },
+      chatRealtimeAccess: { getRecipientIds: jest.fn().mockResolvedValue([userId, activeId]) },
+      locationShare: { update: jest.fn().mockResolvedValue({ conversationId, updatedAt: '2026-12-02T00:00:00.000Z' }) },
+      logger: { error: jest.fn() },
+    }) as unknown as RealtimeGateway;
+    try {
+      const oldA = await connectUser(`http://127.0.0.1:${nodeA.port}/realtime`);
+      clients.push(oldA);
+      const oldB = await connectUser(`http://127.0.0.1:${nodeB.port}/realtime`);
+      clients.push(oldB);
+      const activeB = await connectUser(`http://127.0.0.1:${nodeB.port}/realtime`, activeId);
+      clients.push(activeB);
+      await waitFor(() => sockets.length === 3);
+      const oldEventsA: LocationShareUpdateEvent[] = [];
+      const oldEventsB: LocationShareUpdateEvent[] = [];
+      const activeEvents: LocationShareUpdateEvent[] = [];
+      oldA.on('location:share:update', event => oldEventsA.push(event));
+      oldB.on('location:share:update', event => oldEventsB.push(event));
+      activeB.on('location:share:update', event => activeEvents.push(event));
+      const sender = sockets.find(socket => socket.data.userId === activeId);
+      if (!sender) throw new Error('Missing active fixture sender');
+      const payload = { sessionId, location: { lat: 43.214, lng: 27.935 } };
+      await expect(gateway.onLocationShareUpdate(sender as never, payload)).resolves.toMatchObject({ ok: true });
+      await waitFor(() => oldEventsA.length === 1 && oldEventsB.length === 1 && activeEvents.length === 1);
+      // Simulate the committed epoch increment without disconnecting the old sockets.
+      revokedVersion = 1;
+      query.mockClear();
+      await expect(gateway.onLocationShareUpdate(sender as never, payload)).resolves.toMatchObject({ ok: true });
+      await waitFor(() => activeEvents.length === 2);
+      await new Promise<void>(resolvePromise => setTimeout(resolvePromise, 150));
+      expect(oldEventsA).toHaveLength(1);
+      expect(oldEventsB).toHaveLength(1);
+      expect(sockets.filter(socket => socket.data.userId === userId).every(socket => socket.connected)).toBe(true);
+      expect(query).toHaveBeenCalledTimes(1);
+      query.mockRejectedValueOnce(new Error('simulated credential storage outage'));
+      await gateway.onLocationShareUpdate(sender as never, payload);
+      await new Promise<void>(resolvePromise => setTimeout(resolvePromise, 150));
+      expect(activeEvents).toHaveLength(2);
+      expect(oldEventsA).toHaveLength(1);
+      expect(oldEventsB).toHaveLength(1);
+    } finally {
+      for (const client of clients) client.close();
+      await Promise.all([closeNode(nodeA), closeNode(nodeB)]);
+    }
+  });
 
   itPostgres('revokes remote group sockets after JWT HTTP kick and a real PostgreSQL commit', async () => {
     const databaseUrl = process.env.NEXA_ROOM_TEST_DATABASE_URL;

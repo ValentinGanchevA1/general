@@ -286,15 +286,45 @@ async function onConnectedSideEffects(): Promise<void> {
   }
 }
 
+// A server can reject immediately after Socket.IO's transport connect event.
+// Do not reset the recovery budget on that event alone.
+const STABLE_SOCKET_MS = 60_000;
+
 function bindLifecycle(s: G88Socket): void {
   if (lifecycleBound) return;
   lifecycleBound = true;
 
+  let connectedAt = 0;
+  let recoveryAttempted = false;
+  let recoveryRunning = false;
+
   s.on('connect', () => {
+    connectedAt = Date.now();
     void onConnectedSideEffects();
   });
-  s.on('disconnect', () => {
-    /* connected state updated per-hook via shared flag listeners if needed */
+  s.on('disconnect', (reason) => {
+    const stable = connectedAt > 0 && Date.now() - connectedAt >= STABLE_SOCKET_MS;
+    connectedAt = 0;
+    if (stable) recoveryAttempted = false;
+    if (reason !== 'io server disconnect' || recoveryAttempted || recoveryRunning ||
+        sharedSocket !== s || AppState.currentState !== 'active') return;
+    recoveryAttempted = true;
+    recoveryRunning = true;
+    void (async () => {
+      try {
+        const { refreshSocketSession } = await import('@/api/client');
+        if (sharedSocket !== s || AppState.currentState !== 'active') return;
+        const outcome = await refreshSocketSession();
+        if (outcome === 'refreshed' && sharedSocket === s &&
+            AppState.currentState === 'active' && !s.connected) {
+          s.connect();
+        }
+      } catch {
+        // Recovery is best effort; never log tokens or retry in a tight loop.
+      } finally {
+        recoveryRunning = false;
+      }
+    })();
   });
   s.on('error:event', (e) => {
     if (__DEV__) {

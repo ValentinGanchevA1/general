@@ -93,6 +93,28 @@ describe('WsJwtGuard — session epoch and adult eligibility on every event', ()
     expect(disconnect).toHaveBeenCalledWith(true);
   });
 
+  it('denies a stale credential epoch on the next inbound event', async () => {
+    await expect(guard.canActivate(context('token'))).resolves.toBe(true);
+    query.mockResolvedValueOnce([]);
+    await expect(guard.canActivate(context('token'))).resolves.toBe(false);
+    expect(disconnect).toHaveBeenCalledWith(true);
+    expect(eligibility).toHaveBeenCalledTimes(1);
+  });
+
+  it('denies a credential lookup outage before eligibility', async () => {
+    query.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(guard.canActivate(context('token'))).resolves.toBe(false);
+    expect(disconnect).toHaveBeenCalledWith(true);
+    expect(eligibility).not.toHaveBeenCalled();
+  });
+
+  it('rejects a changed subject on an existing socket', async () => {
+    data.userId = '22222222-2222-4222-8222-222222222222';
+    await expect(guard.canActivate(context('token'))).resolves.toBe(false);
+    expect(query).not.toHaveBeenCalled();
+    expect(disconnect).toHaveBeenCalledWith(true);
+  });
+
   it('fails closed on unavailable eligibility database', async () => {
     eligibility.mockRejectedValueOnce(new Error('database unavailable'));
     await expect(guard.canActivate(context('token'))).resolves.toBe(false);

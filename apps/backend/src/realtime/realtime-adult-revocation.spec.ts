@@ -132,7 +132,7 @@ describe('RealtimeGateway — idle outbound socket eligibility sweep', () => {
     }
   });
 
-  it('starts a bounded periodic sweep only when enabled and clears it on destroy', () => {
+  it('starts both periodic sweeps when adult eligibility is enabled and clears them', () => {
     const { gateway } = setup([]);
     const timer = jest.spyOn(global, 'setInterval');
     const clear = jest.spyOn(global, 'clearInterval');
