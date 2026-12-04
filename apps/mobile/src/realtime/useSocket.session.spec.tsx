@@ -1,0 +1,88 @@
+import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { AppState } from 'react-native';
+
+import { disconnectSocket, socketSendMessage, useSocket } from './useSocket';
+
+let mockGeneration = 1;
+const mockGetAccessToken = jest.fn();
+const mockListeners = new Set<() => void>();
+const mockIo = jest.fn();
+
+jest.mock('@/api/tokenStore', () => ({
+  tokenStore: {
+    getGeneration: () => mockGeneration,
+    getAccessToken: () => mockGetAccessToken(),
+    subscribeSessionGeneration: (listener: () => void) => {
+      mockListeners.add(listener);
+      return () => { mockListeners.delete(listener); };
+    },
+  },
+}));
+jest.mock('@/config', () => ({ Config: { API_BASE_URL: 'https://example.invalid' } }));
+jest.mock('socket.io-client', () => ({ io: (...args: unknown[]) => mockIo(...args) }));
+
+function replaceSession(): void {
+  mockGeneration += 1;
+  for (const listener of [...mockListeners]) listener();
+}
+
+describe('socket transport session generation', () => {
+  const initialAppState = AppState.currentState;
+  beforeEach(() => {
+    disconnectSocket();
+    AppState.currentState = 'active';
+    mockGeneration = 1;
+    mockListeners.clear();
+    mockIo.mockReset();
+    mockGetAccessToken.mockReset().mockResolvedValue('token-a');
+  });
+
+  afterEach(() => {
+    disconnectSocket();
+    AppState.currentState = initialAppState;
+  });
+
+  it('does not open a transport from a token read superseded by session replacement', async () => {
+    let finish!: (token: string) => void;
+    mockGetAccessToken.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+    const { unmount } = renderHook(() => useSocket());
+    try {
+      await waitFor(() => expect(mockGetAccessToken).toHaveBeenCalledTimes(1));
+      await act(async () => { replaceSession(); finish('token-a'); });
+      expect(mockIo).not.toHaveBeenCalled();
+    } finally { unmount(); }
+  });
+
+  it('disconnects the prior transport and rejects its pending handshake and chat acknowledgement', async () => {
+    const socket = {
+      connected: true,
+      on: jest.fn(), off: jest.fn(), connect: jest.fn(), emit: jest.fn(),
+      disconnect: jest.fn(), removeAllListeners: jest.fn(),
+    };
+    mockIo.mockReturnValue(socket);
+    const { unmount } = renderHook(() => useSocket());
+    try {
+      await waitFor(() => expect(mockIo).toHaveBeenCalledTimes(1));
+      const options = mockIo.mock.calls[0]?.[1] as {
+        auth: (callback: (auth: { token: string | null }) => void) => Promise<void>;
+      };
+      let finish!: (token: string) => void;
+      mockGetAccessToken.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+      const handshake = jest.fn();
+      const pendingHandshake = options.auth(handshake);
+      const pendingMessage = socketSendMessage('conversation-a', 'synthetic', 'client-a');
+      const acknowledge = socket.emit.mock.calls[0]?.[2];
+      expect(typeof acknowledge).toBe('function');
+      act(() => replaceSession());
+      expect(socket.disconnect).toHaveBeenCalledTimes(1);
+      expect(socket.removeAllListeners).toHaveBeenCalledTimes(1);
+      finish('token-b');
+      await pendingHandshake;
+      expect(handshake).toHaveBeenCalledWith({ token: null });
+      acknowledge({ ok: true, data: { id: 'old-message' } });
+      await expect(pendingMessage).resolves.toBeNull();
+      await expect(socketSendMessage('conversation-a', 'synthetic', 'client-b')).resolves.toBeNull();
+      expect(socket.emit).toHaveBeenCalledTimes(1);
+    } finally { unmount(); }
+  });
+});
