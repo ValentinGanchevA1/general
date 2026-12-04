@@ -282,7 +282,7 @@ export class UsersService {
     if (viewerId && viewerId !== userId && await this.blocks.isBlocked(viewerId, userId)) {
       throw new NotFoundException({ code: 'users.not_found', message: 'User not found' });
     }
-    const rows = await this.db.query<PublicUserRow[]>(
+    const readPublicRows = () => this.db.query<PublicUserRow[]>(
       `SELECT id, display_name,
               COALESCE(
                 avatar_url,
@@ -300,9 +300,18 @@ export class UsersService {
               COALESCE(show_nationality, true) AS show_nationality
          FROM users
         WHERE id = $1 AND deleted_at IS NULL AND visibility = 'public'
+          AND ($2::uuid IS NULL OR EXISTS (
+            SELECT 1 FROM users viewer WHERE viewer.id = $2 AND viewer.deleted_at IS NULL
+          ))
+          AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = $2 AND b.blocked_id = users.id)
+                OR (b.blocker_id = users.id AND b.blocked_id = $2)
+          )
         LIMIT 1`,
-      [userId],
+      [userId, viewerId ?? null],
     );
+    const rows = await readPublicRows();
     if (!rows[0]) throw new NotFoundException({ code: 'users.not_found', message: 'User not found' });
     const r = rows[0];
     const onlineSet = await this.presence.whichAreOnline([r.id]);
@@ -342,6 +351,14 @@ export class UsersService {
       this.signMediaUrl(r.avatar_url, r.id),
       this.signMediaUrl(r.cover_url, r.id),
     ]);
+
+    // Do not return stale personal fields or signed media after a committed
+    // profile/visibility/block change during asynchronous enrichment.
+    // A changed projection is retriable via a fresh request, never a stale grant.
+    const [current] = await readPublicRows();
+    if (!current || JSON.stringify(current) !== JSON.stringify(r)) {
+      throw new NotFoundException({ code: 'users.not_found', message: 'User not found' });
+    }
 
     return {
       id: r.id,

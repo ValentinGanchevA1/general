@@ -178,6 +178,11 @@ describe('DiscoveryEntityResolver', () => {
         meta: { displayName: 'A', avatarUrl: null, verification: 'email' },
       },
     ]);
+    query.mockResolvedValueOnce([{
+      id: 'u1', kind: 'user', lat: 1.02, lng: 1.03,
+      meta: { displayName: 'A', avatarUrl: null, verification: 'email' },
+      is_friend: true, allows_online: true,
+    }]);
     listFriendIds.mockResolvedValueOnce(['u1']);
     listWhoAllowFriendsOnline.mockResolvedValueOnce(new Set(['u1']));
     whichAreOnline.mockResolvedValueOnce(new Set(['u1']));
@@ -200,6 +205,36 @@ describe('DiscoveryEntityResolver', () => {
     });
   });
 
+  it.each([
+    { label: 'opt-out', finalRow: { is_friend: true, allows_online: false }, expectedFriend: true },
+    { label: 'unfriend', finalRow: { is_friend: false, allows_online: true }, expectedFriend: false },
+    { label: 'block or private visibility', finalRow: null, expectedFriend: false },
+  ])('does not disclose stale presence after $label during Redis sampling', async ({ finalRow, expectedFriend }) => {
+    const row = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.03,
+      meta: { displayName: 'Synthetic', avatarUrl: null, verification: 'email' },
+      is_friend: true, allows_online: true };
+    query.mockResolvedValueOnce([row]).mockResolvedValueOnce(finalRow ? [{ ...row, ...finalRow }] : []);
+    listFriendIds.mockResolvedValueOnce(['u1']);
+    listWhoAllowFriendsOnline.mockResolvedValueOnce(new Set(['u1']));
+    let finish!: (value: Set<string>) => void;
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    whichAreOnline.mockImplementationOnce(() => {
+      entered();
+      return new Promise<Set<string>>(resolve => { finish = resolve; });
+    });
+    lastSeenMap.mockResolvedValueOnce(new Map([['u1', '2026-10-25T12:00:00.000Z']]));
+    const pending = resolver.resolveForViewer({ viewerId: 'viewer', kind: 'user', entityId: 'u1' });
+    await Promise.race([started, pending.then(() => { throw new Error('Expected presence barrier'); })]);
+    finish(new Set(['u1']));
+    const point = await pending;
+    if (finalRow === null) expect(point).toBeNull();
+    else expect(point).toMatchObject({ meta: { isFriend: expectedFriend, online: false, lastSeenAt: null } });
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[1]?.[0]).toContain('viewer.deleted_at IS NULL');
+    expect(query.mock.calls[1]?.[0]).toContain('user_blocks');
+  });
+
   it('does not read presence when the friend hides online status', async () => {
     query.mockResolvedValueOnce([
       {
@@ -210,6 +245,11 @@ describe('DiscoveryEntityResolver', () => {
         meta: { displayName: 'A', avatarUrl: null, verification: 'email' },
       },
     ]);
+    query.mockResolvedValueOnce([{
+      id: 'u1', kind: 'user', lat: 1.02, lng: 1.03,
+      meta: { displayName: 'A', avatarUrl: null, verification: 'email' },
+      is_friend: true, allows_online: false,
+    }]);
     listFriendIds.mockResolvedValueOnce(['u1']);
 
     const point = await resolver.resolveForViewer({

@@ -264,7 +264,12 @@ describe('UsersService — public profile trust fields', () => {
     .mockResolvedValue({ matched: false, sharedInterests: [], canMessage: 'none', conversation: null });
 
   beforeEach(async () => {
-    query = jest.fn().mockResolvedValue([]);
+    query = jest.fn(async (sql: string) => {
+      if (sql.includes('SELECT id, display_name,') && sql.includes("visibility = 'public'")) {
+        return await query.mock.results[0]?.value ?? [];
+      }
+      return [];
+    });
     hasBlocked.mockClear().mockResolvedValue(false);
     isBlocked.mockClear().mockResolvedValue(false);
     whichAreOnline.mockClear().mockResolvedValue(new Set<string>());
@@ -294,6 +299,40 @@ describe('UsersService — public profile trust fields', () => {
     expect(query).not.toHaveBeenCalled();
     expect(whichAreOnline).not.toHaveBeenCalled();
     expect(permissionFor).not.toHaveBeenCalled();
+  });
+
+  it.each(['private visibility', 'bilateral block', 'deleted subject', 'deleted viewer'])(
+    'denies a profile after %s commits during pending presence lookup', async () => {
+      const viewer = '99999999-9999-4999-9999-999999999999';
+      const row = { id: USER, display_name: 'Synthetic', avatar_url: null, cover_url: null, verification_level: 'none', goals: [] };
+      let finish!: (value: Set<string>) => void;
+      let entered!: () => void;
+      const started = new Promise<void>(resolve => { entered = resolve; });
+      whichAreOnline.mockImplementationOnce(() => {
+        entered();
+        return new Promise<Set<string>>(resolve => { finish = resolve; });
+      });
+      query.mockResolvedValue([]);
+      query.mockResolvedValueOnce([row]);
+      const pending = service.getPublicProfile(USER, viewer);
+      await Promise.race([started, pending.then(() => { throw new Error('Expected presence barrier'); })]);
+      finish(new Set([USER]));
+      await expect(pending).rejects.toBeInstanceOf(NotFoundException);
+      const profileReads = query.mock.calls.filter(([sql]) => String(sql).includes('SELECT id, display_name,'));
+      expect(profileReads).toHaveLength(2);
+      expect(profileReads[1]?.[0]).toContain('user_blocks');
+      expect(profileReads[1]?.[0]).toContain('viewer.deleted_at IS NULL');
+      expect(profileReads[1]?.[1]).toEqual([USER, viewer]);
+    },
+  );
+
+  it('does not disclose stale personal fields after a profile preference changes during enrichment', async () => {
+    const row = { id: USER, display_name: 'Synthetic', avatar_url: null, cover_url: null,
+      verification_level: 'none', goals: [], show_age: true, age: 30 };
+    query.mockImplementation(async (sql: string) =>
+      sql.includes('SELECT id, display_name,') ? [{ ...row, show_age: false }] : []);
+    query.mockResolvedValueOnce([row]);
+    await expect(service.getPublicProfile(USER)).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('omits all hidden personal fields even when stored values exist', async () => {
