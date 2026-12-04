@@ -120,7 +120,10 @@ export function useDiscovery({
 }: UseDiscoveryArgs): UseDiscoveryResult {
   const dispatch = useAppDispatch();
   const viewerId = useAppSelector((state) => state.auth.user?.id ?? null);
-  const enabled = requestedEnabled && viewerId !== null;
+  const observedGeneration = useSyncExternalStore(tokenStore.subscribeSessionGeneration, tokenStore.getGeneration);
+  const [boundSession, setBoundSession] = useState(() => ({ viewerId, generation: tokenStore.getGeneration() }));
+  const sessionMatches = boundSession.viewerId === viewerId && boundSession.generation === observedGeneration;
+  const enabled = requestedEnabled && viewerId !== null && sessionMatches;
   const points = useAppSelector((state) => state.discovery.points);
   const { on, socket, connected } = useSocket();
   const marketplaceKindFilter = useSyncExternalStore(
@@ -174,6 +177,7 @@ export function useDiscovery({
     if (ownerRef.current === viewerId) return;
     ownerRef.current = viewerId;
     sessionRef.current = tokenStore.getGeneration();
+    setBoundSession({ viewerId, generation: sessionRef.current });
     activeViewportGeneration.current = null;
     acknowledgedViewportGeneration.current = null;
     abortRef.current?.abort();
@@ -608,10 +612,10 @@ export function useDiscovery({
   ]);
 
   const canonicalData = useMemo<DiscoveryResponse | null>(() => {
-    if (!enabled || ownerRef.current !== viewerId || tokenStore.getGeneration() !== sessionRef.current || data == null) return null;
+    if (!enabled || data == null) return null;
     return { ...data, points };
-  }, [data, points, enabled, viewerId]);
+  }, [data, points, enabled]);
 
   const visibleLoading = enabled && viewport != null ? loading : false;
-  return { data: canonicalData, loading: visibleLoading, error: enabled && ownerRef.current === viewerId ? error : null, refresh };
+  return { data: canonicalData, loading: visibleLoading, error: enabled ? error : null, refresh };
 }

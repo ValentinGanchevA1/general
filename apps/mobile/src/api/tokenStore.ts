@@ -34,6 +34,11 @@ let cache: StoredTokens | null | undefined;
 // load (single-flight). Cleared once the load settles.
 let loadPromise: Promise<StoredTokens | null> | null = null;
 let generation = 0;
+const sessionListeners = new Set<() => void>();
+
+function notifySessionChanged(): void {
+  for (const listener of [...sessionListeners]) listener();
+}
 let writes: Promise<void> = Promise.resolve();
 
 function enqueueWrite(work: () => Promise<void>): Promise<void> {
@@ -114,10 +119,16 @@ export const tokenStore = {
     };
     generation += 1;
     cache = stored;
-    await enqueueWrite(() => persist(stored));
+    const pending = enqueueWrite(() => persist(stored));
+    notifySessionChanged();
+    await pending;
   },
   getGeneration(): number {
     return generation;
+  },
+  subscribeSessionGeneration(listener: () => void): () => void {
+    sessionListeners.add(listener);
+    return () => { sessionListeners.delete(listener); };
   },
   async rotateIfCurrent(expected: number, tokens: AuthTokens): Promise<boolean> {
     if (generation !== expected) return false;
@@ -134,9 +145,11 @@ export const tokenStore = {
   async clear(): Promise<void> {
     generation += 1;
     cache = null;
-    await enqueueWrite(async () => {
+    const pending = enqueueWrite(async () => {
       await Keychain.resetGenericPassword({ service: SERVICE });
       await AsyncStorage.multiRemove([LEGACY.access, LEGACY.refresh]).catch(() => {});
     });
+    notifySessionChanged();
+    await pending;
   },
 };
