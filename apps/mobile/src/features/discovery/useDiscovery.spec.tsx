@@ -10,10 +10,15 @@ const mockHandlers = new Map<string, (event: unknown) => void>();
 const mockSocket = { connected: true, emit: jest.fn() };
 let mockConnected = false;
 let mockViewerId: string | null = 'viewer-a';
+let mockSessionGeneration = 1;
 const mockOn = (name: string, handler: (event: unknown) => void) => {
   mockHandlers.set(name, handler);
   return () => { if (mockHandlers.get(name) === handler) mockHandlers.delete(name); };
 };
+
+jest.mock('@/api/tokenStore', () => ({
+  tokenStore: { getSessionGeneration: () => mockSessionGeneration },
+}));
 
 jest.mock('@/api/client', () => ({
   postJson: (...args: unknown[]) => mockPostJson(...args),
@@ -173,6 +178,7 @@ describe('useDiscovery viewport wire generation', () => {
 describe('useDiscovery account isolation', () => {
   beforeEach(() => {
     mockViewerId = 'viewer-a';
+    mockSessionGeneration = 1;
     mockPostJson.mockReset();
     mockTryAcquire.mockReset().mockReturnValue(0);
     mockDispatch.mockClear();
@@ -181,7 +187,31 @@ describe('useDiscovery account isolation', () => {
     mockConnected = true;
   });
 
-  afterEach(() => { mockViewerId = 'viewer-a'; mockConnected = false; });
+  afterEach(() => { mockViewerId = 'viewer-a'; mockSessionGeneration = 1; mockConnected = false; });
+
+  it('rejects a response and a queued realtime delta after token replacement before Redux changes', async () => {
+    const point = { kind: 'user', id: 'old-private-point', lat: 42.5, lng: 27.5, meta: { displayName: 'QA', verification: 'none' } };
+    const snapshot = { points: [point], viewportHash: 'old-snapshot', resolution: 8, generatedAt: '2026-12-04T00:00:00Z', diff: null };
+    let finish!: (value: typeof snapshot) => void;
+    mockPostJson.mockImplementationOnce(() => new Promise<typeof snapshot>(resolve => { finish = resolve; }));
+    const { result, unmount } = renderHook(() => useDiscovery({ viewport: VIEWPORT_A, zoom: 16, debounceMs: 1 }));
+    try {
+      await waitFor(() => expect(mockPostJson).toHaveBeenCalledTimes(1));
+      expect(mockPostJson.mock.calls[0]?.[2]).toMatchObject({ sessionGeneration: 1 });
+      const subscription = mockSocket.emit.mock.calls.filter(call => call[0] === 'discovery:subscribe').at(-1);
+      act(() => subscription?.[2]({ ok: true, data: { subscribed: true, viewerId: 'viewer-a' } }));
+      mockDispatch.mockClear();
+      mockSessionGeneration += 1;
+      await act(async () => {
+        finish(snapshot);
+        mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: subscription?.[1]?.clientGeneration });
+      });
+      expect(result.current.data).toBeNull();
+      expect(mockDispatch).not.toHaveBeenCalled();
+      act(() => result.current.refresh());
+      expect(mockPostJson).toHaveBeenCalledTimes(1);
+    } finally { unmount(); }
+  });
 
   it('clears the previous baseline and fences pending HTTP and socket results on account replacement', async () => {
     const point = { kind: 'user', id: 'old-private-point', lat: 42.5, lng: 27.5, meta: { displayName: 'QA', verification: 'none' } };
@@ -201,6 +231,7 @@ describe('useDiscovery account isolation', () => {
       act(() => result.current.refresh());
       await waitFor(() => expect(mockPostJson).toHaveBeenCalledTimes(2));
       const oldSignal = mockPostJson.mock.calls[1]?.[2]?.signal as AbortSignal;
+      mockSessionGeneration += 1;
       mockViewerId = 'viewer-b';
       rerender(undefined);
       expect(oldSignal.aborted).toBe(true);
@@ -208,6 +239,7 @@ describe('useDiscovery account isolation', () => {
       expect(mockDispatch).toHaveBeenCalledWith({ type: 'discovery/setPoints', payload: [] });
       await waitFor(() => expect(result.current.data?.viewportHash).toBe('new-snapshot'));
       expect(mockPostJson.mock.calls[2]?.[1]).not.toHaveProperty('prevViewportHash');
+      expect(mockPostJson.mock.calls[2]?.[2]).toMatchObject({ sessionGeneration: 2 });
       mockDispatch.mockClear();
       await act(async () => {
         finish(snapshot);
