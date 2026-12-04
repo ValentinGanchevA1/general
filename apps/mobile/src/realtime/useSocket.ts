@@ -455,7 +455,11 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
   const { autoConnect = true } = options;
   const committedGeneration = useAppSelector((state) => state.auth.sessionGeneration);
   const observedGeneration = useSyncExternalStore(tokenStore.subscribeSessionGeneration, tokenStore.getGeneration);
-  const [connected, setConnected] = useState(currentSocket()?.connected ?? false);
+  // A connected-to-connected replacement must still cause a hook render.
+  const [connectedSocket, setConnectedSocket] = useState<G88Socket | null>(() => {
+    const socket = currentSocket();
+    return socket?.connected ? socket : null;
+  });
   const handlersRef = useRef<Set<() => void>>(new Set());
   const conversationIntentsRef = useRef<Set<string>>(new Set());
 
@@ -506,10 +510,10 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
 
       // Per-hook connected flag (module lifecycle connect also runs side effects).
       const onConnect = (): void => {
-        if (!cancelled && currentSocket() === socket) setConnected(true);
+        if (!cancelled && currentSocket() === socket) setConnectedSocket(socket);
       };
       const onDisconnect = (): void => {
-        if (!cancelled) setConnected(false);
+        if (!cancelled) setConnectedSocket(previous => previous === socket ? null : previous);
       };
       socket.on('connect', onConnect);
       socket.on('disconnect', onDisconnect);
@@ -523,7 +527,7 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
       bindAppStateLifecycle();
       applySocketAppState(AppState.currentState);
       // If we raced into an already-open socket, sync state.
-      if (socket.connected && !cancelled && currentSocket() === socket) setConnected(true);
+      if (socket.connected && !cancelled && currentSocket() === socket) setConnectedSocket(socket);
     };
 
     void ensureSocket();
@@ -636,7 +640,8 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
 
   return {
     socket: committedGeneration === observedGeneration ? currentSocket() : null,
-    connected: committedGeneration === observedGeneration && connected && currentSocket()?.connected === true,
+    connected: committedGeneration === observedGeneration
+      && connectedSocket !== null && connectedSocket === currentSocket() && connectedSocket.connected,
     on,
     sendPresence,
     joinConversation,

@@ -5,6 +5,7 @@ import type {
   DiscoveryPointKey,
   EntityKind,
   LatLng,
+  Viewport,
 } from '@g88/shared';
 
 import { DiscoveryEntityResolver } from '../modules/discovery/discovery-entity-resolver.service';
@@ -23,6 +24,14 @@ type DiscoveryRealtimeChange = 'enter' | 'update';
 
 const RESOLVER_CONCURRENCY = 16;
 const MAX_TRACKED_ENTITIES = 500;
+
+function viewportContains(viewport: Viewport, point: LatLng): boolean {
+  if (point.lat < viewport.sw.lat || point.lat > viewport.ne.lat) return false;
+  if (viewport.sw.lng <= viewport.ne.lng) {
+    return point.lng >= viewport.sw.lng && point.lng <= viewport.ne.lng;
+  }
+  return point.lng >= viewport.sw.lng || point.lng <= viewport.ne.lng;
+}
 
 /**
  * Emits discovery deltas only to sockets with an active matching discovery
@@ -146,17 +155,45 @@ export class DiscoveryRealtimePublisher implements OnModuleInit {
     },
     candidates: readonly ActiveDiscoverySubscription[],
   ): Promise<number> {
+    // Reserve all candidate tokens synchronously in Redis receive order,
+    // before waiting for any resolver batch. A delayed older batch must never
+    // supersede a newer denial or movement leave for the same subscription.
+    const key = `${params.kind}:${params.entityId}` as DiscoveryPointKey;
+    const reservations = candidates
+      .filter(candidate => this.subscriptions.get(candidate.socketId) === candidate)
+      .map(candidate => {
+        let pending = this.pendingResolutions.get(candidate);
+        if (!pending) {
+          pending = new Map<DiscoveryPointKey, symbol>();
+          this.pendingResolutions.set(candidate, pending);
+        }
+        const token = Symbol();
+        pending.set(key, token);
+        return { candidate, pending, token };
+      });
     let published = 0;
 
-    for (let offset = 0; offset < candidates.length; offset += RESOLVER_CONCURRENCY) {
-      const batch = candidates.slice(offset, offset + RESOLVER_CONCURRENCY);
-      const results = await Promise.all(
-        batch.map((candidate) => this.publishToCandidate(params, candidate)),
-      );
-      published += results.reduce((total, result) => total + result, 0);
+    try {
+      for (let offset = 0; offset < reservations.length; offset += RESOLVER_CONCURRENCY) {
+        const batch = reservations.slice(offset, offset + RESOLVER_CONCURRENCY);
+        const results = await Promise.allSettled(
+          batch.map(({ candidate, pending, token }) =>
+            this.publishToCandidate(params, candidate, pending, token)),
+        );
+        // Await all started work, even if a resolver rejects, before releasing
+        // reservations for this mutation.
+        for (const result of results) {
+          if (result.status === 'fulfilled') published += result.value;
+        }
+        const failure = results.find(result => result.status === 'rejected');
+        if (failure?.status === 'rejected') throw failure.reason;
+      }
+      return published;
+    } finally {
+      for (const { pending, token } of reservations) {
+        if (pending.get(key) === token) pending.delete(key);
+      }
     }
-
-    return published;
   }
 
   private async publishToCandidate(
@@ -166,18 +203,13 @@ export class DiscoveryRealtimePublisher implements OnModuleInit {
       change: DiscoveryRealtimeChange;
     },
     candidate: ActiveDiscoverySubscription,
+    pending: Map<DiscoveryPointKey, symbol>,
+    token: symbol,
   ): Promise<number> {
     // Store.set creates a new object for each subscription generation.
-    // Unsubscribe, replacement and socket reuse invalidate in-flight resolution.
-    if (this.subscriptions.get(candidate.socketId) !== candidate) return 0;
+    // Unsubscribe, replacement and a newer received mutation invalidate work.
     const key = `${params.kind}:${params.entityId}` as DiscoveryPointKey;
-    let pending = this.pendingResolutions.get(candidate);
-    if (!pending) {
-      pending = new Map();
-      this.pendingResolutions.set(candidate, pending);
-    }
-    const token = Symbol();
-    pending.set(key, token);
+    if (this.subscriptions.get(candidate.socketId) !== candidate || pending.get(key) !== token) return 0;
     try {
       const point = await this.resolver.resolveForViewer({
         viewerId: candidate.viewerId,
@@ -187,7 +219,7 @@ export class DiscoveryRealtimePublisher implements OnModuleInit {
       });
 
       if (this.subscriptions.get(candidate.socketId) !== candidate || pending.get(key) !== token) return 0;
-      if (point == null || point.kind === 'cluster') {
+      if (point == null || point.kind === 'cluster' || !viewportContains(candidate.query.viewport, point)) {
         this.emitKnownLeave(candidate, key);
         return 0;
       }
