@@ -4,7 +4,6 @@ import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import Redis from 'ioredis';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import type { VerificationUpdatedEvent } from '@g88/shared';
 import { RedisIoAdapter } from '../../../realtime/redis-io.adapter';
@@ -108,11 +107,11 @@ describe('Admin namespace real Redis Socket.IO revocation', () => {
       await waitFor(async () => received.length === 3 && renewedEvents.length === 2);
       expect(renewedEvents).toEqual([update, update]);
       expect(revoked).toHaveLength(1);
-      const ended = once(b.subscriber, 'end');
-      b.subscriber.disconnect();
-      await ended;
+      const dropHint = jest.spyOn(a.gateway.server, 'serverSideEmit').mockImplementationOnce(() => true);
       epochs.set(subject, 2);
       a.app.get(SessionRevocationNotifier).notify(subject);
+      expect(dropHint).toHaveBeenCalledWith('auth:session-changed', subject);
+      dropHint.mockRestore();
       // The lost hint must not be confused with a successful remote eviction.
       await expect(b.gateway.server.local.in('admins').fetchSockets()).resolves.toHaveLength(2);
       const fallbackStartedAt = Date.now();
@@ -126,7 +125,7 @@ describe('Admin namespace real Redis Socket.IO revocation', () => {
       reconnected.on<VerificationUpdatedEvent>('verification:updated', event => reconnectedEvents.push(event));
       await reconnected.connect(sign(subject, 2));
       await waitFor(async () => (await b.gateway.server.local.in('admins').fetchSockets()).length === 2);
-      // Even with the Redis subscriber offline, a fresh local admin session must receive
+      // After the missed hint, a fresh local admin session must receive
       // updates, while both revoked epochs remain excluded.
       const postReconnectUpdate = { id: randomUUID(), userId: subject, status: 'pending' } as const;
       b.gateway.emitVerificationUpdate(postReconnectUpdate);

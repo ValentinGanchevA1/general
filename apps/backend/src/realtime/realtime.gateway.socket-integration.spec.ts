@@ -19,6 +19,7 @@ import { WsJwtGuard } from './ws-jwt.guard';
 import { PresencePrivacyNotifier } from '../modules/auth/presence-privacy-notifier';
 import { SessionRevocationNotifier } from '../modules/auth/session-revocation-notifier';
 import { AdultEligibilityService } from '../modules/auth/adult-eligibility.service';
+import { UgcTermsAcceptanceService } from '../modules/auth/ugc-terms-acceptance.service';
 import { DiscoveryPresencePublisher } from './discovery-presence.publisher';
 import { PresenceService } from '../modules/presence/presence.service';
 import { ChatService } from '../modules/chat/chat.service';
@@ -47,6 +48,16 @@ const lifecycleStart: LocationShareStartedEvent = {
 const lifecycleEnd: LocationShareEndedEvent = { conversationId, sessionId, reason:'stopped', endedAt:updatedAt };
 
 
+
+// Simulate missed Pub/Sub delivery while keeping Redis and its transport healthy.
+function pauseSubscriberMessages(subscriber: Redis): () => void {
+  const emit = subscriber.emit.bind(subscriber);
+  const spy = jest.spyOn(subscriber, 'emit').mockImplementation((event, ...args) => {
+    if (['message', 'messageBuffer', 'pmessage', 'pmessageBuffer'].includes(String(event))) return false;
+    return emit(event, ...args);
+  });
+  return () => spy.mockRestore();
+}
 
 async function sleep(ms: number): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -127,6 +138,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         SessionRevocationNotifier,
         PresencePrivacyNotifier,
         { provide: AdultEligibilityService, useValue: { assertEligible: jest.fn(async () => undefined) } },
+        { provide: UgcTermsAcceptanceService, useValue: { hasCurrentAcceptance: jest.fn(async () => true) } },
         BlocksService,
         {
           provide: PresenceService,
@@ -460,7 +472,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     } finally { await first.app.close(); }
   });
 
-  clusterTest('loses neutral hints during subscriber isolation and reauthorizes after Redis recovery', async () => {
+  clusterTest('loses neutral hints during missed Pub/Sub delivery and reauthorizes subsequent hints', async () => {
     const subject = randomUUID();
     const localId = randomUUID();
     const remoteId = randomUUID();
@@ -486,9 +498,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         notifier.notify(subject);
         await waitFor(async () => localEvents.length === 1 && remoteEvents.length === 1);
 
-        const ended = once(second.subscriber, 'end');
-        second.subscriber.disconnect();
-        await ended;
+        const resumeSubscriberMessages = pauseSubscriberMessages(second.subscriber);
         notifier.notify(subject);
         await waitFor(async () => localEvents.length === 2);
         // Keep the second node's transport live while its Redis subscription is absent.
@@ -501,7 +511,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         // Model a committed membership/block change in the shared authorization fixture.
         // Pub/Sub is not durable; a new hint must use the current recipient snapshot.
         invalidationRecipients = [localId];
-        await second.subscriber.connect();
+        resumeSubscriberMessages();
         await waitFor(async () => (await roomUserIds(first.gateway, 'user:' + remoteId)).includes(remoteId));
         notifier.notify(subject);
         await waitFor(async () => localEvents.length === 3);
@@ -767,9 +777,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         await Promise.all([oldA.connect(subject), oldB.connect(subject), oldInbound.connect(subject), unaffected.connect(otherSubject)]);
         await expect(roomUserIds(first.gateway, `user:${subject}`)).resolves.toEqual([subject, subject, subject]);
 
-        const subscriberEnded = once(second.subscriber, 'end');
-        second.subscriber.disconnect();
-        await subscriberEnded;
+        const resumeSubscriberMessages = pauseSubscriberMessages(second.subscriber);
         // Simulate a committed change and lose the actual Redis notification.
         epochByUser.set(subject, 1);
         first.app.get(SessionRevocationNotifier).notify(subject);
@@ -788,7 +796,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         await sleep(100);
         expect(outbound).toEqual([]);
 
-        await second.subscriber.connect();
+        resumeSubscriberMessages();
         await expect(renewed.emitWithAck('event:join', { eventId: randomUUID() })).resolves.toEqual({ ok: true, data: { joined: true } });
 
         sessionDbUnavailable = true;
@@ -898,9 +906,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         }
         await expect(roomUserIds(first.gateway, room)).resolves.toEqual([sharerId, peerId]);
 
-        const subscriberEnded = once(second.subscriber, 'end');
-        second.subscriber.disconnect();
-        await subscriberEnded;
+        const resumeSubscriberMessages = pauseSubscriberMessages(second.subscriber);
         await first.blocks.block(peerId, sharerId);
 
         const localUserIds = async () => (await second.gateway.server.local.in(room).fetchSockets())
@@ -922,7 +928,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
           .resolves.toMatchObject({ ok: false, code: 'chat.forbidden' });
         await expect(localUserIds()).resolves.toEqual([sharerId]);
 
-        await second.subscriber.connect();
+        resumeSubscriberMessages();
         await waitFor(async () => (await roomUserIds(first.gateway, `user:${peerId}`)).includes(peerId));
         await expect(roomUserIds(first.gateway, room)).resolves.toEqual([sharerId]);
       } finally {

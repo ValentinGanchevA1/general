@@ -456,9 +456,13 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
   it('delivers persisted chat only to fresh recipients and never to stale conversation rooms', async () => {
     const h = setup();
     h.getRecipientIds.mockResolvedValueOnce([peer]).mockResolvedValueOnce([]);
+    h.fetchSockets.mockResolvedValueOnce([
+      { id: 'peer-socket', data: { userId: peer, sessionEpoch: { subject: peer, version: 2, expiresAt: Math.floor(Date.now() / 1000) + 60 } } },
+    ]);
+    Object.assign(h.gateway, { db: { query: jest.fn().mockResolvedValue([{ id: peer, auth_version: 2 }]) } });
     expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture', clientMessageId: 'fixture-message' })).toMatchObject({ ok: true });
     expect(h.persist).toHaveBeenCalledWith(conversationId, subject, 'fixture');
-    expect(h.to.mock.calls).toEqual([['user:' + peer]]);
+    expect(h.to.mock.calls).toEqual([['peer-socket']]);
     expect(h.emit).toHaveBeenCalledWith('chat:message', h.message);
     expect(h.notifyMessageFrom).not.toHaveBeenCalled();
   });
