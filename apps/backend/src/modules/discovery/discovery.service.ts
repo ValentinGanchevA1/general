@@ -1,3 +1,4 @@
+import { assertDatingFeatureEnabled } from '../dating/dating-feature';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -114,6 +115,7 @@ export class DiscoveryService {
     rankBy?: DiscoveryRankBy;
   }): Promise<DiscoveryResponse> {
     const friendsOnly = params.friendsOnly === true;
+    if (params.datingOnly === true && !friendsOnly) assertDatingFeatureEnabled();
     /** Dating mode wins only when friends-only is off. */
     const datingOnly = params.datingOnly === true && !friendsOnly;
     const rankBy: DiscoveryRankBy = params.rankBy ?? 'relevance';

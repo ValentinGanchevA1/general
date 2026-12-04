@@ -48,7 +48,11 @@ describe('DiscoveryService', () => {
   let redisGet: jest.Mock;
   let redisSet: jest.Mock;
 
+  const originalEnv = process.env;
+  afterEach(() => { process.env = originalEnv; });
+
   beforeEach(async () => {
+    process.env = { ...originalEnv, NEXUS_DATING_ENABLED: 'true', NEXUS_DATING_RC1_APPROVED: 'true' };
     (h3ResolutionForZoom as jest.Mock).mockReturnValue(8);
     (isEntityZoom as jest.Mock).mockReturnValue(true);
     (cellsForViewport as jest.Mock).mockReturnValue(['c1']);
@@ -80,6 +84,14 @@ describe('DiscoveryService', () => {
     service.nearby({ viewport: VIEWPORT, zoom: 16, requesterId: 'me', ...over });
 
   describe('guards', () => {
+    it.each(['NEXUS_DATING_ENABLED', 'NEXUS_DATING_RC1_APPROVED'] as const)('rejects Dating discovery when %s is disabled before DB or cache access', async flag => {
+      process.env[flag] = 'false';
+      await expect(call({ datingOnly: true })).rejects.toMatchObject({ status: 404 });
+      expect(query).not.toHaveBeenCalled();
+      expect(redisGet).not.toHaveBeenCalled();
+      expect(redisSet).not.toHaveBeenCalled();
+    });
+
     it('returns empty (no DB hit) when the viewport produces no cells', async () => {
       (cellsForViewport as jest.Mock).mockReturnValue([]);
       const res = await call();
