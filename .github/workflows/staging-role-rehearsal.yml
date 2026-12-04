@@ -138,6 +138,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build shared contracts
         run: pnpm --filter @g88/shared build
+      - name: Verify UGC Terms service contract
+        run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/ugc-terms-acceptance.service.spec.ts
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
         env:
           NEXUS_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
