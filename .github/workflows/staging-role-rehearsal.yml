@@ -156,7 +156,7 @@ jobs:
         run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/recent-auth.spec.ts src/modules/auth/jwt.strategy.spec.ts src/modules/auth/password-reset.service.spec.ts src/modules/auth/session-revocation-notifier.spec.ts src/modules/users/users.service.spec.ts src/realtime/ws-jwt.guard.spec.ts src/realtime/realtime-age-handshake.spec.ts src/realtime/realtime-adult-revocation.spec.ts src/realtime/realtime-session-revocation.spec.ts src/modules/id-verification/gateways/id-verification.gateway.spec.ts
 
       - name: Mobile friend presence cache regression
-        run: pnpm --filter @g88/mobile exec jest --ci --runInBand --runTestsByPath src/features/friends/friendsSlice.spec.ts src/features/discovery/useDiscovery.spec.tsx
+        run: pnpm --filter @g88/mobile exec jest --ci --runInBand --runTestsByPath src/features/friends/friendsSlice.spec.ts src/features/discovery/useDiscovery.spec.tsx src/features/chat/usePeerLocationLease.spec.tsx
       - name: Admin browser refresh lifecycle regression (loopback fixture)
         env:
           CHROME_PATH: /usr/bin/google-chrome
