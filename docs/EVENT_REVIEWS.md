@@ -26,7 +26,7 @@ route; confirmation is a factual assertion by the host, not independently verifi
 
 ## API
 
-All event routes use JWT auth and rate limits. Request actors come from auth.
+All event routes use JWT auth and rate limits. Request actors come from auth. On master, the [review controller](../apps/backend/src/modules/events/event-reviews.controller.ts) applies the opt-in UGC Terms guard to create and edit (#1188 merged); reporting remains accessible without Terms acceptance, subject to existing authentication and authorization. Runtime activation remains gated by #592.
 
 | Method | Route under `/api/v1` | Contract |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ trigger enforce the strict edit boundary even after waiting for a lock.
 
 - Apply migration `0052_event_reviews.sql` before deploying the backend; then deploy
   the mobile client. No production migration/deployment is performed by this PR.
-- Existing RC3 remains unchanged. This feature needs a subsequent audited candidate.
+- Historical RC3 does not certify this feature. Alpha 13 partial smoke in #1242 does not establish review-specific physical acceptance; record the exact artifact and complete the checks below.
 - Shared/backend/mobile typechecks and focused tests cover field limits, eligibility,
   duplicate-submit prevention, draft recovery, expiry and session teardown.
 - `event-reviews.integration.spec.ts` uses a temporary schema in the database named
