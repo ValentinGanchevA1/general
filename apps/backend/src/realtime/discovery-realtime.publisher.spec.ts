@@ -121,6 +121,16 @@ describe('DiscoveryRealtimePublisher', () => {
     expect(emit).toHaveBeenCalledWith('discovery:entity:update', { point: userPoint });
   });
 
+  it('does not disclose an entity whose current resolved location is outside the subscribed viewport', async () => {
+    const { emit, candidatesForEntity, handler } = createPublisher({ ...userPoint, lat: 44, lng: 29 });
+    candidatesForEntity.mockReturnValueOnce([
+      { socketId: 'socket-a', viewerId: 'viewer-1', query: { ...context, clientGeneration: 'a' } },
+    ]);
+    await handler()?.({ type: 'change', kind: 'user', entityId: 'nearby-user',
+      location: { lat: 43.2, lng: 27.9 }, change: 'update' });
+    expect(emit.mock.calls).toEqual([['discovery:invalidate', { clientGeneration: 'a' }]]);
+  });
+
   it('never discloses an identity on leave to a candidate without prior authorized delivery', async () => {
     const { emit, candidatesForEntity, handler } = createPublisher(null);
     candidatesForEntity.mockReturnValueOnce([
