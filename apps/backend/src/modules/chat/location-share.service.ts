@@ -15,6 +15,8 @@ import type {
   LocationShareEndReason,
   LocationShareSession,
   LocationShareUpdateEvent,
+  LocationShareStartedEvent,
+  LocationShareEndedEvent,
 } from '@g88/shared';
 
 import { ChatService } from './chat.service';
@@ -232,6 +234,67 @@ export class LocationShareService {
       event: { conversationId, sessionId, location: { lat: row.last_lat, lng: row.last_lng },
         updatedAt: this.toIso(row.last_updated_at) },
     };
+  }
+
+  /** Resolve the start message and current active coordinates in one authorized snapshot. */
+  async findStartForDelivery(
+    conversationId: string, sessionId: string, viewerId: string, messageId: string,
+  ): Promise<{ event: LocationShareStartedEvent; credentialVersion: number } | null> {
+    const [row] = await this.db.query<Array<SessionRow & {
+      auth_version: number; message_id: string; message_body: string; message_created_at: Date | string;
+    }>>(
+      `SELECT s.*, viewer.auth_version, m.id AS message_id, m.body AS message_body,
+              m.created_at AS message_created_at
+         FROM chat_location_sessions s
+         JOIN conversations c ON c.id = s.conversation_id
+         JOIN users viewer ON viewer.id = $3 AND viewer.deleted_at IS NULL
+         JOIN messages m ON m.id = $4 AND m.conversation_id = c.id
+           AND m.location_session_id = s.id AND m.sender_id = s.sharer_id
+           AND m.type = 'location_session'
+        WHERE c.id = $1 AND s.id = $2 AND s.status = 'active'
+          AND c.kind = 'dm' AND viewer.id = ANY(c.participant_ids)
+          AND s.sharer_id = ANY(c.participant_ids)
+          AND (${LIVE_DM_PAIR_SQL}) AND (${UNBLOCKED_DM_PAIR_SQL})
+          AND (s.ends_at IS NULL OR s.ends_at > statement_timestamp())
+          AND s.last_updated_at >= statement_timestamp() - INTERVAL '90 seconds'`,
+      [conversationId, sessionId, viewerId, messageId],
+    );
+    if (!row) return null;
+    return {
+      credentialVersion: row.auth_version,
+      event: {
+        session: this.toSession(row),
+        // The authorized live session is the only source of precise coordinates.
+        // Do not reintroduce the historical coordinates via chat:message.
+        message: { id: row.message_id, conversationId, senderId: row.sharer_id,
+          body: row.message_body, type: 'location_session', location: null,
+          locationSessionId: row.id, createdAt: this.toIso(row.message_created_at) },
+      },
+    };
+  }
+
+  /** Resolve a committed terminal event; never select precise coordinates. */
+  async findEndedForDelivery(
+    conversationId: string, sessionId: string, viewerId: string, endedAt: string,
+  ): Promise<{ event: LocationShareEndedEvent; credentialVersion: number } | null> {
+    const [row] = await this.db.query<Array<{
+      auth_version: number; ended_at: Date | string; end_reason: LocationShareEndReason;
+    }>>(
+      `SELECT viewer.auth_version, s.ended_at, s.end_reason
+         FROM chat_location_sessions s
+         JOIN conversations c ON c.id = s.conversation_id
+         JOIN users viewer ON viewer.id = $3 AND viewer.deleted_at IS NULL
+        WHERE c.id = $1 AND s.id = $2 AND s.status = 'ended'
+          AND c.kind = 'dm' AND viewer.id = ANY(c.participant_ids)
+          AND s.sharer_id = ANY(c.participant_ids)
+          AND (${LIVE_DM_PAIR_SQL}) AND (${UNBLOCKED_DM_PAIR_SQL})
+          AND s.end_reason IS NOT NULL
+          AND date_trunc('milliseconds', s.ended_at) = $4::timestamptz`,
+      [conversationId, sessionId, viewerId, endedAt],
+    );
+    if (!row) return null;
+    return { credentialVersion: row.auth_version,
+      event: { conversationId, sessionId, reason: row.end_reason, endedAt: this.toIso(row.ended_at) } };
   }
 
   /** Active session in a conversation visible to an authorized participant (any sharer). */

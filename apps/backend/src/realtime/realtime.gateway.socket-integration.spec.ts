@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 
-import type { AckResult, EventPollDelta, LocationShareUpdateEvent } from '@g88/shared';
+import type { AckResult, EventPollDelta, LocationShareUpdateEvent, LocationShareStartedEvent, LocationShareEndedEvent, ChatMessageEvent } from '@g88/shared';
 
 import { RedisIoAdapter } from './redis-io.adapter';
 import { RealtimeGateway } from './realtime.gateway';
@@ -37,6 +37,14 @@ const peerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const sessionId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const location = { lat: 43.21357, lng: 27.93461 };
 const updatedAt = '2026-10-28T20:00:00.000Z';
+const messageId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const lifecycleStart: LocationShareStartedEvent = {
+  session: { id:sessionId, conversationId, sharerId, status:'active', duration:'15m',
+    startedAt:updatedAt, endsAt:null, lastLocation:location, lastUpdatedAt:updatedAt },
+  message: { id:messageId, conversationId, senderId:sharerId, type:'location_session',
+    body:'Started sharing live location', location:null, locationSessionId:sessionId, createdAt:updatedAt },
+};
+const lifecycleEnd: LocationShareEndedEvent = { conversationId, sessionId, reason:'stopped', endedAt:updatedAt };
 
 
 
@@ -135,6 +143,12 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
           useValue: { leaveSharedGroupsForBlock: jest.fn(async (): Promise<string[]> => []) },
         },
         { provide: LocationShareService, useValue: { update: locationUpdate,
+          start: jest.fn(async () => lifecycleStart),
+          stop: jest.fn(async () => ({conversationId,endedAt:updatedAt})),
+          findStartForDelivery: jest.fn(async (_conversationId:string,_sessionId:string,viewerId:string,id:string) =>
+            blocked || id!==messageId ? null : {event:lifecycleStart,credentialVersion:epochByUser.get(viewerId)??0}),
+          findEndedForDelivery: jest.fn(async (_conversationId:string,_sessionId:string,viewerId:string,version:string) =>
+            blocked || version!==updatedAt ? null : {event:lifecycleEnd,credentialVersion:epochByUser.get(viewerId)??0}),
           findUpdateForDelivery: jest.fn(async (_conversationId: string, _sessionId: string, viewerId: string, version: string) =>
             blocked || version !== updatedAt ? null : {
               event: { conversationId, sessionId, location, updatedAt },
@@ -558,6 +572,73 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       try { await second?.app.close(); } finally { await first?.app.close(); }
       if (previousMode === undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
       else process.env.SOCKET_IO_REDIS_ADAPTER = previousMode;
+    }
+  });
+
+  clusterTest('fences start, chat message and terminal delivery at the remote node using opaque lifecycle hints', async () => {
+    blocked = false;
+    const previousMode = process.env.SOCKET_IO_REDIS_ADAPTER;
+    process.env.SOCKET_IO_REDIS_ADAPTER = 'enabled';
+    const channel = 'nexus-qa-location-lifecycle-' + randomUUID();
+    let first: Awaited<ReturnType<typeof createNode>> | undefined;
+    let second: Awaited<ReturnType<typeof createNode>> | undefined;
+    let sharer: SocketIoWireClient | undefined;
+    let peer: SocketIoWireClient | undefined;
+    let release: (() => void) | undefined;
+    try {
+      first = await createNode(channel);
+      second = await createNode(channel);
+      sharer = new SocketIoWireClient(first.url);
+      peer = new SocketIoWireClient(second.url);
+      const starts: LocationShareStartedEvent[] = [];
+      const messages: ChatMessageEvent[] = [];
+      const stops: LocationShareEndedEvent[] = [];
+      peer.on<LocationShareStartedEvent>('location:share:started', event => starts.push(event));
+      peer.on<ChatMessageEvent>('chat:message', event => messages.push(event));
+      peer.on<LocationShareEndedEvent>('location:share:ended', event => stops.push(event));
+      await Promise.all([sharer.connect(sharerId),peer.connect(peerId)]);
+      await expect(sharer.emitWithAck('conversation:join',{conversationId})).resolves.toMatchObject({ok:true});
+      const hint = jest.spyOn(first.gateway.server,'serverSideEmit');
+      const startPayload = {conversationId,duration:'15m',location};
+      await expect(sharer.emitWithAck('location:share:start',startPayload)).resolves.toMatchObject({ok:true});
+      await waitFor(async () => starts.length===1 && messages.length===1);
+      expect(hint).toHaveBeenCalledWith('location:lifecycle-hint',{kind:'started',conversationId,sessionId,messageId});
+      expect(starts[0]).toEqual(lifecycleStart);
+      expect(messages[0]).toEqual(lifecycleStart.message);
+      await expect(sharer.emitWithAck('location:share:stop',{sessionId})).resolves.toMatchObject({ok:true});
+      await waitFor(async () => stops.length===1);
+      expect(hint).toHaveBeenCalledWith('location:lifecycle-hint',{kind:'ended',conversationId,sessionId,endedAt:updatedAt});
+      expect(stops[0]).toEqual(lifecycleEnd);
+
+      const remote = second.app.get(LocationShareService);
+      for (const kind of ['started','ended'] as const) {
+        let entered!: () => void;
+        const reached = new Promise<void>(resolve => { entered=resolve; });
+        const resume = new Promise<void>(resolve => { release=resolve; });
+        if (kind==='started') {
+          jest.spyOn(remote,'findStartForDelivery').mockImplementationOnce(async () => { entered(); await resume; return blocked?null:{event:lifecycleStart,credentialVersion:0}; });
+          await expect(sharer.emitWithAck('location:share:start',startPayload)).resolves.toMatchObject({ok:true});
+        } else {
+          jest.spyOn(remote,'findEndedForDelivery').mockImplementationOnce(async () => { entered(); await resume; return blocked?null:{event:lifecycleEnd,credentialVersion:0}; });
+          await expect(sharer.emitWithAck('location:share:stop',{sessionId})).resolves.toMatchObject({ok:true});
+        }
+        await Promise.race([reached,sleep(2000).then(()=>{throw new Error('Remote lifecycle authorization did not start');})]);
+        blocked=true;
+        release?.();
+        await sleep(100);
+        expect(starts).toHaveLength(1);
+        expect(messages).toHaveLength(1);
+        expect(stops).toHaveLength(1);
+        blocked=false;
+      }
+    } finally {
+      release?.();
+      blocked=false;
+      await Promise.all([sharer?.close(),peer?.close()]);
+      await sleep(50);
+      try { await second?.app.close(); } finally { await first?.app.close(); }
+      if (previousMode===undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
+      else process.env.SOCKET_IO_REDIS_ADAPTER=previousMode;
     }
   });
 

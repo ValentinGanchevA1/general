@@ -76,10 +76,14 @@ import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/ad
 import { corsOrigins } from '../common/cors-origins';
 
 interface LocationUpdateHint { conversationId: string; sessionId: string; updatedAt: string }
+type LocationLifecycleHint =
+  | { kind: 'started'; conversationId: string; sessionId: string; messageId: string }
+  | { kind: 'ended'; conversationId: string; sessionId: string; endedAt: string };
 
 export interface RealtimeInterServerEvents {
   'auth:session-changed': (subject: string) => void;
   'location:delivery-hint': (hint: LocationUpdateHint) => void;
+  'location:lifecycle-hint': (hint: LocationLifecycleHint) => void;
 }
 
 type G88Server = Server<ClientToServerEvents, ServerToClientEvents, RealtimeInterServerEvents, SocketData>;
@@ -183,8 +187,13 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       this.installSessionRevocationListener();
       this.locationDeliveryStopped = false;
       const onLocationHint = (hint: LocationUpdateHint): void => { void this.deliverLocalLocationUpdate(hint); };
+      const onLifecycleHint = (hint: LocationLifecycleHint): void => { void this.deliverLocalLocationLifecycle(hint); };
       this.server.on('location:delivery-hint', onLocationHint);
-      this.locationDeliveryCleanup = () => this.server.off('location:delivery-hint', onLocationHint);
+      this.server.on('location:lifecycle-hint', onLifecycleHint);
+      this.locationDeliveryCleanup = () => {
+        this.server.off('location:delivery-hint', onLocationHint);
+        this.server.off('location:lifecycle-hint', onLifecycleHint);
+      };
       this.presencePrivacyCleanup = this.presencePrivacy?.subscribe(subject => {
         void this.invalidateFriendPresence(subject);
       });
@@ -615,14 +624,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         payload.location,
       );
 
-      const recipients = await this.authorizedConversationRecipients(
-        payload.conversationId,
-        true,
-      );
-      for (const userId of recipients) {
-        this.server.to(this.userRoom(userId)).emit('location:share:started', { session, message });
-        this.server.to(this.userRoom(userId)).emit('chat:message', message);
-      }
+      await this.publishLocationLifecycle({
+        kind: 'started', conversationId: payload.conversationId, sessionId: session.id, messageId: message.id,
+      });
       void this.pushToOfflineParticipants(
         payload.conversationId,
         client.data.userId,
@@ -673,14 +677,56 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   private async deliverLocalLocationUpdate(hint: LocationUpdateHint, knownRecipients?: string[]): Promise<void> {
-    if (this.locationDeliveryStopped || !hint || !isUUID(hint.conversationId) || !isUUID(hint.sessionId)
-      || typeof hint.updatedAt !== 'string' || hint.updatedAt.length > 40 || !Number.isFinite(Date.parse(hint.updatedAt))
-      || this.locationDeliveriesInFlight >= 8) return;
+    if (!hint || !isUUID(hint.conversationId) || !isUUID(hint.sessionId) || !this.validLocationTimestamp(hint.updatedAt)) return;
+    await this.deliverLocalLocationSnapshot(hint.conversationId, knownRecipients,
+      userId => this.locationShare.findUpdateForDelivery(hint.conversationId, hint.sessionId, userId, hint.updatedAt),
+      (socketId, event) => this.server.local.to(socketId).emit('location:share:update', event));
+  }
+
+  private validLocationTimestamp(value: unknown): value is string {
+    return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
+  }
+
+  private async publishLocationLifecycle(hint: LocationLifecycleHint): Promise<void> {
+    const recipients = await this.authorizedConversationRecipients(hint.conversationId, true);
+    if (!recipients.length) return;
+    try {
+      if (shouldUseSocketIoRedisAdapter()) this.server.serverSideEmit('location:lifecycle-hint', hint);
+    } catch {
+      this.logger.warn('Location lifecycle hint unavailable; no remote payload delivered');
+    }
+    await this.deliverLocalLocationLifecycle(hint, recipients);
+  }
+
+  private async deliverLocalLocationLifecycle(hint: LocationLifecycleHint, knownRecipients?: string[]): Promise<void> {
+    if (!hint || !isUUID(hint.conversationId) || !isUUID(hint.sessionId)) return;
+    if (hint.kind === 'started' && isUUID(hint.messageId)) {
+      await this.deliverLocalLocationSnapshot(hint.conversationId, knownRecipients,
+        userId => this.locationShare.findStartForDelivery(hint.conversationId, hint.sessionId, userId, hint.messageId),
+        (socketId, event) => {
+          const target = this.server.local.to(socketId);
+          target.emit('location:share:started', event);
+          target.emit('chat:message', event.message);
+        });
+    } else if (hint.kind === 'ended' && this.validLocationTimestamp(hint.endedAt)) {
+      await this.deliverLocalLocationSnapshot(hint.conversationId, knownRecipients,
+        userId => this.locationShare.findEndedForDelivery(hint.conversationId, hint.sessionId, userId, hint.endedAt),
+        (socketId, event) => this.server.local.to(socketId).emit('location:share:ended', event));
+    }
+  }
+
+  private async deliverLocalLocationSnapshot<T>(
+    conversationId: string,
+    knownRecipients: string[] | undefined,
+    resolve: (viewerId: string) => Promise<{ event: T; credentialVersion: number } | null>,
+    deliver: (socketId: string, event: T) => void,
+  ): Promise<void> {
+    if (this.locationDeliveryStopped || this.locationDeliveriesInFlight >= 8) return;
     this.locationDeliveriesInFlight += 1;
     const began = performance.now();
     const live = () => !this.locationDeliveryStopped && performance.now() - began <= 2_000;
     try {
-      const recipients = knownRecipients ?? await this.authorizedConversationRecipients(hint.conversationId, true);
+      const recipients = knownRecipients ?? await this.authorizedConversationRecipients(conversationId, true);
       if (!live() || !recipients.length) return;
       const sockets = await this.server.local.in(recipients.map(id => this.userRoom(id))).fetchSockets();
       for (const userId of recipients) {
@@ -688,20 +734,18 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         if (!local.length || !live()) continue;
         if (adultAgeGateEnabled()) await this.adultEligibility.assertEligible(userId);
         if (!live()) return;
-        const snapshot = await this.locationShare.findUpdateForDelivery(
-          hint.conversationId, hint.sessionId, userId, hint.updatedAt,
-        );
+        const snapshot = await resolve(userId);
         if (!snapshot || !live()) continue;
         for (const socket of local) {
           if (!this.hasUnexpiredCredential(socket.data) || socket.data.credentialVersion !== snapshot.credentialVersion) {
             socket.disconnect(true);
             continue;
           }
-          this.server.local.to(socket.id).emit('location:share:update', snapshot.event);
+          deliver(socket.id, snapshot.event);
         }
       }
     } catch {
-      this.logger.warn('Location update delivery authorization failed; dropping payload');
+      this.logger.warn('Location delivery authorization failed; dropping payload');
     } finally {
       this.locationDeliveriesInFlight -= 1;
     }
@@ -718,14 +762,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         client.data.userId,
         payload.sessionId,
       );
-      for (const userId of await this.authorizedConversationRecipients(conversationId, true)) {
-        this.server.to(this.userRoom(userId)).emit('location:share:ended', {
-          sessionId: payload.sessionId,
-          conversationId,
-          reason: 'stopped',
-          endedAt,
-        });
-      }
+      await this.emitLocationShareEnded(conversationId, payload.sessionId, 'stopped', endedAt);
       return { ok: true, data: { ended: true } };
     } catch (err) {
       const { code, message } = extractApiError(err);
@@ -839,18 +876,11 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   async emitLocationShareEnded(
     conversationId: string,
     sessionId: string,
-    reason: 'expired' | 'timeout' | 'blocked' | 'conversation_closed' | 'stopped',
+    _reason: 'expired' | 'timeout' | 'blocked' | 'conversation_closed' | 'stopped',
     endedAt: string,
   ): Promise<void> {
-    const recipients = await this.authorizedConversationRecipients(conversationId, true);
-    for (const userId of recipients) {
-      this.server.to(this.userRoom(userId)).emit('location:share:ended', {
-        sessionId,
-        conversationId,
-        reason,
-        endedAt,
-      });
-    }
+    // The destination re-reads the committed reason, rather than trusting a hint.
+    await this.publishLocationLifecycle({ kind: 'ended', conversationId, sessionId, endedAt });
   }
 
   async emitFriendRequest(toUserId: string, evt: FriendRequestEvent): Promise<void> {

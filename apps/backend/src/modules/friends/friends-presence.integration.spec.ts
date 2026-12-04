@@ -550,6 +550,38 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       }
     });
 
+    it('binds a start to the persisted message and active session, redacts the historical point, and denies after replacement', async () => {
+      const first = await start();
+      await db.query('UPDATE users SET auth_version=3 WHERE id=$1', [low]);
+      await expect(location().findStartForDelivery(dm, first.session.id, low, first.message.id)).resolves.toEqual({
+        credentialVersion: 3, event: { session: first.session, message: { ...first.message, location: null } },
+      });
+      await expect(location().findStartForDelivery(dm, first.session.id, high, first.message.id)).resolves.toBeNull();
+      await expect(location().findStartForDelivery(dm, first.session.id, low, randomUUID())).resolves.toBeNull();
+      const second = await start();
+      await expect(location().findStartForDelivery(dm, first.session.id, low, first.message.id)).resolves.toBeNull();
+      await expect(location().findStartForDelivery(dm, second.session.id, low, first.message.id)).resolves.toBeNull();
+      await db.query('INSERT INTO user_blocks VALUES ($1,$2)', [low,subject]);
+      await expect(location().findStartForDelivery(dm, second.session.id, low, second.message.id)).resolves.toBeNull();
+    });
+
+    it('resolves only the committed terminal version and reason, with current viewer epoch and no coordinates', async () => {
+      const { session, message } = await start();
+      const service = location();
+      const wrongTime = new Date(Date.now() - 60_000).toISOString();
+      await expect(service.findEndedForDelivery(dm, session.id, low, wrongTime)).resolves.toBeNull();
+      const { endedAt } = await service.stop(subject,session.id);
+      await db.query('UPDATE users SET auth_version=4 WHERE id=$1', [low]);
+      await expect(service.findEndedForDelivery(dm, session.id, low, endedAt)).resolves.toEqual({
+        credentialVersion: 4, event: { conversationId:dm, sessionId:session.id, reason:'stopped', endedAt },
+      });
+      await expect(service.findEndedForDelivery(dm, session.id, low, wrongTime)).resolves.toBeNull();
+      await expect(service.findEndedForDelivery(dm, session.id, high, endedAt)).resolves.toBeNull();
+      await expect(service.findStartForDelivery(dm, session.id, low, message.id)).resolves.toBeNull();
+      await db.query('INSERT INTO user_blocks VALUES ($1,$2)', [subject,low]);
+      await expect(service.findEndedForDelivery(dm, session.id, low, endedAt)).resolves.toBeNull();
+    });
+
     it('returns a successful stop for only one of two concurrent requests', async () => {
       const id = await readySession();
       const results = await Promise.allSettled([location().stop(subject,id),location().stop(subject,id)]);

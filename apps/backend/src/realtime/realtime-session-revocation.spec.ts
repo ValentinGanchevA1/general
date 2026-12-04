@@ -102,6 +102,8 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     const updatedAt = '2026-12-03T00:00:00Z';
     const update = jest.fn().mockResolvedValue({ conversationId, updatedAt });
     const start = jest.fn();
+    const startEvent = { session: { id: conversationId, conversationId }, message: { id: subject, conversationId, body: 'fixture', location: null } };
+    const findStartForDelivery = jest.fn().mockResolvedValue({ event: startEvent, credentialVersion: 2 });
     const event = { conversationId, sessionId: conversationId, updatedAt, location: { lat: 43.2, lng: 27.9 } };
     const findUpdateForDelivery = jest.fn().mockResolvedValue({ event, credentialVersion: 2 });
     const localSocket = { id: 'peer-socket', data: { userId: peer, credentialVersion: 2,
@@ -109,9 +111,10 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     const local = { in: jest.fn().mockReturnValue({ fetchSockets: jest.fn().mockResolvedValue([localSocket]) }), to };
     const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
     Object.assign(gateway, { chatRealtimeAccess: { getRecipientIds }, eventRoomAccess: { canView },
-      locationShare: { start, update, findUpdateForDelivery }, server: { to, local },
+      locationShare: { start, update, findUpdateForDelivery, findStartForDelivery }, server: { to, local },
+      pushToOfflineParticipants: jest.fn().mockResolvedValue(undefined),
       locationDeliveriesInFlight: 0, locationDeliveryStopped: false, logger: { error: jest.fn(), warn: jest.fn() } });
-    return { gateway, client, socket: client as unknown as Client, room, getRecipientIds, canView, emit, to, start, update, findUpdateForDelivery, localSocket };
+    return { gateway, client, socket: client as unknown as Client, room, getRecipientIds, canView, emit, to, start, update, findUpdateForDelivery, findStartForDelivery, startEvent, localSocket };
   }
 
   it('removes a stale conversation subscription when authorization is denied', async () => {
@@ -147,6 +150,24 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     expect(await h.gateway.onLocationShareStart(h.socket, payload)).toMatchObject({ ok: false, code: 'chat.forbidden' });
     expect(h.start).not.toHaveBeenCalled();
     expect(h.to).not.toHaveBeenCalled();
+  });
+
+  it.each(['authorized','revoked','stale epoch'] as const)('fences both started and chat message events for %s', async mode => {
+    const h = setup();
+    h.client.rooms.add(h.room);
+    h.start.mockResolvedValueOnce(h.startEvent);
+    h.getRecipientIds.mockResolvedValueOnce([peer]);
+    if (mode === 'revoked') h.findStartForDelivery.mockResolvedValueOnce(null);
+    if (mode === 'stale epoch') h.localSocket.data.credentialVersion = 1;
+    expect(await h.gateway.onLocationShareStart(h.socket, { conversationId, duration:'15m', location:{lat:43.2,lng:27.9} })).toMatchObject({ok:true});
+    expect(h.findStartForDelivery).toHaveBeenCalledWith(conversationId, conversationId, peer, subject);
+    if (mode === 'authorized') {
+      expect(h.to.mock.calls).toEqual([['peer-socket']]);
+      expect(h.emit.mock.calls).toEqual([['location:share:started',h.startEvent],['chat:message',h.startEvent.message]]);
+    } else {
+      expect(h.emit).not.toHaveBeenCalled();
+      if (mode === 'stale epoch') expect(h.localSocket.disconnect).toHaveBeenCalledWith(true);
+    }
   });
 
   it('routes location updates only to fresh DM-authorized recipients', async () => {
@@ -211,15 +232,19 @@ describe('RealtimeGateway — outbound authorization regressions', () => {
     const emit = jest.fn();
     const to = jest.fn().mockReturnValue({ emit });
     const fetchSockets = jest.fn().mockResolvedValue([
-      { id: 'allowed-socket', data: { userId: subject } },
-      { id: 'revoked-socket', data: { userId: peer } },
+      { id: 'allowed-socket', data: { userId: subject, credentialVersion: 2, credentialExpiresAt: Math.floor(Date.now()/1000)+60 }, disconnect: jest.fn() },
+      { id: 'revoked-socket', data: { userId: peer, credentialVersion: 2, credentialExpiresAt: Math.floor(Date.now()/1000)+60 }, disconnect: jest.fn() },
     ]);
     const inRoom = jest.fn().mockReturnValue({ fetchSockets });
     const authorizedViewerIds = jest.fn().mockResolvedValue(new Set([subject]));
     const getRecipientIds = jest.fn().mockResolvedValue([subject]);
     const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
-    Object.assign(gateway, { server: { to, in: inRoom }, eventRoomAccess: { authorizedViewerIds },
-      chatRealtimeAccess: { getRecipientIds }, logger: { error: jest.fn() } });
+    const findEndedForDelivery = jest.fn().mockResolvedValue({
+      credentialVersion:2, event:{ conversationId:eventId, sessionId:eventId, reason:'blocked', endedAt:'2026-12-03T00:00:00Z' },
+    });
+    Object.assign(gateway, { server: { to, in: inRoom, local:{in:inRoom,to} }, eventRoomAccess: { authorizedViewerIds },
+      locationShare:{findEndedForDelivery}, locationDeliveriesInFlight:0, locationDeliveryStopped:false,
+      chatRealtimeAccess: { getRecipientIds }, logger: { error: jest.fn(), warn: jest.fn() } });
     return { gateway, emit, to, fetchSockets, inRoom, authorizedViewerIds, getRecipientIds };
   }
 
@@ -258,16 +283,16 @@ describe('RealtimeGateway — outbound authorization regressions', () => {
 
   it('routes location revocation only to freshly authorized DM recipients', async () => {
     const h = setup();
-    await h.gateway.emitLocationShareEnded(eventId, 'session-1', 'blocked', '2026-12-03T00:00:00Z');
+    await h.gateway.emitLocationShareEnded(eventId, eventId, 'blocked', '2026-12-03T00:00:00Z');
     expect(h.getRecipientIds).toHaveBeenCalledWith(eventId, true);
-    expect(h.to.mock.calls).toEqual([['user:' + subject]]);
-    expect(h.emit).toHaveBeenCalledWith('location:share:ended', expect.objectContaining({ reason: 'blocked', sessionId: 'session-1' }));
+    expect(h.to.mock.calls).toEqual([['allowed-socket']]);
+    expect(h.emit).toHaveBeenCalledWith('location:share:ended', expect.objectContaining({ reason: 'blocked', sessionId: eventId }));
   });
 
   it('does not disclose location revocation when recipient lookup fails', async () => {
     const h = setup();
     h.getRecipientIds.mockRejectedValueOnce(new Error('authorization unavailable'));
-    await expect(h.gateway.emitLocationShareEnded(eventId, 'session-1', 'blocked', '2026-12-03T00:00:00Z')).rejects.toThrow();
+    await expect(h.gateway.emitLocationShareEnded(eventId, eventId, 'blocked', '2026-12-03T00:00:00Z')).rejects.toThrow();
     expect(h.to).not.toHaveBeenCalled();
   });
 });
@@ -547,14 +572,20 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     const h = setup();
     const endedAt = '2026-12-04T00:00:00Z';
     const stop = jest.fn().mockResolvedValue({ conversationId, endedAt });
-    Object.assign(h.gateway, { locationShare: { stop } });
+    const event = { sessionId: conversationId, conversationId, reason: 'stopped', endedAt };
+    const findEndedForDelivery = jest.fn().mockResolvedValue({event,credentialVersion:2});
+    const sockets = [subject,peer].map(userId=>({id:'local-'+userId,data:{userId,credentialVersion:2,credentialExpiresAt:Math.floor(Date.now()/1000)+60},disconnect:jest.fn()}));
+    Object.assign(h.gateway, { locationShare: { stop,findEndedForDelivery },
+      locationDeliveriesInFlight:0, locationDeliveryStopped:false,
+      server:{to:h.to,local:{to:h.to,in:jest.fn().mockReturnValue({fetchSockets:jest.fn().mockResolvedValue(sockets)})}} });
     h.getRecipientIds.mockResolvedValueOnce([subject]);
     const result = await h.gateway.onLocationShareStop(h.socket, { sessionId: conversationId });
     expect(result).toEqual({ ok: true, data: { ended: true } });
     expect(stop).toHaveBeenCalledWith(subject, conversationId);
     expect(h.getRecipientIds).toHaveBeenCalledWith(conversationId, true);
-    expect(h.to.mock.calls).toEqual([['user:' + subject]]);
-    expect(h.emit).toHaveBeenCalledWith('location:share:ended', { sessionId: conversationId, conversationId, reason: 'stopped', endedAt });
+    expect(h.to.mock.calls).toEqual([['local-' + subject]]);
+    expect(findEndedForDelivery).toHaveBeenCalledWith(conversationId,conversationId,subject,endedAt);
+    expect(h.emit).toHaveBeenCalledWith('location:share:ended', event);
   });
 
   it('never broadcasts a location stop when final recipient authorization fails', async () => {
