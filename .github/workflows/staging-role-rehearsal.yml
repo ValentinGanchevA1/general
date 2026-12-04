@@ -1,6 +1,9 @@
 name: Staging Role Disposable Rehearsal
 
 on:
+  # Isolated branch validation is independent of GitHub's PR test merge.
+  push:
+    branches: [qa/stg-04j-c2-security-hardening]
   pull_request:
     paths:
       - 'apps/mobile/src/features/friends/**'
@@ -29,6 +32,7 @@ on:
       - 'apps/backend/src/realtime/realtime-session-revocation.spec.ts'
       - 'apps/backend/src/realtime/socket-io-wire-test-client.ts'
       - 'apps/backend/src/realtime/realtime.gateway.socket-integration.spec.ts'
+      - 'apps/backend/src/realtime/realtime.socketio-location-revocation.integration.spec.ts'
       - 'apps/backend/src/realtime/realtime.gateway.ts'
       - 'apps/backend/src/realtime/redis-io.adapter.ts'
       - 'apps/backend/src/qa-gate-2-3d.integration.spec.ts'
@@ -87,6 +91,11 @@ jobs:
       NEXUS_DISPOSABLE_DATABASE_URL: postgresql://nexa_qa:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_qa_bootstrap
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Confirm exact checkout for branch validation
+        if: github.event_name == 'push'
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -134,11 +143,11 @@ jobs:
       - name: Run standalone and Redis-backed realtime socket regressions
         env:
           NEXUS_DISPOSABLE_SOCKET_REHEARSAL: '1'
-        run: pnpm --filter @g88/backend exec jest --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.gateway.socket-integration.spec.ts src/modules/id-verification/gateways/id-verification.gateway.socket-integration.spec.ts
+        run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.gateway.socket-integration.spec.ts src/realtime/realtime.socketio-location-revocation.integration.spec.ts src/modules/id-verification/gateways/id-verification.gateway.socket-integration.spec.ts
       - name: Friends presence unit and concurrent PostgreSQL regressions
         env:
           NEXUS_DISPOSABLE_FRIENDS_PRESENCE: '1'
-        run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/friends/friends.service.spec.ts src/modules/friends/friends-presence.integration.spec.ts src/modules/chat/chat.service.spec.ts src/modules/chat/chat-realtime-access.service.spec.ts src/modules/chat/location-share.service.spec.ts src/modules/chat/location-share.privacy.spec.ts src/modules/notifications/notifications.service.spec.ts src/modules/discovery/discovery-entity-resolver.service.spec.ts src/modules/discovery/discovery.service.spec.ts src/modules/discovery/discovery-privacy.integration.spec.ts src/modules/discovery/discovery-pin-privacy.spec.ts src/realtime/discovery-realtime.publisher.spec.ts src/realtime/discovery-realtime.publisher.concurrency.spec.ts
+        run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/friends/friends.service.spec.ts src/modules/friends/friends-presence.integration.spec.ts src/modules/chat/chat.service.spec.ts src/modules/chat/chat-realtime-access.service.spec.ts src/modules/chat/location-share.service.spec.ts src/modules/chat/location-share.privacy.spec.ts src/modules/chat/location-share.integration.spec.ts src/modules/notifications/notifications.service.spec.ts src/modules/discovery/discovery-entity-resolver.service.spec.ts src/modules/discovery/discovery.service.spec.ts src/modules/discovery/discovery-privacy.integration.spec.ts src/modules/discovery/discovery-pin-privacy.spec.ts src/realtime/discovery-realtime.publisher.spec.ts src/realtime/discovery-realtime.publisher.concurrency.spec.ts
       - name: Run recent authentication and deletion unit regressions
         run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/recent-auth.spec.ts src/modules/auth/jwt.strategy.spec.ts src/modules/auth/password-reset.service.spec.ts src/modules/auth/session-revocation-notifier.spec.ts src/modules/users/users.service.spec.ts src/realtime/ws-jwt.guard.spec.ts src/realtime/realtime-age-handshake.spec.ts src/realtime/realtime-adult-revocation.spec.ts src/realtime/realtime-session-revocation.spec.ts src/modules/id-verification/gateways/id-verification.gateway.spec.ts
 

@@ -148,9 +148,15 @@ describe('RealtimeGateway Socket.IO location revocation integration', () => {
       sessionSweepRunning: false,
       ageSweepTimer: null,
       ageSweepRunning: false,
-      locationShare: { update },
+      locationDeliveryStopped: false,
+      locationDeliveriesInFlight: 0,
+      locationShare: { update, findUpdateForDelivery: jest.fn(async (_conversationId: string, _sessionId: string, viewerId: string) =>
+        authorizedRecipientIds.includes(viewerId) ? {
+          event: { conversationId, sessionId, location, updatedAt }, credentialVersion: 0,
+        } : null,
+      ) },
       server: realtime,
-      logger: { log: jest.fn(), error: jest.fn() },
+      logger: { log: jest.fn(), error: jest.fn(), warn: jest.fn() },
     });
 
     gateway.afterInit();
