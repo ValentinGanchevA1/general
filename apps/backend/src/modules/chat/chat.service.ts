@@ -81,14 +81,17 @@ export class ChatService {
     sessionId: string,
     body: string,
     location: ChatLocation,
+    transaction?: DataSource['manager'],
   ): Promise<ChatMessage> {
-    return this.db.transaction(async (tx) => {
+    const persist = async (tx: DataSource['manager']): Promise<ChatMessage> => {
       await this.enforceParticipantAndRequestGate(tx, conversationId, senderId, true);
 
       const [msg] = await tx.query<ChatMessage[]>(
         `INSERT INTO messages
            (conversation_id, sender_id, body, type, location, location_session_id)
-         SELECT id, $2, $3, 'location_session', $4::jsonb, $5 FROM (${CHAT_HISTORY_AUTHORIZATION_SQL}) AS authorized
+         SELECT c.id, $2, $3, 'location_session', $4::jsonb, $5 FROM conversations c
+          WHERE c.id = $1 AND c.kind = 'dm' AND $2 = ANY(c.participant_ids)
+            AND (${LIVE_DM_PAIR_SQL}) AND (${UNBLOCKED_DM_PAIR_SQL})
          RETURNING id,
                    conversation_id AS "conversationId",
                    sender_id AS "senderId",
@@ -116,7 +119,8 @@ export class ChatService {
       );
 
       return this.normalizeMessage(msg);
-    });
+    };
+    return transaction ? persist(transaction) : this.db.transaction(persist);
   }
 
   private async enforceParticipantAndRequestGate(

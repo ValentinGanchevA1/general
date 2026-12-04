@@ -29,6 +29,7 @@ describe('LocationShareService mutation result handling', () => {
     };
     const query = jest
       .fn()
+      .mockResolvedValueOnce([{ id: 'conversation-a' }])
       .mockResolvedValueOnce([[], 0])
       .mockResolvedValueOnce([[sessionRow], 1]);
     const persistLocationSession = jest.fn().mockResolvedValue({ id: 'message-a' });
@@ -37,7 +38,9 @@ describe('LocationShareService mutation result handling', () => {
       getParticipantIds: jest.fn().mockResolvedValue(['user-a']),
       persistLocationSession,
     } as unknown as ChatService;
-    const service = new LocationShareService({ query } as unknown as DataSource, chat);
+    const tx = { query };
+    const transaction = jest.fn(async (run: (manager: typeof tx) => Promise<unknown>) => run(tx));
+    const service = new LocationShareService({ query, transaction } as unknown as DataSource, chat);
 
     const result = await service.start('user-a', 'conversation-a', '15m', {
       lat: 43.2,
@@ -53,7 +56,10 @@ describe('LocationShareService mutation result handling', () => {
       'session-new',
       'Started sharing live location for 15 minutes',
       { lat: 43.2, lng: 27.9 },
+      tx,
     );
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0]?.[0]).toContain('FOR UPDATE');
   });
 
   it('fails before persistence when the conversation is not an eligible DM', async () => {

@@ -90,32 +90,34 @@ export class LocationShareService {
     await this.assertParticipant(userId, conversationId);
     await this.assertNotBlockedInConversation(userId, conversationId);
 
-    // At most one active session per sharer in this conversation.
-    await this.endActiveForSharer(userId, conversationId, 'stopped');
+    return this.db.transaction(async tx => {
+      // Serialize starts for this conversation before replacing an active row.
+      await tx.query('SELECT id FROM conversations WHERE id = $1 FOR UPDATE', [conversationId]);
+      await this.endActiveForSharer(tx, userId, conversationId, 'stopped');
 
-    const endsAt = this.computeEndsAt(duration);
+      const rawInsert: unknown = await tx.query(
+        `INSERT INTO chat_location_sessions
+           (conversation_id, sharer_id, duration, ends_at, last_lat, last_lng)
+         SELECT c.id, $2, $3, $4, $5, $6 FROM conversations c
+          WHERE c.id = $1 AND c.kind = 'dm' AND $2 = ANY(c.participant_ids)
+            AND (${LIVE_DM_PAIR_SQL}) AND (${UNBLOCKED_DM_PAIR_SQL})
+         RETURNING *`,
+        [conversationId, userId, duration, this.computeEndsAt(duration), location.lat, location.lng],
+      );
+      const [row] = mutationRows<SessionRow>(rawInsert);
+      if (!row) {
+        throw new ForbiddenException({
+          code: 'location.not_participant',
+          message: 'Not an eligible direct-conversation participant',
+        });
+      }
 
-    const rawInsert: unknown = await this.db.query(
-      `INSERT INTO chat_location_sessions
-         (conversation_id, sharer_id, duration, ends_at, last_lat, last_lng)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING *`,
-      [conversationId, userId, duration, endsAt, location.lat, location.lng],
-    );
-    const [row] = mutationRows<SessionRow>(rawInsert);
-    if (!row) {
-      throw new Error('Failed to create location share session');
-    }
-
-    const message = await this.chat.persistLocationSession(
-      conversationId,
-      userId,
-      row.id,
-      this.bodyForStart(duration),
-      location,
-    );
-
-    return { session: this.toSession(row), message };
+      // A denied message rolls back both the new session and its predecessor's closure.
+      const message = await this.chat.persistLocationSession(
+        conversationId, userId, row.id, this.bodyForStart(duration), location, tx,
+      );
+      return { session: this.toSession(row), message };
+    });
   }
 
   async update(
@@ -185,8 +187,18 @@ export class LocationShareService {
       });
     }
 
-    const endedAt = await this.markEnded(sessionId, 'stopped');
-    return { conversationId: session.conversation_id, endedAt };
+    const raw: unknown = await this.db.query(
+      `UPDATE chat_location_sessions
+          SET status = 'ended', ended_at = statement_timestamp(), end_reason = 'stopped'
+        WHERE id = $1 AND sharer_id = $2 AND status = 'active'
+        RETURNING conversation_id, ended_at`,
+      [sessionId, userId],
+    );
+    const [ended] = mutationRows<{ conversation_id: string; ended_at: Date | string }>(raw);
+    if (!ended) {
+      throw new GoneException({ code: 'location.ended', message: 'Location share session has ended' });
+    }
+    return { conversationId: ended.conversation_id, endedAt: this.toIso(ended.ended_at) };
   }
 
   /** Active session in a conversation visible to an authorized participant (any sharer). */
@@ -296,23 +308,13 @@ export class LocationShareService {
     return row;
   }
 
-  private async markEnded(sessionId: string, reason: LocationShareEndReason): Promise<string> {
-    const endedAt = new Date().toISOString();
-    await this.db.query(
-      `UPDATE chat_location_sessions
-          SET status = 'ended', ended_at = $2::timestamptz, end_reason = $3
-        WHERE id = $1 AND status = 'active'`,
-      [sessionId, endedAt, reason],
-    );
-    return endedAt;
-  }
-
   private async endActiveForSharer(
+    tx: DataSource['manager'],
     sharerId: string,
     conversationId: string,
     reason: LocationShareEndReason,
   ): Promise<void> {
-    await this.db.query(
+    await tx.query(
       `UPDATE chat_location_sessions
           SET status = 'ended', ended_at = NOW(), end_reason = $3
         WHERE sharer_id = $1

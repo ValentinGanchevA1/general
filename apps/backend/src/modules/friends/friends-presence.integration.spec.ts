@@ -5,6 +5,7 @@ import type { PresenceService } from '../presence/presence.service';
 import type { FriendsNotifyService } from './friends-notify.service';
 import { FriendsService } from './friends.service';
 import { ChatService } from '../chat/chat.service';
+import { LocationShareService } from '../chat/location-share.service';
 import { ChatRealtimeAccessService } from '../chat/chat-realtime-access.service';
 import { ForbiddenException } from '@nestjs/common';
 import { UsersService } from '../users/users.service';
@@ -76,6 +77,12 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       CREATE TABLE conversations (id uuid PRIMARY KEY, kind text NOT NULL, participant_ids uuid[] NOT NULL, status text NOT NULL, initiated_by uuid, last_message_at timestamptz);
       CREATE TABLE messages (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), conversation_id uuid NOT NULL, sender_id uuid NOT NULL, body text NOT NULL, type text NOT NULL DEFAULT 'text', location jsonb, location_session_id uuid, created_at timestamptz NOT NULL DEFAULT NOW());
       CREATE INDEX messages_convo_created_idx ON messages(conversation_id, created_at DESC);
+      CREATE TABLE chat_location_sessions (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), conversation_id uuid NOT NULL, sharer_id uuid NOT NULL,
+        status text NOT NULL DEFAULT 'active', duration text NOT NULL, started_at timestamptz NOT NULL DEFAULT NOW(),
+        ends_at timestamptz, last_lat double precision NOT NULL, last_lng double precision NOT NULL,
+        last_updated_at timestamptz NOT NULL DEFAULT NOW(), ended_at timestamptz, end_reason text
+      );
       CREATE TABLE conversation_reads (conversation_id uuid NOT NULL, user_id uuid NOT NULL, last_read_at timestamptz NOT NULL, PRIMARY KEY(conversation_id,user_id));
       CREATE TABLE conversation_members (conversation_id uuid NOT NULL, user_id uuid NOT NULL, joined_at timestamptz NOT NULL DEFAULT NOW(), left_at timestamptz, PRIMARY KEY(conversation_id,user_id));
     `);
@@ -96,7 +103,7 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
 
   beforeEach(async () => {
     whichAreOnline.mockReset().mockImplementation(async ids => new Set(ids));
-    await db.query('TRUNCATE conversation_members, conversation_reads, messages, conversations, user_blocks, friendships, users');
+    await db.query('TRUNCATE conversation_members, conversation_reads, messages, chat_location_sessions, conversations, user_blocks, friendships, users');
     await db.query('INSERT INTO users(id,friends_see_online_status) VALUES ($1,true),($2,true),($3,true)', [subject, low, high]);
     await db.query('INSERT INTO friendships(user_low_id,user_high_id) VALUES ($1,$2),($2,$3)', [low, subject, high]);
     await db.query("INSERT INTO conversations(id,kind,participant_ids,status) VALUES ($1,'dm',ARRAY[$2,$3]::uuid[],'accepted'),($4,'dm',ARRAY[$3,$5]::uuid[],'accepted')", [dm, low, subject, randomUUID(), high]);
@@ -480,4 +487,92 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       await writer.release();
     }
   });
+  describe('Atomic location session operations', () => {
+    const initial = { lat: 43.2, lng: 27.9 };
+    const changed = { lat: 43.21, lng: 27.91 };
+    const location = () => new LocationShareService(db, chat);
+    const start = () => location().start(subject, dm, '15m', initial);
+    async function readySession(): Promise<string> {
+      const { session } = await start();
+      await db.query("UPDATE chat_location_sessions SET last_updated_at=NOW()-interval '10 seconds' WHERE id=$1", [session.id]);
+      return session.id;
+    }
+
+    it('serializes parallel starts with one active row and no orphan messages', async () => {
+      const [a,b] = await Promise.all([start(), start()]);
+      expect(a.session.id).not.toBe(b.session.id);
+      expect(await db.query("SELECT count(*)::int AS count FROM chat_location_sessions WHERE status='active'")).toEqual([{count:1}]);
+      expect(await db.query("SELECT count(*)::int AS count FROM messages m JOIN chat_location_sessions s ON s.id=m.location_session_id")).toEqual([{count:2}]);
+    });
+
+    it('rolls back replacement when the message request gate denies the second start', async () => {
+      const { session } = await start();
+      await db.query("UPDATE conversations SET status='pending', initiated_by=$2 WHERE id=$1", [dm,subject]);
+      await expect(start()).rejects.toMatchObject({response:{code:'chat.request_pending'}});
+      expect(await db.query("SELECT id,status FROM chat_location_sessions")).toEqual([{id:session.id,status:'active'}]);
+      expect(await db.query('SELECT count(*)::int AS count FROM messages')).toEqual([{count:1}]);
+    });
+
+    it('permits at most one concurrent precise update inside the rate-limit interval', async () => {
+      const id = await readySession();
+      const results = await Promise.allSettled([
+        location().update(subject,id,changed),
+        location().update(subject,id,{lat:43.22,lng:27.92}),
+      ]);
+      expect(results.filter(result => result.status==='fulfilled')).toHaveLength(1);
+      expect(results.filter(result => result.status==='rejected')).toHaveLength(1);
+      const [row] = await db.query<Array<{last_lat:number}>>('SELECT last_lat FROM chat_location_sessions WHERE id=$1',[id]);
+      expect([43.21,43.22]).toContain(row?.last_lat);
+    });
+
+    it('returns a successful stop for only one of two concurrent requests', async () => {
+      const id = await readySession();
+      const results = await Promise.allSettled([location().stop(subject,id),location().stop(subject,id)]);
+      expect(results.filter(result => result.status==='fulfilled')).toHaveLength(1);
+      expect(results.filter(result => result.status==='rejected')).toHaveLength(1);
+      expect(await db.query('SELECT status,end_reason FROM chat_location_sessions WHERE id=$1',[id])).toEqual([{status:'ended',end_reason:'stopped'}]);
+    });
+
+    it.each(['update','read'] as const)('rejects precise %s when a separate writer commits a block after prechecks', async operation => {
+      const id = await readySession();
+      const writer = db.createQueryRunner();
+      await writer.connect();
+      const actualQuery = db.query.bind(db);
+      const spy = jest.spyOn(db,'query');
+      let committed = false;
+      try {
+        spy.mockImplementation(async (sql:string, params?:unknown[]) => {
+          if (!committed && (operation==='update' ? sql.includes('UPDATE chat_location_sessions AS s') : sql.includes('SELECT s.* FROM chat_location_sessions'))) {
+            await writer.startTransaction();
+            await writer.query('INSERT INTO user_blocks VALUES ($1,$2)', [low,subject]);
+            await writer.commitTransaction();
+            committed = true;
+          }
+          return actualQuery(sql,params);
+        });
+        if (operation==='update') {
+          await expect(location().update(subject,id,changed)).rejects.toMatchObject({response:{code:'location.ended'}});
+        } else {
+          await expect(location().findActiveForConversation(dm,low)).resolves.toBeNull();
+        }
+        expect(committed).toBe(true);
+      } finally {
+        spy.mockRestore();
+        if (writer.isTransactionActive) await writer.rollbackTransaction();
+        await writer.release();
+      }
+      expect(await db.query('SELECT last_lat,last_lng FROM chat_location_sessions WHERE id=$1',[id])).toEqual([{last_lat:initial.lat,last_lng:initial.lng}]);
+    });
+
+    it.each(['expired','stale'] as const)('denies %s sessions before the sweeper runs', async reason => {
+      const id = await readySession();
+      await db.query(reason==='expired'
+        ? "UPDATE chat_location_sessions SET ends_at=NOW()-interval '1 second' WHERE id=$1"
+        : "UPDATE chat_location_sessions SET last_updated_at=NOW()-interval '2 minutes' WHERE id=$1", [id]);
+      await expect(location().findActiveForConversation(dm,low)).resolves.toBeNull();
+      await expect(location().update(subject,id,changed)).rejects.toMatchObject({response:{code:'location.ended'}});
+      expect(await db.query('SELECT last_lat,last_lng FROM chat_location_sessions WHERE id=$1',[id])).toEqual([{last_lat:initial.lat,last_lng:initial.lng}]);
+    });
+  });
+
 });
