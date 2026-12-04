@@ -10,7 +10,7 @@ People appear at approximate locations on the discovery map. The backend stores 
 
 The local preview opens with sample activity around Varna. You can pan, zoom, and switch between events and listings without an account. Sign in against a running backend to use live discovery and your own conversations.
 
-From a fresh checkout, use a current Node.js 22.x release and pnpm 11.1.3. Run these commands from the repository root.
+From a fresh checkout, use Node.js 22.13 or later (see the root `engines` declaration) and the repository-pinned pnpm 11.1.3. Run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -48,6 +48,8 @@ For local mobile development, the Android emulator reaches the backend at `10.0.
 
 ## Project references
 
+For current release evidence, use the [live status](docs/STATUS_CURRENT.md), [Play release gate](docs/qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md) and [staging isolation gate](docs/staging-v8-isolation.md). The historical [status log](STATUS.md) is not deployment guidance. A local demo or passing build is not production sign-off.
+
 - [Product](PRODUCT.md) and [navigation](docs/IA_NAVIGATION.md) explain the intended experience.
 - [Architecture](ARCHITECTURE.md) and [specification](SPECIFICATION.md) describe the system and feature contracts.
 - [Engineering status](docs/STATUS_CURRENT.md), [roadmap](ROADMAP.md), and [Android release readiness](docs/RELEASE_READINESS_V1.md) track implementation and release checks.
@@ -55,6 +57,6 @@ For local mobile development, the Android emulator reaches the backend at `10.0.
 
 ## Privacy and license
 
-[Public privacy policy](https://g88-legal.onrender.com/privacy) · [Copyright and proprietary software notice](NOTICE.md)
+[Public privacy policy](https://g88-legal.onrender.com/privacy) · [Terms of Service](https://g88-legal.onrender.com/terms/) · [Copyright and proprietary software notice](NOTICE.md)
 
 Copyright © 2026 Valentin Ganchev. All rights reserved. Third-party components retain their respective licenses.
