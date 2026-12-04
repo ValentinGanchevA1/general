@@ -141,7 +141,7 @@ describe('DiscoveryRealtimePublisher', () => {
   it('routes movement leaves and updates when consumed on another instance', async () => {
     const { emit, to, resolveForViewer, candidatesForEntity, handler } = createPublisher(userPoint);
     const old = { socketId: 'socket-old', viewerId: 'viewer-old', query: { ...context, clientGeneration: 'old-1' } };
-    const unknown = { socketId: 'socket-unknown', viewerId: 'viewer-unknown', query: context };
+    const unknown = { socketId: 'socket-unknown', viewerId: 'viewer-unknown', query: { ...context, clientGeneration: 'unknown-1' } };
     candidatesForEntity.mockReturnValueOnce([old]);
     await handler()?.({ type: 'change', kind: 'user', entityId: 'nearby-user',
       location: { lat: 43.2, lng: 27.9 }, change: 'enter' });
@@ -161,7 +161,11 @@ describe('DiscoveryRealtimePublisher', () => {
 
     expect(to).toHaveBeenCalledWith('socket-old');
     expect(emit).toHaveBeenCalledWith('discovery:entity:leave', { key: 'user:nearby-user', clientGeneration: 'old-1' });
-    expect(to).not.toHaveBeenCalledWith('socket-unknown');
+    expect(to).toHaveBeenCalledWith('socket-unknown');
+    expect(emit.mock.calls.filter(call => call[0] === 'discovery:invalidate')).toEqual([
+      ['discovery:invalidate', { clientGeneration: 'unknown-1' }],
+    ]);
+    expect(emit.mock.calls.filter(call => call[0] === 'discovery:entity:leave')).toHaveLength(1);
     expect(resolveForViewer).not.toHaveBeenCalledWith(expect.objectContaining({ viewerId: 'viewer-old' }));
     expect(resolveForViewer).toHaveBeenCalledWith(expect.objectContaining({ viewerId: 'viewer-new' }));
   });
@@ -183,6 +187,21 @@ describe('DiscoveryRealtimePublisher', () => {
       expect(emit).not.toHaveBeenCalled();
     },
   );
+
+  it('does not transfer prior delivery history to a replacement generation', async () => {
+    const { emit, resolveForViewer, candidatesForEntity, handler } = createPublisher(userPoint);
+    const old = { socketId: 'socket-a', viewerId: 'viewer-1', query: { ...context, clientGeneration: 'a' } };
+    const next = { ...old, query: { ...context, clientGeneration: 'b' } };
+    const mutation = { type: 'change' as const, kind: 'user' as const, entityId: 'nearby-user',
+      location: { lat: 43.2, lng: 27.9 }, change: 'update' as const };
+    candidatesForEntity.mockReturnValueOnce([old]);
+    await handler()?.(mutation);
+    emit.mockClear();
+    resolveForViewer.mockResolvedValueOnce(null);
+    candidatesForEntity.mockReturnValueOnce([next]);
+    await handler()?.(mutation);
+    expect(emit.mock.calls).toEqual([['discovery:invalidate', { clientGeneration: 'b' }]]);
+  });
 
   it('drops a delayed leave after a subscription is replaced', async () => {
     const { emit, resolveForViewer, candidatesForEntity, handler, active } = createPublisher(null);

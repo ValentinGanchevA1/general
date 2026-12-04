@@ -210,7 +210,15 @@ export class DiscoveryRealtimePublisher implements OnModuleInit {
 
   private emitKnownLeave(candidate: ActiveDiscoverySubscription, key: DiscoveryPointKey): void {
     if (this.subscriptions.get(candidate.socketId) !== candidate) return;
-    if (!this.delivered.get(candidate)?.delete(key)) return;
+    if (!this.delivered.get(candidate)?.delete(key)) {
+      // REST-only pins are not proof that this socket was allowed to know the
+      // entity. Send only an opaque hint to generation-aware clients.
+      const clientGeneration = candidate.query.clientGeneration;
+      if (clientGeneration !== undefined) {
+        this.realtime.to(candidate.socketId).emit('discovery:invalidate', { clientGeneration });
+      }
+      return;
+    }
     this.emitLeaveToSocket(candidate.socketId, { key, ...this.generation(candidate) });
   }
 

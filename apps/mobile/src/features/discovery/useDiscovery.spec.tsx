@@ -111,23 +111,38 @@ describe('useDiscovery viewport wire generation', () => {
       { initialProps: { viewport: VIEWPORT_A } },
     );
     try {
-      const first = mockSocket.emit.mock.calls.filter(call => call[0] === 'discovery:subscribe').at(-1)?.[1]?.clientGeneration;
+      const firstCall = mockSocket.emit.mock.calls.filter(call => call[0] === 'discovery:subscribe').at(-1);
+      const first = firstCall?.[1]?.clientGeneration;
       expect(typeof first).toBe('string');
       rerender({ viewport: VIEWPORT_B });
-      const second = mockSocket.emit.mock.calls.filter(call => call[0] === 'discovery:subscribe').at(-1)?.[1]?.clientGeneration;
+      const secondCall = mockSocket.emit.mock.calls.filter(call => call[0] === 'discovery:subscribe').at(-1);
+      const second = secondCall?.[1]?.clientGeneration;
       expect(typeof second).toBe('string');
       expect(second).not.toBe(first);
       const point = { kind: 'user', id: 'synthetic', lat: 42.5, lng: 27.5, meta: { displayName: 'QA', verification: 'none' } };
       mockDispatch.mockClear();
       act(() => {
+        firstCall?.[2]({ ok: true, data: { subscribed: true } });
+        mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: second });
         mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: first });
         mockHandlers.get('discovery:entity:leave')?.({ key: 'user:synthetic', clientGeneration: first });
         mockHandlers.get('discovery:entity:enter')?.({ point });
       });
       expect(mockDispatch).not.toHaveBeenCalled();
-      act(() => mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: second }));
+      act(() => {
+        secondCall?.[2]({ ok: true, data: { subscribed: true } });
+        mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: second });
+      });
       expect(mockDispatch).toHaveBeenCalledTimes(1);
       expect(mockDispatch.mock.calls[0]?.[0]).toMatchObject({ payload: point });
+      mockDispatch.mockClear();
+      act(() => mockHandlers.get('discovery:invalidate')?.({ clientGeneration: first }));
+      expect(mockDispatch).not.toHaveBeenCalled();
+      act(() => mockHandlers.get('discovery:invalidate')?.({ clientGeneration: second }));
+      expect(mockDispatch).toHaveBeenCalledWith({ type: 'discovery/setPoints', payload: [] });
+      mockDispatch.mockClear();
+      act(() => mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: second }));
+      expect(mockDispatch).not.toHaveBeenCalled();
     } finally { unmount(); mockConnected = false; }
   });
 });

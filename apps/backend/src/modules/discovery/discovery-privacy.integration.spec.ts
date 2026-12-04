@@ -47,19 +47,18 @@ suite('Map privacy against real disposable PostgreSQL/PostGIS', () => {
 
   beforeAll(async () => {
     db = await new DataSource({ type: 'postgres', url: disposableUrl(), entities: [],
-      extra: { options: '-c search_path=' + schema + ',public -c statement_timeout=5000' } }).initialize();
+      extra: { options: '-c search_path=' + schema + ',extensions -c statement_timeout=5000' } }).initialize();
     await db.query('CREATE SCHEMA ' + schema);
     created = true;
     const [active] = await db.query<Array<{ name: string }>>('SELECT current_schema() AS name');
     if (active?.name !== schema) throw new Error('Isolated schema is not active');
     // All application relations are local to this uniquely named schema.
-    // The bootstrap fixture does not necessarily install PostGIS. Install it
-    // only in this guarded disposable database, in our disposable schema.
-    await db.query('CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA ' + schema);
+    // qa-staging-role-rehearsal installs PostGIS in extensions, not public.
+    // Reuse it without changing extension ownership or creating an extension.
     const [geometry] = await db.query<Array<{ available: boolean }>>(
-      "SELECT to_regtype('geometry') IS NOT NULL AS available",
+      "SELECT to_regtype('extensions.geometry') IS NOT NULL AND to_regtype('geometry') = to_regtype('extensions.geometry') AS available",
     );
-    if (!geometry?.available) throw new Error('PostGIS is not visible in disposable search_path');
+    if (geometry?.available !== true) throw new Error('Expected rehearsal PostGIS in extensions search_path');
     await db.query(`
       CREATE TABLE users (
         id uuid PRIMARY KEY,

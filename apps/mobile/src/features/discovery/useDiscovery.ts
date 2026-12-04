@@ -133,6 +133,7 @@ export function useDiscovery({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [budgetRetryTick, setBudgetRetryTick] = useState(0);
+  const [subscriptionEpoch, setSubscriptionEpoch] = useState(0);
 
   useEffect(() => {
     mapDiscoveryRankStore.set(rankBy);
@@ -145,6 +146,7 @@ export function useDiscovery({
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const activeViewportGeneration = useRef<string | null>(null);
+  const acknowledgedViewportGeneration = useRef<string | null>(null);
   const lastFetchKey = useRef<string>('');
   const prevHashRef = useRef<string | null>(null);
   // This remains the exact HTTP snapshot baseline associated with prevHashRef.
@@ -373,6 +375,7 @@ export function useDiscovery({
 
   useLayoutEffect(() => {
     activeViewportGeneration.current = null;
+    acknowledgedViewportGeneration.current = null;
     if (
       !enabled ||
       viewport == null ||
@@ -402,11 +405,14 @@ export function useDiscovery({
     // socket event type; the server DTO owns validation/whitelisting of the new
     // marketplaceKind field. Re-runs on reconnect because `connected` changes.
     socket.emit('discovery:subscribe', payload, (ack) => {
-      if (!ack.ok && activeViewportGeneration.current === generation) activeViewportGeneration.current = null;
+      if (activeViewportGeneration.current !== generation) return;
+      if (ack.ok && socket.connected) acknowledgedViewportGeneration.current = generation;
+      else activeViewportGeneration.current = null;
     });
 
     return () => {
       if (activeViewportGeneration.current === generation) activeViewportGeneration.current = null;
+      if (acknowledgedViewportGeneration.current === generation) acknowledgedViewportGeneration.current = null;
       if (socket.connected) {
         socket.emit('discovery:unsubscribe', () => undefined);
       }
@@ -424,6 +430,7 @@ export function useDiscovery({
     topic,
     viewport,
     zoom,
+    subscriptionEpoch,
   ]);
 
   useLayoutEffect(() => {
@@ -463,7 +470,8 @@ export function useDiscovery({
     };
 
     const isCurrent = (received: string | undefined) =>
-      received === generation && activeViewportGeneration.current === generation;
+      received === generation && activeViewportGeneration.current === generation
+      && acknowledgedViewportGeneration.current === generation;
     const unsubscribeEnter = on('discovery:entity:enter', ({ point, clientGeneration }) => {
       if (isCurrent(clientGeneration)) applyRealtimePoint(point);
     });
@@ -476,10 +484,29 @@ export function useDiscovery({
       dispatch(removePoint(key));
     });
 
+    const unsubscribeInvalidation = on('discovery:invalidate', ({ clientGeneration }) => {
+      if (!isCurrent(clientGeneration)) return;
+      // Fence the current generation immediately; old queued packets cannot
+      // repopulate the map while the fresh authorized request is pending.
+      activeViewportGeneration.current = null;
+      acknowledgedViewportGeneration.current = null;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      lastFetchKey.current = '';
+      prevHashRef.current = null;
+      cachedPointsRef.current = [];
+      mutationLogRef.current.reset();
+      dispatch(setPoints([]));
+      setData(null);
+      setSubscriptionEpoch(epoch => epoch + 1);
+      setBudgetRetryTick(tick => tick + 1);
+    });
+
     return () => {
       unsubscribeEnter();
       unsubscribeUpdate();
       unsubscribeLeave();
+      unsubscribeInvalidation();
     };
   }, [
     enabled,
@@ -494,6 +521,7 @@ export function useDiscovery({
     connected,
     socket,
     rankBy,
+    subscriptionEpoch,
     on,
     dispatch,
   ]);

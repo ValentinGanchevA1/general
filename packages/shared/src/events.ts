@@ -227,6 +227,8 @@ export interface ServerToClientEvents {
   'discovery:entity:update': (e: DiscoveryEntityUpsertEvent) => void;
   /** Discovery entity is no longer visible/in-scope for this viewer. */
   'discovery:entity:leave': (e: DiscoveryEntityLeaveEvent) => void;
+  /** No entity identity, position or reason; re-fetch the active viewport. */
+  'discovery:invalidate': (e: { clientGeneration: string }) => void;
   /** A close friend went online/offline (delivered to each friend's user room). */
   'friend:presence': (e: FriendPresenceEvent) => void;
   /** Cache-only hint without subject, status, preference or timestamp. */
