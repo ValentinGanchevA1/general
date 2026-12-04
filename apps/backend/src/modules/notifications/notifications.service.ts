@@ -139,7 +139,7 @@ export class NotificationsService {
     if (!tokens.length) return;
 
     await this.sendMulticast(
-      tokens,
+      () => this.getTokens(toUserId),
       nexaLockScreenCopy('interaction.wave'),
       buildNexaPushData('interaction.wave', {
         actorUserId: fromUser.id,
@@ -162,7 +162,7 @@ export class NotificationsService {
     if (!tokens.length) return;
 
     await this.sendMulticast(
-      tokens,
+      () => this.getTokens(toUserId),
       nexaLockScreenCopy('interaction.gift'),
       buildNexaPushData('interaction.gift'),
     );
@@ -194,6 +194,7 @@ export class NotificationsService {
       `WITH authorized AS (${CHAT_REALTIME_RECIPIENTS_SQL})
        SELECT dt.token FROM device_tokens dt CROSS JOIN authorized a
         WHERE dt.user_id = $3 AND $2 <> $3
+          AND NOT EXISTS (SELECT 1 FROM device_tokens other WHERE other.token = dt.token AND other.user_id <> dt.user_id)
           AND $2 = ANY(a.participant_ids) AND $3 = ANY(a.participant_ids)
           AND a.blocked_pair = false
           AND NOT EXISTS (
@@ -217,7 +218,7 @@ export class NotificationsService {
 
     const kind = decision === 'verified' ? 'trust.id-verified' : 'trust.id-rejected';
     await this.sendMulticast(
-      tokens,
+      () => this.getTokens(toUserId),
       nexaLockScreenCopy(kind),
       buildNexaPushData(kind, { decision }),
     );
@@ -232,7 +233,7 @@ export class NotificationsService {
     if (!tokens.length) return;
 
     await this.sendMulticast(
-      tokens,
+      () => this.getTokens(toUserId),
       nexaLockScreenCopy('interaction.connection-request'),
       buildNexaPushData('interaction.connection-request', {
         actorUserId: fromUser.id,
@@ -250,7 +251,7 @@ export class NotificationsService {
     if (!tokens.length) return;
 
     await this.sendMulticast(
-      tokens,
+      () => this.getTokens(toUserId),
       nexaLockScreenCopy('interaction.connection-accepted'),
       buildNexaPushData('interaction.connection-accepted', {
         actorUserId: peer.id,
@@ -291,7 +292,7 @@ export class NotificationsService {
       if (!(await this.allowed(recipientId, channel))) continue;
       const tokens = await this.getTokens(recipientId);
       if (!tokens.length) continue;
-      await this.sendMulticast(tokens, notification, data);
+      await this.sendMulticast(() => this.getTokens(recipientId), notification, data);
     }
   }
 
@@ -381,7 +382,7 @@ export class NotificationsService {
       if (!tokens.length) continue;
 
       await this.sendMulticast(
-        tokens,
+        () => this.getTokens(row.user_id),
         nexaLockScreenCopy('discovery.daily-recap'),
         buildNexaPushData('discovery.daily-recap'),
       );
@@ -392,8 +393,10 @@ export class NotificationsService {
 
   private async getTokens(userId: string): Promise<string[]> {
     const rows = await this.db.query<Array<{ token: string }>>(
-      `SELECT token FROM device_tokens WHERE user_id = $1
-         ORDER BY last_seen_at DESC LIMIT 5`,
+      `SELECT dt.token FROM device_tokens dt JOIN users u ON u.id = dt.user_id AND u.deleted_at IS NULL
+        WHERE dt.user_id = $1
+          AND NOT EXISTS (SELECT 1 FROM device_tokens other WHERE other.token = dt.token AND other.user_id <> dt.user_id)
+        ORDER BY dt.last_seen_at DESC LIMIT 5`,
       [userId],
     );
     return rows.map((r) => r.token);

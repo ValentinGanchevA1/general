@@ -14,6 +14,7 @@ on:
   push:
     branches:
       - master
+      - qa/stg-04j-c2-security-hardening
     paths:
       - 'web/**'
       - 'apps/admin/**'

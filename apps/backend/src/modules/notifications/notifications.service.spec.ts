@@ -166,4 +166,16 @@ describe('NotificationsService', () => {
       expect(query.mock.calls.some(([capSql]) => String(capSql).includes('notification_frequency_caps'))).toBe(true);
     });
   });
+  it('rechecks exclusive token ownership after provider initialization for generic push', async () => {
+    process.env.FIREBASE_CREDENTIALS = Buffer.from('{}').toString('base64');
+    try {
+      query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ allowed: true }])
+        .mockResolvedValueOnce([{ token: 'previously-exclusive' }]).mockResolvedValueOnce([]);
+      await service.notifyWave('u1', { id: 'sender', displayName: 'Fixture' }, 'map');
+      expect(query).toHaveBeenCalledTimes(4);
+      expect(query.mock.calls[3]?.[0]).toContain('other.user_id <> dt.user_id');
+      expect(mockSend).not.toHaveBeenCalled();
+    } finally { delete process.env.FIREBASE_CREDENTIALS; }
+  });
+
 });

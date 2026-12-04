@@ -628,4 +628,20 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
     }
   });
 
+  it('suppresses a token registered to multiple accounts in both chat and generic push lookups', async () => {
+    await db.query("INSERT INTO device_tokens(user_id,token) VALUES ($1,'qa-shared-token'),($2,'qa-shared-token'),($1,'qa-exclusive-token')", [low, high]);
+    const notifications = new NotificationsService(db);
+    const access = notifications as unknown as {
+      getAuthorizedMessageTokens(conversationId: string, senderId: string, recipientId: string): Promise<string[]>;
+      getTokens(userId: string): Promise<string[]>;
+    };
+    expect(await access.getAuthorizedMessageTokens(dm, subject, low)).toEqual(['qa-exclusive-token']);
+    expect(await access.getTokens(low)).toEqual(['qa-exclusive-token']);
+    expect(await access.getTokens(high)).toEqual([]);
+    await db.query('UPDATE users SET deleted_at=NOW() WHERE id=$1', [high]);
+    expect(await access.getTokens(low)).toEqual(['qa-exclusive-token']);
+    await db.query('DELETE FROM device_tokens WHERE user_id=$1', [high]);
+    expect(await access.getTokens(low)).toEqual(expect.arrayContaining(['qa-shared-token','qa-exclusive-token']));
+  });
+
 });

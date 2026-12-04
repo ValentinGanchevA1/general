@@ -9,6 +9,7 @@ const { run } = require('./migrate.js');
 
 const migrations = join(__dirname, '..', 'migrations');
 const outboxMigration = '0077_account_cleanup_outbox.sql';
+const followupMigration = '0079_user_ugc_terms_acceptances.sql';
 
 async function tracker(client) {
   const { rows } = await client.query(
@@ -60,8 +61,8 @@ async function verifyRestoredBaseline(archive, connect, baseline, expectedAccoun
 
       await run(restored);
       const replayed = await tracker(restored);
-      assert.deepEqual(replayed.slice(0, -1), baseline);
-      assert.equal(replayed.at(-1)?.filename, outboxMigration);
+      assert.deepEqual(replayed.slice(0, baseline.length), baseline);
+      assert.deepEqual(replayed.slice(baseline.length).map(row => row.filename), [outboxMigration, followupMigration]);
       assert.deepEqual(await outboxInventory(restored), present);
       assert.deepEqual(await account(), expectedAccount);
     } finally {
@@ -78,8 +79,10 @@ async function verifyOutboxUpgrade(client, connectRecovery) {
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL, '1');
 
   const files = readdirSync(migrations).filter(file => file.endsWith('.sql')).sort();
-  assert.equal(files.length, 72);
-  assert.equal(files.at(-1), outboxMigration);
+  assert.equal(files.length, 73);
+  assert.deepEqual(files.slice(-2), [outboxMigration, followupMigration]);
+  const baselineFiles = files.slice(0, -2);
+  const outboxFiles = files.slice(0, -1);
   const migrationSql = readFileSync(join(migrations, outboxMigration), 'utf8');
   const stopAtBaseline = new Error('Disposable upgrade baseline reached');
   await assert.rejects(run({
@@ -92,7 +95,7 @@ async function verifyOutboxUpgrade(client, connectRecovery) {
   const baseline = await tracker(client);
   const absent = [false, false, false, false, false, false];
   const present = [true, true, true, true, true, true];
-  assert.deepEqual(baseline.map(row => row.filename), files.slice(0, -1));
+  assert.deepEqual(baseline.map(row => row.filename), baselineFiles);
   assert.deepEqual(await outboxInventory(client), absent);
 
   const userId = randomUUID();
@@ -119,7 +122,7 @@ async function verifyOutboxUpgrade(client, connectRecovery) {
         if (sql.startsWith('INSERT INTO public.schema_migrations') && params?.[0] === outboxMigration) {
           // Force a real PostgreSQL error after the DDL and tracker write but before COMMIT.
           assert.deepEqual(await outboxInventory(client), present);
-          assert.deepEqual((await tracker(client)).map(row => row.filename), files);
+          assert.deepEqual((await tracker(client)).map(row => row.filename), outboxFiles);
           faultReached = true;
           await client.query('SELECT 1 / 0');
         }
@@ -134,7 +137,7 @@ async function verifyOutboxUpgrade(client, connectRecovery) {
     await run(client);
     const committed = await tracker(client);
     assert.deepEqual(committed.map(row => row.filename), files);
-    assert.deepEqual(committed.slice(0, -1), baseline);
+    assert.deepEqual(committed.slice(0, baseline.length), baseline);
     assert.deepEqual(await outboxInventory(client), present);
     assert.deepEqual(await fixture(), expectedFixture);
 
