@@ -352,10 +352,17 @@ export class DiscoveryService {
     if (datingOnly) {
       datingClause = `AND kind = 'user' AND EXISTS (
            SELECT 1 FROM users du
+           JOIN users dv ON dv.id = $3
             WHERE du.id = v_discoverable_entity.id
               AND du.open_to_dating = true
               AND du.deleted_at IS NULL
-         )`;
+              AND dv.open_to_dating = true
+              AND dv.deleted_at IS NULL
+              AND (COALESCE(cardinality(dv.seeking_genders), 0) = 0
+                   OR du.gender IS NULL OR du.gender::text = ANY(dv.seeking_genders::text[]))
+              AND (COALESCE(cardinality(du.seeking_genders), 0) = 0
+                   OR dv.gender IS NULL OR dv.gender::text = ANY(du.seeking_genders::text[]))
+          )`;
     }
     let topicClause = '';
     if (topicSlug) {
@@ -420,10 +427,17 @@ export class DiscoveryService {
     if (datingOnly) {
       datingClause = `AND kind = 'user' AND EXISTS (
            SELECT 1 FROM users du
+           JOIN users dv ON dv.id = $3
             WHERE du.id = v_discoverable_entity.id
               AND du.open_to_dating = true
               AND du.deleted_at IS NULL
-         )`;
+              AND dv.open_to_dating = true
+              AND dv.deleted_at IS NULL
+              AND (COALESCE(cardinality(dv.seeking_genders), 0) = 0
+                   OR du.gender IS NULL OR du.gender::text = ANY(dv.seeking_genders::text[]))
+              AND (COALESCE(cardinality(du.seeking_genders), 0) = 0
+                   OR dv.gender IS NULL OR dv.gender::text = ANY(du.seeking_genders::text[]))
+          )`;
     }
     let topicClause = '';
     let topicParam: number | null = null;
