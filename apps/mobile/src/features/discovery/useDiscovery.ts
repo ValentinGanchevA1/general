@@ -162,22 +162,23 @@ export function useDiscovery({
   const mutationLogRef = useRef(createDiscoveryMutationLog());
   const requestBudgetRef = useRef(new DiscoveryRequestBudget());
   const budgetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastTopicRef = useRef<string | null>(null);
-  const lastListingModeRef = useRef<string | null>(null);
-  const lastMarketplaceKindRef = useRef<MarketplaceKind | null>(null);
-  const lastFriendsOnlyRef = useRef(false);
-  const lastDatingOnlyRef = useRef(false);
-  const lastRankByRef = useRef<DiscoveryRankBy>('relevance');
+  // A filter transition is not an ordinary pan. Never carry the previous
+  // filter's authorized baseline into a different discovery context.
+  const filterKey = JSON.stringify({
+    kinds: [...new Set(kinds ?? [])].sort(),
+    topic: topic ?? null,
+    listingMode: listingMode ?? null,
+    marketplaceKind: marketplaceKind ?? null,
+    friendsOnly,
+    datingOnly,
+    rankBy,
+  });
+  const filterRef = useRef(filterKey);
+  const [boundFilterKey, setBoundFilterKey] = useState(filterKey);
   const ownerRef = useRef(viewerId);
   const sessionRef = useRef(tokenStore.getGeneration());
 
-  // The hook can survive navigation or an account replacement. Never carry
-  // a previous viewer's HTTP baseline, mutations or subscription into a new login.
-  useLayoutEffect(() => {
-    if (ownerRef.current === viewerId) return;
-    ownerRef.current = viewerId;
-    sessionRef.current = tokenStore.getGeneration();
-    setBoundSession({ viewerId, generation: sessionRef.current });
+  const clearPrivateSnapshot = useCallback(() => {
     activeViewportGeneration.current = null;
     acknowledgedViewportGeneration.current = null;
     abortRef.current?.abort();
@@ -190,12 +191,33 @@ export function useDiscovery({
     prevHashRef.current = null;
     cachedPointsRef.current = [];
     mutationLogRef.current.reset();
-    requestBudgetRef.current = new DiscoveryRequestBudget();
     dispatch(setPoints([]));
     setData(null);
     setError(null);
     setLoading(false);
-  }, [viewerId, dispatch]);
+  }, [dispatch]);
+
+  // A token change can precede the Redux auth transition. Immediately hide
+  // private pins; do not adopt the new credentials for the old Redux viewer.
+  useLayoutEffect(() => tokenStore.subscribeSessionGeneration(() => {
+    if (tokenStore.getGeneration() !== sessionRef.current) clearPrivateSnapshot();
+  }), [clearPrivateSnapshot]);
+
+  useLayoutEffect(() => {
+    if (ownerRef.current === viewerId) return;
+    ownerRef.current = viewerId;
+    sessionRef.current = tokenStore.getGeneration();
+    setBoundSession({ viewerId, generation: sessionRef.current });
+    clearPrivateSnapshot();
+    requestBudgetRef.current = new DiscoveryRequestBudget();
+  }, [viewerId, clearPrivateSnapshot]);
+
+  useLayoutEffect(() => {
+    if (filterRef.current === filterKey) return;
+    filterRef.current = filterKey;
+    setBoundFilterKey(filterKey);
+    clearPrivateSnapshot();
+  }, [filterKey, clearPrivateSnapshot]);
 
   const fetchNow = useCallback(
     async (
@@ -239,8 +261,8 @@ export function useDiscovery({
         sessionGeneration,
         vp,
         z,
-        k,
-        t,
+        k: [...new Set(k ?? [])].sort(),
+        t: t ?? null,
         lm: lm ?? null,
         mk: mk ?? null,
         fo: fo === true,
@@ -264,31 +286,6 @@ export function useDiscovery({
           setBudgetRetryTick((tick) => tick + 1);
         }, budgetDelayMs);
         return;
-      }
-
-      const topicChanged = lastTopicRef.current !== (t ?? null);
-      const modeChanged = lastListingModeRef.current !== (lm ?? null);
-      const marketplaceKindChanged = lastMarketplaceKindRef.current !== (mk ?? null);
-      const friendsChanged = lastFriendsOnlyRef.current !== (fo === true);
-      const datingChanged = lastDatingOnlyRef.current !== (dating === true);
-      const rankChanged = lastRankByRef.current !== effectiveRank;
-      if (
-        topicChanged ||
-        modeChanged ||
-        marketplaceKindChanged ||
-        friendsChanged ||
-        datingChanged ||
-        rankChanged
-      ) {
-        prevHashRef.current = null;
-        cachedPointsRef.current = [];
-        mutationLogRef.current.reset();
-        lastTopicRef.current = t ?? null;
-        lastListingModeRef.current = lm ?? null;
-        lastMarketplaceKindRef.current = mk ?? null;
-        lastFriendsOnlyRef.current = fo === true;
-        lastDatingOnlyRef.current = dating === true;
-        lastRankByRef.current = effectiveRank;
       }
 
       lastFetchKey.current = key;
@@ -612,10 +609,10 @@ export function useDiscovery({
   ]);
 
   const canonicalData = useMemo<DiscoveryResponse | null>(() => {
-    if (!enabled || data == null) return null;
+    if (!enabled || boundFilterKey !== filterKey || data == null) return null;
     return { ...data, points };
-  }, [data, points, enabled]);
+  }, [data, points, enabled, boundFilterKey, filterKey]);
 
-  const visibleLoading = enabled && viewport != null ? loading : false;
-  return { data: canonicalData, loading: visibleLoading, error: enabled ? error : null, refresh };
+  const visibleLoading = enabled && boundFilterKey === filterKey && viewport != null ? loading : false;
+  return { data: canonicalData, loading: visibleLoading, error: enabled && boundFilterKey === filterKey ? error : null, refresh };
 }

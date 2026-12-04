@@ -283,6 +283,31 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   await admin.query('GRANT USAGE ON SCHEMA extensions TO nexus_staging_runtime');
   assert.equal((await runtime.query('SHOW search_path')).rows[0].search_path,'pg_catalog, public, extensions');
   await applyManifest(owner);
+  // Adapt archived Gate 2.3 provider ACL checks to the canonical fixture:
+  // verify extension schema placement and API-role denial, without installing 0078.
+  const { rows: extensionSchemas } = await owner.query("SELECT e.extname,n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname IN ('postgis','citext','pgcrypto') ORDER BY e.extname");
+  assert.deepEqual(extensionSchemas, ['citext','pgcrypto','postgis'].map(extname => ({extname,nspname:'extensions'})));
+  assert.equal((await runtime.query("SELECT 'QA'::citext = 'qa'::citext AS equal")).rows[0].equal,true);
+  assert.equal((await runtime.query("SELECT ST_DWithin(ST_SetSRID(ST_MakePoint(0,0),4326)::geography,ST_SetSRID(ST_MakePoint(0,0),4326)::geography,1) AS nearby")).rows[0].nearby,true);
+  const { rows: routineAcl } = await owner.query(`
+    SELECT p.proname, p.prosecdef, p.proowner=current_user::regrole AS owner_ok,
+      EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname IN ('anon','authenticated','service_role')
+        AND has_function_privilege(r.oid,p.oid,'EXECUTE')) AS api_execute,
+      EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+        WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_execute
+    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname='public' AND p.proname IN ('g88_slugify','enforce_event_review_update',
+      'clear_event_attendee_pulse_share_on_non_going','queue_posthog_subject_deletion','sync_dm_conversation_members')
+  `);
+  assert.equal(routineAcl.length,5);
+  for (const routine of routineAcl) {
+    assert.equal(routine.prosecdef,false);
+    assert.equal(routine.owner_ok,true);
+    assert.equal(routine.api_execute,false);
+    assert.equal(routine.public_execute,false);
+  }
+  const { rows: [apiSequence] } = await owner.query("SELECT EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname IN ('anon','authenticated','service_role') AND has_sequence_privilege(r.oid,'public.analytics_events_id_seq','USAGE,SELECT,UPDATE')) AS access");
+  assert.equal(apiSequence.access,false);
   const columns=await verifyCatalog(owner);
   const deniedStatements = [
     'SELECT filename FROM public.schema_migrations',
@@ -329,7 +354,7 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   process.stdout.write(JSON.stringify({
     gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:73,
     relationAclChecks:63,columnPrivilegeChecks:columns, applicationTriggers:4,
-    sequenceUsageVerified:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:deniedStatements.length, termsNegativeSqlChecks:3,
+    sequenceUsageVerified:true, providerExtensionSchemasVerified:true, providerRoutineAclChecks:5, apiSequenceAccessDenied:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:deniedStatements.length, termsNegativeSqlChecks:3,
     analyticsQueueCascade:true, accountDeletionWaveFkBlockerReproduced:true,
     accountDeletionFixtureCascade:true, worldRegistryCount:10,
     disposition:'DISPOSABLE_SQL_REHEARSAL_ONLY_NO_REMOTE_AUTHORIZATION',
