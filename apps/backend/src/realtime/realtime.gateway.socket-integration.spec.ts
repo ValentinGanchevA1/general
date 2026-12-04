@@ -291,7 +291,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       epochByUser.set(peerId, 1);
       await renewed.connect(peerId + ':1');
       await waitFor(async () => (await gateway.server.local.in('user:' + peerId).fetchSockets()).length === 2);
-      await expect(sender.emitWithAck('chat:send', {conversationId, body:'QA current credential only'})).resolves.toMatchObject({ok:true});
+      await expect(sender.emitWithAck('chat:send', {conversationId, body:'QA current credential only', clientMessageId:messageId})).resolves.toMatchObject({ok:true});
       await waitFor(async () => renewedMessages.length === 1);
       expect(staleMessages).toEqual([]);
       expect(renewedMessages).toEqual([lifecycleStart.message]);
