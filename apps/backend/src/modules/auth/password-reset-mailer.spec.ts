@@ -137,3 +137,27 @@ it('distinguishes a timed-out transport without exposing the exception', async (
   await expect(new PasswordResetMailer().send('person@example.com', '12345678'))
     .rejects.toMatchObject({ reason: 'timeout', retryable: true, message: 'Password reset mail delivery failed' });
 });
+
+
+it('uses versioned authenticated encryption with independent nonces and no legacy downgrade', () => {
+  const mailer = new PasswordResetMailer();
+  const first = mailer.encrypt('12345678', 'request-a');
+  const second = mailer.encrypt('12345678', 'request-a');
+  expect(first).toMatch(/^v2:/);
+  expect(first).not.toBe(second);
+  expect(new PasswordResetMailer().decrypt(first, 'request-a')).toBe('12345678');
+  expect(() => mailer.decrypt(first, 'request-b')).toThrow();
+  expect(() => mailer.decrypt(first.slice(3), 'request-a')).toThrow('Unsupported recovery ciphertext version');
+  const bytes = Buffer.from(first.slice(3), 'base64');
+  bytes[bytes.length - 1] = (bytes[bytes.length - 1] ?? 0) ^ 1;
+  expect(() => mailer.decrypt('v2:' + bytes.toString('base64'), 'request-a')).toThrow();
+});
+
+it('invalidates the cached encryption key after a configuration change', () => {
+  const mailer = new PasswordResetMailer();
+  const first = mailer.encrypt('12345678', 'request-a');
+  process.env.PASSWORD_RESET_SECRET = 'replacement-test-only-secret-more-than-32-characters';
+  expect(() => mailer.decrypt(first, 'request-a')).toThrow();
+  const second = mailer.encrypt('12345678', 'request-a');
+  expect(new PasswordResetMailer().decrypt(second, 'request-a')).toBe('12345678');
+});

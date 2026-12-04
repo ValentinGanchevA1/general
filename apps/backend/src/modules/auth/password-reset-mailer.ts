@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, scryptSync } from 'node:crypto';
 import { Injectable, Logger, ServiceUnavailableException, type OnModuleInit } from '@nestjs/common';
 
 export type PasswordResetDeliveryFailure =
@@ -48,6 +48,7 @@ function classifyResponse(response: Response): PasswordResetDeliveryError {
 @Injectable()
 export class PasswordResetMailer implements OnModuleInit {
   private readonly logger = new Logger(PasswordResetMailer.name);
+  private keyCache: { secret: string; key: Buffer } | undefined;
 
   /** Report only fixed configuration labels, never values or recipient data. */
   private configurationProblems(): string[] {
@@ -81,7 +82,16 @@ export class PasswordResetMailer implements OnModuleInit {
 
   private encryptionKey(): Buffer {
     this.assertConfigured();
-    return createHash('sha256').update(`nexa-reset-outbox:${process.env.PASSWORD_RESET_SECRET!}`).digest();
+    const secret = process.env.PASSWORD_RESET_SECRET!;
+    if (this.keyCache?.secret === secret) return this.keyCache.key;
+    // Domain-separated, memory-hard derivation from the deployment secret.
+    // Cache per configuration to avoid blocking every request/outbox poll.
+    const key = scryptSync(secret, 'nexus-recovery-outbox:v2', 32, {
+      N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024,
+    });
+    this.keyCache?.key.fill(0);
+    this.keyCache = { secret, key };
+    return key;
   }
 
   encrypt(code: string, requestId: string): string {
@@ -89,11 +99,15 @@ export class PasswordResetMailer implements OnModuleInit {
     const cipher = createCipheriv('aes-256-gcm', this.encryptionKey(), iv);
     cipher.setAAD(Buffer.from(requestId));
     const encrypted = Buffer.concat([cipher.update(code, 'utf8'), cipher.final()]);
-    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64');
+    return `v2:${Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64')}`;
   }
 
   decrypt(encrypted: string, requestId: string): string {
-    const value = Buffer.from(encrypted, 'base64');
+    // Do not silently downgrade to the old SHA-256-derived key.
+    // Pending v1 delivery must expire or drain before a coordinated rollout.
+    if (!encrypted.startsWith('v2:')) throw new Error('Unsupported recovery ciphertext version');
+    const value = Buffer.from(encrypted.slice(3), 'base64');
+    if (value.length <= 28) throw new Error('Invalid recovery ciphertext');
     const decipher = createDecipheriv('aes-256-gcm', this.encryptionKey(), value.subarray(0, 12));
     decipher.setAAD(Buffer.from(requestId));
     decipher.setAuthTag(value.subarray(12, 28));
