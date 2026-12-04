@@ -52,12 +52,12 @@ describe('IdVerificationGateway admin session security', () => {
     const { raw, socket } = client();
     await gateway.authorizeHandshake(socket);
     expect(query).toHaveBeenCalledWith(expect.stringContaining('auth_version = $2'), [subject, 2]);
-    gateway.handleConnection(socket);
+    await gateway.handleConnection(socket);
     expect(raw.join).toHaveBeenCalledWith('admins');
   });
-  it('rejects connection without verified data', () => {
+  it('rejects connection without verified data', async () => {
     const { raw, socket } = client();
-    gateway.handleConnection(socket);
+    await gateway.handleConnection(socket);
     expect(raw.disconnect).toHaveBeenCalledWith(true);
     expect(raw.join).not.toHaveBeenCalled();
   });
@@ -66,6 +66,41 @@ describe('IdVerificationGateway admin session security', () => {
     await expect(gateway.authorizeHandshake(client().socket)).rejects.toThrow();
     expect(query).not.toHaveBeenCalled();
   });
+  it('rejects a credential revoked between handshake and room admission', async () => {
+    const {raw, socket} = client();
+    await gateway.authorizeHandshake(socket);
+    query.mockResolvedValueOnce([]);
+    await gateway.handleConnection(socket);
+    expect(raw.join).not.toHaveBeenCalled();
+    expect(raw.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('rejects admin allowlist removal during admission verification', async () => {
+    const {raw, socket} = client();
+    await gateway.authorizeHandshake(socket);
+    query.mockImplementationOnce(async () => {
+      process.env.ADMIN_USER_IDS = '';
+      return [{id: subject}];
+    });
+    await gateway.handleConnection(socket);
+    expect(raw.join).not.toHaveBeenCalled();
+    expect(raw.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('drops delivery after allowlist removal during recipient lookup', async () => {
+    const {raw, socket} = client();
+    await gateway.authorizeHandshake(socket);
+    server([socket]);
+    query.mockImplementationOnce(async () => {
+      process.env.ADMIN_USER_IDS = '';
+      return [{id: subject, auth_version: 2}];
+    });
+    gateway.emitVerificationUpdate({id: 'verification-1', userId: subject, status: 'pending'});
+    await Promise.resolve();
+    expect(raw.emit).not.toHaveBeenCalled();
+    expect(raw.disconnect).toHaveBeenCalledWith(true);
+  });
+
   it('rejects non-admin', async () => {
     process.env.ADMIN_USER_IDS = '';
     await expect(gateway.authorizeHandshake(client().socket)).rejects.toThrow();

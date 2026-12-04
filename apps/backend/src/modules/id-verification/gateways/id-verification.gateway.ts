@@ -1,5 +1,6 @@
 import { Logger, OnModuleDestroy } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { InjectDataSource } from '@nestjs/typeorm';
 import { OnGatewayConnection, OnGatewayInit, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { Namespace, Socket } from 'socket.io';
 import { DataSource } from 'typeorm';
@@ -43,7 +44,7 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
 
   constructor(
     private readonly jwt: JwtService,
-    private readonly db: DataSource,
+    @InjectDataSource() private readonly db: DataSource,
     private readonly revocations: SessionRevocationNotifier,
   ) {}
 
@@ -73,7 +74,11 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
   private readonly onRemoteRevocation = (subject: string): void => {
     if (typeof subject !== 'string' || this.stopped) return;
     // A hint cannot authorize a session. Recheck all local admin recipients.
-    if (!this.running) void this.sweepSessions();
+    if (this.running) {
+      this.server.local.disconnectSockets(true);
+      return;
+    }
+    void this.sweepSessions();
   };
 
   onModuleDestroy(): void {
@@ -110,12 +115,25 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
       && Number.isSafeInteger(data.expiresAt) && data.expiresAt > Date.now() / 1000;
   }
 
-  handleConnection(client: AdminSocket): void {
-    if (this.stopped || !this.isEligible(client.data)) {
+  async handleConnection(client: AdminSocket): Promise<void> {
+    const data = client.data;
+    if (this.stopped || !this.isEligible(data)) {
       client.disconnect(true);
       return;
     }
-    void client.join('admins');
+    try {
+      await assertCurrentAccessTokenEpoch(this.db, data);
+      if (this.stopped || !client.connected || client.data !== data || !this.isEligible(data)) {
+        client.disconnect(true);
+        return;
+      }
+      await client.join('admins');
+      if (this.stopped || !client.connected || client.data !== data || !this.isEligible(data)) {
+        client.disconnect(true);
+      }
+    } catch {
+      client.disconnect(true);
+    }
   }
 
   async sweepSessions(): Promise<void> {
