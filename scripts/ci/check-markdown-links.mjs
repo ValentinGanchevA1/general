@@ -1,0 +1,127 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { posix } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// Deliberately offline: no network requests or credentials on pull requests.
+// Supported Markdown subset: inline links/images, reference definitions,
+// ATX and Setext headings, explicit HTML id/name anchors, outside code fences.
+export function visibleLines(source) {
+  const lines = source.split(/\r?\n/u);
+  let fence = null;
+  let comment = false;
+  return lines.map((line) => {
+    const marker = line.match(/^ {0,3}(\x60{3,}|~{3,})(.*)$/u);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] &&
+          marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      return '';
+    }
+    if (!comment && marker) {
+      fence = marker[1];
+      return '';
+    }
+    let rest = line;
+    let visible = '';
+    while (rest) {
+      if (comment) {
+        const end = rest.indexOf('-->');
+        if (end < 0) break;
+        comment = false;
+        rest = rest.slice(end + 3);
+      } else {
+        const start = rest.indexOf('<!--');
+        if (start < 0) { visible += rest; break; }
+        visible += rest.slice(0, start);
+        comment = true;
+        rest = rest.slice(start + 4);
+      }
+    }
+    return /^(?: {4}|\t)/u.test(visible) ? '' : visible;
+  });
+}
+
+export function headingIds(lines) {
+  const ids = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    for (const match of line.matchAll(/<(?:a|h[1-6])\b[^>]*\b(?:id|name)=["']([^"']+)["']/giu)) ids.add(match[1]);
+    const atx = line.match(/^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/u);
+    const setext = i > 0 && /^ {0,3}(?:=+|-+)\s*$/u.test(line) &&
+      lines[i - 1].trim() && !/^\s*(?:#|[-*+] |\||>)/u.test(lines[i - 1]);
+    if (!atx && !setext) continue;
+    const label = (atx ? atx[1] : lines[i - 1].trim())
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
+      .replace(/<[^>]*>/gu, '')
+      .replace(/[\x60*_]/gu, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\p{M}\s-]/gu, '')
+      .replace(/\s/gu, '-');
+    let id = label;
+    let suffix = 0;
+    while (ids.has(id)) id = label + '-' + ++suffix;
+    ids.add(id);
+  }
+  return ids;
+}
+
+export function destinations(lines) {
+  const result = [];
+  for (const [index, raw] of lines.entries()) {
+    // Preserve inline code in link labels but ignore stand-alone code examples.
+    const line = raw.replace(/(\x60+)(.*?)\1/gu, (all, _tick, value, offset) =>
+      raw.slice(0, offset).lastIndexOf('[') > raw.slice(0, offset).lastIndexOf(']') ? value : '');
+    const pattern = /!?\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+["'][^"']*["'])?\s*\)|^ {0,3}\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))/gu;
+    for (const m of line.matchAll(pattern)) result.push({ line: index + 1, target: m[1] ?? m[2] ?? m[3] ?? m[4] });
+  }
+  return result;
+}
+
+export function checkLinks(files, documents) {
+  const dirs = new Set(['.']);
+  for (const file of files) {
+    let dir = posix.dirname(file);
+    while (!dirs.has(dir)) { dirs.add(dir); dir = posix.dirname(dir); }
+  }
+  const headings = new Map([...documents].map(([file, source]) => [file, headingIds(visibleLines(source))]));
+  const errors = [];
+  const external = new Set();
+  let checked = 0;
+  let anchors = 0;
+  for (const [file, source] of documents) {
+    for (const { line, target } of destinations(visibleLines(source))) {
+      if (/^https?:\/\//iu.test(target)) { external.add(target); continue; }
+      if (/^[a-z][a-z0-9+.-]*:|^\/\//iu.test(target)) continue;
+      const hash = target.indexOf('#');
+      const path = hash < 0 ? target : target.slice(0, hash);
+      const fragment = hash < 0 ? '' : target.slice(hash + 1);
+      const error = (reason) => errors.push({ file, line, target, reason });
+      let resolved, anchor;
+      try {
+        const decoded = decodeURIComponent(path.split('?')[0]);
+        resolved = decoded ? posix.normalize(decoded.startsWith('/') ? decoded.slice(1) : posix.join(posix.dirname(file), decoded)).replace(/\/$/u, '') : file;
+        anchor = decodeURIComponent(fragment);
+      } catch { error('invalid URL encoding'); continue; }
+      checked++;
+      if (resolved === '..' || resolved.startsWith('../') || (!files.has(resolved) && !dirs.has(resolved))) {
+        error('missing tracked target'); continue;
+      }
+      if (anchor && headings.has(resolved)) {
+        anchors++;
+        if (!headings.get(resolved).has(anchor)) error('missing Markdown heading or explicit anchor');
+      }
+    }
+  }
+  return { documents: documents.size, checked, anchors, external: [...external].sort(), errors };
+}
+
+export function main() {
+  const files = new Set(execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean));
+  const documents = new Map([...files].filter((file) => /\.md$/iu.test(file)).map((file) => [file, readFileSync(file, 'utf8')]));
+  const result = checkLinks(files, documents);
+  for (const error of result.errors) console.error(error.file + ':' + error.line + ': ' + error.reason + ' (' + error.target + ')');
+  console.log(JSON.stringify({ documents: result.documents, checked: result.checked, anchors: result.anchors, externalInventory: result.external.length, errors: result.errors.length }));
+  if (process.argv.includes('--inventory')) console.log(result.external.join('\n'));
+  if (result.errors.length) process.exitCode = 1;
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
