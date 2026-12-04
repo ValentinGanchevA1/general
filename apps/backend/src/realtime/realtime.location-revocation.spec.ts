@@ -3,6 +3,8 @@ import { RealtimeGateway } from './realtime.gateway';
 const conversationId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const sharerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const peerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const sessionId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const updatedAt = '2026-10-28T10:00:00.000Z';
 const location = { lat: 43.21357, lng: 27.93461 };
 
 function credentialSocket(id: string, userId: string) {
@@ -15,10 +17,17 @@ function credentialFixture(to: jest.Mock, sockets = [
   credentialSocket('peer-tablet', peerId),
 ]) {
   return {
-    server: { to, in: jest.fn().mockReturnValue({ fetchSockets: jest.fn().mockResolvedValue(sockets) }) },
+    server: { local: { to, in: jest.fn().mockReturnValue({ fetchSockets: jest.fn().mockResolvedValue(sockets) }) } },
+    locationDeliveriesInFlight: 0,
     db: { query: jest.fn(async (_sql: string, params: [string[]]) => params[0].map(id => ({ id, auth_version: 0 }))) },
-    logger: { error: jest.fn() },
+    logger: { error: jest.fn(), warn: jest.fn() },
   };
+}
+
+function updateSnapshot() {
+  return jest.fn().mockResolvedValue({
+    event: { conversationId, sessionId, location, updatedAt }, credentialVersion: 0,
+  });
 }
 
 interface Delivered {
@@ -99,13 +108,13 @@ describe('RealtimeGateway live location multi-socket revocation', () => {
     }));
     Object.assign(gateway, {
       chatRealtimeAccess: { getRecipientIds },
-      locationShare: { update },
+      locationShare: { update, findUpdateForDelivery: updateSnapshot() },
       ...credentialFixture(to),
     });
 
     const result = await gateway.onLocationShareUpdate(
       { data: { userId: sharerId } } as never,
-      { sessionId: 'session-1', location },
+      { sessionId: sessionId, location },
     );
     expect(result).toEqual({ ok: true, data: { updatedAt: '2026-10-28T10:00:00.000Z' } });
     expect(getRecipientIds).toHaveBeenCalledWith(conversationId, true);
@@ -124,12 +133,12 @@ describe('RealtimeGateway live location multi-socket revocation', () => {
     const getRecipientIds = jest.fn().mockResolvedValue([]);
     Object.assign(gateway, {
       chatRealtimeAccess: { getRecipientIds },
-      locationShare: { update: jest.fn().mockResolvedValue({ conversationId, updatedAt: 'now' }) },
+      locationShare: { update: jest.fn().mockResolvedValue({ conversationId, updatedAt }), findUpdateForDelivery: updateSnapshot() },
       ...credentialFixture(to),
     });
     await expect(gateway.onLocationShareUpdate(
       { data: { userId: sharerId } } as never,
-      { sessionId: 'session-1', location },
+      { sessionId: sessionId, location },
     )).resolves.toMatchObject({ ok: true });
     expect(getRecipientIds).toHaveBeenCalledWith(conversationId, true);
     expect(to).not.toHaveBeenCalled();
@@ -141,12 +150,12 @@ describe('RealtimeGateway live location multi-socket revocation', () => {
     const getRecipientIds = jest.fn().mockRejectedValue(new Error('authorization database unavailable'));
     Object.assign(gateway, {
       chatRealtimeAccess: { getRecipientIds },
-      locationShare: { update: jest.fn().mockResolvedValue({ conversationId, updatedAt: 'now' }) },
+      locationShare: { update: jest.fn().mockResolvedValue({ conversationId, updatedAt }), findUpdateForDelivery: updateSnapshot() },
       ...credentialFixture(to),
     });
     await expect(gateway.onLocationShareUpdate(
       { data: { userId: sharerId } } as never,
-      { sessionId: 'session-1', location },
+      { sessionId: sessionId, location },
     )).resolves.toMatchObject({ ok: false });
     expect(getRecipientIds).toHaveBeenCalledWith(conversationId, true);
     expect(to).not.toHaveBeenCalled();
@@ -156,9 +165,15 @@ describe('RealtimeGateway live location multi-socket revocation', () => {
     const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
     const to = jest.fn().mockReturnValue({ emit: jest.fn() });
     const getRecipientIds = jest.fn().mockResolvedValue([sharerId]);
-    Object.assign(gateway, { chatRealtimeAccess: { getRecipientIds }, ...credentialFixture(to) });
+    Object.assign(gateway, {
+      chatRealtimeAccess: { getRecipientIds },
+      locationShare: { findEndedForDelivery: jest.fn().mockResolvedValue({
+        event: { conversationId, sessionId, endedAt: updatedAt, reason: 'blocked' }, credentialVersion: 0,
+      }) },
+      ...credentialFixture(to),
+    });
 
-    await gateway.emitLocationShareEnded(conversationId, 'session-1', 'blocked', 'now');
+    await gateway.emitLocationShareEnded(conversationId, sessionId, 'blocked', updatedAt);
     expect(getRecipientIds).toHaveBeenCalledWith(conversationId, true);
     expect(to).toHaveBeenCalledTimes(1);
     expect(to).toHaveBeenCalledWith('sender-phone');
@@ -174,7 +189,7 @@ describe('RealtimeGateway live location multi-socket revocation', () => {
       chatRealtimeAccess: { getRecipientIds },
       server: { to },
     });
-    await expect(gateway.emitLocationShareEnded(conversationId, 'session-1', 'expired', 'now'))
+    await expect(gateway.emitLocationShareEnded(conversationId, sessionId, 'expired', updatedAt))
       .rejects.toThrow('database unavailable');
     expect(getRecipientIds).toHaveBeenCalledWith(conversationId, true);
     expect(to).not.toHaveBeenCalled();
@@ -186,12 +201,12 @@ describe('RealtimeGateway live location multi-socket revocation', () => {
     const getRecipientIds = jest.fn().mockResolvedValue([sharerId, peerId]);
     Object.assign(gateway, {
       chatRealtimeAccess: { getRecipientIds },
-      locationShare: { update: jest.fn().mockResolvedValue({ conversationId, updatedAt: 'now' }) },
+      locationShare: { update: jest.fn().mockResolvedValue({ conversationId, updatedAt }), findUpdateForDelivery: updateSnapshot() },
       ...credentialFixture(to),
     });
     await expect(gateway.onLocationShareUpdate(
       { data: { userId: sharerId } } as never,
-      { sessionId: 'session-1', location },
+      { sessionId: sessionId, location },
     )).resolves.toMatchObject({ ok: true });
     expect(getRecipientIds).toHaveBeenCalledWith(conversationId, true);
     expect(to.mock.calls.map(([room]: [string]) => room)).toEqual([
