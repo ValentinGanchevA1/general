@@ -67,6 +67,9 @@ suite('Map privacy against real disposable PostgreSQL/PostGIS', () => {
         deleted_at timestamptz,
         visibility text NOT NULL DEFAULT 'public',
         friends_see_online_status boolean,
+        open_to_dating boolean NOT NULL DEFAULT false,
+        gender text,
+        seeking_genders text[],
         location geometry(Point,4326) NOT NULL,
         location_h3_r8 text NOT NULL DEFAULT 'qa-cell'
       );
@@ -148,6 +151,54 @@ suite('Map privacy against real disposable PostgreSQL/PostGIS', () => {
     else expect(point(result, peer)).toMatchObject({ meta: { online: false, lastSeenAt: null } });
     if (label === 'deleted viewer') expect(result.points).toEqual([]);
     else expect(point(result, unaffected)).toMatchObject({ meta: { online: true } });
+  });
+
+  it.each([
+    { label: 'viewer opt-out', sql: 'UPDATE users SET open_to_dating=false WHERE id=$1', id: viewer },
+    { label: 'candidate opt-out', sql: 'UPDATE users SET open_to_dating=false WHERE id=$1', id: peer },
+    { label: 'viewer preference change', sql: "UPDATE users SET seeking_genders=ARRAY['male'] WHERE id=$1", id: viewer },
+    { label: 'candidate preference change', sql: "UPDATE users SET seeking_genders=ARRAY['female'] WHERE id=$1", id: peer },
+  ])('rechecks Dating consent and mutual preferences after $label during presence sampling', async ({ sql, id }) => {
+    const originalEnabled = process.env.NEXUS_DATING_ENABLED;
+    const originalApproved = process.env.NEXUS_DATING_RC1_APPROVED;
+    process.env.NEXUS_DATING_ENABLED = 'true';
+    process.env.NEXUS_DATING_RC1_APPROVED = 'true';
+    try {
+      for (const mode of ['rest', 'realtime'] as const) {
+        await db.query("UPDATE users SET open_to_dating=true, gender='female', seeking_genders=ARRAY['male']");
+        await db.query("UPDATE users SET gender='male', seeking_genders=ARRAY['female'] WHERE id=$1", [viewer]);
+        const read = async () => {
+          if (mode === 'realtime') {
+            return resolver.resolveForViewer({ viewerId: viewer, kind: 'user', entityId: peer,
+              context: { viewport, zoom: 16, datingOnly: true } });
+          }
+          const response = await discovery.nearby({ viewport, zoom: 16, requesterId: viewer,
+            kinds: ['user'], rankBy: 'distance', datingOnly: true });
+          return point(response, peer) ?? null;
+        };
+        await expect(read()).resolves.toMatchObject({ id: peer });
+        let entered!: () => void;
+        let release!: () => void;
+        const started = new Promise<void>(resolve => { entered = resolve; });
+        const resume = new Promise<void>(resolve => { release = resolve; });
+        online.mockImplementationOnce(async ids => {
+          entered();
+          await resume;
+          return new Set(ids);
+        });
+        const pending = read();
+        try {
+          await Promise.race([started, pending.then(() => { throw new Error('Expected Dating presence barrier'); })]);
+          await db.query(sql, [id]);
+        } finally { release(); }
+        await expect(pending).resolves.toBeNull();
+      }
+    } finally {
+      if (originalEnabled === undefined) delete process.env.NEXUS_DATING_ENABLED;
+      else process.env.NEXUS_DATING_ENABLED = originalEnabled;
+      if (originalApproved === undefined) delete process.env.NEXUS_DATING_RC1_APPROVED;
+      else process.env.NEXUS_DATING_RC1_APPROVED = originalApproved;
+    }
   });
 
   it.each(['event', 'listing'] as const)('rejects a public %s whose owner is deleted or missing', async kind => {
