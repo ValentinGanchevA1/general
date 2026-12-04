@@ -9,6 +9,7 @@ const mockDispatch = jest.fn();
 const mockHandlers = new Map<string, (event: unknown) => void>();
 const mockSocket = { connected: true, emit: jest.fn() };
 let mockConnected = false;
+let mockViewerId: string | null = 'viewer-a';
 const mockOn = (name: string, handler: (event: unknown) => void) => {
   mockHandlers.set(name, handler);
   return () => { if (mockHandlers.get(name) === handler) mockHandlers.delete(name); };
@@ -20,7 +21,8 @@ jest.mock('@/api/client', () => ({
 
 jest.mock('@/hooks/redux', () => ({
   useAppDispatch: () => mockDispatch,
-  useAppSelector: () => [],
+  useAppSelector: (selector: (state: { auth: { user: { id: string } | null }; discovery: { points: unknown[] } }) => unknown) =>
+    selector({ auth: { user: mockViewerId === null ? null : { id: mockViewerId } }, discovery: { points: [] } }),
 }));
 
 jest.mock('@/realtime/useSocket', () => ({
@@ -144,5 +146,59 @@ describe('useDiscovery viewport wire generation', () => {
       act(() => mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: second }));
       expect(mockDispatch).not.toHaveBeenCalled();
     } finally { unmount(); mockConnected = false; }
+  });
+});
+
+describe('useDiscovery account isolation', () => {
+  beforeEach(() => {
+    mockViewerId = 'viewer-a';
+    mockPostJson.mockReset();
+    mockTryAcquire.mockReset().mockReturnValue(0);
+    mockDispatch.mockClear();
+    mockHandlers.clear();
+    mockSocket.emit.mockReset();
+    mockConnected = true;
+  });
+
+  afterEach(() => { mockViewerId = 'viewer-a'; mockConnected = false; });
+
+  it('clears the previous baseline and fences pending HTTP and socket results on account replacement', async () => {
+    const point = { kind: 'user', id: 'old-private-point', lat: 42.5, lng: 27.5, meta: { displayName: 'QA', verification: 'none' } };
+    const snapshot = { points: [point], viewportHash: 'old-snapshot', resolution: 8, generatedAt: '2026-12-04T00:00:00Z', diff: null };
+    let finish!: (value: typeof snapshot) => void;
+    mockPostJson.mockResolvedValueOnce(snapshot)
+      .mockImplementationOnce(() => new Promise<typeof snapshot>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ ...snapshot, points: [], viewportHash: 'new-snapshot' });
+    const { result, rerender, unmount } = renderHook(
+      () => useDiscovery({ viewport: VIEWPORT_A, zoom: 16, debounceMs: 1 }),
+    );
+    try {
+      await waitFor(() => expect(result.current.data?.viewportHash).toBe('old-snapshot'));
+      const oldSubscription = mockSocket.emit.mock.calls.filter(call => call[0] === 'discovery:subscribe').at(-1);
+      const oldGeneration = oldSubscription?.[1]?.clientGeneration;
+      act(() => oldSubscription?.[2]({ ok: true, data: { subscribed: true } }));
+      act(() => result.current.refresh());
+      await waitFor(() => expect(mockPostJson).toHaveBeenCalledTimes(2));
+      const oldSignal = mockPostJson.mock.calls[1]?.[2]?.signal as AbortSignal;
+      mockViewerId = 'viewer-b';
+      rerender(undefined);
+      expect(oldSignal.aborted).toBe(true);
+      expect(result.current.data).toBeNull();
+      expect(mockDispatch).toHaveBeenCalledWith({ type: 'discovery/setPoints', payload: [] });
+      await waitFor(() => expect(result.current.data?.viewportHash).toBe('new-snapshot'));
+      expect(mockPostJson.mock.calls[2]?.[1]).not.toHaveProperty('prevViewportHash');
+      mockDispatch.mockClear();
+      await act(async () => {
+        finish(snapshot);
+        mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: oldGeneration });
+      });
+      expect(result.current.data?.viewportHash).toBe('new-snapshot');
+      expect(mockDispatch).not.toHaveBeenCalled();
+      mockViewerId = null;
+      rerender(undefined);
+      expect(result.current.data).toBeNull();
+      act(() => result.current.refresh());
+      expect(mockPostJson).toHaveBeenCalledTimes(3);
+    } finally { unmount(); }
   });
 });
