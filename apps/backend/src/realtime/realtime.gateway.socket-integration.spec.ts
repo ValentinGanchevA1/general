@@ -489,6 +489,54 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   });
 
   const clusterTest = process.env.NEXUS_DISPOSABLE_SOCKET_REHEARSAL === '1' ? it : it.skip;
+  clusterTest('delivers ordinary chat across Redis only to the current epoch of a remote passive recipient', async () => {
+    const channel = 'nexus-qa-chat-epoch-' + randomUUID();
+    const previousMode = process.env.SOCKET_IO_REDIS_ADAPTER;
+    process.env.SOCKET_IO_REDIS_ADAPTER = 'enabled';
+    const nodes: Awaited<ReturnType<typeof createNode>>[] = [];
+    const peers: SocketIoWireClient[] = [];
+    try {
+      blocked = false;
+      epochByUser.set(peerId, 0);
+      const first = await createNode(channel);
+      nodes.push(first);
+      const second = await createNode(channel);
+      nodes.push(second);
+      const sender = new SocketIoWireClient(first.url);
+      const stale = new SocketIoWireClient(second.url);
+      const renewed = new SocketIoWireClient(second.url);
+      peers.push(sender, stale, renewed);
+      const staleMessages: ChatMessageEvent[] = [], renewedMessages: ChatMessageEvent[] = [];
+      stale.on<ChatMessageEvent>('chat:message', message => staleMessages.push(message));
+      renewed.on<ChatMessageEvent>('chat:message', message => renewedMessages.push(message));
+      await Promise.all([sender.connect(sharerId), stale.connect(peerId)]);
+      await expect(sender.emitWithAck('conversation:join', {conversationId})).resolves.toMatchObject({ok:true});
+      // No revocation hint: stale and renewed sockets must coexist at delivery time.
+      epochByUser.set(peerId, 1);
+      await renewed.connect(peerId + ':1');
+      await waitFor(async () => (await second.gateway.server.local.in('user:' + peerId).fetchSockets()).length === 2);
+      await expect(roomUserIds(first.gateway, 'user:' + peerId)).resolves.toEqual([peerId, peerId]);
+      await expect(sender.emitWithAck('chat:send', {
+        conversationId, body:'QA remote current credential only', clientMessageId:randomUUID(),
+      })).resolves.toMatchObject({ok:true});
+      await waitFor(async () => renewedMessages.length === 1);
+      await sleep(100);
+      expect(staleMessages).toEqual([]);
+      expect(renewedMessages).toEqual([lifecycleStart.message]);
+      expect((await second.gateway.server.local.in('user:' + peerId).fetchSockets()).length).toBe(2);
+    } finally {
+      epochByUser.delete(peerId);
+      blocked = false;
+      await Promise.allSettled(peers.map(client => client.close()));
+      try {
+        for (const node of nodes.reverse()) await node.app.close();
+      } finally {
+        if (previousMode === undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
+        else process.env.SOCKET_IO_REDIS_ADAPTER = previousMode;
+      }
+    }
+  });
+
   clusterTest('delivers payload-free privacy invalidation across Redis only to current recipients', async () => {
     const subject = randomUUID();
     const localId = randomUUID();
