@@ -13,7 +13,7 @@ function harness() {
   ];
   const query = jest.fn().mockResolvedValue([{ id: subject, auth_version: 3 }]);
   const local = { fetchSockets: jest.fn().mockResolvedValue(sockets), disconnectSockets: jest.fn() };
-  const logger = { error: jest.fn() };
+  const logger = { warn: jest.fn() };
   const gateway = Object.assign(Object.create(RealtimeGateway.prototype), {
     server: { local }, db: { query }, logger,
   }) as RealtimeGateway;
@@ -41,13 +41,14 @@ describe('RealtimeGateway credential sweep', () => {
     query.mockRejectedValueOnce(new Error('private driver detail'));
     await gateway.sweepSessionSockets();
     expect(local.disconnectSockets).toHaveBeenCalledWith(true);
-    expect(logger.error).toHaveBeenCalledWith('Socket credential sweep unavailable; disconnecting local sockets');
+    expect(logger.warn).toHaveBeenCalledWith('Socket session verification unavailable; disconnecting local sockets');
   });
 
-  it('prevents overlapping sweeps', async () => {
+  it('disconnects local sockets when a sweep overlaps without starting another check', async () => {
     const { gateway, local } = harness();
     await Promise.all([gateway.sweepSessionSockets(), gateway.sweepSessionSockets()]);
     expect(local.fetchSockets).toHaveBeenCalledTimes(1);
+    expect(local.disconnectSockets).toHaveBeenCalledWith(true);
     await gateway.sweepSessionSockets();
     expect(local.fetchSockets).toHaveBeenCalledTimes(2);
   });
