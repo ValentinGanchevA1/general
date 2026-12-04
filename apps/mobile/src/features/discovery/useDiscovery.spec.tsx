@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react-native';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { Viewport } from '@g88/shared';
 
 import { useDiscovery } from './useDiscovery';
@@ -6,6 +6,13 @@ import { useDiscovery } from './useDiscovery';
 const mockPostJson = jest.fn();
 const mockTryAcquire = jest.fn();
 const mockDispatch = jest.fn();
+const mockHandlers = new Map<string, (event: unknown) => void>();
+const mockSocket = { connected: true, emit: jest.fn() };
+let mockConnected = false;
+const mockOn = (name: string, handler: (event: unknown) => void) => {
+  mockHandlers.set(name, handler);
+  return () => { if (mockHandlers.get(name) === handler) mockHandlers.delete(name); };
+};
 
 jest.mock('@/api/client', () => ({
   postJson: (...args: unknown[]) => mockPostJson(...args),
@@ -18,9 +25,9 @@ jest.mock('@/hooks/redux', () => ({
 
 jest.mock('@/realtime/useSocket', () => ({
   useSocket: () => ({
-    on: () => () => undefined,
-    socket: null,
-    connected: false,
+    on: mockOn,
+    socket: mockConnected ? mockSocket : null,
+    connected: mockConnected,
   }),
 }));
 
@@ -60,6 +67,9 @@ describe('useDiscovery request-budget recovery', () => {
     mockPostJson.mockReset();
     mockTryAcquire.mockReset();
     mockDispatch.mockReset();
+    mockConnected = false;
+    mockSocket.emit.mockReset();
+    mockHandlers.clear();
   });
 
   it('clears a stale failure when the next viewport is waiting for request budget', async () => {
@@ -87,5 +97,52 @@ describe('useDiscovery request-budget recovery', () => {
     expect(mockPostJson).toHaveBeenCalledTimes(1);
 
     unmount();
+  });
+});
+
+describe('useDiscovery viewport wire generation', () => {
+  it('rejects queued old and untagged deltas after overlapping viewport replacement', () => {
+    mockConnected = true;
+    mockSocket.emit.mockClear();
+    mockDispatch.mockClear();
+    mockHandlers.clear();
+    const { rerender, unmount } = renderHook(
+      ({ viewport }: { viewport: Viewport }) => useDiscovery({ viewport, zoom: 16, debounceMs: 10000 }),
+      { initialProps: { viewport: VIEWPORT_A } },
+    );
+    try {
+      const firstCall = mockSocket.emit.mock.calls.filter(call => call[0] === 'discovery:subscribe').at(-1);
+      const first = firstCall?.[1]?.clientGeneration;
+      expect(typeof first).toBe('string');
+      rerender({ viewport: VIEWPORT_B });
+      const secondCall = mockSocket.emit.mock.calls.filter(call => call[0] === 'discovery:subscribe').at(-1);
+      const second = secondCall?.[1]?.clientGeneration;
+      expect(typeof second).toBe('string');
+      expect(second).not.toBe(first);
+      const point = { kind: 'user', id: 'synthetic', lat: 42.5, lng: 27.5, meta: { displayName: 'QA', verification: 'none' } };
+      mockDispatch.mockClear();
+      act(() => {
+        firstCall?.[2]({ ok: true, data: { subscribed: true } });
+        mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: second });
+        mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: first });
+        mockHandlers.get('discovery:entity:leave')?.({ key: 'user:synthetic', clientGeneration: first });
+        mockHandlers.get('discovery:entity:enter')?.({ point });
+      });
+      expect(mockDispatch).not.toHaveBeenCalled();
+      act(() => {
+        secondCall?.[2]({ ok: true, data: { subscribed: true } });
+        mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: second });
+      });
+      expect(mockDispatch).toHaveBeenCalledTimes(1);
+      expect(mockDispatch.mock.calls[0]?.[0]).toMatchObject({ payload: point });
+      mockDispatch.mockClear();
+      act(() => mockHandlers.get('discovery:invalidate')?.({ clientGeneration: first }));
+      expect(mockDispatch).not.toHaveBeenCalled();
+      act(() => mockHandlers.get('discovery:invalidate')?.({ clientGeneration: second }));
+      expect(mockDispatch).toHaveBeenCalledWith({ type: 'discovery/setPoints', payload: [] });
+      mockDispatch.mockClear();
+      act(() => mockHandlers.get('discovery:entity:update')?.({ point, clientGeneration: second }));
+      expect(mockDispatch).not.toHaveBeenCalled();
+    } finally { unmount(); mockConnected = false; }
   });
 });

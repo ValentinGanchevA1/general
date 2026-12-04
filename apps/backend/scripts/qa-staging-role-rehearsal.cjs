@@ -6,12 +6,13 @@ const { randomBytes } = require('node:crypto');
 const { join } = require('node:path');
 const { Client } = require('pg');
 const { assertDisposableTarget } = require('./qa-empty-db-bootstrap.cjs');
-const { run } = require('./migrate.js');
+const { verifyOutboxUpgrade } = require('./qa-staging-outbox-upgrade.cjs');
 const { verifyRuntimeMatrix } = require('./qa-staging-runtime-matrix.cjs');
 const { verifyRuntimeExtension } = require('./qa-staging-runtime-extension.cjs');
 const { verifyDeletionOutbox } = require('./qa-staging-deletion-outbox.cjs');
 
 const assert = require('node:assert/strict');
+const { verifyAccountCleanup } = require('./qa-account-cleanup-recovery.cjs');
 const { verifyMigrationBytes, verifyGate23c } = require('./qa-gate-2-3c-runtime.cjs');
 const { verifyRuntimeAclExpansion } = require('./qa-staging-runtime-acl-expansion.cjs');
 const { verifyGate23d } = require('./qa-gate-2-3d-http.cjs');
@@ -22,9 +23,9 @@ function fixturePassword() {
   return randomBytes(32).toString('hex');
 }
 
-function fixtureConnection(user, password) {
+function fixtureConnection(user, password, database = 'nexa_qa_bootstrap') {
   return new Client({
-    host: '127.0.0.1', port: 5432, database: 'nexa_qa_bootstrap',
+    host: '127.0.0.1', port: 5432, database,
     user, password, ssl: false, connectionTimeoutMillis: 8000, query_timeout: 30000,
   });
 }
@@ -200,7 +201,15 @@ async function verifyIndependentLogins(admin) {
     await migrator.connect();
     await verifyLogin(migrator, 'nexus_staging_migrator');
     await migrator.query('SET search_path TO public, extensions, pg_catalog');
-    await run(migrator);
+    try {
+      await verifyOutboxUpgrade(migrator, () =>
+        fixtureConnection('nexus_staging_migrator', migratorPassword, 'nexa_qa_recovery'));
+    } catch (error) {
+      const code = error?.code;
+      const safeCode = code === 'ERR_ASSERTION' || (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code));
+      process.stderr.write('Disposable verification failed: staging outbox upgrade' + (safeCode ? ' (' + code + ')' : '') + '\n');
+      throw error;
+    }
     const count = await verifySchema(migrator);
     // Explicit representative grant only; no blanket application privileges.
     await migrator.query('GRANT SELECT ON public.users TO nexus_staging_runtime');
@@ -226,6 +235,7 @@ async function verifyIndependentLogins(admin) {
     for (const [label, verify] of [
       ['runtime ACL expansion', () => verifyRuntimeAclExpansion(migrator, runtime)],
       ['Gate 2.3C restricted SQL', () => verifyGate23c(admin, migrator, runtime, fixtureConnection)],
+      ['Application cleanup recovery', () => verifyAccountCleanup(admin, migrator, runtime)],
       ['Gate 2.3D restricted HTTP and Socket.IO', () => verifyGate23d(admin, migrator, runtimePassword)],
     ]) {
       try {

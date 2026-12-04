@@ -1,5 +1,4 @@
 /** Shared test-only Engine.IO / Socket.IO wire client. */
-const NAMESPACE = '/realtime';
 interface WireMessageEvent {
   data: unknown;
 }
@@ -41,7 +40,7 @@ export class SocketIoWireClient {
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private intentionalClose = false;
 
-  constructor(private readonly url: string) {}
+  constructor(private readonly url: string, private readonly namespace = '/realtime') {}
 
   connect(token: string): Promise<void> {
     const WebSocketCtor = (
@@ -77,7 +76,7 @@ export class SocketIoWireClient {
   emitWithAck<T>(event: string, payload: unknown): Promise<T> {
     const socket = this.requireSocket();
     const ackId = this.nextAckId++;
-    const packet = `42${NAMESPACE},${ackId}${JSON.stringify([event, payload])}`;
+    const packet = `42${this.namespace},${ackId}${JSON.stringify([event, payload])}`;
 
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -127,7 +126,7 @@ export class SocketIoWireClient {
         continue;
       }
       if (frame.startsWith('0')) {
-        this.requireSocket().send(`40${NAMESPACE},${JSON.stringify({ token })}`);
+        this.requireSocket().send(`40${this.namespace},${JSON.stringify({ token })}`);
         continue;
       }
       if (!frame.startsWith('4')) continue;
@@ -136,7 +135,7 @@ export class SocketIoWireClient {
   }
 
   private handleSocketIoPacket(packet: string): void {
-    const connectPrefix = `0${NAMESPACE},`;
+    const connectPrefix = `0${this.namespace},`;
     if (packet.startsWith(connectPrefix)) {
       this.clearConnectTimer();
       const resolve = this.connectResolve;
@@ -146,19 +145,19 @@ export class SocketIoWireClient {
       return;
     }
 
-    const connectErrorPrefix = `4${NAMESPACE},`;
+    const connectErrorPrefix = `4${this.namespace},`;
     if (packet.startsWith(connectErrorPrefix)) {
       this.failConnect(new Error(`Socket.IO namespace connect failed: ${packet}`));
       return;
     }
 
-    const ackPrefix = `3${NAMESPACE},`;
+    const ackPrefix = `3${this.namespace},`;
     if (packet.startsWith(ackPrefix)) {
       this.handleAck(packet.slice(ackPrefix.length));
       return;
     }
 
-    const eventPrefix = `2${NAMESPACE},`;
+    const eventPrefix = `2${this.namespace},`;
     if (packet.startsWith(eventPrefix)) {
       this.handleEvent(packet.slice(eventPrefix.length));
     }

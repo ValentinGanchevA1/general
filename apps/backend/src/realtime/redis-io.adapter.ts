@@ -13,6 +13,7 @@ export class RedisIoAdapter extends IoAdapter {
   private adapterConstructor: ReturnType<typeof createAdapter> | null = null;
   private publisher: Redis | null = null;
   private subscriber: Redis | null = null;
+  private closing = false;
 
   async connectToRedis(env: RedisEnvironment = process.env): Promise<void> {
     assertSocketIoRedisConfiguration(env);
@@ -37,7 +38,8 @@ export class RedisIoAdapter extends IoAdapter {
     try {
       await Promise.all([publisher.connect(), subscriber.connect()]);
       const channelKey = socketIoRedisChannelKey(env);
-      this.adapterConstructor = createAdapter(publisher, subscriber, {
+      this.closing = false;
+      this.adapterConstructor = createAdapter(publisher, this.socketIoSubscriber(subscriber), {
         key: channelKey,
         publishOnSpecificResponseChannel: true,
       });
@@ -66,42 +68,44 @@ export class RedisIoAdapter extends IoAdapter {
   }
 
   override async close(server: Parameters<IoAdapter['close']>[0]): Promise<void> {
+    this.closing = true;
     try {
       await super.close(server);
     } finally {
-      await this.closeRedisConnections();
+      // These clients only serve this adapter. Closing their connections
+      // releases subscriptions without waiting for a Redis command or reconnect.
+      this.publisher?.disconnect();
+      this.subscriber?.disconnect();
+      this.publisher = null;
+      this.subscriber = null;
+      this.adapterConstructor = null;
     }
+  }
+
+  private socketIoSubscriber(subscriber: Redis) {
+    // The Redis adapter calls these commands without awaiting them. During
+    // app shutdown it still detaches listeners, and disconnect releases every subscription.
+    return {
+      on: subscriber.on.bind(subscriber),
+      off: subscriber.off.bind(subscriber),
+      subscribe: subscriber.subscribe.bind(subscriber),
+      psubscribe: subscriber.psubscribe.bind(subscriber),
+      unsubscribe: (channels: string[]) => {
+        if (!this.closing) {
+          void subscriber.unsubscribe(...channels).catch(() => this.redisLogger.warn('Socket.IO Redis unsubscribe failed'));
+        }
+      },
+      punsubscribe: (pattern: string) => {
+        if (!this.closing) {
+          void subscriber.punsubscribe(pattern).catch(() => this.redisLogger.warn('Socket.IO Redis pattern unsubscribe failed'));
+        }
+      },
+    };
   }
 
   private attachErrorLogging(client: Redis, role: 'publisher' | 'subscriber'): void {
     client.on('error', (error: Error) => {
       this.redisLogger.error(`Socket.IO Redis ${role} error: ${error.message}`);
     });
-  }
-
-  private async closeRedisConnections(): Promise<void> {
-    const clients = [this.publisher, this.subscriber].filter(
-      (client): client is Redis => client !== null,
-    );
-
-    this.publisher = null;
-    this.subscriber = null;
-    this.adapterConstructor = null;
-
-    await Promise.allSettled(
-      clients.map(async (client) => {
-        if (client.status === 'end') return;
-        if (client.status === 'wait') {
-          client.disconnect();
-          return;
-        }
-
-        try {
-          await client.quit();
-        } catch {
-          client.disconnect();
-        }
-      }),
-    );
   }
 }

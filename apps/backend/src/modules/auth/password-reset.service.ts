@@ -1,10 +1,11 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { Injectable, Logger, BadRequestException, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, Optional, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import type { ForgotPasswordResponse, ResetPasswordRequest, ResetPasswordResponse } from '@g88/shared';
 import { PasswordResetDeliveryError, PasswordResetMailer } from './password-reset-mailer';
+import { SessionRevocationNotifier } from './session-revocation-notifier';
 
 const GENERIC_RESPONSE: ForgotPasswordResponse = {
   message: 'If this email has a password account, you will receive a reset code shortly. Check your spam folder too.',
@@ -31,6 +32,7 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly mailer: PasswordResetMailer,
+    @Optional() private readonly sessionRevocations?: SessionRevocationNotifier,
   ) {}
 
   onModuleInit(): void {
@@ -107,7 +109,7 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
   async reset(input: ResetPasswordRequest): Promise<ResetPasswordResponse> {
     this.mailer.assertConfigured();
     // Use the user lock before the challenge lock consistently with issuance/reset.
-    const outcome = await this.db.transaction(async (tx): Promise<boolean> => {
+    const outcome = await this.db.transaction(async (tx): Promise<string | false> => {
       const users = await tx.query<Array<{ id: string }>>(
         `SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL AND password_hash IS NOT NULL FOR UPDATE`,
         [input.email.trim().toLowerCase()],
@@ -129,9 +131,11 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
       await tx.query('UPDATE users SET password_hash = $2, auth_version = auth_version + 1, updated_at = NOW() WHERE id = $1', [row.user_id, hash]);
       await tx.query('UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL', [row.user_id]);
       await tx.query('DELETE FROM password_reset_requests WHERE id = $1', [row.id]);
-      return true;
+      return row.user_id;
     });
     if (!outcome) throw new BadRequestException({ code: 'auth.invalid_reset_code', message: 'The code is invalid or expired. Request a new code and try again.' });
+    // Only the successfully committed reset may trigger session invalidation.
+    this.sessionRevocations?.notify(outcome);
     return { message: 'Password updated. Sign in with your new password.' };
   }
 

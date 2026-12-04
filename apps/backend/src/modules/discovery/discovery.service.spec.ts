@@ -242,7 +242,8 @@ describe('DiscoveryService', () => {
 
     it('sets online + lastSeenAt for friends who allow presence', async () => {
       const person = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.02, meta: { ...userMeta } };
-      query.mockResolvedValueOnce([person]).mockResolvedValueOnce([person]);
+      query.mockResolvedValueOnce([person]).mockResolvedValueOnce([person])
+        .mockResolvedValueOnce([{ ...person, is_friend: true, allows_online: true }]);
       listFriendIds.mockResolvedValue(['u1']);
       listWhoAllowFriendsOnline.mockResolvedValue(new Set(['u1']));
       whichAreOnline.mockResolvedValue(new Set(['u1']));
@@ -261,9 +262,54 @@ describe('DiscoveryService', () => {
       expect(lastSeenMap).toHaveBeenCalledWith(['u1']);
     });
 
+    it.each([
+      { label: 'opt-out', final: { is_friend: true, allows_online: false } },
+      { label: 'unfriend', final: { is_friend: false, allows_online: true } },
+      { label: 'block', final: null },
+      { label: 'private visibility', final: null },
+      { label: 'deleted viewer or owner', final: null },
+    ])('rechecks the map projection after pending presence on $label', async ({ final }) => {
+      const person = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.02, meta: { ...userMeta } };
+      query.mockResolvedValueOnce([person]).mockResolvedValueOnce(
+        final ? [{ ...person, ...final, lat: 1.04 }] : [],
+      );
+      listFriendIds.mockResolvedValue(['u1']);
+      listWhoAllowFriendsOnline.mockResolvedValue(new Set(['u1']));
+      lastSeenMap.mockResolvedValue(new Map([['u1', '2026-09-19T12:00:00.000Z']]));
+      let entered!: () => void;
+      let finish!: (value: Set<string>) => void;
+      const started = new Promise<void>(resolve => { entered = resolve; });
+      whichAreOnline.mockImplementationOnce(() => {
+        entered();
+        return new Promise<Set<string>>(resolve => { finish = resolve; });
+      });
+      const pending = call({ rankBy: 'distance' });
+      await Promise.race([started, pending.then(() => { throw new Error('Expected presence barrier'); })]);
+      finish(new Set(['u1']));
+      const response = await pending;
+      if (!final) expect(response.points).toEqual([]);
+      else expect(response.points).toMatchObject([{ id: 'u1', lat: 1.04,
+        meta: { online: false, lastSeenAt: null, isFriend: final.is_friend } }]);
+      expect(query).toHaveBeenCalledTimes(2);
+      const sql = String(query.mock.calls[1]?.[0]);
+      for (const fragment of ['viewer.deleted_at IS NULL', 'owner.deleted_at IS NULL', 'user_blocks', 'friendships', 'allows_online']) {
+        expect(sql).toContain(fragment);
+      }
+    });
+
+    it('rechecks current friendship in the friends-only hydration query', async () => {
+      const person = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.02, meta: { ...userMeta } };
+      listFriendIds.mockResolvedValue(['u1']);
+      query.mockResolvedValueOnce([person]).mockResolvedValueOnce([]);
+      const response = await call({ rankBy: 'distance', friendsOnly: true });
+      expect(response.points).toEqual([]);
+      expect(String(query.mock.calls[1]?.[0])).toContain('AND id = ANY($4::uuid[]) AND EXISTS');
+    });
+
     it('hides online and lastSeen when friend disallows friends_see_online_status', async () => {
       const person = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.02, meta: { ...userMeta } };
-      query.mockResolvedValueOnce([person]).mockResolvedValueOnce([person]);
+      query.mockResolvedValueOnce([person]).mockResolvedValueOnce([person])
+        .mockResolvedValueOnce([{ ...person, is_friend: true, allows_online: false }]);
       listFriendIds.mockResolvedValue(['u1']);
       listWhoAllowFriendsOnline.mockResolvedValue(new Set());
 
@@ -279,6 +325,33 @@ describe('DiscoveryService', () => {
     });
   });
   describe('global ranking before response cap', () => {
+    it('does not use private activity or friendship in shortlist or returned relevance score', async () => {
+      const row = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.02,
+        verification: 'email', meta: { displayName: 'Synthetic', verification: 'email' },
+        is_friend: true, allows_online: true };
+      query.mockResolvedValue([row]);
+      listFriendIds.mockResolvedValue(['u1']);
+      listWhoAllowFriendsOnline.mockResolvedValue(new Set(['u1']));
+      whichAreOnline.mockResolvedValue(new Set(['u1']));
+      lastSeenMap.mockResolvedValue(new Map([['u1', new Date().toISOString()]]));
+      const first = await call();
+      expect(whichAreOnline).toHaveBeenCalledTimes(1);
+      expect(asPoints(first.points)[0]?.meta?.online).toBe(true);
+      whichAreOnline.mockClear().mockResolvedValue(new Set());
+      lastSeenMap.mockResolvedValue(new Map());
+      query.mockResolvedValue([{ ...row, is_friend: false, allows_online: false }]);
+      listFriendIds.mockResolvedValue([]);
+      const second = await call();
+      expect(whichAreOnline).not.toHaveBeenCalled();
+      expect(asPoints(second.points)[0]?.rankScore).toBe(asPoints(first.points)[0]?.rankScore);
+    });
+
+    it('orders distance shortlist on snapped public user coordinates', async () => {
+      await call({ rankBy: 'distance' });
+      expect(String(query.mock.calls[0]?.[0])).toContain(
+        "ORDER BY (CASE WHEN kind = 'user' THEN ST_SnapToGrid(location::geometry, 0.02)",
+      );
+    });
     it('ranks all 10k light candidates and hydrates only the best 500', async () => {
       const candidates = Array.from({ length: 10_000 }, (_, index) => ({
         id: `u-${String(index).padStart(5, '0')}`,
@@ -322,7 +395,7 @@ describe('DiscoveryService', () => {
       const points = asPoints(response.points);
       expect(points).toHaveLength(500);
       expect(points.some((point) => point.id === top.id)).toBe(true);
-      expect(query).toHaveBeenCalledTimes(2);
+      expect(query).toHaveBeenCalledTimes(3);
       const [candidateSql] = query.mock.calls[0] as [string, unknown[]];
       const [hydrateSql, hydrateParams] = query.mock.calls[1] as [string, unknown[]];
       expect(candidateSql).not.toContain('LIMIT');
@@ -451,7 +524,7 @@ describe('DiscoveryService', () => {
         const result = await call({ rankBy: 'relevance' });
         expect(result.points).toHaveLength(1);
         expect(result.points[0]).toMatchObject({ kind: 'user', id });
-        expect(query).toHaveBeenCalledTimes(2);
+        expect(query).toHaveBeenCalledTimes(3);
         const [sqlRank, rankParams] = query.mock.calls[0] as [string, unknown[]];
         expect(sqlRank).toContain('WITH candidates AS MATERIALIZED');
         expect(sqlRank).toContain("visibility = 'public'");

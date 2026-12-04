@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import axios from 'axios';
 
 import {
@@ -33,6 +33,9 @@ import { mapDiscoveryRankStore } from '@/features/map/mapDiscoveryRank.store';
 import { marketplaceKindMapFilterStore } from '@/features/map/marketplaceKindMapFilter.store';
 import { useSocket } from '@/realtime/useSocket';
 import { extractMessage } from '@/utils/extractMessage';
+
+// Process-wide counter prevents a remounted hook from reusing a generation.
+let nextViewportGeneration = 0;
 
 interface UseDiscoveryArgs {
   zoom: number;
@@ -130,6 +133,7 @@ export function useDiscovery({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [budgetRetryTick, setBudgetRetryTick] = useState(0);
+  const [subscriptionEpoch, setSubscriptionEpoch] = useState(0);
 
   useEffect(() => {
     mapDiscoveryRankStore.set(rankBy);
@@ -141,6 +145,8 @@ export function useDiscovery({
 
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const activeViewportGeneration = useRef<string | null>(null);
+  const acknowledgedViewportGeneration = useRef<string | null>(null);
   const lastFetchKey = useRef<string>('');
   const prevHashRef = useRef<string | null>(null);
   // This remains the exact HTTP snapshot baseline associated with prevHashRef.
@@ -276,7 +282,7 @@ export function useDiscovery({
           { signal: ctrl.signal },
         );
 
-        if (ctrl.signal.aborted) return;
+        if (ctrl.signal.aborted || abortRef.current !== ctrl) return;
 
         prevHashRef.current = res.viewportHash;
         const httpPoints = res.diff
@@ -294,23 +300,26 @@ export function useDiscovery({
         setData({ ...res, points: reconciledPoints, diff: null });
         mutationLogRef.current.reset();
       } catch (err) {
-        if (axios.isCancel(err) || ctrl.signal.aborted) return;
+        if (axios.isCancel(err) || ctrl.signal.aborted || abortRef.current !== ctrl) return;
         setError(extractMessage(err, 'Discovery failed'));
       } finally {
-        if (!ctrl.signal.aborted) setLoading(false);
+        if (!ctrl.signal.aborted && abortRef.current === ctrl) setLoading(false);
         if (abortRef.current === ctrl) abortRef.current = null;
       }
     },
     [dispatch],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (budgetTimerRef.current) clearTimeout(budgetTimerRef.current);
     budgetTimerRef.current = null;
     if (!enabled || !viewport) {
       if (debounceTimer.current) clearTimeout(debounceTimer.current);
       abortRef.current?.abort();
       abortRef.current = null;
+      lastFetchKey.current = '';
+      prevHashRef.current = null;
+      cachedPointsRef.current = [];
       mutationLogRef.current.reset();
       return;
     }
@@ -364,7 +373,9 @@ export function useDiscovery({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    activeViewportGeneration.current = null;
+    acknowledgedViewportGeneration.current = null;
     if (
       !enabled ||
       viewport == null ||
@@ -375,7 +386,10 @@ export function useDiscovery({
       return;
     }
 
+    const generation = String(++nextViewportGeneration);
+    activeViewportGeneration.current = generation;
     const payload: MarketplaceDiscoverySubscriptionPayload = {
+      clientGeneration: generation,
       viewport,
       zoom,
       ...(kinds ? { kinds } : {}),
@@ -390,9 +404,15 @@ export function useDiscovery({
     // The extended shared payload is structurally compatible with the legacy
     // socket event type; the server DTO owns validation/whitelisting of the new
     // marketplaceKind field. Re-runs on reconnect because `connected` changes.
-    socket.emit('discovery:subscribe', payload, () => undefined);
+    socket.emit('discovery:subscribe', payload, (ack) => {
+      if (activeViewportGeneration.current !== generation) return;
+      if (ack.ok && socket.connected) acknowledgedViewportGeneration.current = generation;
+      else activeViewportGeneration.current = null;
+    });
 
     return () => {
+      if (activeViewportGeneration.current === generation) activeViewportGeneration.current = null;
+      if (acknowledgedViewportGeneration.current === generation) acknowledgedViewportGeneration.current = null;
       if (socket.connected) {
         socket.emit('discovery:unsubscribe', () => undefined);
       }
@@ -410,9 +430,11 @@ export function useDiscovery({
     topic,
     viewport,
     zoom,
+    subscriptionEpoch,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const generation = activeViewportGeneration.current;
     // Clusters remain HTTP-authoritative. Topic and dating filters cannot be
     // reconstructed safely from the sanitized realtime point alone, so those
     // modes intentionally keep HTTP discovery as their only source for now.
@@ -420,6 +442,7 @@ export function useDiscovery({
       !enabled ||
       viewport == null ||
       !isEntityZoom(zoom) ||
+      generation === null ||
       (topic != null && topic.trim() !== '') ||
       datingOnly
     ) {
@@ -446,21 +469,44 @@ export function useDiscovery({
       }
     };
 
-    const unsubscribeEnter = on('discovery:entity:enter', ({ point }) => {
-      applyRealtimePoint(point);
+    const isCurrent = (received: string | undefined) =>
+      received === generation && activeViewportGeneration.current === generation
+      && acknowledgedViewportGeneration.current === generation;
+    const unsubscribeEnter = on('discovery:entity:enter', ({ point, clientGeneration }) => {
+      if (isCurrent(clientGeneration)) applyRealtimePoint(point);
     });
-    const unsubscribeUpdate = on('discovery:entity:update', ({ point }) => {
-      applyRealtimePoint(point);
+    const unsubscribeUpdate = on('discovery:entity:update', ({ point, clientGeneration }) => {
+      if (isCurrent(clientGeneration)) applyRealtimePoint(point);
     });
-    const unsubscribeLeave = on('discovery:entity:leave', ({ key }) => {
+    const unsubscribeLeave = on('discovery:entity:leave', ({ key, clientGeneration }) => {
+      if (!isCurrent(clientGeneration)) return;
       mutationLogRef.current.recordRemove(key);
       dispatch(removePoint(key));
+    });
+
+    const unsubscribeInvalidation = on('discovery:invalidate', ({ clientGeneration }) => {
+      if (!isCurrent(clientGeneration)) return;
+      // Fence the current generation immediately; old queued packets cannot
+      // repopulate the map while the fresh authorized request is pending.
+      activeViewportGeneration.current = null;
+      acknowledgedViewportGeneration.current = null;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      lastFetchKey.current = '';
+      prevHashRef.current = null;
+      cachedPointsRef.current = [];
+      mutationLogRef.current.reset();
+      dispatch(setPoints([]));
+      setData(null);
+      setSubscriptionEpoch(epoch => epoch + 1);
+      setBudgetRetryTick(tick => tick + 1);
     });
 
     return () => {
       unsubscribeEnter();
       unsubscribeUpdate();
       unsubscribeLeave();
+      unsubscribeInvalidation();
     };
   }, [
     enabled,
@@ -472,6 +518,10 @@ export function useDiscovery({
     marketplaceKind,
     friendsOnly,
     datingOnly,
+    connected,
+    socket,
+    rankBy,
+    subscriptionEpoch,
     on,
     dispatch,
   ]);

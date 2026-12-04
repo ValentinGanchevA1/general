@@ -286,9 +286,18 @@
     {
       "filename": "0076_child_safety_report_reason.sql",
       "gitBlob": "e6618f99d54e5f15e5af7f63f112448c3a7a2b5d"
+    },
+    {
+      "filename": "0077_account_cleanup_outbox.sql",
+      "gitBlob": "a9163f2746ada5664663c5a6939e4d1efd53031f"
     }
   ],
   "relations": [
+    {
+      "relation": "account_cleanup_outbox",
+      "baseline": [],
+      "additions": []
+    },
     {
       "relation": "alerts",
       "baseline": [
@@ -917,6 +926,209 @@
         "place_id",
         "created_at",
         "expires_at"
+      ]
+    },
+    "refresh_tokens": {
+      "SELECT": [
+        "id",
+        "user_id",
+        "token_hash",
+        "family",
+        "expires_at",
+        "revoked_at",
+        "auth_version"
+      ],
+      "INSERT": [
+        "user_id",
+        "token_hash",
+        "family",
+        "expires_at",
+        "auth_version"
+      ],
+      "UPDATE": [
+        "revoked_at"
+      ]
+    },
+    "user_id_verifications": {
+      "SELECT": [
+        "id",
+        "user_id",
+        "status",
+        "selfie_url",
+        "id_front_url",
+        "id_back_url",
+        "created_at",
+        "reviewed_by",
+        "reviewed_at",
+        "rejection_reason",
+        "face_similarity",
+        "selfie_face_count",
+        "id_front_face_count",
+        "selfie_face_confidence",
+        "id_front_face_confidence",
+        "rekognition_status",
+        "rekognition_error",
+        "rekognition_at"
+      ],
+      "INSERT": [
+        "user_id",
+        "selfie_url",
+        "id_front_url",
+        "id_back_url",
+        "status",
+        "face_similarity",
+        "selfie_face_count",
+        "id_front_face_count",
+        "selfie_face_confidence",
+        "id_front_face_confidence",
+        "rekognition_status",
+        "rekognition_error",
+        "rekognition_at"
+      ],
+      "UPDATE": [
+        "status",
+        "reviewed_by",
+        "reviewed_at",
+        "rejection_reason"
+      ]
+    },
+    "content_abuse_reports": {
+      "SELECT": [
+        "id",
+        "reporter_id",
+        "target_type",
+        "target_id",
+        "reason",
+        "status",
+        "created_at",
+        "reviewed_at"
+      ],
+      "INSERT": [
+        "reporter_id",
+        "target_type",
+        "target_id",
+        "reason"
+      ],
+      "UPDATE": [
+        "reason",
+        "status",
+        "reviewed_by",
+        "reviewed_at",
+        "review_note"
+      ]
+    },
+    "users": {
+      "SELECT": [
+        "auth_version",
+        "avatar_url",
+        "bio",
+        "cover_url",
+        "created_at",
+        "date_of_birth",
+        "deleted_at",
+        "display_name",
+        "email",
+        "email_verified_at",
+        "friends_see_online_status",
+        "gender",
+        "gender_self_describe",
+        "goals",
+        "google_id",
+        "hometown_city",
+        "hometown_country",
+        "id",
+        "id_verification_status",
+        "id_verified_at",
+        "interests",
+        "location",
+        "location_h3_r10",
+        "location_h3_r4",
+        "location_h3_r5",
+        "location_h3_r6",
+        "location_h3_r7",
+        "location_h3_r8",
+        "location_h3_r9",
+        "nationality",
+        "occupation",
+        "open_to_dating",
+        "orientation_self_describe",
+        "password_hash",
+        "phone",
+        "phone_verified_at",
+        "seeking_genders",
+        "sexual_orientation",
+        "show_age",
+        "show_gender",
+        "show_hometown",
+        "show_nationality",
+        "show_occupation",
+        "show_orientation",
+        "story_suspended_until",
+        "stripe_customer_id",
+        "subscription_tier",
+        "updated_at",
+        "verification_level",
+        "visibility"
+      ],
+      "INSERT": [
+        "email",
+        "password_hash",
+        "display_name",
+        "visibility",
+        "date_of_birth",
+        "avatar_url",
+        "google_id",
+        "verification_level",
+        "email_verified_at"
+      ],
+      "UPDATE": [
+        "display_name",
+        "bio",
+        "occupation",
+        "show_occupation",
+        "avatar_url",
+        "cover_url",
+        "visibility",
+        "goals",
+        "interests",
+        "date_of_birth",
+        "hometown_city",
+        "hometown_country",
+        "show_age",
+        "show_hometown",
+        "gender",
+        "gender_self_describe",
+        "sexual_orientation",
+        "orientation_self_describe",
+        "nationality",
+        "show_gender",
+        "show_orientation",
+        "show_nationality",
+        "open_to_dating",
+        "seeking_genders",
+        "friends_see_online_status",
+        "updated_at",
+        "google_id",
+        "verification_level",
+        "email_verified_at",
+        "phone",
+        "phone_verified_at",
+        "password_hash",
+        "auth_version",
+        "location",
+        "location_h3_r4",
+        "location_h3_r5",
+        "location_h3_r6",
+        "location_h3_r7",
+        "location_h3_r8",
+        "location_h3_r9",
+        "location_h3_r10",
+        "id_verification_status",
+        "id_verified_at",
+        "stripe_customer_id",
+        "stripe_subscription_id",
+        "subscription_tier",
+        "story_suspended_until"
       ]
     }
   },

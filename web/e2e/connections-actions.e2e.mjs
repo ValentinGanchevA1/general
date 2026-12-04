@@ -65,6 +65,11 @@ const state = {
   joinedConversation: null,
   sentBodies: [],
   handshakeTokens: [],
+  peerOnline: true,
+  conversationReads: 0,
+  presenceLabel: 'Initial peer message',
+  holdNextConversation: false,
+  heldConversation: null,
 };
 
 const backendRequire = createRequire(new URL('../../apps/backend/package.json', import.meta.url));
@@ -218,12 +223,126 @@ try {
     'ack + chat:message duplicate rendered the outgoing message twice',
   );
 
+  // Model a missed Redis invalidation: the authenticated browser socket remains
+  // connected, but the server's next REST authorization hides the peer's status.
+  const onlineDot = () => evaluate(runtime.cdp, tab, "document.querySelector('.conversation-row .online-dot') !== null");
+  await waitFor(onlineDot, 3_000, 'initial authorized presence');
+  const handshakes = state.handshakeTokens.length;
+  const reads = state.conversationReads;
+  state.peerOnline = null;
+  state.presenceLabel = 'Privacy reconciled by REST';
+  // Intentionally do not emit any invalidation or disconnect the socket.
+  await waitFor(async () =>
+    state.conversationReads > reads && await evaluate(runtime.cdp, tab,
+      "document.querySelector('.conversation-row')?.textContent.includes('Privacy reconciled by REST') === true && document.querySelector('.conversation-row .online-dot') === null"),
+    38_000, 'periodic cache reconciliation after lost hint');
+  assert(state.handshakeTokens.length === handshakes, 'unexpected realtime reconnect during lost hint scenario');
+  assert(socketServer.of('/realtime').sockets.size === 1, 'fixture realtime socket was not retained');
+
+  // A stale legacy boolean is not authorization. Observe actual DOM mutations
+  // until the follow-up REST request has rendered its latest hidden status.
+  await evaluate(runtime.cdp, tab, `(() => {
+    window.__presenceResurrections = 0;
+    window.__presenceObserver = new MutationObserver(() => {
+      if (document.querySelector('.conversation-row .online-dot')) window.__presenceResurrections++;
+    });
+    window.__presenceObserver.observe(document.getElementById('app'), { childList: true, subtree: true });
+  })()`);
+  state.presenceLabel = 'Privacy reconciled after stale event';
+  socketServer.of('/realtime').emit('friend:presence', { userId: PEER_ID, online: true });
+  await waitFor(async () => await evaluate(runtime.cdp, tab,
+    "document.querySelector('.conversation-row')?.textContent.includes('Privacy reconciled after stale event') === true"),
+    4_000, 'legacy hint triggers authorized REST reconciliation');
+  assert(!await onlineDot(), 'stale legacy event restored hidden presence');
+  assert(await evaluate(runtime.cdp, tab, 'window.__presenceResurrections === 0'), 'hidden presence appeared during a DOM update');
+  await evaluate(runtime.cdp, tab, 'window.__presenceObserver.disconnect()');
+
+  // A new authorized REST response can reveal presence again.
+  state.peerOnline = true;
+  socketServer.of('/realtime').emit('friend:presence:invalidated');
+  await waitFor(onlineDot, 4_000, 'fresh authorized presence after neutral hint');
+  console.log('PASS: browser presence cache reconciles a missed hint, rejects stale boolean and accepts fresh REST authorization.');
+
+  const rowHasLabel = label => evaluate(runtime.cdp, tab,
+    `document.querySelector('.conversation-row')?.textContent.includes(${JSON.stringify(label)}) === true`);
+  const refresh = () => evaluate(runtime.cdp, tab, "document.querySelector('#refresh')?.click()");
+  const releaseHeld = () => {
+    const reply = state.heldConversation;
+    state.heldConversation = null;
+    reply?.();
+  };
+  // Hold a real HTTP response. Advance the wall clock in the page to model
+  // elapsed time without waiting for (or relying on) the scheduled expiry timer.
+  state.presenceLabel = 'Held old authorized response';
+  state.holdNextConversation = true;
+  await refresh();
+  await waitFor(() => state.heldConversation !== null, 3_000, 'held authorized HTTP snapshot');
+  try {
+    await evaluate(runtime.cdp, tab, `(() => {
+      window.__originalPresenceNow = Date.now;
+      Date.now = () => window.__originalPresenceNow() + 31_000;
+      document.querySelector('#theme')?.click();
+    })()`);
+    assert(!await onlineDot(), 'render revived an expired lease before timers ran');
+    await evaluate(runtime.cdp, tab, `(() => {
+      window.__presenceResurrections = 0;
+      window.__presenceObserver = new MutationObserver(() => {
+        if (document.querySelector('.conversation-row .online-dot')) window.__presenceResurrections++;
+      });
+      window.__presenceObserver.observe(document.getElementById('app'), { childList: true, subtree: true });
+    })()`);
+    state.peerOnline = null;
+    releaseHeld();
+    await waitFor(() => rowHasLabel('Held old authorized response'), 4_000, 'over-age HTTP result consumed without granting presence');
+    assert(!await onlineDot(), 'over-age HTTP result restored online status');
+    assert(await evaluate(runtime.cdp, tab, 'window.__presenceResurrections === 0'), 'over-age result briefly displayed online');
+  } finally {
+    releaseHeld();
+    await evaluate(runtime.cdp, tab, `(() => {
+      if (window.__originalPresenceNow) Date.now = window.__originalPresenceNow;
+      window.__presenceObserver?.disconnect();
+    })()`);
+  }
+
+  state.peerOnline = true;
+  state.presenceLabel = 'Fresh grant before resume';
+  await refresh();
+  await waitFor(async () => await rowHasLabel('Fresh grant before resume') && await onlineDot(), 4_000, 'fresh lease before resume');
+
+  // Synthetic pageshow exercises the real resume handler. Start with a stale
+  // request already in flight; hold it while a new authorized request completes.
+  state.presenceLabel = 'Pre-resume stale grant';
+  state.holdNextConversation = true;
+  await refresh();
+  await waitFor(() => state.heldConversation !== null, 3_000, 'pre-resume pending request');
+  try {
+    state.peerOnline = null;
+    state.presenceLabel = 'Hidden after resume';
+    const resumeReads = state.conversationReads;
+    assert(await evaluate(runtime.cdp, tab, "document.visibilityState === 'visible'"), 'resume fixture is not visible');
+    const cleared = await evaluate(runtime.cdp, tab, `(() => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      return document.querySelector('.conversation-row .online-dot') === null;
+    })()`);
+    assert(cleared, 'resume did not synchronously clear cached presence');
+    await waitFor(() => state.conversationReads > resumeReads, 4_000, 'fresh resume HTTP request');
+    await waitFor(() => rowHasLabel('Hidden after resume'), 4_000, 'fresh resume response');
+    releaseHeld();
+    await delay(250);
+    assert(await rowHasLabel('Hidden after resume'), 'stale response overwrote resume result');
+    assert(!await onlineDot(), 'pre-resume stale grant restored presence');
+  } finally {
+    releaseHeld();
+  }
+  console.log('PASS: browser render expiry, over-age HTTP and synthetic pageshow request fencing.');
   console.log('NEXUS Connections E2E passed: friend accept, wave-back, history/read, room join, chat send, event dedupe and peer receive.');
 } catch (error) {
   const chromeErrors = runtime.errors();
   if (chromeErrors) console.error(chromeErrors);
   throw error;
 } finally {
+  state.heldConversation?.();
+  state.heldConversation = null;
   await cleanupChrome(runtime);
   await new Promise((resolve) => socketServer.close(resolve));
 }
@@ -294,7 +413,14 @@ async function handleRequest(request, response) {
     return;
   }
   if (request.method === 'GET' && parsed.pathname === '/api/v1/conversations') {
-    sendJson(response, 200, [conversationSummary()]);
+    state.conversationReads += 1;
+    const snapshot = [conversationSummary()];
+    if (state.holdNextConversation) {
+      state.holdNextConversation = false;
+      state.heldConversation = () => { if (!response.destroyed) sendJson(response, 200, snapshot); };
+      return;
+    }
+    sendJson(response, 200, snapshot);
     return;
   }
   if (request.method === 'POST' && parsed.pathname === `/api/v1/friends/requests/${REQUEST_ID}/accept`) {
@@ -341,11 +467,11 @@ function conversationSummary() {
       { id: PEER_ID, displayName: 'Peer Friend', avatarUrl: null },
     ],
     lastMessageAt: new Date(Date.now() - 60_000).toISOString(),
-    lastMessage: { senderId: PEER_ID, body: 'Initial peer message' },
+    lastMessage: { senderId: PEER_ID, body: state.presenceLabel },
     status: 'accepted',
     initiatedBy: PEER_ID,
     isFriend: true,
-    peerOnline: true,
+    peerOnline: state.peerOnline,
     unreadCount: 1,
   };
 }

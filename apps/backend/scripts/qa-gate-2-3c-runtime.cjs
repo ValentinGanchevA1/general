@@ -22,7 +22,7 @@ function verifyMigrationBytes() {
   assert.equal(review.status, 'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION');
   const dir = join(__dirname, '..', 'migrations');
   const names = readdirSync(dir).filter((name) => name.endsWith('.sql')).sort(compareAscii);
-  assert.equal(names.length, 71);
+  assert.equal(names.length, 72);
   assert.deepEqual(names, review.migrations.map((entry) => entry.filename).sort(compareAscii));
   // Pin exact worktree SQL bytes with the independently verified SHA-256
   // manifest. Git blob IDs remain historical metadata, not security hashes.
@@ -31,10 +31,12 @@ function verifyMigrationBytes() {
     const bytes = readFileSync(join(dir, filename));
     return createHash('sha256').update(bytes).digest('hex') + '  ' + filename + '\n';
   });
-  const digest = createHash('sha256').update(entries.join('')).digest('hex');
+  const digest = createHash('sha256').update(entries.slice(0,71).join('')).digest('hex');
+  assert.equal(names[71], '0077_account_cleanup_outbox.sql');
   assert.equal(digest, 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1', 'Migration bytes differ from reviewed manifest');
-  assert.equal(review.relations.length, 61);
-  assert.equal(new Set(review.relations.map((r) => r.relation)).size, 61);
+  assert.equal(createHash('sha256').update(entries.join('')).digest('hex'), '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a', 'Full C2 migration manifest mismatch');
+  assert.equal(review.relations.length, 62);
+  assert.equal(new Set(review.relations.map((r) => r.relation)).size, 62);
 }
 
 async function identity(client, expected) {
@@ -69,6 +71,12 @@ async function applyManifest(owner) {
     const rel = relationSql(r.relation);
     // Reset only the enumerated fixture objects; no global/remote grant.
     await owner.query('REVOKE ALL ON ' + rel + ' FROM ' + role);
+    const {rows: attributes} = await owner.query(
+      'SELECT attname FROM pg_attribute WHERE attrelid=$1::regclass AND attnum>0 AND NOT attisdropped',
+      ['public.' + r.relation],
+    );
+    const columnNames = attributes.map(a => quote(a.attname)).join(', ');
+    if (columnNames) await owner.query('REVOKE ALL (' + columnNames + ') ON ' + rel + ' FROM ' + role);
     for (const op of [...r.baseline, ...r.additions]) {
       assert.ok(permitted.includes(op));
       const cols = review.columnOverrides[r.relation]?.[op];
@@ -269,19 +277,38 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   assert.equal((await runtime.query('SHOW search_path')).rows[0].search_path,'pg_catalog, public, extensions');
   await applyManifest(owner);
   const columns=await verifyCatalog(owner);
+  const deniedStatements = [
+    'SELECT filename FROM public.schema_migrations',
+    'UPDATE public.schema_migrations SET filename=filename WHERE false',
+    'DELETE FROM public.users WHERE false','DELETE FROM public.conversations WHERE false',
+    'SELECT stripe_subscription_id FROM public.users',
+    'UPDATE public.users SET id=id WHERE false',
+    'UPDATE public.users SET email=email WHERE false',
+    'UPDATE public.users SET deleted_at=NOW() WHERE false',
+    'INSERT INTO public.users(id) VALUES(gen_random_uuid())',
+    'SELECT updated_at FROM public.user_id_verifications',
+    'UPDATE public.user_id_verifications SET selfie_url=selfie_url WHERE false',
+    'UPDATE public.user_id_verifications SET face_similarity=0 WHERE false',
+    'INSERT INTO public.user_id_verifications(id) VALUES(gen_random_uuid())',
+    'INSERT INTO public.user_id_verifications(reviewed_by) VALUES(NULL)',
+    'SELECT review_note FROM public.content_abuse_reports',
+    'UPDATE public.content_abuse_reports SET reporter_id=reporter_id WHERE false',
+    'UPDATE public.content_abuse_reports SET target_id=target_id WHERE false',
+    'INSERT INTO public.content_abuse_reports(status) VALUES(\'reviewed\')',
+    'SELECT created_at FROM public.refresh_tokens',
+    'UPDATE public.refresh_tokens SET token_hash=token_hash WHERE false',
+    'UPDATE public.refresh_tokens SET auth_version=0 WHERE false',
+    'INSERT INTO public.refresh_tokens(id) VALUES(gen_random_uuid())',
+    'CREATE TABLE public.qa_forbidden_probe(id integer)','CREATE TABLE extensions.qa_forbidden_probe(id integer)',
+    'CREATE TEMP TABLE qa_forbidden_probe(id integer)','TRUNCATE public.messages',
+    'ALTER TABLE public.users ADD COLUMN qa_forbidden integer',
+    'SET ROLE nexus_staging_migrator','SET ROLE nexa_qa',
+    'SELECT id FROM auth.users','SELECT id FROM storage.objects','SELECT id FROM vault.secrets',
+    "SELECT setval('public.analytics_events_id_seq', 1)",
+    'SELECT public.g88_slugify(null::text) FROM public.schema_migrations'
+  ];
   await transaction(runtime,async()=>{
-    for(const sql of [
-      'SELECT filename FROM public.schema_migrations',
-      'UPDATE public.schema_migrations SET filename=filename WHERE false',
-      'DELETE FROM public.users WHERE false','DELETE FROM public.conversations WHERE false',
-      'CREATE TABLE public.qa_forbidden_probe(id integer)','CREATE TABLE extensions.qa_forbidden_probe(id integer)',
-      'CREATE TEMP TABLE qa_forbidden_probe(id integer)','TRUNCATE public.messages',
-      'ALTER TABLE public.users ADD COLUMN qa_forbidden integer',
-      'SET ROLE nexus_staging_migrator','SET ROLE nexa_qa',
-      'SELECT id FROM auth.users','SELECT id FROM storage.objects','SELECT id FROM vault.secrets',
-      "SELECT setval('public.analytics_events_id_seq', 1)",
-      'SELECT public.g88_slugify(null::text) FROM public.schema_migrations'
-    ]) await expectedFailure(runtime,sql,'42501');
+    for(const sql of deniedStatements) await expectedFailure(runtime,sql,'42501');
     assert.equal((await runtime.query("SELECT public.g88_slugify('QA Test') AS slug")).rows[0].slug,'qa-test');
   });
   const domainChecks=await exerciseDomain(runtime);
@@ -293,9 +320,9 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   assert.ok(worlds.WORLD_IDS.filter(x=>x!=='nexus').every(x=>worlds.WORLD_DEFINITIONS[x].status==='preview'));
   assert.ok(worlds.WORLD_IDS.every(x=>!worlds.isWorldEnabled(x,{manyWorldsEnabled:false,enabledWorlds:[x]})));
   process.stdout.write(JSON.stringify({
-    gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:71,
-    relationAclChecks:61,columnPrivilegeChecks:columns, applicationTriggers:4,
-    sequenceUsageVerified:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:16,
+    gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:72,
+    relationAclChecks:62,columnPrivilegeChecks:columns, applicationTriggers:4,
+    sequenceUsageVerified:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:deniedStatements.length,
     analyticsQueueCascade:true, accountDeletionWaveFkBlockerReproduced:true,
     accountDeletionFixtureCascade:true, worldRegistryCount:10,
     disposition:'DISPOSABLE_SQL_REHEARSAL_ONLY_NO_REMOTE_AUTHORIZATION',

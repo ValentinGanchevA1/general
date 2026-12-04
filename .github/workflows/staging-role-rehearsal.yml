@@ -3,12 +3,34 @@ name: Staging Role Disposable Rehearsal
 on:
   pull_request:
     paths:
+      - 'apps/mobile/src/features/friends/**'
+      - 'apps/mobile/src/screens/FriendsListScreen.tsx'
+      - 'apps/mobile/src/store/index.ts'
+      - 'apps/admin/e2e/**'
+      - 'apps/admin/src/features/verification/**'
+      - 'apps/admin/src/lib/api-client.ts'
+      - 'apps/admin/src/lib/auth-storage.ts'
+      - 'apps/admin/package.json'
+      - 'apps/admin/tsconfig.json'
+      - 'web/e2e/chrome-cdp.mjs'
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
+      - 'apps/backend/scripts/qa-staging-outbox-upgrade.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
+      - 'apps/backend/scripts/qa-socket-sigterm.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-acl-expansion.cjs'
       - 'apps/backend/scripts/staging-migration-manifest.cjs'
+      - 'apps/backend/scripts/staging-logical-archive*'
+      - 'packages/shared/src/api.ts'
+      - 'packages/shared/src/events.ts'
+      - 'apps/backend/src/realtime/ws-jwt.guard.ts'
+      - 'apps/backend/src/realtime/ws-jwt.guard.spec.ts'
+      - 'apps/backend/src/realtime/realtime-age-handshake.spec.ts'
+      - 'apps/backend/src/realtime/realtime-adult-revocation.spec.ts'
+      - 'apps/backend/src/realtime/realtime-session-revocation.spec.ts'
       - 'apps/backend/src/realtime/socket-io-wire-test-client.ts'
       - 'apps/backend/src/realtime/realtime.gateway.socket-integration.spec.ts'
+      - 'apps/backend/src/realtime/realtime.gateway.ts'
+      - 'apps/backend/src/realtime/redis-io.adapter.ts'
       - 'apps/backend/src/qa-gate-2-3d.integration.spec.ts'
       - 'apps/backend/scripts/qa-staging-runtime-matrix.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-extension.cjs'
@@ -30,6 +52,10 @@ on:
       - 'apps/backend/scripts/qa-empty-db-bootstrap.cjs'
       - 'apps/backend/scripts/migrate.js'
       - 'apps/backend/migrations/**'
+      - 'apps/backend/scripts/validate-security-lcov*'
+      - 'apps/backend/jest.config.js'
+      - 'pnpm-lock.yaml'
+      - 'packages/shared/**'
       - '.github/workflows/staging-role-rehearsal.yml'
 
 permissions:
@@ -87,16 +113,70 @@ jobs:
               entries.append({'filename':name.decode(),'gitBlob':blob,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()})
           entries.sort(key=lambda item:item['filename'])
           digest = hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries).encode()).hexdigest()
-          assert len(entries) == 71 and manifest['files'] == entries
+          assert len(entries) == 72 and manifest['files'] == entries
+          assert entries[-1]['filename'] == '0077_account_cleanup_outbox.sql'
+          assert entries[-1]['gitBlob'] == 'a9163f2746ada5664663c5a6939e4d1efd53031f'
+          assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:-1]).encode()).hexdigest() == 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1'
           assert manifest['commit'] == git('rev-parse','HEAD').decode().strip()
-          assert manifest['manifestSha256'] == digest
+          assert manifest['manifestSha256'] == digest == '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a'
           print(json.dumps({'independentManifestVerified':True,'commit':manifest['commit'],'migrationCount':len(entries),'manifestSha256':digest}))
           PY
+      - name: Test staging archive capture guards
+        run: NEXUS_ARCHIVE_TEST_MANIFEST="$RUNNER_TEMP/staging-manifest.json" node --test apps/backend/scripts/staging-logical-archive.test.cjs
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build shared contracts
         run: pnpm --filter @g88/shared build
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
+        env:
+          NEXUS_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: node apps/backend/scripts/qa-staging-role-rehearsal.cjs
-      - name: Run original realtime socket integration suite
-        run: pnpm --filter @g88/backend exec jest --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.gateway.socket-integration.spec.ts
+      - name: Run standalone and Redis-backed realtime socket regressions
+        env:
+          NEXUS_DISPOSABLE_SOCKET_REHEARSAL: '1'
+        run: pnpm --filter @g88/backend exec jest --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.gateway.socket-integration.spec.ts src/modules/id-verification/gateways/id-verification.gateway.socket-integration.spec.ts
+      - name: Friends presence unit and concurrent PostgreSQL regressions
+        env:
+          NEXUS_DISPOSABLE_FRIENDS_PRESENCE: '1'
+        run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/friends/friends.service.spec.ts src/modules/friends/friends-presence.integration.spec.ts src/modules/chat/chat.service.spec.ts src/modules/chat/chat-realtime-access.service.spec.ts src/modules/discovery/discovery-entity-resolver.service.spec.ts src/modules/discovery/discovery.service.spec.ts src/modules/discovery/discovery-privacy.integration.spec.ts src/modules/discovery/discovery-pin-privacy.spec.ts src/realtime/discovery-realtime.publisher.spec.ts src/realtime/discovery-realtime.publisher.concurrency.spec.ts
+      - name: Run recent authentication and deletion unit regressions
+        run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/recent-auth.spec.ts src/modules/auth/jwt.strategy.spec.ts src/modules/auth/password-reset.service.spec.ts src/modules/auth/session-revocation-notifier.spec.ts src/modules/users/users.service.spec.ts src/realtime/ws-jwt.guard.spec.ts src/realtime/realtime-age-handshake.spec.ts src/realtime/realtime-adult-revocation.spec.ts src/realtime/realtime-session-revocation.spec.ts src/modules/id-verification/gateways/id-verification.gateway.spec.ts
+
+      - name: Mobile friend presence cache regression
+        run: pnpm --filter @g88/mobile exec jest --ci --runInBand --runTestsByPath src/features/friends/friendsSlice.spec.ts src/features/discovery/useDiscovery.spec.tsx
+      - name: Admin browser refresh lifecycle regression (loopback fixture)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: node apps/admin/e2e/verification-socket.e2e.mjs
+
+  security-coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @g88/shared build
+      - name: Test coverage validator
+        run: node --test apps/backend/scripts/validate-security-lcov.test.cjs
+      - name: Collect targeted security unit coverage
+        run: |
+          pnpm --filter @g88/backend exec jest --ci --runInBand --coverage --coverageReporters=lcovonly --coverageReporters=json-summary --coverageDirectory=coverage/security --collectCoverageFrom=src/modules/auth/access-token-epoch.ts --collectCoverageFrom=src/modules/auth/recent-auth.ts --collectCoverageFrom=src/modules/auth/jwt.strategy.ts --collectCoverageFrom=src/modules/auth/password-reset.service.ts --collectCoverageFrom=src/modules/auth/session-revocation-notifier.ts --collectCoverageFrom=src/modules/users/users.service.ts --collectCoverageFrom=src/realtime/ws-jwt.guard.ts --collectCoverageFrom=src/realtime/realtime.gateway.ts --collectCoverageFrom=src/modules/id-verification/gateways/id-verification.gateway.ts --runTestsByPath src/modules/auth/recent-auth.spec.ts src/modules/auth/jwt.strategy.spec.ts src/modules/auth/password-reset.service.spec.ts src/modules/auth/session-revocation-notifier.spec.ts src/modules/users/users.service.spec.ts src/realtime/ws-jwt.guard.spec.ts src/realtime/realtime-age-handshake.spec.ts src/realtime/realtime-adult-revocation.spec.ts src/realtime/realtime-session-revocation.spec.ts src/modules/id-verification/gateways/id-verification.gateway.spec.ts
+      - name: Validate and normalize LCOV for repository-relative paths
+        run: node apps/backend/scripts/validate-security-lcov.cjs
+      - name: Upload validated security coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: backend-security-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            apps/backend/coverage/security/lcov.info
+            apps/backend/coverage/security/coverage-summary.json
+            apps/backend/coverage/security/evidence.json
+          if-no-files-found: error
+          retention-days: 14

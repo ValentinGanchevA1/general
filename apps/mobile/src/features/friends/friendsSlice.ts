@@ -1,13 +1,14 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
-import type {
-  FriendCard,
-  FriendPendingCount,
-  FriendRequestCard,
-  FriendRequestsPage,
-  FriendsPage,
+import {
+  remainingPresenceLease,
+  type PresenceClock,
+  type FriendCard,
+  type FriendPendingCount,
+  type FriendRequestCard,
+  type FriendRequestsPage,
+  type FriendsPage,
 } from '@g88/shared';
-
 import { deleteJson, getJson, postJson } from '@/api/client';
 import { logout } from '@/features/auth/authSlice';
 import { extractMessage } from '@/utils/extractMessage';
@@ -20,6 +21,9 @@ interface ListState<T> {
   loading: boolean;
   loadingMore: boolean;
   error: string | null;
+  requestId: string | null;
+  requestPresenceGeneration: number;
+  presenceLease: PresenceClock | null;
 }
 
 interface FriendsState {
@@ -29,12 +33,13 @@ interface FriendsState {
   requests: ListState<FriendRequestCard>;
   /** Incoming pending friend-request count (badge). */
   pendingCount: number;
+  presenceGeneration: number;
   /** In-flight accept/decline/unfriend ids for row spinners. */
   pendingActionIds: string[];
 }
 
 function emptyList<T>(): ListState<T> {
-  return { items: [], nextCursor: null, loading: false, loadingMore: false, error: null };
+  return { items: [], nextCursor: null, loading: false, loadingMore: false, error: null, requestId: null, requestPresenceGeneration: 0, presenceLease: null };
 }
 
 const initialState: FriendsState = {
@@ -43,6 +48,7 @@ const initialState: FriendsState = {
   followers: emptyList(),
   requests: emptyList(),
   pendingCount: 0,
+  presenceGeneration: 0,
   pendingActionIds: [],
 };
 
@@ -52,20 +58,26 @@ function pathForTab(tab: Exclude<FriendsTab, 'requests'>): string {
   return '/friends/followers';
 }
 
+export function friendPresenceClock(): PresenceClock {
+  return { wall: Date.now(), monotonic: performance.now() };
+}
+
 export const fetchFriendsTab = createAsyncThunk(
   'friends/fetchTab',
   async (
     args: { tab: FriendsTab; cursor?: string },
     { rejectWithValue },
   ) => {
+    const started = friendPresenceClock();
     try {
       const qs = args.cursor ? `?cursor=${encodeURIComponent(args.cursor)}` : '';
       if (args.tab === 'requests') {
         const page = await getJson<FriendRequestsPage>(`/friends/requests/pending${qs}`);
-        return { tab: args.tab, page, append: Boolean(args.cursor) } as const;
+        return { tab: args.tab, page, append: Boolean(args.cursor), presenceLease: null } as const;
       }
       const page = await getJson<FriendsPage>(`${pathForTab(args.tab)}${qs}`);
-      return { tab: args.tab, page, append: Boolean(args.cursor) } as const;
+      const presenceLease = remainingPresenceLease(started, friendPresenceClock()) > 0 ? started : null;
+      return { tab: args.tab, page, append: Boolean(args.cursor), presenceLease } as const;
     } catch (e) {
       return rejectWithValue(extractMessage(e, 'Failed to load'));
     }
@@ -129,15 +141,32 @@ const friendsSlice = createSlice({
   name: 'friends',
   initialState,
   reducers: {
-    /** Live update from `friend:presence` WS (close-friends tab only). */
-    friendOnlineChanged(
-      state,
-      action: PayloadAction<{ userId: string; online: boolean }>,
-    ) {
-      const { userId, online } = action.payload;
-      const row = state.friends.items.find((f) => f.userId === userId);
-      if (row) row.online = online;
+    // A boolean WS event is only an invalidation hint: it carries no privacy revision.
+    // In particular a delayed true event must never resurrect a hidden status.
+    friendOnlineChanged(state, action: PayloadAction<{ userId: string; online: boolean }>) {
+      state.presenceGeneration += 1;
+      for (const list of [state.friends, state.following, state.followers]) {
+        for (const row of list.items) {
+          if (row.userId === action.payload.userId) row.online = null;
+        }
+      }
     },
+    invalidateFriendPresence(state) {
+      state.presenceGeneration += 1;
+      for (const list of [state.friends, state.following, state.followers]) {
+        list.presenceLease = null;
+        for (const row of list.items) row.online = null;
+      }
+    },
+    expireFriendPresence(state, action: PayloadAction<{ tab: FriendsTab; now: PresenceClock }>) {
+      const tab = action.payload.tab;
+      if (tab === 'requests') return;
+      const list = state[tab];
+      if (remainingPresenceLease(list.presenceLease, action.payload.now) > 0) return;
+      list.presenceLease = null;
+      for (const row of list.items) row.online = null;
+    },
+    resetFriendsSession: () => initialState,
     /** Live badge from `friend:request` WS. */
     pendingCountSet(state, action: PayloadAction<number>) {
       state.pendingCount = Math.max(0, action.payload);
@@ -151,16 +180,18 @@ const friendsSlice = createSlice({
       .addCase(fetchFriendsTab.pending, (state, action) => {
         const tab = action.meta.arg.tab;
         const list = state[tab];
-        if (action.meta.arg.cursor) {
-          list.loadingMore = true;
-        } else {
-          list.loading = true;
-          list.error = null;
-        }
+        list.requestId = action.meta.requestId;
+        list.requestPresenceGeneration = state.presenceGeneration;
+        list.loadingMore = Boolean(action.meta.arg.cursor);
+        list.loading = !action.meta.arg.cursor;
+        if (list.loading) list.error = null;
       })
       .addCase(fetchFriendsTab.fulfilled, (state, action) => {
         const { tab, page, append } = action.payload;
         const list = state[tab];
+        if (list.requestId !== action.meta.requestId) return;
+        const presenceCurrent = list.requestPresenceGeneration === state.presenceGeneration && action.payload.presenceLease !== null;
+        list.requestId = null;
         list.loading = false;
         list.loadingMore = false;
         list.error = null;
@@ -170,14 +201,20 @@ const friendsSlice = createSlice({
           state.requests.items = append ? [...state.requests.items, ...items] : items;
           // Badge must stay on total pending (GET /count or WS), not page length.
         } else {
-          const items = (page as FriendsPage).items;
+          const items = (page as FriendsPage).items.map(item =>
+            presenceCurrent ? item : { ...item, online: null },
+          );
           const target = state[tab];
-          target.items = append ? [...target.items, ...items] : items;
+          target.presenceLease = presenceCurrent ? action.payload.presenceLease : null;
+          // A new page must never extend the lease of rows from an older page.
+          target.items = append ? [...target.items.map(item => ({ ...item, online: null })), ...items] : items;
         }
       })
       .addCase(fetchFriendsTab.rejected, (state, action) => {
         const tab = action.meta.arg.tab;
         const list = state[tab];
+        if (list.requestId !== action.meta.requestId) return;
+        list.requestId = null;
         list.loading = false;
         list.loadingMore = false;
         list.error = (action.payload as string) ?? 'Failed to load';
@@ -222,5 +259,5 @@ const friendsSlice = createSlice({
   },
 });
 
-export const { friendOnlineChanged, pendingCountSet, pendingCountDelta } = friendsSlice.actions;
+export const { friendOnlineChanged, invalidateFriendPresence, expireFriendPresence, resetFriendsSession, pendingCountSet, pendingCountDelta } = friendsSlice.actions;
 export default friendsSlice.reducer;

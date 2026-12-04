@@ -16,13 +16,52 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await admin.query('GRANT USAGE ON SCHEMA public, extensions TO nexus_staging_deletion_worker');
   // FOR UPDATE needs one UPDATE column; do not grant full-table UPDATE.
   await owner.query('GRANT SELECT(id,password_hash,auth_version,deleted_at), UPDATE(updated_at), DELETE ON public.users TO nexus_staging_deletion_worker');
-  await owner.query('GRANT SELECT(id,participant_ids), UPDATE(last_message_at), DELETE ON public.conversations TO nexus_staging_deletion_worker');
+  await owner.query('GRANT SELECT(id,participant_ids,kind), UPDATE(last_message_at), DELETE ON public.conversations TO nexus_staging_deletion_worker');
   await owner.query('GRANT SELECT(conversation_id), UPDATE(conversation_id) ON public.waves TO nexus_staging_deletion_worker');
   await owner.query('GRANT SELECT(reviewed_by), UPDATE(reviewed_by) ON public.user_id_verifications TO nexus_staging_deletion_worker');
   await owner.query('GRANT INSERT(provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_staging_deletion_worker');
+  await owner.query('GRANT SELECT(conversation_id,user_id,role,joined_at,left_at), UPDATE(role) ON public.conversation_members TO nexus_staging_deletion_worker');
+  await owner.query('GRANT INSERT(user_id) ON public.account_cleanup_outbox TO nexus_staging_deletion_worker');
+  // Disposable-only fault injection after enqueue and all user-delete cascades.
+  await owner.query(`CREATE FUNCTION public.qa_reject_account_delete() RETURNS trigger
+    LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $qa$
+    BEGIN IF OLD.display_name='QA Rollback Fault' THEN RAISE EXCEPTION 'QA injected deletion failure'; END IF; RETURN OLD; END; $qa$;
+    CREATE TRIGGER qa_reject_account_delete AFTER DELETE ON public.users
+    FOR EACH ROW EXECUTE FUNCTION public.qa_reject_account_delete()`);
+  const observerPassword=randomBytes(32).toString('hex');
+  await admin.query("CREATE ROLE nexus_qa_cleanup_observer LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+observerPassword+"'");
+  await admin.query('GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO nexus_qa_cleanup_observer');
+  await admin.query('GRANT USAGE ON SCHEMA public TO nexus_qa_cleanup_observer');
+  await owner.query('GRANT SELECT(user_id,status) ON public.account_cleanup_outbox TO nexus_qa_cleanup_observer');
+  const moderationPassword=randomBytes(32).toString('hex');
+  await admin.query("CREATE ROLE nexus_qa_moderation LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+moderationPassword+"'");
+  await admin.query('GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO nexus_qa_moderation');
+  await admin.query('GRANT USAGE ON SCHEMA public, extensions TO nexus_qa_moderation');
+  await owner.query(`
+    GRANT SELECT(id, user_id, status, selfie_url, id_front_url, id_back_url, created_at, reviewed_by,
+      reviewed_at, rejection_reason, face_similarity, selfie_face_count, id_front_face_count,
+      selfie_face_confidence, id_front_face_confidence, rekognition_status, rekognition_error, rekognition_at),
+      UPDATE(status, reviewed_by, reviewed_at, rejection_reason) ON public.user_id_verifications TO nexus_qa_moderation;
+    GRANT SELECT(id, reporter_id, target_type, target_id, reason, status, created_at, reviewed_at),
+      UPDATE(status, reviewed_by, reviewed_at, review_note) ON public.content_abuse_reports TO nexus_qa_moderation;
+    GRANT SELECT(id, display_name, verification_level, id_verified_at),
+      UPDATE(id_verification_status, id_verified_at, verification_level, updated_at) ON public.users TO nexus_qa_moderation;
+    GRANT SELECT(id, author_id, caption, media_url, deleted_at), UPDATE(deleted_at) ON public.stories TO nexus_qa_moderation;
+
+    REVOKE SELECT(user_id, status, selfie_url, id_front_url, id_back_url, created_at, reviewed_by,
+      reviewed_at, rejection_reason, face_similarity, selfie_face_count, id_front_face_count,
+      selfie_face_confidence, id_front_face_confidence, rekognition_status, rekognition_error, rekognition_at),
+      UPDATE(status, reviewed_by, reviewed_at, rejection_reason) ON public.user_id_verifications FROM nexus_staging_runtime;
+    -- The public upsert still needs SELECT on its conflict key, reason and status.
+    REVOKE SELECT(id, created_at, reviewed_at),
+      UPDATE(status, reviewed_by, reviewed_at, review_note) ON public.content_abuse_reports FROM nexus_staging_runtime;
+    REVOKE UPDATE(id_verified_at) ON public.users FROM nexus_staging_runtime;
+  `);
   const db=(user,password)=>'postgresql://'+user+':'+password+'@127.0.0.1:5432/nexa_qa_bootstrap';
   // Whitelist environment: no inherited provider/production secrets or endpoints.
   const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
+    QA_MODERATION_DATABASE_URL:db('nexus_qa_moderation',moderationPassword),
+    QA_CLEANUP_OBSERVER_URL:db('nexus_qa_cleanup_observer',observerPassword),
     NEXUS_GATE_23D_DISPOSABLE:'1',DATABASE_URL:db('nexus_staging_runtime',runtimePassword),
     ACCOUNT_DELETION_DATABASE_URL:db('nexus_staging_deletion_worker',pw),ACCOUNT_DELETION_REQUIRE_WORKER:'true',
     REDIS_URL:'redis://127.0.0.1:6379/15',JWT_SECRET:randomBytes(48).toString('hex'),
@@ -33,6 +72,11 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     process.stderr.write('Gate 2.3D child exit: '+JSON.stringify({status:result.status,signal:result.signal,errorCode:result.error?.code??null})+'\n');
     throw new Error('Gate 2.3D HTTP/socket rehearsal failed');
   }
-  process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true})+'\n');
+  const jobs=await owner.query("SELECT o.user_id FROM public.account_cleanup_outbox o JOIN public.users u ON u.id=o.user_id");
+  assert.equal(jobs.rowCount,0,'No surviving user may have an account cleanup job');
+  const committed=await owner.query("SELECT count(*)::int AS n FROM public.account_cleanup_outbox WHERE status='queued'");
+  assert.equal(committed.rows[0].n,2,'Each successful HTTP deletion should persist one cleanup job');
+  await owner.query('DROP TRIGGER qa_reject_account_delete ON public.users; DROP FUNCTION public.qa_reject_account_delete()');
+  process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true})+'\n');
 }
 module.exports={verifyGate23d};

@@ -2,14 +2,22 @@ import type { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
+import Redis from 'ioredis';
+import { fork } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 
 import type { AckResult, EventPollDelta, LocationShareUpdateEvent } from '@g88/shared';
 
+import { RedisIoAdapter } from './redis-io.adapter';
 import { RealtimeGateway } from './realtime.gateway';
 import { EventRoomAccessService } from './event-room-access.service';
 import { RealtimeEmitterService } from './realtime-emitter.service';
 import { WsJwtGuard } from './ws-jwt.guard';
+import { PresencePrivacyNotifier } from '../modules/auth/presence-privacy-notifier';
+import { SessionRevocationNotifier } from '../modules/auth/session-revocation-notifier';
 import { AdultEligibilityService } from '../modules/auth/adult-eligibility.service';
 import { DiscoveryPresencePublisher } from './discovery-presence.publisher';
 import { PresenceService } from '../modules/presence/presence.service';
@@ -44,17 +52,33 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   let blocks: BlocksService;
   let socketUrl: string;
   let blocked = false;
+  let invalidationRecipients: string[] = [];
+  let invalidationLookupFails = false;
+  const epochByUser = new Map<string, number>();
+  let sessionDbUnavailable = false;
   let locationUpdate: jest.Mock;
   let getRecipientIds: jest.Mock<Promise<string[]>, [string, boolean?]>;
   const clients: SocketIoWireClient[] = [];
 
-  beforeAll(async () => {
+  async function createNode(redisChannel?: string) {
     locationUpdate = jest.fn(async () => ({ conversationId, updatedAt }));
     getRecipientIds = jest.fn(async (
       _conversationId: string,
       _dmOnly?: boolean,
     ): Promise<string[]> => blocked ? [] : [sharerId, peerId]);
-    const dbQuery = jest.fn(async (sql: string): Promise<unknown[]> => {
+    const dbQuery = jest.fn(async (sql: string, params?: readonly unknown[]): Promise<unknown[]> => {
+      if (sql.includes('FROM users WHERE id = $1 AND deleted_at IS NULL AND auth_version = $2')) {
+        if (sessionDbUnavailable) throw new Error('Fixture session DB unavailable');
+        const id = params?.[0];
+        return typeof id === 'string' && params?.[1] === (epochByUser.get(id) ?? 0) ? [{ id }] : [];
+      }
+      if (sql.includes('SELECT id, auth_version FROM users WHERE id = ANY')) {
+        if (sessionDbUnavailable) throw new Error('Fixture session DB unavailable');
+        const ids = params?.[0];
+        if (!Array.isArray(ids)) throw new Error('Expected fixture subjects');
+        return ids.filter((id): id is string => typeof id === 'string')
+          .map(id => ({ id, auth_version: epochByUser.get(id) ?? 0 }));
+      }
       if (sql.includes('INSERT INTO user_blocks')) {
         blocked = true;
         return [];
@@ -69,6 +93,11 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       onBlock: jest.fn(async () => undefined),
       friendsSeeOnlineStatus: jest.fn(async () => false),
       listFriendIds: jest.fn(async (): Promise<string[]> => []),
+      listAuthorizedPresenceRecipients: jest.fn(async (): Promise<string[]> => []),
+      listPresenceInvalidationRecipients: jest.fn(async (): Promise<string[]> => {
+        if (invalidationLookupFails) throw new Error('fixture lookup unavailable');
+        return [...invalidationRecipients];
+      }),
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -87,6 +116,8 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         },
         RealtimeEmitterService,
         WsJwtGuard,
+        SessionRevocationNotifier,
+        PresencePrivacyNotifier,
         { provide: AdultEligibilityService, useValue: { assertEligible: jest.fn(async () => undefined) } },
         BlocksService,
         {
@@ -109,23 +140,56 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         { provide: FriendsService, useValue: friends },
         {
           provide: JwtService,
-          useValue: { verify: jest.fn((token: string) => ({ sub: token })) },
+          useValue: { verify: jest.fn((token: string) => {
+            const [sub, version] = token.split(':');
+            return { sub, auth_version: version === undefined ? 0 : Number(version), exp: Math.floor(Date.now() / 1000) + 60 };
+          }) },
         },
         { provide: getDataSourceToken(), useValue: { query: dbQuery } },
       ],
     }).compile();
 
-    app = moduleRef.createNestApplication();
-    await app.listen(0, '127.0.0.1');
-    gateway = app.get(RealtimeGateway);
-    blocks = app.get(BlocksService);
+    const nodeApp = moduleRef.createNestApplication();
+    if (redisChannel) {
+      const adapter = new RedisIoAdapter(nodeApp);
+      await adapter.connectToRedis({
+        REDIS_URL: 'redis://127.0.0.1:6379/15',
+        SOCKET_IO_REDIS_ADAPTER: 'enabled',
+        SOCKET_IO_REDIS_CHANNEL_PREFIX: redisChannel,
+      });
+      nodeApp.useWebSocketAdapter(adapter);
+    }
+    await nodeApp.listen(0, '127.0.0.1');
 
-    const httpServer = app.getHttpServer() as { address(): AddressInfo | string | null };
+    const httpServer = nodeApp.getHttpServer() as { address(): AddressInfo | string | null };
     const address = httpServer.address();
     if (!address || typeof address === 'string') {
       throw new Error('Expected an ephemeral TCP address for Socket.IO integration test');
     }
-    socketUrl = `ws://127.0.0.1:${address.port}/socket.io/?EIO=4&transport=websocket`;
+    const url = `ws://127.0.0.1:${address.port}/socket.io/?EIO=4&transport=websocket`;
+    return { app: nodeApp, url, gateway: nodeApp.get(RealtimeGateway), blocks: nodeApp.get(BlocksService) };
+  }
+
+  async function createNodeWithRedisClients(channel: string) {
+    const duplicate = jest.spyOn(Redis.prototype, 'duplicate');
+    try {
+      const node = await createNode(channel);
+      const publisher = duplicate.mock.contexts[0];
+      const subscriber = duplicate.mock.results[0]?.value;
+      if (!(publisher instanceof Redis) || !(subscriber instanceof Redis)) {
+        await node.app.close();
+        throw new Error('Expected the Socket.IO adapter to create dedicated Redis clients');
+      }
+      return { ...node, publisher, subscriber };
+    } finally {
+      duplicate.mockRestore();
+    }
+  }
+
+  beforeAll(async () => {
+    const node = await createNode();
+    ({ app, gateway, blocks } = node);
+    socketUrl = node.url;
   });
 
   afterAll(async () => {
@@ -321,7 +385,463 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     }
   });
 
+  const clusterTest = process.env.NEXUS_DISPOSABLE_SOCKET_REHEARSAL === '1' ? it : it.skip;
+  clusterTest('delivers payload-free privacy invalidation across Redis only to current recipients', async () => {
+    const subject = randomUUID();
+    const localId = randomUUID();
+    const remoteId = randomUUID();
+    const excludedId = randomUUID();
+    const channel = 'nexus-qa-presence-' + randomUUID();
+    const first = await createNode(channel);
+    try {
+      const second = await createNode(channel);
+      const local = new SocketIoWireClient(first.url);
+      const remote = new SocketIoWireClient(second.url);
+      const excluded = new SocketIoWireClient(second.url);
+      const localEvents: unknown[] = [];
+      const remoteEvents: unknown[] = [];
+      const excludedEvents: unknown[] = [];
+      const cleanup = [
+        local.on<unknown>('friend:presence:invalidated', event => localEvents.push(event)),
+        remote.on<unknown>('friend:presence:invalidated', event => remoteEvents.push(event)),
+        excluded.on<unknown>('friend:presence:invalidated', event => excludedEvents.push(event)),
+      ];
+      try {
+        await Promise.all([local.connect(localId), remote.connect(remoteId), excluded.connect(excludedId)]);
+        await expect(roomUserIds(first.gateway, 'user:' + remoteId)).resolves.toEqual([remoteId]);
+        invalidationRecipients = [localId, remoteId];
+        first.app.get(PresencePrivacyNotifier).notify(subject);
+        await waitFor(async () => localEvents.length === 1 && remoteEvents.length === 1);
+        expect(localEvents).toEqual([undefined]);
+        expect(remoteEvents).toEqual([undefined]);
+        invalidationRecipients = [localId];
+        first.app.get(PresencePrivacyNotifier).notify(subject);
+        await waitFor(async () => localEvents.length === 2);
+        // An authorized remote delivery following revocation proves the transport is live.
+        invalidationRecipients = [remoteId];
+        first.app.get(PresencePrivacyNotifier).notify(randomUUID());
+        await waitFor(async () => remoteEvents.length >= 2);
+        expect(remoteEvents).toEqual([undefined, undefined]);
+        invalidationLookupFails = true;
+        first.app.get(PresencePrivacyNotifier).notify(subject);
+        await sleep(100);
+        expect(localEvents).toHaveLength(2);
+        expect(remoteEvents).toHaveLength(2);
+        expect(excludedEvents).toEqual([]);
+      } finally {
+        invalidationRecipients = [];
+        invalidationLookupFails = false;
+        cleanup.forEach(off => off());
+        try {
+          await Promise.all([local.close(), remote.close(), excluded.close()]);
+          await sleep(50);
+        } finally { await second.app.close(); }
+      }
+    } finally { await first.app.close(); }
+  });
+
+  clusterTest('loses neutral hints during subscriber isolation and reauthorizes after Redis recovery', async () => {
+    const subject = randomUUID();
+    const localId = randomUUID();
+    const remoteId = randomUUID();
+    const channel = 'nexus-qa-presence-loss-' + randomUUID();
+    const first = await createNode(channel);
+    try {
+      const second = await createNodeWithRedisClients(channel);
+      const local = new SocketIoWireClient(first.url);
+      const remote = new SocketIoWireClient(second.url);
+      const localEvents: unknown[] = [];
+      const remoteEvents: unknown[] = [];
+      const markers: string[] = [];
+      const cleanup = [
+        local.on<unknown>('friend:presence:invalidated', event => localEvents.push(event)),
+        remote.on<unknown>('friend:presence:invalidated', event => remoteEvents.push(event)),
+        remote.on<{ userId: string }>('friend:presence', event => markers.push(event.userId)),
+      ];
+      try {
+        await Promise.all([local.connect(localId), remote.connect(remoteId)]);
+        await expect(roomUserIds(first.gateway, 'user:' + remoteId)).resolves.toEqual([remoteId]);
+        const notifier = first.app.get(PresencePrivacyNotifier);
+        invalidationRecipients = [localId, remoteId];
+        notifier.notify(subject);
+        await waitFor(async () => localEvents.length === 1 && remoteEvents.length === 1);
+
+        const ended = once(second.subscriber, 'end');
+        second.subscriber.disconnect();
+        await ended;
+        notifier.notify(subject);
+        await waitFor(async () => localEvents.length === 2);
+        // Keep the second node's transport live while its Redis subscription is absent.
+        const marker = randomUUID();
+        second.gateway.server.local.to('user:' + remoteId).emit('friend:presence', { userId: marker, online: false });
+        await waitFor(async () => markers.includes(marker));
+        expect(remoteEvents).toEqual([undefined]);
+        await expect(second.gateway.server.local.in('user:' + remoteId).fetchSockets()).resolves.toHaveLength(1);
+
+        // Model a committed membership/block change in the shared authorization fixture.
+        // Pub/Sub is not durable; a new hint must use the current recipient snapshot.
+        invalidationRecipients = [localId];
+        await second.subscriber.connect();
+        await waitFor(async () => (await roomUserIds(first.gateway, 'user:' + remoteId)).includes(remoteId));
+        notifier.notify(subject);
+        await waitFor(async () => localEvents.length === 3);
+        // A subsequent positive delivery to the remote socket proves the adapter recovered.
+        invalidationRecipients = [remoteId];
+        notifier.notify(randomUUID());
+        await waitFor(async () => remoteEvents.length >= 2);
+        expect(remoteEvents).toEqual([undefined, undefined]);
+        expect(localEvents).toEqual([undefined, undefined, undefined]);
+      } finally {
+        invalidationRecipients = [];
+        cleanup.forEach(off => off());
+        try {
+          await Promise.all([local.close(), remote.close()]);
+          await sleep(50);
+        } finally { await second.app.close(); }
+      }
+    } finally { await first.app.close(); }
+  });
+
+  clusterTest('withholds location fanout when authorization is revoked during pending persistence', async () => {
+    blocked = false;
+    const channel = 'nexus-qa-location-fence-' + randomUUID();
+    const first = await createNode(channel);
+    try {
+      const second = await createNode(channel);
+      const sharer = new SocketIoWireClient(first.url);
+      const peer = new SocketIoWireClient(second.url);
+      const updates: LocationShareUpdateEvent[] = [];
+      const remove = peer.on<LocationShareUpdateEvent>('location:share:update', event => updates.push(event));
+      let entered!: () => void;
+      let release!: () => void;
+      const started = new Promise<void>(resolve => { entered = resolve; });
+      const resume = new Promise<void>(resolve => { release = resolve; });
+      const update = jest.spyOn(first.app.get(LocationShareService), 'update');
+      try {
+        await Promise.all([sharer.connect(sharerId), peer.connect(peerId)]);
+        const join = { conversationId };
+        for (const client of [sharer, peer]) {
+          await expect(client.emitWithAck('conversation:join', join))
+            .resolves.toEqual({ ok: true, data: { joined: true } });
+        }
+        await expect(roomUserIds(first.gateway, 'convo:' + conversationId)).resolves.toEqual([sharerId, peerId]);
+        update.mockImplementationOnce(async () => {
+          entered();
+          await resume;
+          return { conversationId, updatedAt };
+        });
+        const pending = sharer.emitWithAck<AckResult<{ updatedAt: string }>>('location:share:update', { sessionId, location });
+        try {
+          await Promise.race([started, pending.then(() => { throw new Error('Location operation completed before the barrier'); })]);
+          // Leave the remote room membership deliberately stale; only the current
+          // authorization query can suppress the fanout after persistence resumes.
+          blocked = true;
+        } finally {
+          release();
+          await expect(pending).resolves.toEqual({ ok: true, data: { updatedAt } });
+        }
+        await expect(roomUserIds(first.gateway, 'convo:' + conversationId)).resolves.toEqual([sharerId, peerId]);
+        const marker = { sessionId: randomUUID(), conversationId, location, updatedAt };
+        first.gateway.server.to('user:' + peerId).emit('location:share:update', marker);
+        await waitFor(async () => updates.some(event => event.sessionId === marker.sessionId));
+        expect(updates).toEqual([marker]);
+      } finally {
+        release();
+        update.mockRestore();
+        remove();
+        try {
+          await Promise.all([sharer.close(), peer.close()]);
+          await sleep(50);
+        } finally { await second.app.close(); }
+      }
+    } finally {
+      blocked = false;
+      await first.app.close();
+    }
+  });
+
+  clusterTest('delivers post-commit revocation hints through Redis and preserves the renewed epoch', async () => {
+    const subject = randomUUID();
+    const otherSubject = randomUUID();
+    const channel = 'nexus-qa-socket-' + randomUUID();
+    const previousMode = process.env.SOCKET_IO_REDIS_ADAPTER;
+    process.env.SOCKET_IO_REDIS_ADAPTER = 'enabled';
+    const first = await createNode(channel);
+    try {
+      const second = await createNode(channel);
+      const oldA = new SocketIoWireClient(first.url);
+      const oldB = new SocketIoWireClient(second.url);
+      const renewed = new SocketIoWireClient(second.url);
+      const unaffected = new SocketIoWireClient(second.url);
+      try {
+        await Promise.all([oldA.connect(subject), oldB.connect(subject), unaffected.connect(otherSubject)]);
+        await expect(roomUserIds(first.gateway, `user:${subject}`)).resolves.toEqual([subject, subject]);
+        epochByUser.set(subject, 1);
+        await renewed.connect(`${subject}:1`);
+        first.app.get(SessionRevocationNotifier).notify(subject);
+        await waitFor(async () =>
+          (await first.gateway.server.local.in(`user:${subject}`).fetchSockets()).length === 0
+          && (await second.gateway.server.local.in(`user:${subject}`).fetchSockets()).length === 1,
+        );
+        await expect(renewed.emitWithAck('event:join', { eventId: randomUUID() })).resolves.toEqual({ ok: true, data: { joined: true } });
+        await expect(second.gateway.server.local.in(`user:${otherSubject}`).fetchSockets()).resolves.toHaveLength(1);
+      } finally {
+        epochByUser.delete(subject);
+        try {
+          await Promise.all([oldA, oldB, renewed, unaffected].map(client => client.close()));
+          await sleep(50);
+        } finally {
+          await second.app.close();
+        }
+      }
+    } finally {
+      if (previousMode === undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
+      else process.env.SOCKET_IO_REDIS_ADAPTER = previousMode;
+      await first.app.close();
+    }
+  });
+
+  clusterTest('rejects stale session handshakes and evicts idle sockets on two nodes without Redis delivery', async () => {
+    const subject = randomUUID();
+    const otherSubject = randomUUID();
+    const channel = 'nexus-qa-socket-' + randomUUID();
+    const previousMode = process.env.SOCKET_IO_REDIS_ADAPTER;
+    process.env.SOCKET_IO_REDIS_ADAPTER = 'enabled';
+    const first = await createNode(channel);
+    try {
+      const second = await createNodeWithRedisClients(channel);
+      const oldA = new SocketIoWireClient(first.url);
+      const oldB = new SocketIoWireClient(second.url);
+      const oldInbound = new SocketIoWireClient(second.url);
+      const unaffected = new SocketIoWireClient(second.url);
+      const reconnect = new SocketIoWireClient(first.url);
+      const renewed = new SocketIoWireClient(first.url);
+      const outbound: LocationShareUpdateEvent[] = [];
+      const removeListener = oldB.on<LocationShareUpdateEvent>('location:share:update', event => outbound.push(event));
+      try {
+        await Promise.all([oldA.connect(subject), oldB.connect(subject), oldInbound.connect(subject), unaffected.connect(otherSubject)]);
+        await expect(roomUserIds(first.gateway, `user:${subject}`)).resolves.toEqual([subject, subject, subject]);
+
+        const subscriberEnded = once(second.subscriber, 'end');
+        second.subscriber.disconnect();
+        await subscriberEnded;
+        // Simulate a committed change and lose the actual Redis notification.
+        epochByUser.set(subject, 1);
+        first.app.get(SessionRevocationNotifier).notify(subject);
+        await waitFor(async () => (await first.gateway.server.local.in(`user:${subject}`).fetchSockets()).length === 0);
+        await expect(second.gateway.server.local.in(`user:${subject}`).fetchSockets()).resolves.toHaveLength(2);
+        await expect(oldInbound.emitWithAck('event:join', { eventId: randomUUID() })).rejects.toThrow();
+        await expect(reconnect.connect(subject)).rejects.toThrow('namespace connect failed');
+
+        await renewed.connect(`${subject}:1`);
+        await Promise.all([first.gateway.sweepSessionSockets(), second.gateway.sweepSessionSockets()]);
+        await expect(first.gateway.server.local.in(`user:${subject}`).fetchSockets()).resolves.toHaveLength(1);
+        await expect(second.gateway.server.local.in(`user:${subject}`).fetchSockets()).resolves.toHaveLength(0);
+        await expect(second.gateway.server.local.in(`user:${otherSubject}`).fetchSockets()).resolves.toHaveLength(1);
+
+        second.gateway.server.local.to(`user:${subject}`).emit('location:share:update', { sessionId, conversationId, location, updatedAt });
+        await sleep(100);
+        expect(outbound).toEqual([]);
+
+        await second.subscriber.connect();
+        await expect(renewed.emitWithAck('event:join', { eventId: randomUUID() })).resolves.toEqual({ ok: true, data: { joined: true } });
+
+        sessionDbUnavailable = true;
+        await Promise.all([first.gateway.sweepSessionSockets(), second.gateway.sweepSessionSockets()]);
+        await expect(first.gateway.server.local.fetchSockets()).resolves.toHaveLength(0);
+        await expect(second.gateway.server.local.fetchSockets()).resolves.toHaveLength(0);
+      } finally {
+        sessionDbUnavailable = false;
+        epochByUser.delete(subject);
+        removeListener();
+        try {
+          await Promise.all([oldA, oldB, oldInbound, unaffected, reconnect, renewed].map(client => client.close()));
+          await sleep(50);
+        } finally {
+          await second.app.close();
+        }
+      }
+    } finally {
+      if (previousMode === undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
+      else process.env.SOCKET_IO_REDIS_ADAPTER = previousMode;
+      await first.app.close();
+    }
+  });
+
+  clusterTest('evicts a peer connected to the second Redis-backed Socket.IO node after a block', async () => {
+    blocked = false;
+    const channel = 'nexus-qa-socket-' + randomUUID();
+    const first = await createNode(channel);
+    try {
+      const second = await createNode(channel);
+      const sharer = new SocketIoWireClient(first.url);
+      const peer = new SocketIoWireClient(second.url);
+      const updates: LocationShareUpdateEvent[] = [];
+      const unsubscribe = peer.on<LocationShareUpdateEvent>('location:share:update', (update) => {
+        updates.push(update);
+      });
+      const room = `convo:${conversationId}`;
+      const join = { conversationId };
+      const update = { sessionId, location };
+      try {
+        await Promise.all([sharer.connect(sharerId), peer.connect(peerId)]);
+        for (const client of [sharer, peer]) {
+          await expect(client.emitWithAck<AckResult<{ joined: true }>>('conversation:join', join))
+            .resolves.toEqual({ ok: true, data: { joined: true } });
+        }
+        expect((await first.gateway.server.local.in(room).fetchSockets()).map(socket => socket.data.userId))
+          .toEqual([sharerId]);
+        expect((await second.gateway.server.local.in(room).fetchSockets()).map(socket => socket.data.userId))
+          .toEqual([peerId]);
+        await expect(roomUserIds(first.gateway, room)).resolves.toEqual([sharerId, peerId]);
+
+        await expect(sharer.emitWithAck<AckResult<{ updatedAt: string }>>('location:share:update', update))
+          .resolves.toEqual({ ok: true, data: { updatedAt } });
+        await waitFor(async () => updates.length === 1);
+
+        await first.blocks.block(peerId, sharerId);
+        await waitFor(async () => (await second.gateway.server.local.in(room).fetchSockets()).length === 0);
+        await expect(roomUserIds(first.gateway, room)).resolves.toEqual([]);
+        await expect(peer.emitWithAck<AckResult<{ joined: true }>>('conversation:join', join))
+          .resolves.toMatchObject({ ok: false, code: 'chat.forbidden' });
+
+        await expect(sharer.emitWithAck<AckResult<{ updatedAt: string }>>('location:share:update', update))
+          .resolves.toEqual({ ok: true, data: { updatedAt } });
+        await sleep(100);
+        expect(updates).toHaveLength(1);
+      } finally {
+        unsubscribe();
+        try {
+          await Promise.all([sharer.close(), peer.close()]);
+          await sleep(50);
+        } finally {
+          await second.app.close();
+        }
+      }
+    } finally {
+      blocked = false;
+      await first.app.close();
+    }
+  });
+
+  clusterTest('withholds location and removes stale membership on rejoin when Redis misses a block eviction', async () => {
+    blocked = false;
+    const channel = 'nexus-qa-socket-' + randomUUID();
+    const first = await createNode(channel);
+    try {
+      const second = await createNodeWithRedisClients(channel);
+      const sharer = new SocketIoWireClient(second.url);
+      const peer = new SocketIoWireClient(second.url);
+      const room = `convo:${conversationId}`;
+      const join = { conversationId };
+      const updates: LocationShareUpdateEvent[] = [];
+      const unsubscribe = peer.on<LocationShareUpdateEvent>('location:share:update', (update) => {
+        updates.push(update);
+      });
+      try {
+        await Promise.all([sharer.connect(sharerId), peer.connect(peerId)]);
+        for (const client of [sharer, peer]) {
+          await expect(client.emitWithAck<AckResult<{ joined: true }>>('conversation:join', join))
+            .resolves.toEqual({ ok: true, data: { joined: true } });
+        }
+        await expect(roomUserIds(first.gateway, room)).resolves.toEqual([sharerId, peerId]);
+
+        const subscriberEnded = once(second.subscriber, 'end');
+        second.subscriber.disconnect();
+        await subscriberEnded;
+        await first.blocks.block(peerId, sharerId);
+
+        const localUserIds = async () => (await second.gateway.server.local.in(room).fetchSockets())
+          .map(socket => socket.data.userId).sort();
+        await expect(localUserIds()).resolves.toEqual([sharerId, peerId]);
+        await expect(sharer.emitWithAck<AckResult<{ updatedAt: string }>>('location:share:update', {
+          sessionId,
+          location,
+        })).resolves.toEqual({ ok: true, data: { updatedAt } });
+
+        // A direct local test message proves the peer can still receive packets.
+        // Its arrival also lets us check the earlier update without a fixed wait.
+        const marker = { sessionId: randomUUID(), conversationId, location, updatedAt };
+        second.gateway.server.local.to(`user:${peerId}`).emit('location:share:update', marker);
+        await waitFor(async () => updates.some(update => update.sessionId === marker.sessionId));
+        expect(updates).toEqual([marker]);
+
+        await expect(peer.emitWithAck<AckResult<{ joined: true }>>('conversation:join', join))
+          .resolves.toMatchObject({ ok: false, code: 'chat.forbidden' });
+        await expect(localUserIds()).resolves.toEqual([sharerId]);
+
+        await second.subscriber.connect();
+        await waitFor(async () => (await roomUserIds(first.gateway, `user:${peerId}`)).includes(peerId));
+        await expect(roomUserIds(first.gateway, room)).resolves.toEqual([sharerId]);
+      } finally {
+        unsubscribe();
+        try {
+          await Promise.all([sharer.close(), peer.close()]);
+          await sleep(50);
+        } finally {
+          await second.app.close();
+        }
+      }
+    } finally {
+      blocked = false;
+      await first.app.close();
+    }
+  });
+
+  clusterTest('closes the NestJS node with an active socket while both Redis clients are offline', async () => {
+    const node = await createNodeWithRedisClients('nexus-qa-socket-' + randomUUID());
+    const client = new SocketIoWireClient(node.url);
+    const presence = node.app.get(PresenceService);
+    try {
+      await client.connect(peerId);
+      await expect(roomUserIds(node.gateway, `user:${peerId}`)).resolves.toEqual([peerId]);
+
+      const clients = [node.publisher, node.subscriber];
+      const disconnected = Promise.all(clients.map(redis => once(redis, 'end')));
+      for (const redis of clients) redis.disconnect();
+      await disconnected;
+    } finally {
+      try {
+        await node.app.close();
+      } finally {
+        await client.close();
+      }
+    }
+
+    expect(presence.markOffline).not.toHaveBeenCalled();
+  });
+
+  clusterTest('completes NestJS SIGTERM shutdown with an active socket and Redis offline', async () => {
+    const child = fork(resolve(__dirname, '../../scripts/qa-socket-sigterm.cjs'), [], {
+      execArgv: ['--unhandled-rejections=strict'],
+    });
+    const deadline = AbortSignal.timeout(15_000);
+    const exited = once(child, 'exit', { signal: deadline });
+    try {
+      expect(await Promise.race([
+        once(child, 'message', { signal: deadline }),
+        exited,
+      ])).toEqual(['ready for SIGTERM']);
+
+      const shutdown = once(child, 'message', { signal: deadline });
+      if (!child.kill('SIGTERM')) throw new Error('Socket.IO fixture exited before SIGTERM was sent');
+      expect(await Promise.race([shutdown, exited])).toEqual(['shutdown complete']);
+      expect(await exited).toEqual([null, 'SIGTERM']);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }
+  }, 20_000);
+
 });
+
+async function waitFor(condition: () => Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + 2_000;
+  do {
+    if (await condition()) return;
+    await sleep(25);
+  } while (Date.now() < deadline);
+  throw new Error('Timed out waiting for the Redis adapter to propagate the event');
+}
 
 async function roomUserIds(gateway: RealtimeGateway, room: string): Promise<string[]> {
   const sockets = await gateway.server.in(room).fetchSockets();

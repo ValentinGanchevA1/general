@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { LIVE_DM_PAIR_SQL } from './chat-authorization.sql';
 
 type ConversationKind = 'dm' | 'group';
 
@@ -28,6 +29,7 @@ export class ChatRealtimeAccessService {
          SELECT c.id, c.kind, c.participant_ids
            FROM conversations c
           WHERE c.id = $1
+            AND (c.kind = 'group' OR (c.kind = 'dm' AND (${LIVE_DM_PAIR_SQL})))
           LIMIT 1
        ), resolved AS (
          SELECT t.kind,
@@ -61,6 +63,7 @@ export class ChatRealtimeAccessService {
 
     if (row == null || row.blocked_pair) return [];
     if (dmOnly && row.kind !== 'dm') return [];
+    if (row.kind === 'dm' && (row.participant_ids.length !== 2 || new Set(row.participant_ids).size !== 2 || row.participant_ids.some(id => !id))) return [];
     return row.participant_ids;
   }
 }

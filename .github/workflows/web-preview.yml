@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'web/**'
+      - 'apps/admin/**'
       - 'packages/shared/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -15,6 +16,7 @@ on:
       - master
     paths:
       - 'web/**'
+      - 'apps/admin/**'
       - 'packages/shared/**'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -49,6 +51,9 @@ jobs:
 
       - name: Install workspace
         run: pnpm install --frozen-lockfile
+
+      - name: Presence cache ordering contract
+        run: node --test web/e2e/presence-cache.contract.test.mjs
 
       - name: Typecheck web preview
         run: pnpm exec tsc -p web/tsconfig.json
@@ -134,3 +139,8 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
         run: node web/e2e/connections-actions.e2e.mjs
+
+      - name: E2E admin browser refresh and reconnect
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: node apps/admin/e2e/verification-socket.e2e.mjs
