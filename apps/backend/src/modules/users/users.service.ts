@@ -1,4 +1,3 @@
-import { datingFeatureEnabled } from '../dating/dating-feature';
 import { PresencePrivacyNotifier } from '../auth/presence-privacy-notifier';
 import { DeletionChallengeService } from './deletion-challenge.service';
 import { recentAuthenticationTime } from '../auth/recent-auth';

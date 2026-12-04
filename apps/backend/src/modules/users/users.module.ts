@@ -1,5 +1,4 @@
 import { DeletionChallengeService } from './deletion-challenge.service';
-import { UgcTermsAcceptanceGuard } from '../auth/ugc-terms-acceptance.guard';
 import { Module } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { AccountDeletionWorker } from './account-deletion-worker';
