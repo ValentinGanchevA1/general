@@ -415,7 +415,7 @@ describe('UsersService — public profile trust fields', () => {
   });
 });
 
-describe('UsersService — profile createdAt', () => {
+describe('UsersService — own profile', () => {
   let service: UsersService;
   let query: jest.Mock;
 
@@ -476,6 +476,31 @@ describe('UsersService — profile createdAt', () => {
     const profile = await service.getProfile(USER);
     // Must not throw and must be a parseable ISO timestamp.
     expect(Number.isNaN(Date.parse(profile.createdAt))).toBe(false);
+  });
+
+  it.each([
+    { approval: 'false', set: 'bio = $2, updated_at', params: [USER, 'Updated bio'] },
+    {
+      approval: 'true',
+      set: 'bio = $2, open_to_dating = $3, seeking_genders = $4, updated_at',
+      params: [USER, 'Updated bio', false, []],
+    },
+  ])('writes dating fields on profile edits only with approval $approval', async ({ approval, set, params }) => {
+    const previousEnv = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      NEXUS_DATING_ENABLED: 'true',
+      NEXUS_DATING_RC1_APPROVED: approval,
+    });
+    try {
+      query.mockResolvedValueOnce([]);
+      mockProfileReads(null);
+
+      await service.updateProfile(USER, { bio: 'Updated bio', openToDating: false, seekingGenders: [] });
+
+      expect(query.mock.calls[0]).toEqual([expect.stringContaining(`UPDATE users SET ${set}`), params]);
+    } finally {
+      previousEnv.restore();
+    }
   });
 });
 
@@ -539,8 +564,12 @@ describe('UsersService — deleteAccount', () => {
     // conversations cleared (array isn't an FK) then the user row (cascades the rest).
     expect(runnerQuery.mock.calls.some((c) => /DELETE FROM conversations/.test(c[0]))).toBe(true);
     const statements = runnerQuery.mock.calls.map((c) => String(c[0]));
-    expect(statements.findIndex(sql => sql.includes('UPDATE waves'))).toBeLessThan(statements.findIndex(sql => sql.includes('DELETE FROM conversations')));
-    expect(statements.findIndex(sql => sql.includes('UPDATE user_id_verifications'))).toBeLessThan(statements.findIndex(sql => sql.includes('DELETE FROM users')));
+    const waves = statements.findIndex(sql => sql.includes('UPDATE waves'));
+    const reviewers = statements.findIndex(sql => sql.includes('UPDATE user_id_verifications'));
+    expect(waves).toBeGreaterThanOrEqual(0);
+    expect(reviewers).toBeGreaterThanOrEqual(0);
+    expect(waves).toBeLessThan(statements.findIndex(sql => sql.includes('DELETE FROM conversations')));
+    expect(reviewers).toBeLessThan(statements.findIndex(sql => sql.includes('DELETE FROM users')));
     expect(runnerQuery.mock.calls.some((c) => /DELETE FROM users/.test(c[0]))).toBe(true);
   });
 

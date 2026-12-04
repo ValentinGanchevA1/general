@@ -10,6 +10,7 @@ import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 
 import { S3Service } from '../../common/s3.service';
+import { datingFeatureEnabled } from '../dating/dating-feature';
 
 import type {
   AuthenticatedUser,
@@ -183,7 +184,6 @@ export class UsersService {
     if (this.deletionWorker) {
       await this.deletionWorker.delete(userId, user);
     } else {
-      // Compatibility for isolated test modules. Full UsersModule always supplies the worker.
       if (process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true') {
         throw new Error('Restricted account deletion worker unavailable');
       }
@@ -604,13 +604,15 @@ export class UsersService {
       params.push(req.showNationality);
       setClauses.push(`show_nationality = $${params.length}`);
     }
-    if (req.openToDating !== undefined) {
-      params.push(req.openToDating);
-      setClauses.push(`open_to_dating = $${params.length}`);
-    }
-    if (req.seekingGenders !== undefined) {
-      params.push(req.seekingGenders);
-      setClauses.push(`seeking_genders = $${params.length}`);
+    if (datingFeatureEnabled()) {
+      if (req.openToDating !== undefined) {
+        params.push(req.openToDating);
+        setClauses.push(`open_to_dating = $${params.length}`);
+      }
+      if (req.seekingGenders !== undefined) {
+        params.push(req.seekingGenders);
+        setClauses.push(`seeking_genders = $${params.length}`);
+      }
     }
     if (req.friendsSeeOnlineStatus !== undefined) {
       params.push(req.friendsSeeOnlineStatus);

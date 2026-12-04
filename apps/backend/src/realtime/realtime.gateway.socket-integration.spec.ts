@@ -11,6 +11,7 @@ import { EventRoomAccessService } from './event-room-access.service';
 import { RealtimeEmitterService } from './realtime-emitter.service';
 import { WsJwtGuard } from './ws-jwt.guard';
 import { AdultEligibilityService } from '../modules/auth/adult-eligibility.service';
+import { UgcTermsAcceptanceService } from '../modules/auth/ugc-terms-acceptance.service';
 import { DiscoveryPresencePublisher } from './discovery-presence.publisher';
 import { PresenceService } from '../modules/presence/presence.service';
 import { ChatService } from '../modules/chat/chat.service';
@@ -30,8 +31,6 @@ const sessionId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const location = { lat: 43.21357, lng: 27.93461 };
 const updatedAt = '2026-10-28T20:00:00.000Z';
 
-
-
 async function sleep(ms: number): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
@@ -44,17 +43,27 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   let blocks: BlocksService;
   let socketUrl: string;
   let blocked = false;
+  let locationStart: jest.Mock;
   let locationUpdate: jest.Mock;
+  let locationStop: jest.Mock;
+  let termsAcceptance: jest.Mock<Promise<boolean>, [string]>;
   let getRecipientIds: jest.Mock<Promise<string[]>, [string, boolean?]>;
   const clients: SocketIoWireClient[] = [];
 
   beforeAll(async () => {
+    locationStart = jest.fn();
     locationUpdate = jest.fn(async () => ({ conversationId, updatedAt }));
+    locationStop = jest.fn(async () => ({ conversationId, endedAt: updatedAt }));
+    termsAcceptance = jest.fn(async (_userId: string): Promise<boolean> => true);
     getRecipientIds = jest.fn(async (
       _conversationId: string,
       _dmOnly?: boolean,
     ): Promise<string[]> => blocked ? [] : [sharerId, peerId]);
-    const dbQuery = jest.fn(async (sql: string): Promise<unknown[]> => {
+    const dbQuery = jest.fn(async (sql: string, params?: unknown[]): Promise<unknown[]> => {
+      if (sql.includes('deleted_at IS NULL AND auth_version = $2')) return [{ id: params?.[0] }];
+      if (sql.includes('id = ANY($1::uuid[])') && Array.isArray(params?.[0])) {
+        return (params[0] as string[]).map(id => ({ id, auth_version: 0 }));
+      }
       if (sql.includes('INSERT INTO user_blocks')) {
         blocked = true;
         return [];
@@ -88,6 +97,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         RealtimeEmitterService,
         WsJwtGuard,
         { provide: AdultEligibilityService, useValue: { assertEligible: jest.fn(async () => undefined) } },
+        { provide: UgcTermsAcceptanceService, useValue: { hasCurrentAcceptance: termsAcceptance } },
         BlocksService,
         {
           provide: PresenceService,
@@ -103,13 +113,13 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
           provide: GroupConversationsService,
           useValue: { leaveSharedGroupsForBlock: jest.fn(async (): Promise<string[]> => []) },
         },
-        { provide: LocationShareService, useValue: { update: locationUpdate } },
+        { provide: LocationShareService, useValue: { start: locationStart, update: locationUpdate, stop: locationStop } },
         { provide: NotificationsService, useValue: {} },
         { provide: ChallengesService, useValue: { increment: jest.fn(async () => undefined) } },
         { provide: FriendsService, useValue: friends },
         {
           provide: JwtService,
-          useValue: { verify: jest.fn((token: string) => ({ sub: token })) },
+          useValue: { verify: jest.fn((token: string) => ({ sub: token, exp: Math.floor(Date.now() / 1000) + 3600 })) },
         },
         { provide: getDataSourceToken(), useValue: { query: dbQuery } },
       ],
@@ -186,6 +196,68 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       await sleep(40);
     }
   });
+
+  it.each(['missing', 'unavailable'] as const)(
+    'denies live location start/update when Terms are %s, but permits stop',
+    async (scenario) => {
+      const previous = process.env.NEXUS_REQUIRE_UGC_TERMS;
+      process.env.NEXUS_REQUIRE_UGC_TERMS = 'true';
+      blocked = false;
+      locationStart.mockClear();
+      locationUpdate.mockClear();
+      locationStop.mockClear();
+      termsAcceptance.mockClear();
+      if (scenario === 'missing') {
+        termsAcceptance.mockResolvedValue(false);
+      } else {
+        termsAcceptance.mockRejectedValue(new Error('Terms lookup unavailable'));
+      }
+      const sharer = new SocketIoWireClient(socketUrl);
+      const peer = new SocketIoWireClient(socketUrl);
+      clients.push(sharer, peer);
+      const deliveries: unknown[] = [];
+      const offStarted = peer.on('location:share:started', (event) => deliveries.push(event));
+      const offUpdated = peer.on('location:share:update', (event) => deliveries.push(event));
+      const offChat = peer.on('chat:message', (event) => deliveries.push(event));
+      try {
+        await Promise.all([sharer.connect(sharerId), peer.connect(peerId)]);
+        await expect(sharer.emitWithAck('conversation:join', { conversationId }))
+          .resolves.toEqual({ ok: true, data: { joined: true } });
+        const code = scenario === 'missing'
+          ? 'legal.terms_acceptance_required'
+          : 'legal.terms_acceptance_unavailable';
+        await expect(sharer.emitWithAck('location:share:start', {
+          conversationId, duration: '15m', location,
+        })).resolves.toMatchObject({ ok: false, code });
+        await expect(sharer.emitWithAck('location:share:update', {
+          sessionId, location,
+        })).resolves.toMatchObject({ ok: false, code });
+        expect(locationStart).not.toHaveBeenCalled();
+        expect(locationUpdate).not.toHaveBeenCalled();
+        expect(termsAcceptance.mock.calls).toEqual([[sharerId], [sharerId]]);
+        await expect(sharer.emitWithAck('location:share:stop', { sessionId }))
+          .resolves.toEqual({ ok: true, data: { ended: true } });
+        expect(locationStop).toHaveBeenCalledWith(sharerId, sessionId);
+        expect(termsAcceptance).toHaveBeenCalledTimes(2);
+        await sleep(70);
+        expect(deliveries).toEqual([]);
+
+        termsAcceptance.mockResolvedValue(true);
+        await expect(sharer.emitWithAck('location:share:update', { sessionId, location }))
+          .resolves.toEqual({ ok: true, data: { updatedAt } });
+        expect(locationUpdate).toHaveBeenCalledWith(sharerId, sessionId, location);
+      } finally {
+        offStarted();
+        offUpdated();
+        offChat();
+        await sharer.close();
+        await peer.close();
+        termsAcceptance.mockReset().mockResolvedValue(true);
+        if (previous === undefined) delete process.env.NEXUS_REQUIRE_UGC_TERMS;
+        else process.env.NEXUS_REQUIRE_UGC_TERMS = previous;
+      }
+    },
+  );
 
   it('pre-joined peer receives no precise GPS after block, even with a stale convo room', async () => {
     blocked = false;
