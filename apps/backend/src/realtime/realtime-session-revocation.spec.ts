@@ -313,6 +313,7 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     const emit = jest.fn();
     const to = jest.fn().mockReturnValue({ emit });
     const fetchSockets = jest.fn().mockResolvedValue([]);
+    const query = jest.fn().mockResolvedValue([{ id: peer, auth_version: 2 }]);
     const inRoom = jest.fn().mockReturnValue({ fetchSockets });
     const getRecipientIds = jest.fn().mockResolvedValue([subject, peer]);
     const notifyMessageFrom = jest.fn().mockResolvedValue(undefined);
@@ -325,13 +326,13 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     const persist = jest.fn().mockResolvedValue(message);
     const increment = jest.fn().mockResolvedValue(undefined);
     const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
-    Object.assign(gateway, { server: { to, in: inRoom }, chatRealtimeAccess: { getRecipientIds },
+    Object.assign(gateway, { db: { query }, server: { to, in: inRoom }, chatRealtimeAccess: { getRecipientIds },
       notifications: { notifyMessageFrom }, friends: { listAuthorizedPresenceRecipients },
       presence: { markOffline, heartbeat }, discoveryPresence: { clear, publishHeartbeat },
       chat: { persist }, challenges: { increment }, logger: { error: jest.fn(), warn: jest.fn(), log: jest.fn() } });
     return { gateway, client, socket: client as unknown as Client, room, emit, to, fetchSockets, inRoom,
       getRecipientIds, notifyMessageFrom, listAuthorizedPresenceRecipients, markOffline, clear, heartbeat,
-      publishHeartbeat, message, persist, increment };
+      publishHeartbeat, message, persist, increment, query };
   }
 
   it('sends only neutral invalidation to current authorized friendship recipients', async () => {
@@ -457,10 +458,37 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
   it('delivers persisted chat only to fresh recipients and never to stale conversation rooms', async () => {
     const h = setup();
     h.getRecipientIds.mockResolvedValueOnce([peer]).mockResolvedValueOnce([]);
+    const expiresAt = Math.floor(Date.now() / 1000) + 60;
+    const candidate = (id: string, userId: string, credentialVersion: number, credentialExpiresAt = expiresAt) =>
+      ({ id, data: { userId, credentialVersion, credentialExpiresAt } });
+    h.fetchSockets.mockResolvedValueOnce([
+      candidate('current-peer', peer, 2),
+      candidate('revoked-epoch', peer, 1),
+      candidate('expired-peer', peer, 2, 1),
+      candidate('unauthorized-user', revoked, 2),
+      { id: 'missing-credential', data: { userId: peer } },
+    ]);
     expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture', clientMessageId: 'fixture-message' })).toMatchObject({ ok: true });
     expect(h.persist).toHaveBeenCalledWith(conversationId, subject, 'fixture');
-    expect(h.to.mock.calls).toEqual([['user:' + peer]]);
-    expect(h.emit).toHaveBeenCalledWith('chat:message', h.message);
+    expect(h.inRoom).toHaveBeenCalledWith(['user:' + peer]);
+    expect(h.query).toHaveBeenCalledWith(expect.stringContaining('auth_version'), [[peer]]);
+    expect(h.to.mock.calls).toEqual([['current-peer']]);
+    expect(h.emit.mock.calls).toEqual([['chat:message', h.message]]);
+    expect(h.notifyMessageFrom).not.toHaveBeenCalled();
+  });
+
+  it('drops persisted chat realtime delivery on credential lookup outage', async () => {
+    const h = setup();
+    h.getRecipientIds.mockResolvedValueOnce([peer]).mockResolvedValueOnce([]);
+    h.fetchSockets.mockResolvedValueOnce([{ id: 'peer-socket', data: {
+      userId: peer, credentialVersion: 2, credentialExpiresAt: Math.floor(Date.now() / 1000) + 60,
+    } }]);
+    h.query.mockRejectedValueOnce(new Error('credential database unavailable'));
+    expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture', clientMessageId: 'fixture-message' })).toMatchObject({ ok: true });
+    expect(h.persist).toHaveBeenCalledTimes(1);
+    expect(h.query).toHaveBeenCalledTimes(1);
+    expect(h.to).not.toHaveBeenCalled();
+    expect(h.emit).not.toHaveBeenCalled();
     expect(h.notifyMessageFrom).not.toHaveBeenCalled();
   });
 
