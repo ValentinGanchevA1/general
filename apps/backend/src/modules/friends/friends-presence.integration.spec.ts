@@ -7,6 +7,7 @@ import { FriendsService } from './friends.service';
 import { ChatService } from '../chat/chat.service';
 import { LocationShareService } from '../chat/location-share.service';
 import { ChatRealtimeAccessService } from '../chat/chat-realtime-access.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { ForbiddenException } from '@nestjs/common';
 import { UsersService } from '../users/users.service';
 import { PresencePrivacyNotifier } from '../auth/presence-privacy-notifier';
@@ -83,6 +84,8 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
         ends_at timestamptz, last_lat double precision NOT NULL, last_lng double precision NOT NULL,
         last_updated_at timestamptz NOT NULL DEFAULT NOW(), ended_at timestamptz, end_reason text
       );
+      CREATE TABLE device_tokens (user_id uuid NOT NULL, token text NOT NULL, last_seen_at timestamptz NOT NULL DEFAULT NOW());
+      CREATE TABLE notification_preferences (user_id uuid NOT NULL, channel text NOT NULL, enabled boolean NOT NULL, PRIMARY KEY(user_id,channel));
       CREATE TABLE conversation_reads (conversation_id uuid NOT NULL, user_id uuid NOT NULL, last_read_at timestamptz NOT NULL, PRIMARY KEY(conversation_id,user_id));
       CREATE TABLE conversation_members (conversation_id uuid NOT NULL, user_id uuid NOT NULL, joined_at timestamptz NOT NULL DEFAULT NOW(), left_at timestamptz, PRIMARY KEY(conversation_id,user_id));
     `);
@@ -103,7 +106,7 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
 
   beforeEach(async () => {
     whichAreOnline.mockReset().mockImplementation(async ids => new Set(ids));
-    await db.query('TRUNCATE conversation_members, conversation_reads, messages, chat_location_sessions, conversations, user_blocks, friendships, users');
+    await db.query('TRUNCATE device_tokens, notification_preferences, conversation_members, conversation_reads, messages, chat_location_sessions, conversations, user_blocks, friendships, users');
     await db.query('INSERT INTO users(id,friends_see_online_status) VALUES ($1,true),($2,true),($3,true)', [subject, low, high]);
     await db.query('INSERT INTO friendships(user_low_id,user_high_id) VALUES ($1,$2),($2,$3)', [low, subject, high]);
     await db.query("INSERT INTO conversations(id,kind,participant_ids,status) VALUES ($1,'dm',ARRAY[$2,$3]::uuid[],'accepted'),($4,'dm',ARRAY[$3,$5]::uuid[],'accepted')", [dm, low, subject, randomUUID(), high]);
@@ -573,6 +576,34 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       await expect(location().update(subject,id,changed)).rejects.toMatchObject({response:{code:'location.ended'}});
       expect(await db.query('SELECT last_lat,last_lng FROM chat_location_sessions WHERE id=$1',[id])).toEqual([{last_lat:initial.lat,last_lng:initial.lng}]);
     });
+  });
+
+  it.each([
+    { label: 'block', sql: 'INSERT INTO user_blocks VALUES ($1,$2)', params: [low, subject] },
+    { label: 'recipient deletion', sql: 'UPDATE users SET deleted_at=NOW() WHERE id=$1', params: [low] },
+    { label: 'sender deletion', sql: 'UPDATE users SET deleted_at=NOW() WHERE id=$1', params: [subject] },
+    { label: 'message opt-out', sql: "INSERT INTO notification_preferences VALUES ($1,'messages',false)", params: [low] },
+    { label: 'token removal', sql: 'DELETE FROM device_tokens WHERE user_id=$1', params: [low] },
+  ])('final push SQL denies $label committed after initial recipient snapshot', async ({sql,params}) => {
+    await db.query("INSERT INTO device_tokens(user_id,token) VALUES ($1,'qa-recipient-token'),($2,'qa-unrelated-token')", [low, high]);
+    const notifications = new NotificationsService(db);
+    const tokens = (notifications as unknown as {
+      getAuthorizedMessageTokens(conversationId: string, senderId: string, recipientId: string): Promise<string[]>;
+    }).getAuthorizedMessageTokens.bind(notifications);
+    expect(await realtimeAccess.getRecipientIds(dm)).toEqual([low, subject]);
+    expect(await tokens(dm, subject, low)).toEqual(['qa-recipient-token']);
+    const writer = db.createQueryRunner();
+    await writer.connect();
+    try {
+      await writer.startTransaction();
+      await writer.query(sql, params);
+      await writer.commitTransaction();
+      expect(await tokens(dm, subject, low)).toEqual([]);
+      expect(await tokens(dm, subject, high)).toEqual([]);
+    } finally {
+      if (writer.isTransactionActive) await writer.rollbackTransaction();
+      await writer.release();
+    }
   });
 
 });
