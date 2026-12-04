@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { getDataSourceToken } from '@nestjs/typeorm';
@@ -74,7 +75,7 @@ describe('DiscoveryService', () => {
           provide: FriendsService,
           useValue: { listFriendIds, listWhoAllowFriendsOnline },
         },
-        { provide: REDIS_CLIENT, useValue: { get: redisGet, set: redisSet } },
+        { provide: REDIS_CLIENT, useValue: { get: redisGet, set: redisSet, status: 'ready' } },
       ],
     }).compile();
     service = mod.get(DiscoveryService);
@@ -188,6 +189,37 @@ describe('DiscoveryService', () => {
   });
 
   describe('snapshot isolation', () => {
+    it('does not overwrite a client baseline when the same viewport changes', async () => {
+      (isEntityZoom as jest.Mock).mockReturnValue(false);
+      query.mockResolvedValueOnce([{ cell: 'c0', kind: 'user', n: '2' }]);
+      const first = await call();
+      const raw = redisSet.mock.calls[0]?.[1] as string;
+      redisGet.mockResolvedValueOnce(raw);
+      query.mockResolvedValueOnce([{ cell: 'c0', kind: 'user', n: '1' }]);
+      const second = await call({ prevViewportHash: first.viewportHash });
+      expect(second.viewportHash).not.toBe(first.viewportHash);
+      expect(redisGet).toHaveBeenCalledWith('discovery:snap:me:' + first.viewportHash);
+      expect(second.diff).toMatchObject({ added: [{ count: 1 }] });
+      expect(redisGet.mock.invocationCallOrder[0]).toBeLessThan(query.mock.invocationCallOrder[1]);
+      expect(redisSet.mock.calls[1]?.[0]).not.toBe(redisSet.mock.calls[0]?.[0]);
+    });
+
+    it('falls back to a full response for a mismatched snapshot digest', async () => {
+      const first = await call();
+      redisGet.mockResolvedValueOnce('[{"kind":"user","id":"corrupt"}]');
+      const second = await call({ prevViewportHash: first.viewportHash });
+      expect(second.diff).toBeNull();
+    });
+
+    it('does not wait for a pending snapshot write after authorization', async () => {
+      let finish!: (value: string) => void;
+      redisSet.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+      try {
+        await expect(call()).resolves.toMatchObject({ diff: null });
+        expect(redisSet).toHaveBeenCalledTimes(1);
+      } finally { finish?.('OK'); }
+    });
+
     it('namespaces Redis snapshots by requester even when viewport hashes match', async () => {
       const first = await call({ requesterId: 'viewer-a' });
       const second = await call({ requesterId: 'viewer-b' });
@@ -201,9 +233,12 @@ describe('DiscoveryService', () => {
     });
 
     it('reads a previous diff snapshot only from the current requester namespace', async () => {
-      await call({ requesterId: 'viewer-a', prevViewportHash: 'previous-hash' });
+      const baseline = '[]';
+      const token = 'a'.repeat(12) + '-' + createHash('sha256').update(baseline).digest('hex');
+      redisGet.mockResolvedValueOnce(baseline);
+      await call({ requesterId: 'viewer-a', prevViewportHash: token });
 
-      expect(redisGet).toHaveBeenCalledWith('discovery:snap:viewer-a:previous-hash');
+      expect(redisGet).toHaveBeenCalledWith('discovery:snap:viewer-a:' + token);
     });
   });
 
