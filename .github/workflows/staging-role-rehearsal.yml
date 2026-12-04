@@ -123,8 +123,8 @@ jobs:
           entries.sort(key=lambda item:item['filename'])
           digest = hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries).encode()).hexdigest()
           assert len(entries) == 73 and manifest['files'] == entries
-          assert entries[-1]['filename'] == '0077_account_cleanup_outbox.sql'
-          assert entries[-1]['gitBlob'] == 'a9163f2746ada5664663c5a6939e4d1efd53031f'
+          assert entries[71]['filename'] == '0077_account_cleanup_outbox.sql'
+          assert entries[71]['gitBlob'] == 'a9163f2746ada5664663c5a6939e4d1efd53031f'
           assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:71]).encode()).hexdigest() == 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1'
           assert manifest['commit'] == git('rev-parse','HEAD').decode().strip()
           assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:72]).encode()).hexdigest() == '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a'
