@@ -2,6 +2,10 @@
 
 **NO-GO for remote grants, bootstrap or deployment.** Reviewed source commit `2ace68a1c7fefd00d962b1bf9c3f82111fa1f367`. Extends #1204 (19 relations) with 19 additional relations and widens two existing candidates. This is a conservative table-level candidate for reviewed operations, not a complete runtime or least-privilege sign-off. The executable grants are only in the guarded disposable rehearsal. No remote SQL.
 
+## Current interpretation — 2026-12-04
+
+This matrix remains a pinned historical candidate, not an executable grant plan. [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) reports managed staging catalog grants that differ from disposable column-level checks; [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) reports 1,515 column checks and 37 negative checks (34 baseline + 3 Terms) at b74183fc. The actual live backend role and effective privileges are still unverified. Account deletion locking (#1209) and post-commit best-effort cleanup exist on master; the restricted worker/durable cleanup candidate is not merged. Re-derive grants from the selected exact source and actual login, not the historical table union below. STG-05 NO-GO.
+
 ## Source evidence
 
 Paths below are relative to apps/backend/src/modules; line references and blob IDs bind the observations to the reviewed source.
