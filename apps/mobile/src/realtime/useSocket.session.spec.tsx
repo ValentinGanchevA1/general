@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 import { disconnectSocket, socketSendMessage, useSocket } from './useSocket';
 
 let mockGeneration = 1;
+let mockCommittedGeneration: number | null = 1;
 const mockGetAccessToken = jest.fn();
 const mockListeners = new Set<() => void>();
 const mockIo = jest.fn();
@@ -17,6 +18,10 @@ jest.mock('@/api/tokenStore', () => ({
       return () => { mockListeners.delete(listener); };
     },
   },
+}));
+jest.mock('@/hooks/redux', () => ({
+  useAppSelector: (selector: (state: { auth: { sessionGeneration: number | null } }) => unknown) =>
+    selector({ auth: { sessionGeneration: mockCommittedGeneration } }),
 }));
 jest.mock('@/config', () => ({ Config: { API_BASE_URL: 'https://example.invalid' } }));
 jest.mock('socket.io-client', () => ({ io: (...args: unknown[]) => mockIo(...args) }));
@@ -32,6 +37,7 @@ describe('socket transport session generation', () => {
     disconnectSocket();
     AppState.currentState = 'active';
     mockGeneration = 1;
+    mockCommittedGeneration = 1;
     mockListeners.clear();
     mockIo.mockReset();
     mockGetAccessToken.mockReset().mockResolvedValue('token-a');
@@ -50,6 +56,31 @@ describe('socket transport session generation', () => {
       await waitFor(() => expect(mockGetAccessToken).toHaveBeenCalledTimes(1));
       await act(async () => { replaceSession(); finish('token-a'); });
       expect(mockIo).not.toHaveBeenCalled();
+    } finally { unmount(); }
+  });
+
+  it('opens a replacement transport only after the new session is committed without remounting', async () => {
+    const makeSocket = () => ({
+      connected: true,
+      on: jest.fn(), off: jest.fn(), connect: jest.fn(), emit: jest.fn(),
+      disconnect: jest.fn(), removeAllListeners: jest.fn(),
+    });
+    const first = makeSocket();
+    const second = makeSocket();
+    mockIo.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const { result, rerender, unmount } = renderHook(() => useSocket());
+    try {
+      await waitFor(() => expect(result.current.socket).toBe(first));
+      act(() => replaceSession());
+      rerender(undefined);
+      expect(first.disconnect).toHaveBeenCalledTimes(1);
+      expect(result.current.socket).toBeNull();
+      expect(mockIo).toHaveBeenCalledTimes(1);
+      mockCommittedGeneration = mockGeneration;
+      mockGetAccessToken.mockResolvedValue('token-b');
+      rerender(undefined);
+      await waitFor(() => expect(result.current.socket).toBe(second));
+      expect(mockIo).toHaveBeenCalledTimes(2);
     } finally { unmount(); }
   });
 
