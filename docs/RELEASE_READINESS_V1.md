@@ -2,7 +2,7 @@
 
 Scope: Android closed/internal testing readiness. This document distinguishes code-level readiness from external Play Console, legal, credential, and physical-device gates.
 
-**2026-12-04 reconciliation:** see [current status](STATUS_CURRENT.md) and [Play release gate](qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md). Open draft [#1242](https://github.com/ValentinGanchevA1/general/pull/1242) reports Alpha release 2 (version 1.0.1, code 13) and partial Huawei QA; this is not full device or production approval.
+**2026-12-04 reconciliation:** see [current status](STATUS_CURRENT.md) and [Play release gate](qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md). Merged [#1242](https://github.com/ValentinGanchevA1/general/pull/1242) reports Alpha release 2 (version 1.0.1, code 13) and partial Huawei QA; this is not full device or production approval.
 
 ## Code-level DoD
 
