@@ -77,6 +77,22 @@ describe('tokenStore (encrypted)', () => {
     expect(await tokenStore.getAccessToken()).toBeNull();
   });
 
+  it('notifies transport subscribers on replacement and clear, but not same-session refresh', async () => {
+    const { tokenStore } = await freshModules();
+    const listener = jest.fn(() => tokenStore.getSessionGeneration());
+    const unsubscribe = tokenStore.subscribeSessionGeneration(listener);
+    await tokenStore.set(TOKENS);
+    const generation = tokenStore.getSessionGeneration();
+    expect(listener).toHaveBeenCalledTimes(1);
+    await tokenStore.set({ ...TOKENS, accessToken: 'refreshed' }, generation);
+    expect(listener).toHaveBeenCalledTimes(1);
+    await tokenStore.clear();
+    expect(listener).toHaveBeenCalledTimes(2);
+    unsubscribe();
+    await tokenStore.set(TOKENS);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
   it('migrates legacy plaintext AsyncStorage tokens into the keychain, once', async () => {
     const { tokenStore, Keychain, AsyncStorage } = await freshModules();
     // Seed the pre-encryption plaintext tokens.
