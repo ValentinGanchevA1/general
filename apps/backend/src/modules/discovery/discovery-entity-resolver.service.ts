@@ -153,6 +153,7 @@ export class DiscoveryEntityResolver {
           AND visibility = 'public'
           AND id <> $3
           AND EXISTS (SELECT 1 FROM users viewer WHERE viewer.id = $3 AND viewer.deleted_at IS NULL)
+          AND EXISTS (SELECT 1 FROM users owner WHERE owner.id = (${OWNER_ID_SQL}) AND owner.deleted_at IS NULL)
           AND NOT EXISTS (
             SELECT 1
               FROM user_blocks ub
