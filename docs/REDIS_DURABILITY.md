@@ -1,10 +1,14 @@
-# NEXA Redis durability contract
+# NEXUS Redis durability contract
 
 Status: release architecture / operations contract for #906.
 
 This document inventories the Redis state used by the NEXA backend and defines what may be lost on a Redis restart, what must fail closed, and what requires restart-survivable abuse-control state or a durable fallback before production sign-off.
 
 It is intentionally **not** a request to persist the current mixed Redis keyspace wholesale. Some keys contain short-lived verification or OAuth flow secrets that are intentionally ephemeral. The production topology must preserve that boundary.
+
+## Current source boundary — 2026-12-04
+
+[HealthController](../apps/backend/src/modules/health/health.controller.ts) exposes a Redis-only readiness probe separate from process liveness. [RedisReadinessService](../apps/backend/src/config/redis-readiness.service.ts) uses a shared concurrent PING with a 500 ms deadline and adapter state check; it does not attest Postgres, cancel an in-flight command or prove provider isolation. [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) reports candidate real Redis transport isolation evidence, not a live staging acceptance. Keep the ephemeral/durable state boundaries below; see [startup evidence](qa/NEXUS_REDIS_STARTUP_SAFETY.md) and [staging gate](staging-v8-isolation.md). No deployment authorization.
 
 ## Implementation status — 2026-10-29
 
@@ -17,7 +21,7 @@ Neither remediation makes OTPs, OAuth PKCE material, Story presign bindings or o
 
 Remaining #906 work is infrastructure and verification: repair the #847 `checksPass` release gate, move API/Redis off Free with explicit cost approval, restrict Redis connectivity to the intended least-privilege/private path, execute the restart/failover matrix and record rollback evidence. See `docs/RENDER_PRODUCTION_CUTOVER.md`.
 
-## Current production finding — 2026-10-29
+## Historical production finding — 2026-10-29
 
 Read-only Render inspection of workspace `g88` shows:
 
