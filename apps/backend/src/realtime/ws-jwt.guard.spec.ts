@@ -15,7 +15,7 @@ describe('WsJwtGuard — session epoch and adult eligibility on every event', ()
   let data: { userId?: string };
   let guard: WsJwtGuard;
 
-  function context(token?: string): ExecutionContext {
+  function context(token?: unknown): ExecutionContext {
     return {
       switchToWs: () => ({
         getClient: () => ({
@@ -45,6 +45,21 @@ describe('WsJwtGuard — session epoch and adult eligibility on every event', ()
     expect(disconnect).toHaveBeenCalledWith(true);
     expect(query).not.toHaveBeenCalled();
     expect(eligibility).not.toHaveBeenCalled();
+  });
+
+  it.each([123, {}, ['token'], true])('rejects non-string handshake token %p before verification', async token => {
+    await expect(guard.canActivate(context(token))).resolves.toBe(false);
+    expect(verify).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    expect(disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('rejects a changed subject on an existing socket before database access', async () => {
+    data.userId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    await expect(guard.canActivate(context('token'))).resolves.toBe(false);
+    expect(query).not.toHaveBeenCalled();
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(disconnect).toHaveBeenCalledWith(true);
   });
 
   it('revalidates eligible DOB every time, even for an existing socket', async () => {
