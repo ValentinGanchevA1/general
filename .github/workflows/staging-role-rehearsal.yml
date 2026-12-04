@@ -87,7 +87,10 @@ jobs:
               entries.append({'filename':name.decode(),'gitBlob':blob,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()})
           entries.sort(key=lambda item:item['filename'])
           digest = hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries).encode()).hexdigest()
-          assert len(entries) == 71 and manifest['files'] == entries
+          assert len(entries) == 72 and manifest['files'] == entries
+          baseline = hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:71]).encode()).hexdigest()
+          assert baseline == 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1'
+          assert entries[71]['filename'] == '0079_user_ugc_terms_acceptances.sql' and entries[71]['gitBlob'] == '1145b9490b1bfa7b6f80d64996ca977c57f16601' and entries[71]['sha256'] == 'ce208f190495900173af036da760c239bf93191b1490563ea63f9d9840e95ddd'
           assert manifest['commit'] == git('rev-parse','HEAD').decode().strip()
           assert manifest['manifestSha256'] == digest
           print(json.dumps({'independentManifestVerified':True,'commit':manifest['commit'],'migrationCount':len(entries),'manifestSha256':digest}))

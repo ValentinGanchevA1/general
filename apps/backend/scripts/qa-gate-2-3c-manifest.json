@@ -286,6 +286,10 @@
     {
       "filename": "0076_child_safety_report_reason.sql",
       "gitBlob": "e6618f99d54e5f15e5af7f63f112448c3a7a2b5d"
+    },
+    {
+      "filename": "0079_user_ugc_terms_acceptances.sql",
+      "gitBlob": "1145b9490b1bfa7b6f80d64996ca977c57f16601"
     }
   ],
   "relations": [
@@ -800,6 +804,14 @@
       ]
     },
     {
+      "relation": "user_ugc_terms_acceptances",
+      "baseline": [],
+      "additions": [
+        "SELECT",
+        "INSERT"
+      ]
+    },
+    {
       "relation": "users",
       "baseline": [
         "SELECT",
@@ -917,6 +929,19 @@
         "place_id",
         "created_at",
         "expires_at"
+      ]
+    },
+    "user_ugc_terms_acceptances": {
+      "SELECT": [
+        "user_id",
+        "terms_version",
+        "terms_sha256",
+        "accepted_at"
+      ],
+      "INSERT": [
+        "user_id",
+        "terms_version",
+        "terms_sha256"
       ]
     }
   },
