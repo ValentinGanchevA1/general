@@ -200,7 +200,12 @@ describe('DiscoveryService', () => {
       expect(second.viewportHash).not.toBe(first.viewportHash);
       expect(redisGet).toHaveBeenCalledWith('discovery:snap:me:' + first.viewportHash);
       expect(second.diff).toMatchObject({ added: [{ count: 1 }] });
-      expect(redisGet.mock.invocationCallOrder[0]).toBeLessThan(query.mock.invocationCallOrder[1]);
+      const cacheReadOrder = redisGet.mock.invocationCallOrder[0];
+      const authorizationOrder = query.mock.invocationCallOrder[1];
+      if (cacheReadOrder === undefined || authorizationOrder === undefined) {
+        throw new Error('Expected cache read and second authorization query');
+      }
+      expect(cacheReadOrder).toBeLessThan(authorizationOrder);
       expect(redisSet.mock.calls[1]?.[0]).not.toBe(redisSet.mock.calls[0]?.[0]);
     });
 
