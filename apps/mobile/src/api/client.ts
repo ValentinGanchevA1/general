@@ -60,7 +60,14 @@ export class ApiClientError extends Error {
   }
 }
 
-let refreshInFlight: Promise<RefreshOutcome> | null = null;
+let refreshInFlight: { generation: number; promise: Promise<RefreshOutcome> } | null = null;
+
+export type SessionRequestConfig = AxiosRequestConfig & { sessionGeneration: number };
+type AuthRequestConfig = InternalAxiosRequestConfig & {
+  sessionGeneration?: number;
+  _requestGeneration?: number;
+  _retry?: boolean;
+};
 
 export const api: AxiosInstance = axios.create({
   baseURL: `${Config.API_BASE_URL}/api/v1`,
@@ -68,8 +75,13 @@ export const api: AxiosInstance = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-api.interceptors.request.use(async (cfg: InternalAxiosRequestConfig) => {
+api.interceptors.request.use(async (cfg: AuthRequestConfig) => {
+  const generation = cfg.sessionGeneration ?? tokenStore.getSessionGeneration();
   const token = await tokenStore.getAccessToken();
+  if (cfg.sessionGeneration !== undefined && (!token || generation !== tokenStore.getSessionGeneration())) {
+    throw new axios.CanceledError('Authentication session changed');
+  }
+  cfg._requestGeneration = generation;
   if (token && cfg.headers) {
     cfg.headers.Authorization = `Bearer ${token}`;
   }
@@ -82,16 +94,22 @@ api.interceptors.response.use(
     return res;
   },
   async (err) => {
-    const original = err.config as InternalAxiosRequestConfig & { _retry?: boolean };
+    const original = err.config as AuthRequestConfig | undefined;
     if (
       err.response?.status === 401 &&
       original &&
       !original._retry &&
+      original._requestGeneration === tokenStore.getSessionGeneration() &&
       !isAuthEndpoint(original.url)
     ) {
       original._retry = true;
-      const outcome = await refreshOnce();
+      const generation = tokenStore.getSessionGeneration();
+      const outcome = await refreshOnce(generation);
+      if (generation !== tokenStore.getSessionGeneration()) {
+        return Promise.reject(new axios.CanceledError('Authentication session changed'));
+      }
       if (outcome.ok) {
+        original.sessionGeneration = generation;
         if (original.headers) {
           original.headers.Authorization = `Bearer ${outcome.tokens.accessToken}`;
         }
@@ -127,11 +145,12 @@ function toClientError(api: ApiError): ApiClientError {
   return new ApiClientError(api);
 }
 
-async function refreshOnce(): Promise<RefreshOutcome> {
-  if (refreshInFlight) return refreshInFlight;
-  refreshInFlight = (async (): Promise<RefreshOutcome> => {
+async function refreshOnce(generation: number): Promise<RefreshOutcome> {
+  if (refreshInFlight?.generation === generation) return refreshInFlight.promise;
+  const promise = (async (): Promise<RefreshOutcome> => {
     try {
       const refreshToken = await tokenStore.getRefreshToken();
+      if (generation !== tokenStore.getSessionGeneration()) return { ok: false, authFailed: false };
       // No stored refresh token → nothing to refresh; the user must re-auth.
       if (!refreshToken) return { ok: false, authFailed: true };
       const res = await axios.post<AuthTokens>(
@@ -139,7 +158,7 @@ async function refreshOnce(): Promise<RefreshOutcome> {
         { refreshToken },
         { timeout: 10_000 },
       );
-      await tokenStore.set(res.data);
+      await tokenStore.set(res.data, generation);
       return { ok: true, tokens: res.data };
     } catch (e) {
       // 401/403 → the refresh token is genuinely invalid (log out). Anything else
@@ -147,10 +166,11 @@ async function refreshOnce(): Promise<RefreshOutcome> {
       const status = axios.isAxiosError(e) ? e.response?.status : undefined;
       return { ok: false, authFailed: status === 401 || status === 403 };
     } finally {
-      refreshInFlight = null;
+      if (refreshInFlight?.generation === generation) refreshInFlight = null;
     }
   })();
-  return refreshInFlight;
+  refreshInFlight = { generation, promise };
+  return promise;
 }
 
 function isAuthEndpoint(url?: string): boolean {

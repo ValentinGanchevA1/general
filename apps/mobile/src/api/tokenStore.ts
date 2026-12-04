@@ -33,6 +33,8 @@ let cache: StoredTokens | null | undefined;
 // Coalesces the concurrent first reads that fire at startup into one native
 // load (single-flight). Cleared once the load settles.
 let loadPromise: Promise<StoredTokens | null> | null = null;
+// Sign-in and clear invalidate outstanding work. Refresh preserves the session.
+let sessionGeneration = 0;
 
 async function persist(tokens: StoredTokens): Promise<void> {
   await Keychain.setGenericPassword(ACCOUNT, JSON.stringify(tokens), { service: SERVICE });
@@ -91,13 +93,18 @@ async function load(): Promise<StoredTokens | null> {
 }
 
 export const tokenStore = {
+  getSessionGeneration(): number {
+    return sessionGeneration;
+  },
   async getAccessToken(): Promise<string | null> {
     return (await load())?.accessToken ?? null;
   },
   async getRefreshToken(): Promise<string | null> {
     return (await load())?.refreshToken ?? null;
   },
-  async set(tokens: AuthTokens): Promise<void> {
+  async set(tokens: AuthTokens, refreshGeneration?: number): Promise<void> {
+    if (refreshGeneration === undefined) sessionGeneration += 1;
+    else if (refreshGeneration !== sessionGeneration) return;
     const stored: StoredTokens = {
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
@@ -106,6 +113,7 @@ export const tokenStore = {
     await persist(stored);
   },
   async clear(): Promise<void> {
+    sessionGeneration += 1;
     cache = null;
     await Keychain.resetGenericPassword({ service: SERVICE });
     // Drop any legacy plaintext leftovers too (no-op once migrated).

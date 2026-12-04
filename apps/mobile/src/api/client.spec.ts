@@ -20,6 +20,7 @@ interface Harness {
   api: AxiosInstance;
   authEvents: { on: (e: 'logout', fn: (reason: string) => void) => () => void };
   clear: jest.Mock;
+  getSessionGeneration: jest.Mock<number, []>;
 }
 
 const NEW_TOKENS: AuthTokens = {
@@ -31,8 +32,10 @@ const NEW_TOKENS: AuthTokens = {
 function freshClient(refresh: RefreshSpec): Harness {
   jest.resetModules();
   const clear = jest.fn().mockResolvedValue(undefined);
+  const getSessionGeneration = jest.fn<number, []>().mockReturnValue(0);
   jest.doMock('./tokenStore', () => ({
     tokenStore: {
+      getSessionGeneration,
       getAccessToken: jest.fn().mockResolvedValue('expired-access'),
       getRefreshToken: jest.fn().mockResolvedValue('stored-refresh'),
       set: jest.fn().mockResolvedValue(undefined),
@@ -75,11 +78,21 @@ function freshClient(refresh: RefreshSpec): Harness {
   // refreshOnce uses the bare `axios.post`, which inherits the default adapter.
   axios.defaults.adapter = adapter;
 
-  return { api, authEvents: mod.authEvents, clear };
+  return { api, authEvents: mod.authEvents, clear, getSessionGeneration };
 }
 
 describe('client refresh interceptor — session-drop-on-boot', () => {
   afterEach(() => jest.clearAllMocks());
+
+  it('cancels a device-token write tied to an earlier session before transport', async () => {
+    const { api, getSessionGeneration } = freshClient({ kind: 'status', status: 200, data: NEW_TOKENS });
+    const adapter = jest.fn();
+    getSessionGeneration.mockReturnValue(1);
+    const config = { sessionGeneration: 0, adapter };
+
+    await expect(api.post('/notifications/device-token', {}, config)).rejects.toThrow();
+    expect(adapter).not.toHaveBeenCalled();
+  });
 
   it('keeps tokens and does NOT log out on a transient refresh failure (timeout)', async () => {
     const { api, authEvents, clear } = freshClient({ kind: 'timeout' });

@@ -106,7 +106,9 @@ export const loginWithGoogle = createAsyncThunk(
 );
 
 export const logout = createAsyncThunk('auth/logout', async (_, { dispatch }) => {
-  // Fire-and-forget: revoke the refresh token server-side.
+  // Stop new push work and remove device tokens before revoking the refresh token.
+  await unregisterPushToken();
+  // Revoke the refresh token server-side.
   // If the network is down or the token is already expired, we still clear locally.
   const refreshToken = await tokenStore.getRefreshToken();
   if (refreshToken) {
@@ -116,8 +118,6 @@ export const logout = createAsyncThunk('auth/logout', async (_, { dispatch }) =>
       // best-effort
     }
   }
-  // Unregister while JWT is still valid so this device stops receiving prior-account pushes.
-  await unregisterPushToken();
   disconnectSocket();
   await tokenStore.clear();
   resetInboxSeen();
