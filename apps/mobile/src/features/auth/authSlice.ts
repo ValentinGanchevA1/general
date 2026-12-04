@@ -23,6 +23,8 @@ import { markWorldSelectionPending } from '@/features/worldModes/worldModeStorag
 
 interface AuthState {
   user: AuthenticatedUser | null;
+  /** Credential generation confirmed by the completed authentication action. */
+  sessionGeneration: number | null;
   loading: boolean;
   /**
    * True only while the boot-time session restore is in flight. Kept separate
@@ -37,6 +39,7 @@ interface AuthState {
 
 const initialState: AuthState = {
   user: null,
+  sessionGeneration: null,
   loading: false,
   // Starts true: AppNavigator dispatches restoreSession unconditionally on mount,
   // so the cold-boot first frame shows the splash spinner, not an AuthScreen flash.
@@ -46,30 +49,36 @@ const initialState: AuthState = {
 };
 
 
-export const login = createAsyncThunk(
+type AuthCommitMeta = { fulfilledMeta: { sessionGeneration: number } };
+
+export const login = createAsyncThunk<AuthenticatedUser, { email: string; password: string }, AuthCommitMeta>(
   'auth/login',
-  async (args: { email: string; password: string }, { rejectWithValue }) => {
+  async (args: { email: string; password: string }, { rejectWithValue, fulfillWithValue }) => {
     try {
       const res = await postJson<typeof args, LoginResponse>('/auth/login', args);
-      await tokenStore.set(res.tokens);
+      const write = tokenStore.set(res.tokens);
+      const sessionGeneration = tokenStore.getGeneration();
+      await write;
+      if (sessionGeneration !== tokenStore.getGeneration()) return rejectWithValue('Authentication session changed');
       Sentry.setUser({ id: res.user.id });
-      return res.user;
+      return fulfillWithValue(res.user, { sessionGeneration });
     } catch (e: unknown) {
       return rejectWithValue(extractMessage(e, 'Login failed'));
     }
   },
 );
 
-export const register = createAsyncThunk(
+export const register = createAsyncThunk<AuthenticatedUser, RegisterRequest, AuthCommitMeta>(
   'auth/register',
   async (
     args: RegisterRequest,
-    { rejectWithValue },
+    { rejectWithValue, fulfillWithValue },
   ) => {
     try {
       const res = await postJson<typeof args, LoginResponse>('/auth/register', args);
-      await tokenStore.set(res.tokens);
-      Sentry.setUser({ id: res.user.id });
+      const write = tokenStore.set(res.tokens);
+      const sessionGeneration = tokenStore.getGeneration();
+      await write;
       if (WORLD_MODES_ENABLED) {
         try {
           await markWorldSelectionPending(res.user.id);
@@ -77,16 +86,18 @@ export const register = createAsyncThunk(
           // Fail open to the current NEXUS experience if local preference storage is unavailable.
         }
       }
-      return res.user;
+      if (sessionGeneration !== tokenStore.getGeneration()) return rejectWithValue('Authentication session changed');
+      Sentry.setUser({ id: res.user.id });
+      return fulfillWithValue(res.user, { sessionGeneration });
     } catch (e: unknown) {
       return rejectWithValue(extractMessage(e, 'Registration failed'));
     }
   },
 );
 
-export const loginWithGoogle = createAsyncThunk(
+export const loginWithGoogle = createAsyncThunk<AuthenticatedUser, void, AuthCommitMeta>(
   'auth/loginWithGoogle',
-  async (_, { rejectWithValue }) => {
+  async (_, { rejectWithValue, fulfillWithValue }) => {
     try {
       await GoogleSignin.hasPlayServices();
       const response = await GoogleSignin.signIn();
@@ -96,9 +107,12 @@ export const loginWithGoogle = createAsyncThunk(
       const idToken = response.data.idToken;
       if (!idToken) return rejectWithValue('No ID token returned from Google');
       const res = await postJson<{ idToken: string }, LoginResponse>('/auth/oauth/google', { idToken });
-      await tokenStore.set(res.tokens);
+      const write = tokenStore.set(res.tokens);
+      const sessionGeneration = tokenStore.getGeneration();
+      await write;
+      if (sessionGeneration !== tokenStore.getGeneration()) return rejectWithValue('Authentication session changed');
       Sentry.setUser({ id: res.user.id });
-      return res.user;
+      return fulfillWithValue(res.user, { sessionGeneration });
     } catch (e: unknown) {
       return rejectWithValue(extractMessage(e, 'Google sign-in failed'));
     }
@@ -155,24 +169,27 @@ export const deleteAccount = createAsyncThunk(
   },
 );
 
-export const restoreSession = createAsyncThunk('auth/restore', async () => {
+export const restoreSession = createAsyncThunk<AuthenticatedUser | null, void, AuthCommitMeta>('auth/restore', async (_, { fulfillWithValue }) => {
+  const sessionGeneration = tokenStore.getGeneration();
   const token = await tokenStore.getAccessToken();
-  if (!token) return null;
+  if (!token || sessionGeneration !== tokenStore.getGeneration()) return fulfillWithValue(null, { sessionGeneration });
   try {
     // Bound the boot-blocking check: if the network is slow/offline, fall through
     // to the Auth screen quickly instead of holding the splash gate for the full 15s.
-    const user = await getJson<AuthenticatedUser>('/auth/me', { timeout: 8_000 });
+    const config = { timeout: 8_000, sessionGeneration };
+    const user = await getJson<AuthenticatedUser>('/auth/me', config);
+    if (sessionGeneration !== tokenStore.getGeneration()) return fulfillWithValue(null, { sessionGeneration });
     Sentry.setUser({ id: user.id });
-    return user;
+    return fulfillWithValue(user, { sessionGeneration });
   } catch (e: unknown) {
     // Only drop the stored session on a genuine auth failure (401/403). A
     // network/timeout (statusCode 0) or transient server error (5xx, e.g. a
     // cold-start 503) must keep the token so a later launch can still restore.
     const statusCode = (e as ApiError | undefined)?.statusCode;
-    if (statusCode === 401 || statusCode === 403) {
+    if (sessionGeneration === tokenStore.getGeneration() && (statusCode === 401 || statusCode === 403)) {
       await tokenStore.clear();
     }
-    return null;
+    return fulfillWithValue(null, { sessionGeneration });
   }
 });
 
@@ -206,7 +223,9 @@ const authSlice = createSlice({
       .addCase(login.pending, pending)
       .addCase(login.fulfilled, (state, action) => {
         state.loading = false;
+        if (state.sessionGeneration !== null && action.meta.sessionGeneration < state.sessionGeneration) return;
         state.user = action.payload;
+        state.sessionGeneration = action.payload === null ? null : action.meta.sessionGeneration;
         state.profileSetupComplete = true;
       })
       .addCase(login.rejected, rejected)
@@ -214,7 +233,9 @@ const authSlice = createSlice({
       .addCase(register.pending, pending)
       .addCase(register.fulfilled, (state, action) => {
         state.loading = false;
+        if (state.sessionGeneration !== null && action.meta.sessionGeneration < state.sessionGeneration) return;
         state.user = action.payload;
+        state.sessionGeneration = action.payload === null ? null : action.meta.sessionGeneration;
         // New user — drive them to ProfileCreation before Main.
         state.profileSetupComplete = false;
       })
@@ -223,7 +244,9 @@ const authSlice = createSlice({
       .addCase(loginWithGoogle.pending, pending)
       .addCase(loginWithGoogle.fulfilled, (state, action) => {
         state.loading = false;
+        if (state.sessionGeneration !== null && action.meta.sessionGeneration < state.sessionGeneration) return;
         state.user = action.payload;
+        state.sessionGeneration = action.payload === null ? null : action.meta.sessionGeneration;
         state.profileSetupComplete = true;
       })
       .addCase(loginWithGoogle.rejected, rejected)
@@ -236,7 +259,9 @@ const authSlice = createSlice({
       })
       .addCase(restoreSession.fulfilled, (state, action) => {
         state.restoring = false;
+        if (state.sessionGeneration !== null && action.meta.sessionGeneration < state.sessionGeneration) return;
         state.user = action.payload;
+        state.sessionGeneration = action.payload === null ? null : action.meta.sessionGeneration;
         // Do not force true when a user is present — wait for profile/fetch matcher.
         if (action.payload == null) {
           state.profileSetupComplete = true;
@@ -245,6 +270,7 @@ const authSlice = createSlice({
       .addCase(restoreSession.rejected, (state) => {
         state.restoring = false;
         state.user = null;
+        state.sessionGeneration = null;
       })
 
       .addCase(logout.pending, (state) => {
@@ -253,6 +279,7 @@ const authSlice = createSlice({
       .addCase(logout.fulfilled, (state) => {
         state.loading = false;
         state.user = null;
+        state.sessionGeneration = null;
         state.error = null;
         state.profileSetupComplete = true;
       })
@@ -260,6 +287,7 @@ const authSlice = createSlice({
         // Network failed but we still clear locally.
         state.loading = false;
         state.user = null;
+        state.sessionGeneration = null;
         state.error = null;
         state.profileSetupComplete = true;
       })
@@ -268,6 +296,7 @@ const authSlice = createSlice({
       .addCase(deleteAccount.fulfilled, (state) => {
         state.loading = false;
         state.user = null;
+        state.sessionGeneration = null;
         state.error = null;
         state.profileSetupComplete = true;
       })

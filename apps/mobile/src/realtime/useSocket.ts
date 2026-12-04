@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { io, type Socket } from 'socket.io-client';
 import * as Sentry from '@sentry/react-native';
@@ -16,6 +16,7 @@ import type {
 
 import { tokenStore } from '@/api/tokenStore';
 import { Config } from '@/config';
+import { useAppSelector } from '@/hooks/redux';
 import {
   resolveSocketAppStateAction,
   shouldReplayCachedPresence,
@@ -452,17 +453,21 @@ export function locationShareStop(sessionId: string): Promise<boolean> {
  */
 export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
   const { autoConnect = true } = options;
+  const committedGeneration = useAppSelector((state) => state.auth.sessionGeneration);
+  const observedGeneration = useSyncExternalStore(tokenStore.subscribeSessionGeneration, tokenStore.getGeneration);
   const [connected, setConnected] = useState(currentSocket()?.connected ?? false);
   const handlersRef = useRef<Set<() => void>>(new Set());
   const conversationIntentsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!autoConnect) return;
+    if (!autoConnect || committedGeneration == null) return;
 
     let cancelled = false;
-    const generation = tokenStore.getGeneration();
+    let removeLifecycleListeners: (() => void) | undefined;
+    const generation = committedGeneration;
 
     const ensureSocket = async (): Promise<void> => {
+      if (generation !== tokenStore.getGeneration()) return;
       const token = await tokenStore.getAccessToken();
       if (!token || cancelled || generation !== tokenStore.getGeneration()) return;
 
@@ -510,10 +515,10 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
       socket.on('disconnect', onDisconnect);
 
       // Cleanup only this hook's connect/disconnect flags — not the shared socket.
-      handlersRef.current.add(() => {
+      removeLifecycleListeners = () => {
         socket.off('connect', onConnect);
         socket.off('disconnect', onDisconnect);
-      });
+      };
 
       bindAppStateLifecycle();
       applySocketAppState(AppState.currentState);
@@ -523,12 +528,10 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
 
     void ensureSocket();
 
-    const handlers = handlersRef.current;
     const conversationIntents = conversationIntentsRef.current;
     return () => {
       cancelled = true;
-      handlers.forEach((unsub) => unsub());
-      handlers.clear();
+      removeLifecycleListeners?.();
       for (const conversationId of conversationIntents) {
         if (generation !== tokenStore.getGeneration()) continue;
         const releasedFinal = roomRegistry.untrackConversation(conversationId);
@@ -536,7 +539,15 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
       }
       conversationIntents.clear();
     };
-  }, [autoConnect]);
+  }, [autoConnect, committedGeneration]);
+
+  useEffect(() => {
+    const handlers = handlersRef.current;
+    return () => {
+      handlers.forEach((unsub) => unsub());
+      handlers.clear();
+    };
+  }, []);
 
   const on = useCallback(
     <E extends keyof ServerToClientEvents>(
@@ -548,22 +559,30 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
         set = new Set();
         eventHandlers.set(event, set);
       }
-      set.add(handler as ServerToClientEvents[keyof ServerToClientEvents]);
+      // An old component's handler must never be attached unguarded to the
+      // replacement transport, even if its effect cleanup has not run yet.
+      const guarded = ((...args: Parameters<ServerHandler<E>>) => {
+        if (committedGeneration !== null && committedGeneration === tokenStore.getGeneration()) {
+          (handler as (...values: Parameters<ServerHandler<E>>) => void)(...args);
+        }
+      }) as ServerHandler<E>;
+      set.add(guarded as ServerToClientEvents[keyof ServerToClientEvents]);
 
       if (sharedSocket) {
-        attachHandlerToSocket(sharedSocket, event, handler);
+        attachHandlerToSocket(sharedSocket, event, guarded);
       }
 
       const unsub = (): void => {
-        eventHandlers.get(event)?.delete(handler as ServerToClientEvents[keyof ServerToClientEvents]);
+        eventHandlers.get(event)?.delete(guarded as ServerToClientEvents[keyof ServerToClientEvents]);
         if (sharedSocket) {
-          detachHandlerFromSocket(sharedSocket, event, handler);
+          detachHandlerFromSocket(sharedSocket, event, guarded);
         }
+        handlersRef.current.delete(unsub);
       };
       handlersRef.current.add(unsub);
       return unsub;
     },
-    [],
+    [committedGeneration],
   );
 
   const sendPresence = useCallback(
@@ -616,8 +635,8 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
   );
 
   return {
-    socket: currentSocket(),
-    connected: connected && currentSocket()?.connected === true,
+    socket: committedGeneration === observedGeneration ? currentSocket() : null,
+    connected: committedGeneration === observedGeneration && connected && currentSocket()?.connected === true,
     on,
     sendPresence,
     joinConversation,

@@ -11,6 +11,7 @@ const mockSocket = { connected: true, emit: jest.fn() };
 let mockConnected = false;
 let mockViewerId: string | null = 'viewer-a';
 let mockSessionGeneration = 1;
+let mockCommittedGeneration: number | null = 1;
 const mockSessionListeners = new Set<() => void>();
 const mockOn = (name: string, handler: (event: unknown) => void) => {
   mockHandlers.set(name, handler);
@@ -33,8 +34,8 @@ jest.mock('@/api/client', () => ({
 
 jest.mock('@/hooks/redux', () => ({
   useAppDispatch: () => mockDispatch,
-  useAppSelector: (selector: (state: { auth: { user: { id: string } | null }; discovery: { points: unknown[] } }) => unknown) =>
-    selector({ auth: { user: mockViewerId === null ? null : { id: mockViewerId } }, discovery: { points: [] } }),
+  useAppSelector: (selector: (state: { auth: { user: { id: string } | null; sessionGeneration: number | null }; discovery: { points: unknown[] } }) => unknown) =>
+    selector({ auth: { user: mockViewerId === null ? null : { id: mockViewerId }, sessionGeneration: mockCommittedGeneration }, discovery: { points: [] } }),
 }));
 
 jest.mock('@/realtime/useSocket', () => ({
@@ -186,6 +187,7 @@ describe('useDiscovery account isolation', () => {
   beforeEach(() => {
     mockViewerId = 'viewer-a';
     mockSessionGeneration = 1;
+    mockCommittedGeneration = 1;
     mockPostJson.mockReset();
     mockTryAcquire.mockReset().mockReturnValue(0);
     mockDispatch.mockClear();
@@ -194,7 +196,28 @@ describe('useDiscovery account isolation', () => {
     mockConnected = true;
   });
 
-  afterEach(() => { mockViewerId = 'viewer-a'; mockSessionGeneration = 1; mockConnected = false; });
+  afterEach(() => { mockViewerId = 'viewer-a'; mockSessionGeneration = 1; mockCommittedGeneration = 1; mockConnected = false; });
+
+  it('resumes discovery for a committed same-account login without remounting', async () => {
+    const snapshot = { points: [], viewportHash: 'old-session', resolution: 8, generatedAt: '2026-12-04T00:00:00Z', diff: null };
+    mockPostJson.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({ ...snapshot, viewportHash: 'new-session' });
+    const { result, rerender, unmount } = renderHook(() => useDiscovery({ viewport: VIEWPORT_A, zoom: 16, debounceMs: 1 }));
+    try {
+      await waitFor(() => expect(result.current.data?.viewportHash).toBe('old-session'));
+      act(() => {
+        mockSessionGeneration += 1;
+        for (const listener of [...mockSessionListeners]) listener();
+      });
+      expect(result.current.data).toBeNull();
+      act(() => result.current.refresh());
+      expect(mockPostJson).toHaveBeenCalledTimes(1);
+      mockCommittedGeneration = mockSessionGeneration;
+      rerender(undefined);
+      await waitFor(() => expect(result.current.data?.viewportHash).toBe('new-session'));
+      expect(mockPostJson.mock.calls[1]?.[2]).toMatchObject({ sessionGeneration: 2 });
+      expect(mockPostJson.mock.calls[1]?.[1]).not.toHaveProperty('prevViewportHash');
+    } finally { unmount(); }
+  });
 
   it('clears an already rendered snapshot immediately on session notification before Redux changes', async () => {
     const snapshot = { points: [], viewportHash: 'old-snapshot', resolution: 8, generatedAt: '2026-12-04T00:00:00Z', diff: null };
@@ -287,6 +310,7 @@ describe('useDiscovery account isolation', () => {
         mockSessionGeneration += 1;
         for (const listener of [...mockSessionListeners]) listener();
       });
+      mockCommittedGeneration = mockSessionGeneration;
       mockViewerId = 'viewer-b';
       rerender(undefined);
       expect(oldSignal.aborted).toBe(true);
