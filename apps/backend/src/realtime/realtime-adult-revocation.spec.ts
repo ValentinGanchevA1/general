@@ -115,20 +115,21 @@ describe('RealtimeGateway — idle outbound socket eligibility sweep', () => {
     await first;
   });
 
-  it('never starts an eligibility interval when the release flag is OFF', () => {
+  it('starts only the credential interval when the adult flag is OFF', () => {
     delete process.env[flag];
     const { gateway } = setup([]);
     const timer = jest.spyOn(global, 'setInterval');
     try {
       gateway.afterInit();
-      expect(timer).not.toHaveBeenCalled();
+      expect(timer).toHaveBeenCalledTimes(1);
+      expect(timer).toHaveBeenCalledWith(expect.any(Function), 10_000);
     } finally {
       gateway.onModuleDestroy();
       timer.mockRestore();
     }
   });
 
-  it('starts a bounded periodic sweep only when enabled and clears it on destroy', () => {
+  it('starts both periodic sweeps when adult eligibility is enabled and clears them', () => {
     const { gateway } = setup([]);
     const timer = jest.spyOn(global, 'setInterval');
     const clear = jest.spyOn(global, 'clearInterval');
@@ -136,7 +137,8 @@ describe('RealtimeGateway — idle outbound socket eligibility sweep', () => {
       gateway.afterInit();
       expect(timer).toHaveBeenCalledWith(expect.any(Function), 10_000);
       gateway.onModuleDestroy();
-      expect(clear).toHaveBeenCalled();
+      expect(timer).toHaveBeenCalledTimes(2);
+      expect(clear).toHaveBeenCalledTimes(2);
     } finally {
       gateway.onModuleDestroy();
       timer.mockRestore();

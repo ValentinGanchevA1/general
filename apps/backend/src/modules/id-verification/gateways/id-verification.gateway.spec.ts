@@ -103,10 +103,11 @@ describe('IdVerificationGateway admin authorization', () => {
     const subject = '11111111-1111-4111-8111-111111111111';
     const sessionEpoch = { subject, version: 3, expiresAt: Math.floor(Date.now() / 1000) + 3600 };
     const sockets = [
-      { id: 'current', data: { sessionEpoch }, disconnect: jest.fn() },
-      { id: 'stale', data: { sessionEpoch: { ...sessionEpoch, version: 2 } }, disconnect: jest.fn() },
-      { id: 'expired', data: { sessionEpoch: { ...sessionEpoch, expiresAt: 1 } }, disconnect: jest.fn() },
+      { id: 'current', data: { userId: subject, sessionEpoch }, disconnect: jest.fn() },
+      { id: 'stale', data: { userId: subject, sessionEpoch: { ...sessionEpoch, version: 2 } }, disconnect: jest.fn() },
+      { id: 'expired', data: { userId: subject, sessionEpoch: { ...sessionEpoch, expiresAt: 1 } }, disconnect: jest.fn() },
       { id: 'missing', data: {}, disconnect: jest.fn() },
+      { id: 'mismatched', data: { userId: '22222222-2222-4222-8222-222222222222', sessionEpoch }, disconnect: jest.fn() },
     ];
     query.mockResolvedValue([{ id: subject, auth_version: 3 }]);
     const roomEmit = jest.fn();
@@ -136,6 +137,14 @@ describe('IdVerificationGateway admin authorization', () => {
     query.mockRejectedValueOnce(new Error('private database detail'));
     await gateway.deliverVerificationUpdate(update);
     expect(to).not.toHaveBeenCalled();
+  });
+
+  it('drops delivery when the adapter cannot enumerate recipients', async () => {
+    const { to, room } = deliveryHarness();
+    room.fetchSockets.mockRejectedValueOnce(new Error('adapter failed'));
+    await gateway.deliverVerificationUpdate(update);
+    expect(to).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('evicts stale, expired and missing admin sessions', async () => {
