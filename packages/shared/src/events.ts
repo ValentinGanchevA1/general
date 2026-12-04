@@ -279,7 +279,7 @@ export interface PresenceUpdatePayload {
  * `prevViewportHash` is deliberately excluded: it is an HTTP diff cursor, not
  * part of the viewer's current visibility/filter subscription.
  */
-export type DiscoverySubscriptionPayload = Omit<DiscoveryQuery, 'prevViewportHash'> & { clientGeneration?: string };
+export type DiscoverySubscriptionPayload = Omit<DiscoveryQuery, 'prevViewportHash'> & { clientGeneration?: string; expectedViewerId?: string };
 
 export interface ChatSendPayload {
   conversationId: string;
@@ -311,7 +311,7 @@ export interface ClientToServerEvents {
   /** Replace this socket's active map discovery viewport/filter context. */
   'discovery:subscribe': (
     p: DiscoverySubscriptionPayload,
-    ack: (r: AckResult<{ subscribed: true }>) => void,
+    ack: (r: AckResult<{ subscribed: true; viewerId?: string }>) => void,
   ) => void;
   /** Clear this socket's active map discovery context. */
   'discovery:unsubscribe': (
