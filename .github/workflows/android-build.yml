@@ -41,6 +41,8 @@ env:
 
 jobs:
   build:
+    # SONAR-05 and canonical staging validation use the credential-free provenance job.
+    if: github.event_name != 'pull_request' || (github.head_ref != 'build/sonar-05-android-dependency-verification' && github.head_ref != 'qa/nexus-staging-master-reconcile-20261204')
     name: Release APK (sideload)
     runs-on: ubuntu-latest
     defaults:
