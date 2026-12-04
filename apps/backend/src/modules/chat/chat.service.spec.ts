@@ -318,6 +318,8 @@ describe('ChatService', () => {
       expect(list[0]!.lastMessage).toBeNull();
       expect(list[0]!.participants.find((p) => p.id === 'other')?.displayName).toBe('Other');
       expect(list[0]!.unreadCount).toBe(0);
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(query.mock.calls[0]![1]).toEqual(['me', false]);
       expect(String(query.mock.calls[0]?.[0])).toContain("c.kind = 'dm'");
     });
 
@@ -347,6 +349,8 @@ describe('ChatService', () => {
       expect(list[0]!.lastMessage?.body).toBe('yo');
       expect(list[0]!.isFriend).toBe(true);
       expect(list[0]!.unreadCount).toBe(3);
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(query.mock.calls.map(call => call[1])).toEqual([['me', false], ['me', true]]);
     });
   });
 

@@ -318,6 +318,29 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
     } finally { spy.mockRestore(); }
   });
 
+  it('uses the post-presence summary snapshot and does not reuse an old message or unread count', async () => {
+    await db.query("INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES ($1,$2,'old synthetic',NOW()-INTERVAL '1 hour')", [dm, low]);
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    whichAreOnline.mockImplementationOnce(async ids => {
+      entered();
+      await resume;
+      return new Set(ids);
+    });
+    const pending = chat.findConversations(subject);
+    try {
+      await Promise.race([started, pending.then(() => { throw new Error('Expected presence barrier'); })]);
+      await db.query('DELETE FROM messages WHERE conversation_id=$1', [dm]);
+      await db.query("INSERT INTO messages(conversation_id,sender_id,body) VALUES ($1,$2,'current synthetic')", [dm, low]);
+    } finally { release(); }
+    const current = (await pending).find(row => row.id === dm);
+    expect(current?.lastMessage?.body).toBe('current synthetic');
+    expect(current?.unreadCount).toBe(1);
+    expect(current?.peerOnline).toBe(true);
+  });
+
   it('profiles indexed history and batched authorization with 32 peers and 32000 synthetic messages', async () => {
     await db.query(`
       WITH peers AS (
@@ -342,6 +365,7 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       'Node Type': string;
       'Relation Name'?: string;
       'Index Name'?: string;
+      'Actual Loops'?: number;
       Plans?: PlanNode[];
     }
     interface Explain {
@@ -352,8 +376,8 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
     const flatten = (root: PlanNode): PlanNode[] => [root, ...(root.Plans ?? []).flatMap(flatten)];
     const spy = jest.spyOn(db, 'query');
     const captured: Array<{ label: string; sql: string; params: unknown[] }> = [];
-    function capture(label: string): void {
-      const first = spy.mock.calls[0];
+    function capture(label: string, call = 0): void {
+      const first = spy.mock.calls[call];
       if (!first) throw new Error('Expected service query');
       captured.push({ label, sql: first[0], params: first[1] ?? [] });
     }
@@ -367,7 +391,8 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       expect(await chat.findConversations(subject)).toHaveLength(32);
       expect(spy).toHaveBeenCalledTimes(2);
       expect(whichAreOnline).toHaveBeenCalledTimes(1);
-      capture('connections');
+      capture('connections_authorize');
+      capture('connections_summary', 1);
       spy.mockClear();
 
       const first = await chat.findMessages(dm, subject, undefined, 50);
@@ -394,6 +419,12 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       const nodes = flatten(plan.Plan);
       const indexes = [...new Set(nodes.flatMap(node => node['Index Name'] ? [node['Index Name']] : []))];
       expect(Number.isFinite(plan['Execution Time'])).toBe(true);
+      if (label === 'connections_authorize') {
+        expect(nodes.filter(node => node['Relation Name'] === 'messages').every(node => (node['Actual Loops'] ?? 0) === 0)).toBe(true);
+      }
+      if (label === 'connections_summary') {
+        expect(nodes.some(node => node['Relation Name'] === 'messages' && (node['Actual Loops'] ?? 0) > 0)).toBe(true);
+      }
       if (label === 'history_cursor') {
         expect(indexes).toContain('messages_convo_created_idx');
         expect(nodes.some(node => node['Node Type'] === 'Seq Scan' && node['Relation Name'] === 'messages')).toBe(false);

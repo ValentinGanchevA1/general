@@ -266,7 +266,7 @@ export class ChatService {
    * this first P4.G slice only establishes normalized membership authorization.
    */
   async findConversations(userId: string): Promise<ConversationSummary[]> {
-    const readRows = () => this.db.query<
+    const readRows = (forceSummary: boolean) => this.db.query<
       Array<{
         id: string;
         participant_ids: string[];
@@ -282,73 +282,64 @@ export class ChatService {
         participants: Array<{ id: string; displayName: string; avatarUrl: string | null }>;
       }>
     >(
-      `SELECT
-         c.id,
-         c.participant_ids,
-         c.status,
-         c.initiated_by,
-         c.last_message_at,
-         m.body         AS last_body,
-         m.sender_id    AS last_sender_id,
-         EXISTS (
-           SELECT 1
-             FROM friendships f
-            WHERE (f.user_low_id = $1 AND f.user_high_id = ANY (c.participant_ids) AND f.user_high_id <> $1)
-               OR (f.user_high_id = $1 AND f.user_low_id = ANY (c.participant_ids) AND f.user_low_id <> $1)
-         ) AS is_friend,
-         (
-           SELECT p
-             FROM unnest(c.participant_ids) AS p
-            WHERE p <> $1
+      `WITH authorized AS MATERIALIZED (
+         SELECT c.id, c.participant_ids, c.status, c.initiated_by, c.last_message_at,
+                peer.id AS peer_id,
+                COALESCE(peer.friends_see_online_status, true) AS peer_allows_online,
+                EXISTS (
+                  SELECT 1 FROM friendships f
+                   WHERE f.user_low_id = LEAST($1::uuid, peer.id)
+                     AND f.user_high_id = GREATEST($1::uuid, peer.id)
+                ) AS is_friend
+           FROM conversations c
+           JOIN users peer ON peer.id = CASE
+             WHEN c.participant_ids[1] = $1 THEN c.participant_ids[2]
+             ELSE c.participant_ids[1]
+           END AND peer.deleted_at IS NULL
+          WHERE c.kind = 'dm' AND $1 = ANY(c.participant_ids)
+            AND (${LIVE_DM_PAIR_SQL})
+            AND (${UNBLOCKED_DM_PAIR_SQL})
+       ), mode AS MATERIALIZED (
+         SELECT NOT $2::boolean AND EXISTS (
+           SELECT 1 FROM authorized WHERE is_friend AND peer_allows_online
+         ) AS sample_only
+       )
+       SELECT a.*,
+              m.body AS last_body,
+              m.sender_id AS last_sender_id,
+              CASE WHEN mode.sample_only THEN 0 ELSE (
+                SELECT COUNT(*)::int
+                  FROM messages um
+                 WHERE um.conversation_id = a.id
+                   AND um.sender_id <> $1
+                   AND um.created_at > COALESCE(
+                     (SELECT cr.last_read_at FROM conversation_reads cr
+                       WHERE cr.conversation_id = a.id AND cr.user_id = $1),
+                     TIMESTAMPTZ 'epoch'
+                   )
+              ) END AS unread_count,
+              CASE WHEN mode.sample_only THEN '[]'::json ELSE COALESCE(
+                (SELECT json_agg(json_build_object(
+                  'id', u.id, 'displayName', u.display_name, 'avatarUrl', u.avatar_url
+                )) FROM users u WHERE u.id = ANY(a.participant_ids) AND u.deleted_at IS NULL),
+                '[]'::json
+              ) END AS participants
+         FROM authorized a
+         CROSS JOIN mode
+         LEFT JOIN LATERAL (
+           SELECT body, sender_id
+             FROM messages
+            WHERE NOT mode.sample_only AND conversation_id = a.id
+            ORDER BY created_at DESC
             LIMIT 1
-         ) AS peer_id,
-         COALESCE(
-           (
-             SELECT COALESCE(u.friends_see_online_status, true)
-               FROM users u
-              WHERE u.id = (
-                SELECT p FROM unnest(c.participant_ids) AS p WHERE p <> $1 LIMIT 1
-              )
-                AND u.deleted_at IS NULL
-           ),
-           false
-         ) AS peer_allows_online,
-         (
-           SELECT COUNT(*)::int
-             FROM messages um
-            WHERE um.conversation_id = c.id
-              AND um.sender_id <> $1
-              AND um.created_at > COALESCE(
-                (SELECT cr.last_read_at
-                   FROM conversation_reads cr
-                  WHERE cr.conversation_id = c.id AND cr.user_id = $1),
-                TIMESTAMPTZ 'epoch'
-              )
-         ) AS unread_count,
-         COALESCE(
-           json_agg(
-             json_build_object('id', u.id, 'displayName', u.display_name, 'avatarUrl', u.avatar_url)
-           ) FILTER (WHERE u.id IS NOT NULL),
-           '[]'
-         ) AS participants
-       FROM conversations c
-       LEFT JOIN LATERAL (
-         SELECT body, sender_id
-           FROM messages
-          WHERE conversation_id = c.id
-          ORDER BY created_at DESC
-          LIMIT 1
-       ) m ON true
-       LEFT JOIN users u ON u.id = ANY(c.participant_ids) AND u.deleted_at IS NULL
-       WHERE c.kind = 'dm' AND $1 = ANY(c.participant_ids)
-         AND (${LIVE_DM_PAIR_SQL})
-         AND (${UNBLOCKED_DM_PAIR_SQL})
-       GROUP BY c.id, c.status, c.initiated_by, c.last_message_at, m.body, m.sender_id, c.participant_ids
-       ORDER BY c.last_message_at DESC NULLS LAST`,
-      [userId],
+         ) m ON true
+        ORDER BY a.last_message_at DESC NULLS LAST`,
+      [userId, forceSummary],
     );
 
-    let rows = await readRows();
+    // When presence is eligible, the first statement omits message summaries.
+    // The full response is constructed only from the post-lookup authorization snapshot.
+    let rows = await readRows(false);
     const peerIds = [
       ...new Set(
         rows
@@ -361,7 +352,7 @@ export class ChatService {
       : new Set<string>();
 
     const sampled = new Set(peerIds);
-    if (peerIds.length) rows = await readRows();
+    if (peerIds.length) rows = await readRows(true);
 
     const mapped: ConversationSummary[] = rows.map((r) => {
       const isFriend = r.is_friend === true;
