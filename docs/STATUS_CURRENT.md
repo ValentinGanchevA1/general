@@ -67,7 +67,7 @@ Do not describe #816 as unimplemented because its device QA issue remains open.
 
 ### Next candidate scope
 
-RC3 at `040f0ace62438ba0f047171fa60e6ba355ed19ca` is a historical frozen candidate, not the current Play baseline. [Draft #1242](https://github.com/ValentinGanchevA1/general/pull/1242) records Alpha release 2, version 1.0.1 (13), matching AAB evidence and partial Huawei Nova 11 smoke (adult login, map, Photos and Storyline thumbnails). Standalone StoryViewer #1177 and backend parity/reviewer readiness #1077 remain open. This reported evidence is not a full release sign-off. Before selecting a new candidate, record exact commit, artifact/run and SHA-256, confirm backend/schema compatibility, and complete #580/#669 and feature-specific checks. Capture #616 screenshots from the approved candidate. See `docs/EVENT_REVIEWS.md` for review-specific checks.
+RC3 at `040f0ace62438ba0f047171fa60e6ba355ed19ca` is a historical frozen candidate, not the current Play baseline. [Merged #1242](https://github.com/ValentinGanchevA1/general/pull/1242) records Alpha release 2, version 1.0.1 (13), matching AAB evidence and partial Huawei Nova 11 smoke (adult login, map, Photos and Storyline thumbnails). Standalone StoryViewer #1177 and backend parity/reviewer readiness #1077 remain open. This reported evidence is not a full release sign-off. Before selecting a new candidate, record exact commit, artifact/run and SHA-256, confirm backend/schema compatibility, and complete #580/#669 and feature-specific checks. Capture #616 screenshots from the approved candidate. See `docs/EVENT_REVIEWS.md` for review-specific checks.
 
 ---
 
@@ -139,7 +139,7 @@ Closed/internal testing may continue where its own policy allows, but production
 
 ## 5a. Staging and build/security evidence — 2026-12-04
 
-- **Corepack Gate 8.3.5:** source integrity fix [#1234](https://github.com/ValentinGanchevA1/general/pull/1234) and evidence [#1235](https://github.com/ValentinGanchevA1/general/pull/1235) merged. Independent registry/tarball and frozen-install checks passed; the clean Linux local retest is reported in open draft #1242. No lockfile change.
+- **Corepack Gate 8.3.5:** source integrity fix [#1234](https://github.com/ValentinGanchevA1/general/pull/1234) and evidence [#1235](https://github.com/ValentinGanchevA1/general/pull/1235) merged. Independent registry/tarball and frozen-install checks passed; the clean Linux local retest is reported in merged #1242. No lockfile change.
 - **STG-04J-C2 OPEN / STG-05 NO-GO:** [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) and [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) remain open drafts. Disposable test results do not prove managed staging database identity, effective runtime grants, provider isolation or connected device acceptance. Follow the staging bootstrap gate before remote migration or enforcement activation.
 - **Supply chain / coverage:** [#1240](https://github.com/ValentinGanchevA1/general/pull/1240) remains draft; independently reviewed dependency metadata, strict verification/locking and clean build acceptance are outstanding. [#1241](https://github.com/ValentinGanchevA1/general/pull/1241) remains draft; generated LCOV evidence does not establish SonarCloud import or explain the issue-count discrepancy. No analysis-method cutover authorized.
 - **Production: NO-GO.** No new deployment or release approval follows from these records.
