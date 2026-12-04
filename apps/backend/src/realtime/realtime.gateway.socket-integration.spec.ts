@@ -243,7 +243,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       await expect(sender.emitWithAck('conversation:join', {conversationId})).resolves.toMatchObject({ok:true});
       const code = mode === 'missing' ? 'legal.terms_acceptance_required' : 'legal.terms_acceptance_unavailable';
       for (const [event, payload] of [
-        ['chat:send', {conversationId, body:'QA Terms denial'}],
+        ['chat:send', {conversationId, body:'QA Terms denial', clientMessageId:messageId}],
         ['location:share:start', {conversationId, duration:'15m', location}],
         ['location:share:update', {sessionId, location}],
       ] as const) {
