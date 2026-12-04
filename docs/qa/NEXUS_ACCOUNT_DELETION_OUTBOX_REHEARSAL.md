@@ -2,6 +2,10 @@
 
 **Validation only / no account deletion rollout.** Based on merged #1206 at 8f8bd59c590e663ddbb8549fe61ada433ec4880a. This PR adds an isolated queue-protocol experiment to existing CI-only PostgreSQL rehearsal. It does not modify production migration SQL, NestJS routes or actual account deletion, and does not create remote roles or schemas. The qa_deletion schema, subject table and outbox exist only inside the disposable CI database. No real user IDs or provider calls.
 
+## Follow-up status — 2026-12-04
+
+This fixture-only record is historical. [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) and [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) document subsequent candidate integration and durable cleanup rehearsal; they remain open drafts. The pinned master source still describes presence/media cleanup as best effort ([UsersService](../../apps/backend/src/modules/users/users.service.ts)). Do not confuse the synthetic queue protocol, candidate account cleanup outbox and merged PostHog deletion queue. None of the candidate results authorizes managed staging writes or production release.
+
 ## Protocol
 - Synthetic subject pending state and unique outbox request are committed atomically. Rollback leaves neither pending state nor job. Duplicate request collapses via unique subject_id.
 - Separate fixture worker login has SELECT and limited column UPDATE on the outbox only; runtime has INSERT(subject_id) on outbox, no read or state mutation. Runtime cannot delete application users/conversations. Worker cannot insert, change job subject, delete queue rows, read fixture subjects or application users, delete users/conversations, create public tables, or assume migrator identity.
