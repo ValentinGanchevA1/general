@@ -1,4 +1,4 @@
-# NEXA PostHog Analytics v1.1
+# NEXUS PostHog Analytics v1.1
 
 ## Decision
 
@@ -128,6 +128,8 @@ v1.1 does not add new product events. The canonical v1 event set remains:
 PostHog dashboards and funnels must use these canonical events rather than inventing alternate activation or retention definitions.
 
 ## Rollout gate
+
+2026-12-04: [#829](https://github.com/ValentinGanchevA1/general/pull/829) is merged and migration 0062 is present on master. Disposable account cleanup/SQL evidence in #1228 is not a real PostHog deletion completion or provider-isolation sign-off. Keep capture and privacy worker defaults off until the controlled staging evidence below is recorded; do not run destructive queries as part of documentation review.
 
 Before enabling in production or closed testing:
 
