@@ -276,6 +276,31 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     } finally { to.mockRestore(); previousEnv.restore(); }
   });
 
+  it('denies ordinary chat delivery to a stale passive socket while a renewed socket for the same subject receives it', async () => {
+    const sender = new SocketIoWireClient(socketUrl);
+    const stale = new SocketIoWireClient(socketUrl);
+    const renewed = new SocketIoWireClient(socketUrl);
+    const staleMessages: ChatMessageEvent[] = [], renewedMessages: ChatMessageEvent[] = [];
+    stale.on<ChatMessageEvent>('chat:message', message => staleMessages.push(message));
+    renewed.on<ChatMessageEvent>('chat:message', message => renewedMessages.push(message));
+    try {
+      blocked = false;
+      epochByUser.set(peerId, 0);
+      await Promise.all([sender.connect(sharerId), stale.connect(peerId)]);
+      await expect(sender.emitWithAck('conversation:join', {conversationId})).resolves.toMatchObject({ok:true});
+      epochByUser.set(peerId, 1);
+      await renewed.connect(peerId + ':1');
+      await waitFor(async () => (await gateway.server.local.in('user:' + peerId).fetchSockets()).length === 2);
+      await expect(sender.emitWithAck('chat:send', {conversationId, body:'QA current credential only'})).resolves.toMatchObject({ok:true});
+      await waitFor(async () => renewedMessages.length === 1);
+      expect(staleMessages).toEqual([]);
+      expect(renewedMessages).toEqual([lifecycleStart.message]);
+    } finally {
+      epochByUser.delete(peerId);
+      await Promise.allSettled([sender.close(), stale.close(), renewed.close()]);
+    }
+  });
+
   it('sends an event poll only to currently authorized sockets, not stale event room members', async () => {
     const eventId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
     // Use a distinct viewer from the conversation revocation tests below.

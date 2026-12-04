@@ -1,3 +1,4 @@
+import { currentSocketSessionIndexes, parseSocketSessionEpoch } from './socket-session-epoch';
 import { datingFeatureEnabled } from '../modules/dating/dating-feature';
 import { UgcTermsAcceptanceService, ugcTermsAcceptanceEnabled } from '../modules/auth/ugc-terms-acceptance.service';
 import { PresencePrivacyNotifier } from '../modules/auth/presence-privacy-notifier';
@@ -71,7 +72,7 @@ import { NotificationsService } from '../modules/notifications/notifications.ser
 import { ChallengesService } from '../modules/challenges/challenges.service';
 import { FriendsService } from '../modules/friends/friends.service';
 import type { JwtPayload } from '../modules/auth/jwt.strategy';
-import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../modules/auth/access-token-epoch';
+import { assertCurrentAccessTokenEpoch } from '../modules/auth/access-token-epoch';
 import { SessionRevocationNotifier } from '../modules/auth/session-revocation-notifier';
 import { shouldUseSocketIoRedisAdapter } from './socket-io-redis.config';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
@@ -277,11 +278,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     const token: unknown = client.handshake.auth?.['token'];
     if (typeof token !== 'string' || token.length === 0) throw new Error('Unauthorized');
     const payload = this.jwt.verify<JwtPayload & { exp?: unknown }>(token, { secret: process.env.JWT_SECRET! });
-    const epoch = parseAccessTokenEpoch(payload);
-    const expiresAt = payload.exp;
-    if (typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() / 1000) {
-      throw new Error('Unauthorized');
-    }
+    const epoch = parseSocketSessionEpoch(payload);
+    const expiresAt = epoch.expiresAt;
     await assertCurrentAccessTokenEpoch(this.db, epoch);
     if (adultAgeGateEnabled()) await this.adultEligibility.assertEligible(epoch.subject);
     if (expiresAt <= Date.now() / 1000) throw new Error('Unauthorized');
@@ -988,8 +986,25 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private async emitChatMessageToParticipants(message: ChatMessageEvent): Promise<void> {
     // Never fall back to a stale conversation room after authorization lookup fails.
     const recipients = await this.authorizedConversationRecipients(message.conversationId);
-    for (const userId of recipients) {
-      this.server.to(this.userRoom(userId)).emit('chat:message', message);
+    if (!recipients.length) return;
+    try {
+      const allowedRecipients = new Set(recipients);
+      const sockets = await this.server.in([...allowedRecipients].map(id => this.userRoom(id))).fetchSockets();
+      const candidates = sockets.map(socket => {
+        if (!allowedRecipients.has(socket.data.userId) || !this.hasUnexpiredCredential(socket.data)) return undefined;
+        return { subject: socket.data.userId, version: socket.data.credentialVersion, expiresAt: socket.data.credentialExpiresAt };
+      });
+      const allowed = await currentSocketSessionIndexes(this.db, candidates);
+      // A room or a user ID is not a credential: check each socket independently.
+      for (const [index, socket] of sockets.entries()) {
+        const candidate = candidates[index];
+        if (!candidate || !allowed.has(index) || !this.hasUnexpiredCredential(socket.data)) continue;
+        if (socket.data.userId !== candidate.subject || socket.data.credentialVersion !== candidate.version
+          || socket.data.credentialExpiresAt !== candidate.expiresAt) continue;
+        this.server.to(socket.id).emit('chat:message', message);
+      }
+    } catch {
+      this.logger.warn('Chat recipient credential verification unavailable; dropping realtime delivery');
     }
   }
 
