@@ -512,4 +512,38 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     expect(h.clear).toHaveBeenCalledWith(subject);
     expect(h.to).not.toHaveBeenCalled();
   });
+  it('skips a revoked offline recipient while continuing to a still-authorized peer', async () => {
+    const h = setup();
+    h.getRecipientIds.mockResolvedValueOnce([subject, revoked, peer])
+      .mockResolvedValueOnce([subject, peer]).mockResolvedValueOnce([subject, peer]);
+    const push = (h.gateway as unknown as { pushToOfflineParticipants(id: string, sender: string, body: string): Promise<void> }).pushToOfflineParticipants.bind(h.gateway);
+    await push(conversationId, subject, 'fixture');
+    expect(h.inRoom.mock.calls).toEqual([['user:' + revoked], ['user:' + peer]]);
+    expect(h.getRecipientIds).toHaveBeenCalledTimes(3);
+    expect(h.notifyMessageFrom.mock.calls).toEqual([[peer, subject, 'fixture', conversationId]]);
+  });
+
+  it('stops location sharing without broadcasting to a revoked recipient', async () => {
+    const h = setup();
+    const endedAt = '2026-12-04T00:00:00Z';
+    const stop = jest.fn().mockResolvedValue({ conversationId, endedAt });
+    Object.assign(h.gateway, { locationShare: { stop } });
+    h.getRecipientIds.mockResolvedValueOnce([subject]);
+    const result = await h.gateway.onLocationShareStop(h.socket, { sessionId: conversationId });
+    expect(result).toEqual({ ok: true, data: { ended: true } });
+    expect(stop).toHaveBeenCalledWith(subject, conversationId);
+    expect(h.getRecipientIds).toHaveBeenCalledWith(conversationId, true);
+    expect(h.to.mock.calls).toEqual([['user:' + subject]]);
+    expect(h.emit).toHaveBeenCalledWith('location:share:ended', { sessionId: conversationId, conversationId, reason: 'stopped', endedAt });
+  });
+
+  it('never broadcasts a location stop when final recipient authorization fails', async () => {
+    const h = setup();
+    const stop = jest.fn().mockResolvedValue({ conversationId, endedAt: '2026-12-04T00:00:00Z' });
+    Object.assign(h.gateway, { locationShare: { stop } });
+    h.getRecipientIds.mockRejectedValueOnce(new Error('authorization unavailable'));
+    expect(await h.gateway.onLocationShareStop(h.socket, { sessionId: conversationId })).toMatchObject({ ok: false });
+    expect(h.to).not.toHaveBeenCalled();
+  });
+
 });
