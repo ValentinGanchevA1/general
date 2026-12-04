@@ -53,8 +53,8 @@ export function useLiveLocationShare(
   const [ownedSession, setSession] = useState<LocationShareSession | null>(null);
   const ownSession = enabled && ownedSession?.sharerId === myUserId
     && ownedSession.conversationId === conversationId ? ownedSession : null;
-  const peerLease = usePeerLocationLease(conversationId, myUserId, enabled && !ownSession, connected, on);
-  const session = ownSession ?? peerLease.session;
+  const { session: peerSession, getCurrentSession: getPeerSession } = usePeerLocationLease(conversationId, myUserId, enabled && !ownSession, connected, on);
+  const session = ownSession ?? peerSession;
   const scope = JSON.stringify([myUserId, conversationId, enabled]);
   const scopeRef = useRef(scope);
   const ownGeneration = useRef(0);
@@ -72,6 +72,7 @@ export function useLiveLocationShare(
   useEffect(() => {
     scopeRef.current = scope;
     ownGeneration.current += 1;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear the previous account or conversation on scope change.
     setSession(null);
     setStarting(false);
     setStopping(false);
@@ -266,7 +267,7 @@ export function useLiveLocationShare(
 
   const openInMaps = useCallback((): void => {
     if (!enabled) return;
-    const loc = (ownSession ?? peerLease.getCurrentSession())?.lastLocation;
+    const loc = (ownSession ?? getPeerSession())?.lastLocation;
     if (!loc) return;
     const { lat, lng } = loc;
     const url =
@@ -276,7 +277,7 @@ export function useLiveLocationShare(
     void Linking.openURL(url).catch(() => {
       void Linking.openURL(`https://maps.google.com/?q=${lat},${lng}`);
     });
-  }, [enabled, ownSession, peerLease.getCurrentSession]);
+  }, [enabled, ownSession, getPeerSession]);
 
   return {
     session: enabled ? session : null,

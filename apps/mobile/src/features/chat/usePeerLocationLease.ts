@@ -32,6 +32,7 @@ export function usePeerLocationLease(
 
   useEffect(() => {
     current.current = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Invalidate the snapshot before resubscribing.
     setLease(null);
     if (!enabled || !connected || !viewerId) return;
 
@@ -128,6 +129,7 @@ export function usePeerLocationLease(
   }, [scope, enabled, connected]);
 
   const visible = enabled && connected && AppState.currentState === 'active'
+    // eslint-disable-next-line react-hooks/purity -- A delayed expiry timer must not reveal expired coordinates.
     && lease?.scope === scope && lease.expiresAt > Date.now() ? lease.session : null;
   return { session: visible, getCurrentSession };
 }
