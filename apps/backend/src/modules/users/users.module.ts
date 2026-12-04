@@ -1,4 +1,5 @@
 import { DeletionChallengeService } from './deletion-challenge.service';
+import { UgcTermsAcceptanceGuard } from '../auth/ugc-terms-acceptance.guard';
 import { Module } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { AccountDeletionWorker } from './account-deletion-worker';
@@ -12,7 +13,7 @@ import { BlocksModule } from '../blocks/blocks.module';
 
 @Module({
   imports: [AuthModule, PresenceModule, MessagingModule, BlocksModule],
-  providers: [UsersService, S3Service, AccountDeletionWorker, AccountCleanupRunner, DeletionChallengeService],
+  providers: [UgcTermsAcceptanceGuard, UsersService, S3Service, AccountDeletionWorker, AccountCleanupRunner, DeletionChallengeService],
   controllers: [UsersController],
   exports: [UsersService],
 })

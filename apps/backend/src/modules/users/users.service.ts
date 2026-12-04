@@ -1,3 +1,4 @@
+import { datingFeatureEnabled } from '../dating/dating-feature';
 import { PresencePrivacyNotifier } from '../auth/presence-privacy-notifier';
 import { DeletionChallengeService } from './deletion-challenge.service';
 import { recentAuthenticationTime } from '../auth/recent-auth';
@@ -655,13 +656,15 @@ export class UsersService {
       params.push(req.showNationality);
       setClauses.push(`show_nationality = $${params.length}`);
     }
-    if (req.openToDating !== undefined) {
-      params.push(req.openToDating);
-      setClauses.push(`open_to_dating = $${params.length}`);
-    }
-    if (req.seekingGenders !== undefined) {
-      params.push(req.seekingGenders);
-      setClauses.push(`seeking_genders = $${params.length}`);
+    if (datingFeatureEnabled()) {
+      if (req.openToDating !== undefined) {
+        params.push(req.openToDating);
+        setClauses.push(`open_to_dating = $${params.length}`);
+      }
+      if (req.seekingGenders !== undefined) {
+        params.push(req.seekingGenders);
+        setClauses.push(`seeking_genders = $${params.length}`);
+      }
     }
     if (req.friendsSeeOnlineStatus !== undefined) {
       params.push(req.friendsSeeOnlineStatus);
