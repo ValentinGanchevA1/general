@@ -132,6 +132,8 @@ jobs:
           assert manifest['manifestSha256'] == digest
           print(json.dumps({'independentManifestVerified':True,'commit':manifest['commit'],'migrationCount':len(entries),'manifestSha256':digest}))
           PY
+      - name: Verify offline provider evidence cannot authorize remote actions
+        run: node --test apps/backend/scripts/gate-2-3e-provider-preflight.test.cjs
       - name: Test staging archive capture guards
         run: NEXUS_ARCHIVE_TEST_MANIFEST="$RUNNER_TEMP/staging-manifest.json" node --test apps/backend/scripts/staging-logical-archive.test.cjs
       - name: Install dependencies
