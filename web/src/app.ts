@@ -617,6 +617,7 @@ function switchTab(tab: Tab): void {
   if (tab === 'opportunities') state.kinds = new Set<EntityKind>(['listing']);
   render();
   if (changing && isSpatialTab(tab) && token()) void loadDiscovery();
+  if (changing && tab === 'connections' && token()) void loadConnections();
 }
 function nav(tab: Tab, icon: string, tone: 'discovery' | 'action'): string {
   const label = tab[0]?.toUpperCase() + tab.slice(1);

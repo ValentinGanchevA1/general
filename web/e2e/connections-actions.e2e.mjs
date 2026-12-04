@@ -152,7 +152,11 @@ try {
     async () => await evaluate(runtime.cdp, tab, "document.querySelector('[data-action=\"accept-friend\"]') !== null && document.querySelector('[data-action=\"wave-back\"]') !== null"),
     4_000,
     'actionable Connections rows',
-  );
+  ).catch(async error => {
+    const visibleState = await evaluate(runtime.cdp, tab,
+      "({ connections: document.querySelector('.connections-live')?.textContent?.trim(), notice: document.querySelector('.toast')?.textContent })");
+    throw new Error('Connections fixture did not render: ' + JSON.stringify(visibleState), { cause: error });
+  });
 
   await evaluate(runtime.cdp, tab, "document.querySelector('[data-action=\"accept-friend\"]')?.click()");
   await waitFor(() => state.acceptedFriend, 3_000, 'friend accept request');
