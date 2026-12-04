@@ -2,6 +2,10 @@
 
 Status: **partial mitigation / NO-GO for restricted-role staging rollout**. Source reviewed at `2ace68a1c7fefd00d962b1bf9c3f82111fa1f367`. This PR only moves external presence/media cleanup after successful database commit and tests failure ordering. It preserves the HTTP 204 contract and existing confirmation/password checks. It does not grant DELETE to the common runtime role, change schema, create a worker, or certify durable deletion.
 
+## Current source reconciliation — 2026-12-04
+
+[Master UsersService](../../apps/backend/src/modules/users/users.service.ts) now rereads password_hash and auth_version under FOR UPDATE before destructive statements (#1209 merged). Presence/media cleanup follows commit and remains best effort in this source. The durable account-cleanup and restricted deletion worker work in [#1217](https://github.com/ValentinGanchevA1/general/pull/1217), [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) and [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) is candidate evidence, not deployed behavior. Distinguish the already merged PostHog subject-deletion queue (0062) from the proposed general account cleanup outbox. STG-05 remains NO-GO. The older source observations below are revision-bound historical evidence.
+
 ## Verified source behavior
 
 - `apps/backend/src/modules/users/users.controller.ts` 179–187: JWT-guarded DELETE /users/me, identity from CurrentUser, explicit confirmation, age-bootstrap exemption, HTTP 204.
