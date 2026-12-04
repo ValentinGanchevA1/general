@@ -406,6 +406,7 @@ export function useDiscovery({
     acknowledgedViewportGeneration.current = null;
     if (
       !enabled ||
+      viewerId === null ||
       viewport == null ||
       !connected ||
       socket == null ||
@@ -418,6 +419,7 @@ export function useDiscovery({
     activeViewportGeneration.current = generation;
     const payload: MarketplaceDiscoverySubscriptionPayload = {
       clientGeneration: generation,
+      expectedViewerId: viewerId,
       viewport,
       zoom,
       ...(kinds ? { kinds } : {}),
@@ -434,7 +436,9 @@ export function useDiscovery({
     // marketplaceKind field. Re-runs on reconnect because `connected` changes.
     socket.emit('discovery:subscribe', payload, (ack) => {
       if (activeViewportGeneration.current !== generation) return;
-      if (ack.ok && socket.connected) acknowledgedViewportGeneration.current = generation;
+      if (ack.ok && socket.connected && ownerRef.current === viewerId && ack.data.viewerId === viewerId) {
+        acknowledgedViewportGeneration.current = generation;
+      }
       else activeViewportGeneration.current = null;
     });
 
