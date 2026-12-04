@@ -375,7 +375,6 @@ async function loadDiscovery(): Promise<void> {
     return;
   }
 
-  discoveryController?.abort();
   const controller = new AbortController();
   discoveryController = controller;
 

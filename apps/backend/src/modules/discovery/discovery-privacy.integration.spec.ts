@@ -53,7 +53,13 @@ suite('Map privacy against real disposable PostgreSQL/PostGIS', () => {
     const [active] = await db.query<Array<{ name: string }>>('SELECT current_schema() AS name');
     if (active?.name !== schema) throw new Error('Isolated schema is not active');
     // All application relations are local to this uniquely named schema.
-    // public is on search_path only to resolve the PostGIS extension.
+    // The bootstrap fixture does not necessarily install PostGIS. Install it
+    // only in this guarded disposable database, in our disposable schema.
+    await db.query('CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA ' + schema);
+    const [geometry] = await db.query<Array<{ available: boolean }>>(
+      "SELECT to_regtype('geometry') IS NOT NULL AS available",
+    );
+    if (!geometry?.available) throw new Error('PostGIS is not visible in disposable search_path');
     await db.query(`
       CREATE TABLE users (
         id uuid PRIMARY KEY,
