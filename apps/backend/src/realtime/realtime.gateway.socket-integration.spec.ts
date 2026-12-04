@@ -4,8 +4,9 @@ import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
 import Redis from 'ioredis';
 import { fork } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { get } from 'node:http';
 import { resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 
@@ -947,7 +948,30 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     const channel = 'nexus-qa-isolation-' + randomUUID();
     const node = await createNodeWithRedisClients(channel);
     const existing = new SocketIoWireClient(node.url);
-    const refused = new SocketIoWireClient(node.url);
+    const expectUpgradeRefused = async () => {
+      const url = new URL(node.url);
+      url.protocol = 'http:';
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        const request = get(url, {
+          headers: {
+            Connection: 'Upgrade',
+            Upgrade: 'websocket',
+            'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
+            'Sec-WebSocket-Version': '13',
+          },
+        }, response => {
+          response.resume();
+          resolve(response.statusCode);
+        });
+        request.once('upgrade', (_response, socket) => {
+          socket.destroy();
+          reject(new Error('Unexpected successful WebSocket upgrade'));
+        });
+        request.once('error', reject);
+        request.setTimeout(2_000, () => request.destroy(new Error('WebSocket upgrade timed out')));
+      });
+      expect(status).toBe(400);
+    };
     let replacement: Awaited<ReturnType<typeof createNode>> | undefined;
     try {
       await existing.connect(peerId);
@@ -956,11 +980,9 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       node.subscriber.disconnect();
       await ended;
       await waitFor(async () => (await node.gateway.server.local.fetchSockets()).length === 0);
-      await expect(refused.connect(peerId)).rejects.toThrow();
+      await expectUpgradeRefused();
       await node.subscriber.connect();
-      const stillRefused = new SocketIoWireClient(node.url);
-      try { await expect(stillRefused.connect(peerId)).rejects.toThrow(); }
-      finally { await stillRefused.close(); }
+      await expectUpgradeRefused();
       replacement = await createNode(channel);
       const fresh = new SocketIoWireClient(replacement.url);
       try {
@@ -968,8 +990,10 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         await waitFor(async () => (await replacement!.gateway.server.local.fetchSockets()).length === 1);
       } finally { await fresh.close(); }
     } finally {
-      await Promise.allSettled([existing.close(), refused.close()]);
-      try { await replacement?.app.close(); } finally { await node.app.close(); }
+      try { await existing.close(); }
+      finally {
+        try { await replacement?.app.close(); } finally { await node.app.close(); }
+      }
     }
   });
 
