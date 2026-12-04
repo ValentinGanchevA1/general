@@ -35,6 +35,11 @@ let cache: StoredTokens | null | undefined;
 let loadPromise: Promise<StoredTokens | null> | null = null;
 // Sign-in and clear invalidate outstanding work. Refresh preserves the session.
 let sessionGeneration = 0;
+const sessionListeners = new Set<() => void>();
+
+function notifySessionChanged(): void {
+  for (const listener of sessionListeners) listener();
+}
 
 async function persist(tokens: StoredTokens): Promise<void> {
   await Keychain.setGenericPassword(ACCOUNT, JSON.stringify(tokens), { service: SERVICE });
@@ -96,6 +101,10 @@ export const tokenStore = {
   getSessionGeneration(): number {
     return sessionGeneration;
   },
+  subscribeSessionGeneration(listener: () => void): () => void {
+    sessionListeners.add(listener);
+    return () => { sessionListeners.delete(listener); };
+  },
   async getAccessToken(): Promise<string | null> {
     return (await load())?.accessToken ?? null;
   },
@@ -110,11 +119,13 @@ export const tokenStore = {
       refreshToken: tokens.refreshToken,
     };
     cache = stored;
+    if (refreshGeneration === undefined) notifySessionChanged();
     await persist(stored);
   },
   async clear(): Promise<void> {
     sessionGeneration += 1;
     cache = null;
+    notifySessionChanged();
     await Keychain.resetGenericPassword({ service: SERVICE });
     // Drop any legacy plaintext leftovers too (no-op once migrated).
     await AsyncStorage.multiRemove([LEGACY.access, LEGACY.refresh]).catch(() => {});
