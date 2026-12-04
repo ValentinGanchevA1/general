@@ -11,13 +11,20 @@ const mockSocket = { connected: true, emit: jest.fn() };
 let mockConnected = false;
 let mockViewerId: string | null = 'viewer-a';
 let mockSessionGeneration = 1;
+const mockSessionListeners = new Set<() => void>();
 const mockOn = (name: string, handler: (event: unknown) => void) => {
   mockHandlers.set(name, handler);
   return () => { if (mockHandlers.get(name) === handler) mockHandlers.delete(name); };
 };
 
 jest.mock('@/api/tokenStore', () => ({
-  tokenStore: { getSessionGeneration: () => mockSessionGeneration },
+  tokenStore: {
+    getSessionGeneration: () => mockSessionGeneration,
+    subscribeSessionGeneration: (listener: () => void) => {
+      mockSessionListeners.add(listener);
+      return () => { mockSessionListeners.delete(listener); };
+    },
+  },
 }));
 
 jest.mock('@/api/client', () => ({
@@ -188,6 +195,46 @@ describe('useDiscovery account isolation', () => {
   });
 
   afterEach(() => { mockViewerId = 'viewer-a'; mockSessionGeneration = 1; mockConnected = false; });
+
+  it('clears an already rendered snapshot immediately on session notification before Redux changes', async () => {
+    const snapshot = { points: [], viewportHash: 'old-snapshot', resolution: 8, generatedAt: '2026-12-04T00:00:00Z', diff: null };
+    mockPostJson.mockResolvedValue(snapshot);
+    const { result, unmount } = renderHook(() => useDiscovery({ viewport: VIEWPORT_A, zoom: 16, debounceMs: 1 }));
+    try {
+      await waitFor(() => expect(result.current.data?.viewportHash).toBe('old-snapshot'));
+      mockDispatch.mockClear();
+      act(() => {
+        mockSessionGeneration += 1;
+        for (const listener of [...mockSessionListeners]) listener();
+      });
+      expect(result.current.data).toBeNull();
+      expect(mockDispatch).toHaveBeenCalledWith({ type: 'discovery/setPoints', payload: [] });
+      act(() => result.current.refresh());
+      expect(mockPostJson).toHaveBeenCalledTimes(1);
+    } finally { unmount(); }
+  });
+
+  it('clears the previous filter snapshot before the new debounced request is allowed', async () => {
+    const snapshot = { points: [], viewportHash: 'friends-snapshot', resolution: 8, generatedAt: '2026-12-04T00:00:00Z', diff: null };
+    mockPostJson.mockResolvedValue(snapshot);
+    const { result, rerender, unmount } = renderHook(
+      ({ friendsOnly, debounceMs }: { friendsOnly: boolean; debounceMs: number }) =>
+        useDiscovery({ viewport: VIEWPORT_A, zoom: 16, friendsOnly, debounceMs }),
+      { initialProps: { friendsOnly: true, debounceMs: 1 } },
+    );
+    try {
+      await waitFor(() => expect(result.current.data?.viewportHash).toBe('friends-snapshot'));
+      mockDispatch.mockClear();
+      rerender({ friendsOnly: false, debounceMs: 10000 });
+      expect(result.current.data).toBeNull();
+      expect(mockDispatch).toHaveBeenCalledWith({ type: 'discovery/setPoints', payload: [] });
+      expect(mockPostJson).toHaveBeenCalledTimes(1);
+      mockPostJson.mockResolvedValueOnce({ ...snapshot, viewportHash: 'public-snapshot' });
+      act(() => result.current.refresh());
+      await waitFor(() => expect(result.current.data?.viewportHash).toBe('public-snapshot'));
+      expect(mockPostJson.mock.calls[1]?.[1]).not.toHaveProperty('prevViewportHash');
+    } finally { unmount(); }
+  });
 
   it('rejects a response and a queued realtime delta after token replacement before Redux changes', async () => {
     const point = { kind: 'user', id: 'old-private-point', lat: 42.5, lng: 27.5, meta: { displayName: 'QA', verification: 'none' } };
