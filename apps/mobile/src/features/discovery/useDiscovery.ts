@@ -18,7 +18,8 @@ import {
   type Viewport,
 } from '@g88/shared';
 
-import { postJson } from '@/api/client';
+import { postJson, type SessionRequestConfig } from '@/api/client';
+import { tokenStore } from '@/api/tokenStore';
 import { useAppDispatch, useAppSelector } from '@/hooks/redux';
 import {
   removePoint,
@@ -165,12 +166,14 @@ export function useDiscovery({
   const lastDatingOnlyRef = useRef(false);
   const lastRankByRef = useRef<DiscoveryRankBy>('relevance');
   const ownerRef = useRef(viewerId);
+  const sessionRef = useRef(tokenStore.getSessionGeneration());
 
   // The hook can survive navigation or an account replacement. Never carry
   // a previous viewer's HTTP baseline, mutations or subscription into a new login.
   useLayoutEffect(() => {
     if (ownerRef.current === viewerId) return;
     ownerRef.current = viewerId;
+    sessionRef.current = tokenStore.getSessionGeneration();
     activeViewportGeneration.current = null;
     acknowledgedViewportGeneration.current = null;
     abortRef.current?.abort();
@@ -202,7 +205,8 @@ export function useDiscovery({
       dating?: boolean,
       rb?: DiscoveryRankBy,
     ) => {
-      if (viewerId === null || ownerRef.current !== viewerId) return;
+      const sessionGeneration = sessionRef.current;
+      if (viewerId === null || ownerRef.current !== viewerId || tokenStore.getSessionGeneration() !== sessionGeneration) return;
       dispatch(setDiscoveryZoom(z));
 
       if (isViewportTooLarge(vp)) {
@@ -227,6 +231,8 @@ export function useDiscovery({
 
       const effectiveRank = rb ?? 'relevance';
       const key = JSON.stringify({
+        viewerId,
+        sessionGeneration,
         vp,
         z,
         k,
@@ -304,13 +310,15 @@ export function useDiscovery({
           ...(prevHashRef.current ? { prevViewportHash: prevHashRef.current } : {}),
         };
 
+        const config: SessionRequestConfig = { signal: ctrl.signal, sessionGeneration };
         const res = await postJson<MarketplaceDiscoveryQuery, DiscoveryResponse>(
           '/discovery/nearby',
           body,
-          { signal: ctrl.signal },
+          config,
         );
 
-        if (ctrl.signal.aborted || abortRef.current !== ctrl || ownerRef.current !== viewerId) return;
+        if (ctrl.signal.aborted || abortRef.current !== ctrl || ownerRef.current !== viewerId
+          || tokenStore.getSessionGeneration() !== sessionGeneration) return;
 
         prevHashRef.current = res.viewportHash;
         const httpPoints = res.diff
@@ -328,7 +336,9 @@ export function useDiscovery({
         setData({ ...res, points: reconciledPoints, diff: null });
         mutationLogRef.current.reset();
       } catch (err) {
-        if (axios.isCancel(err) || ctrl.signal.aborted || abortRef.current !== ctrl) return;
+        if (axios.isCancel(err) || ctrl.signal.aborted || abortRef.current !== ctrl
+          || tokenStore.getSessionGeneration() !== sessionGeneration) return;
+        lastFetchKey.current = '';
         setError(extractMessage(err, 'Discovery failed'));
       } finally {
         if (!ctrl.signal.aborted && abortRef.current === ctrl) setLoading(false);
@@ -415,6 +425,8 @@ export function useDiscovery({
       return;
     }
 
+    const subscriptionSession = sessionRef.current;
+    if (tokenStore.getSessionGeneration() !== subscriptionSession) return;
     const generation = String(++nextViewportGeneration);
     activeViewportGeneration.current = generation;
     const payload: MarketplaceDiscoverySubscriptionPayload = {
@@ -436,7 +448,8 @@ export function useDiscovery({
     // marketplaceKind field. Re-runs on reconnect because `connected` changes.
     socket.emit('discovery:subscribe', payload, (ack) => {
       if (activeViewportGeneration.current !== generation) return;
-      if (ack.ok && socket.connected && ownerRef.current === viewerId && ack.data.viewerId === viewerId) {
+      if (ack.ok && socket.connected && ownerRef.current === viewerId && ack.data.viewerId === viewerId
+        && tokenStore.getSessionGeneration() === subscriptionSession) {
         acknowledgedViewportGeneration.current = generation;
       }
       else activeViewportGeneration.current = null;
@@ -503,7 +516,8 @@ export function useDiscovery({
     };
 
     const isCurrent = (received: string | undefined) =>
-      ownerRef.current === viewerId && received === generation && activeViewportGeneration.current === generation
+      ownerRef.current === viewerId && tokenStore.getSessionGeneration() === sessionRef.current
+      && received === generation && activeViewportGeneration.current === generation
       && acknowledgedViewportGeneration.current === generation;
     const unsubscribeEnter = on('discovery:entity:enter', ({ point, clientGeneration }) => {
       if (isCurrent(clientGeneration)) applyRealtimePoint(point);
@@ -594,7 +608,7 @@ export function useDiscovery({
   ]);
 
   const canonicalData = useMemo<DiscoveryResponse | null>(() => {
-    if (!enabled || ownerRef.current !== viewerId || data == null) return null;
+    if (!enabled || ownerRef.current !== viewerId || tokenStore.getSessionGeneration() !== sessionRef.current || data == null) return null;
     return { ...data, points };
   }, [data, points, enabled, viewerId]);
 
