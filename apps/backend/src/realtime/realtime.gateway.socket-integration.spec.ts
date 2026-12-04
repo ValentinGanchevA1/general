@@ -134,7 +134,13 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
           provide: GroupConversationsService,
           useValue: { leaveSharedGroupsForBlock: jest.fn(async (): Promise<string[]> => []) },
         },
-        { provide: LocationShareService, useValue: { update: locationUpdate } },
+        { provide: LocationShareService, useValue: { update: locationUpdate,
+          findUpdateForDelivery: jest.fn(async (_conversationId: string, _sessionId: string, viewerId: string, version: string) =>
+            blocked || version !== updatedAt ? null : {
+              event: { conversationId, sessionId, location, updatedAt },
+              credentialVersion: epochByUser.get(viewerId) ?? 0,
+            }),
+        } },
         { provide: NotificationsService, useValue: {} },
         { provide: ChallengesService, useValue: { increment: jest.fn(async () => undefined) } },
         { provide: FriendsService, useValue: friends },
@@ -500,6 +506,59 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         } finally { await second.app.close(); }
       }
     } finally { await first.app.close(); }
+  });
+
+  clusterTest('reauthorizes opaque location hints at the remote node before precise delivery', async () => {
+    blocked = false;
+    const previousMode = process.env.SOCKET_IO_REDIS_ADAPTER;
+    process.env.SOCKET_IO_REDIS_ADAPTER = 'enabled';
+    const channel = 'nexus-qa-location-destination-' + randomUUID();
+    let first: Awaited<ReturnType<typeof createNode>> | undefined;
+    let second: Awaited<ReturnType<typeof createNode>> | undefined;
+    let sharer: SocketIoWireClient | undefined;
+    let peer: SocketIoWireClient | undefined;
+    let release!: () => void;
+    try {
+      first = await createNode(channel);
+      second = await createNode(channel);
+      sharer = new SocketIoWireClient(first.url);
+      peer = new SocketIoWireClient(second.url);
+      const updates: LocationShareUpdateEvent[] = [];
+      peer.on<LocationShareUpdateEvent>('location:share:update', event => updates.push(event));
+      await Promise.all([sharer.connect(sharerId), peer.connect(peerId)]);
+      const emitHint = jest.spyOn(first.gateway.server, 'serverSideEmit');
+      const read = jest.spyOn(second.app.get(LocationShareService), 'findUpdateForDelivery');
+      await expect(sharer.emitWithAck('location:share:update', { sessionId, location })).resolves.toMatchObject({ok:true});
+      await waitFor(async () => updates.length === 1);
+      expect(emitHint).toHaveBeenCalledWith('location:delivery-hint', { conversationId, sessionId, updatedAt });
+      expect(updates[0]).toEqual({ conversationId, sessionId, location, updatedAt });
+      let entered!: () => void;
+      const started = new Promise<void>(resolve => { entered = resolve; });
+      const resume = new Promise<void>(resolve => { release = resolve; });
+      read.mockImplementationOnce(async () => {
+        entered();
+        await resume;
+        return blocked ? null : { event: { conversationId, sessionId, location, updatedAt }, credentialVersion: 0 };
+      });
+      await expect(sharer.emitWithAck('location:share:update', { sessionId, location })).resolves.toMatchObject({ok:true});
+      await Promise.race([started, sleep(2000).then(() => { throw new Error('Remote authorization did not start'); })]);
+      blocked = true;
+      release();
+      await sleep(100);
+      expect(updates).toHaveLength(1);
+      // Restore authorization and send a positive marker via the same opaque path.
+      blocked = false;
+      await expect(sharer.emitWithAck('location:share:update', { sessionId, location })).resolves.toMatchObject({ok:true});
+      await waitFor(async () => updates.length === 2);
+    } finally {
+      release?.();
+      blocked = false;
+      await Promise.all([sharer?.close(), peer?.close()]);
+      await sleep(50);
+      try { await second?.app.close(); } finally { await first?.app.close(); }
+      if (previousMode === undefined) delete process.env.SOCKET_IO_REDIS_ADAPTER;
+      else process.env.SOCKET_IO_REDIS_ADAPTER = previousMode;
+    }
   });
 
   clusterTest('withholds location fanout when authorization is revoked during pending persistence', async () => {

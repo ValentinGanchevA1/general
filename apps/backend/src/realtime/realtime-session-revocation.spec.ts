@@ -99,12 +99,19 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     const canView = jest.fn().mockResolvedValue(true);
     const emit = jest.fn();
     const to = jest.fn().mockReturnValue({ emit });
-    const update = jest.fn().mockResolvedValue({ conversationId, updatedAt: '2026-12-03T00:00:00Z' });
+    const updatedAt = '2026-12-03T00:00:00Z';
+    const update = jest.fn().mockResolvedValue({ conversationId, updatedAt });
     const start = jest.fn();
+    const event = { conversationId, sessionId: conversationId, updatedAt, location: { lat: 43.2, lng: 27.9 } };
+    const findUpdateForDelivery = jest.fn().mockResolvedValue({ event, credentialVersion: 2 });
+    const localSocket = { id: 'peer-socket', data: { userId: peer, credentialVersion: 2,
+      credentialExpiresAt: Math.floor(Date.now() / 1000) + 60 }, disconnect: jest.fn() };
+    const local = { in: jest.fn().mockReturnValue({ fetchSockets: jest.fn().mockResolvedValue([localSocket]) }), to };
     const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
     Object.assign(gateway, { chatRealtimeAccess: { getRecipientIds }, eventRoomAccess: { canView },
-      locationShare: { start, update }, server: { to }, logger: { error: jest.fn(), warn: jest.fn() } });
-    return { gateway, client, socket: client as unknown as Client, room, getRecipientIds, canView, emit, to, start, update };
+      locationShare: { start, update, findUpdateForDelivery }, server: { to, local },
+      locationDeliveriesInFlight: 0, locationDeliveryStopped: false, logger: { error: jest.fn(), warn: jest.fn() } });
+    return { gateway, client, socket: client as unknown as Client, room, getRecipientIds, canView, emit, to, start, update, findUpdateForDelivery, localSocket };
   }
 
   it('removes a stale conversation subscription when authorization is denied', async () => {
@@ -149,8 +156,21 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     expect(await h.gateway.onLocationShareUpdate(h.socket, payload)).toMatchObject({ ok: true });
     expect(h.getRecipientIds).toHaveBeenCalledWith(conversationId, true);
     expect(h.to).toHaveBeenCalledTimes(1);
-    expect(h.to).toHaveBeenCalledWith('user:' + peer);
+    expect(h.to).toHaveBeenCalledWith('peer-socket');
+    expect(h.findUpdateForDelivery).toHaveBeenCalledWith(conversationId, conversationId, peer, '2026-12-03T00:00:00Z');
     expect(h.emit).toHaveBeenCalledWith('location:share:update', expect.objectContaining({ sessionId: conversationId }));
+  });
+
+  it.each(['revoked', 'stale epoch', 'database error'] as const)('drops destination location delivery for %s', async reason => {
+    const h = setup();
+    h.getRecipientIds.mockResolvedValueOnce([peer]);
+    if (reason === 'revoked') h.findUpdateForDelivery.mockResolvedValueOnce(null);
+    if (reason === 'stale epoch') h.localSocket.data.credentialVersion = 1;
+    if (reason === 'database error') h.findUpdateForDelivery.mockRejectedValueOnce(new Error('unavailable'));
+    const payload = { sessionId: conversationId, location: { lat: 43.2, lng: 27.9 } };
+    expect(await h.gateway.onLocationShareUpdate(h.socket, payload)).toMatchObject({ ok: true });
+    expect(h.emit).not.toHaveBeenCalled();
+    if (reason === 'stale epoch') expect(h.localSocket.disconnect).toHaveBeenCalledWith(true);
   });
 
   it('never falls back to room broadcast when location authorization fails', async () => {

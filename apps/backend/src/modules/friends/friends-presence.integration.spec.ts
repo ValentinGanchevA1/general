@@ -60,6 +60,7 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
         display_name text NOT NULL DEFAULT 'QA',
         avatar_url text,
         deleted_at timestamptz,
+        auth_version integer NOT NULL DEFAULT 0,
         friends_see_online_status boolean,
         updated_at timestamptz NOT NULL DEFAULT NOW()
       );
@@ -526,6 +527,27 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       expect(results.filter(result => result.status==='rejected')).toHaveLength(1);
       const [row] = await db.query<Array<{last_lat:number}>>('SELECT last_lat FROM chat_location_sessions WHERE id=$1',[id]);
       expect([43.21,43.22]).toContain(row?.last_lat);
+    });
+
+    it('resolves only the current location version and viewer epoch at delivery time', async () => {
+      const id = await readySession();
+      const { updatedAt } = await location().update(subject,id,changed);
+      await db.query('UPDATE users SET auth_version=2 WHERE id=$1',[low]);
+      const event = {conversationId:dm,sessionId:id,location:changed,updatedAt};
+      await expect(location().findUpdateForDelivery(dm,id,low,updatedAt)).resolves.toEqual({event,credentialVersion:2});
+      await expect(location().findUpdateForDelivery(dm,id,high,updatedAt)).resolves.toBeNull();
+      await expect(location().findUpdateForDelivery(dm,id,low,new Date(Date.parse(updatedAt)-1).toISOString())).resolves.toBeNull();
+      const writer = db.createQueryRunner();
+      await writer.connect();
+      try {
+        await writer.startTransaction();
+        await writer.query('INSERT INTO user_blocks VALUES ($1,$2)', [low,subject]);
+        await writer.commitTransaction();
+        await expect(location().findUpdateForDelivery(dm,id,low,updatedAt)).resolves.toBeNull();
+      } finally {
+        if (writer.isTransactionActive) await writer.rollbackTransaction();
+        await writer.release();
+      }
     });
 
     it('returns a successful stop for only one of two concurrent requests', async () => {

@@ -75,8 +75,11 @@ import { shouldUseSocketIoRedisAdapter } from './socket-io-redis.config';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
 import { corsOrigins } from '../common/cors-origins';
 
+interface LocationUpdateHint { conversationId: string; sessionId: string; updatedAt: string }
+
 export interface RealtimeInterServerEvents {
   'auth:session-changed': (subject: string) => void;
+  'location:delivery-hint': (hint: LocationUpdateHint) => void;
 }
 
 type G88Server = Server<ClientToServerEvents, ServerToClientEvents, RealtimeInterServerEvents, SocketData>;
@@ -133,6 +136,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private sessionSweepRunning = false;
   private sessionRevocationCleanup?: () => void;
   private presencePrivacyCleanup?: () => void;
+  private locationDeliveryCleanup?: () => void;
+  private locationDeliveriesInFlight = 0;
+  private locationDeliveryStopped = false;
   @Optional()
   @Inject(PresencePrivacyNotifier)
   private readonly presencePrivacy?: PresencePrivacyNotifier;
@@ -175,6 +181,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         );
       });
       this.installSessionRevocationListener();
+      this.locationDeliveryStopped = false;
+      const onLocationHint = (hint: LocationUpdateHint): void => { void this.deliverLocalLocationUpdate(hint); };
+      this.server.on('location:delivery-hint', onLocationHint);
+      this.locationDeliveryCleanup = () => this.server.off('location:delivery-hint', onLocationHint);
       this.presencePrivacyCleanup = this.presencePrivacy?.subscribe(subject => {
         void this.invalidateFriendPresence(subject);
       });
@@ -193,6 +203,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   onModuleDestroy(): void {
+    this.locationDeliveryStopped = true;
+    this.locationDeliveryCleanup?.();
+    this.locationDeliveryCleanup = undefined;
     this.presencePrivacyCleanup?.();
     this.presencePrivacyCleanup = undefined;
     this.sessionRevocationCleanup?.();
@@ -638,13 +651,16 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         payload.sessionId,
         payload.location,
       );
-      for (const userId of await this.authorizedConversationRecipients(conversationId, true)) {
-        this.server.to(this.userRoom(userId)).emit('location:share:update', {
-          sessionId: payload.sessionId,
-          conversationId,
-          location: payload.location,
-          updatedAt,
-        });
+      const recipients = await this.authorizedConversationRecipients(conversationId, true);
+      if (recipients.length > 0) {
+        const hint = { conversationId, sessionId: payload.sessionId, updatedAt };
+        // Never send precise coordinates through the Redis adapter.
+        try {
+          if (shouldUseSocketIoRedisAdapter()) this.server.serverSideEmit('location:delivery-hint', hint);
+        } catch {
+          this.logger.warn('Location update hint unavailable; no remote coordinates delivered');
+        }
+        await this.deliverLocalLocationUpdate(hint, recipients);
       }
       return { ok: true, data: { updatedAt } };
     } catch (err) {
@@ -653,6 +669,41 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         this.logger.error(`location:share:update failed: ${err}`);
       }
       return { ok: false, code, message };
+    }
+  }
+
+  private async deliverLocalLocationUpdate(hint: LocationUpdateHint, knownRecipients?: string[]): Promise<void> {
+    if (this.locationDeliveryStopped || !hint || !isUUID(hint.conversationId) || !isUUID(hint.sessionId)
+      || typeof hint.updatedAt !== 'string' || hint.updatedAt.length > 40 || !Number.isFinite(Date.parse(hint.updatedAt))
+      || this.locationDeliveriesInFlight >= 8) return;
+    this.locationDeliveriesInFlight += 1;
+    const began = performance.now();
+    const live = () => !this.locationDeliveryStopped && performance.now() - began <= 2_000;
+    try {
+      const recipients = knownRecipients ?? await this.authorizedConversationRecipients(hint.conversationId, true);
+      if (!live() || !recipients.length) return;
+      const sockets = await this.server.local.in(recipients.map(id => this.userRoom(id))).fetchSockets();
+      for (const userId of recipients) {
+        const local = sockets.filter(socket => socket.data.userId === userId && this.hasUnexpiredCredential(socket.data));
+        if (!local.length || !live()) continue;
+        if (adultAgeGateEnabled()) await this.adultEligibility.assertEligible(userId);
+        if (!live()) return;
+        const snapshot = await this.locationShare.findUpdateForDelivery(
+          hint.conversationId, hint.sessionId, userId, hint.updatedAt,
+        );
+        if (!snapshot || !live()) continue;
+        for (const socket of local) {
+          if (!this.hasUnexpiredCredential(socket.data) || socket.data.credentialVersion !== snapshot.credentialVersion) {
+            socket.disconnect(true);
+            continue;
+          }
+          this.server.local.to(socket.id).emit('location:share:update', snapshot.event);
+        }
+      }
+    } catch {
+      this.logger.warn('Location update delivery authorization failed; dropping payload');
+    } finally {
+      this.locationDeliveriesInFlight -= 1;
     }
   }
 

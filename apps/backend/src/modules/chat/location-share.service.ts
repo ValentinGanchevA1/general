@@ -14,6 +14,7 @@ import type {
   LocationShareDuration,
   LocationShareEndReason,
   LocationShareSession,
+  LocationShareUpdateEvent,
 } from '@g88/shared';
 
 import { ChatService } from './chat.service';
@@ -199,6 +200,38 @@ export class LocationShareService {
       throw new GoneException({ code: 'location.ended', message: 'Location share session has ended' });
     }
     return { conversationId: ended.conversation_id, endedAt: this.toIso(ended.ended_at) };
+  }
+
+  /**
+   * Resolve a location update at its destination node. Redis carries only the
+   * reference/version; precise coordinates and the viewer epoch come from this
+   * current PostgreSQL snapshot. Old versions, ended or revoked shares fail closed.
+   */
+  async findUpdateForDelivery(
+    conversationId: string, sessionId: string, viewerId: string, updatedAt: string,
+  ): Promise<{ event: LocationShareUpdateEvent; credentialVersion: number } | null> {
+    const [row] = await this.db.query<Array<{
+      last_lat: number; last_lng: number; last_updated_at: Date | string; auth_version: number;
+    }>>(
+      `SELECT s.last_lat, s.last_lng, s.last_updated_at, viewer.auth_version
+         FROM chat_location_sessions s
+         JOIN conversations c ON c.id = s.conversation_id
+         JOIN users viewer ON viewer.id = $3 AND viewer.deleted_at IS NULL
+        WHERE c.id = $1 AND s.id = $2 AND s.status = 'active'
+          AND c.kind = 'dm' AND viewer.id = ANY(c.participant_ids)
+          AND s.sharer_id = ANY(c.participant_ids)
+          AND (${LIVE_DM_PAIR_SQL}) AND (${UNBLOCKED_DM_PAIR_SQL})
+          AND (s.ends_at IS NULL OR s.ends_at > statement_timestamp())
+          AND s.last_updated_at >= statement_timestamp() - INTERVAL '90 seconds'
+          AND s.last_updated_at = $4::timestamptz`,
+      [conversationId, sessionId, viewerId, updatedAt],
+    );
+    if (!row) return null;
+    return {
+      credentialVersion: row.auth_version,
+      event: { conversationId, sessionId, location: { lat: row.last_lat, lng: row.last_lng },
+        updatedAt: this.toIso(row.last_updated_at) },
+    };
   }
 
   /** Active session in a conversation visible to an authorized participant (any sharer). */
