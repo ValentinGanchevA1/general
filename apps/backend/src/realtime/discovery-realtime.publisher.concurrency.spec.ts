@@ -69,6 +69,7 @@ describe('DiscoveryRealtimePublisher resolver concurrency', () => {
     }));
     const subscriptions = {
       candidatesForEntity: jest.fn().mockReturnValue(candidates),
+      get: (socketId: string) => candidates.find(candidate => candidate.socketId === socketId) ?? null,
     } as unknown as DiscoverySubscriptionStore;
 
     let handler: MutationHandler | null = null;

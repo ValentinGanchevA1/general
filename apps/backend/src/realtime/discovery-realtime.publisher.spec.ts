@@ -36,8 +36,17 @@ describe('DiscoveryRealtimePublisher', () => {
     const realtime = { to } as unknown as RealtimeEmitterService;
     const resolveForViewer = jest.fn().mockResolvedValue(resolvedPoint);
     const resolver = { resolveForViewer } as unknown as DiscoveryEntityResolver;
+    const active = new Map<string, { socketId: string; viewerId: string; query: typeof context }>();
     const candidatesForEntity = jest.fn().mockReturnValue([]);
-    const subscriptions = { candidatesForEntity } as unknown as DiscoverySubscriptionStore;
+    const get = jest.fn((socketId: string) => active.get(socketId) ?? null);
+    const subscriptions = {
+      candidatesForEntity: (...args: unknown[]) => {
+        const candidates = candidatesForEntity(...args);
+        for (const candidate of candidates) active.set(candidate.socketId, candidate);
+        return candidates;
+      },
+      get,
+    } as unknown as DiscoverySubscriptionStore;
     const publish = jest.fn().mockResolvedValue(undefined);
     let handler: ((mutation: Parameters<DiscoveryMutationBusService['publish']>[0]) => Promise<void>) | null = null;
     const setHandler = jest.fn((nextHandler) => {
@@ -54,6 +63,7 @@ describe('DiscoveryRealtimePublisher', () => {
       to,
       resolveForViewer,
       candidatesForEntity,
+      active,
     };
   };
 
@@ -146,6 +156,38 @@ describe('DiscoveryRealtimePublisher', () => {
     expect(emit).toHaveBeenCalledWith('discovery:entity:leave', { key: 'user:nearby-user' });
     expect(resolveForViewer).not.toHaveBeenCalledWith(expect.objectContaining({ viewerId: 'viewer-old' }));
     expect(resolveForViewer).toHaveBeenCalledWith(expect.objectContaining({ viewerId: 'viewer-new' }));
+  });
+
+  it.each([{ label: 'replacement', replace: true }, { label: 'unsubscribe', replace: false }])(
+    'drops delayed upsert after subscription $label', async ({ replace }) => {
+      const { emit, resolveForViewer, candidatesForEntity, handler, active } = createPublisher(userPoint);
+      const candidate = { socketId: 'socket-a', viewerId: 'viewer-1', query: context };
+      candidatesForEntity.mockReturnValueOnce([candidate]);
+      let complete!: (point: DiscoveryPoint | null) => void;
+      resolveForViewer.mockImplementationOnce(() => new Promise<DiscoveryPoint | null>(resolve => { complete = resolve; }));
+      const pending = handler()?.({ type: 'change', kind: 'user', entityId: 'nearby-user',
+        location: { lat: 43.2, lng: 27.9 }, change: 'update' });
+      expect(resolveForViewer).toHaveBeenCalledTimes(1);
+      if (replace) active.set(candidate.socketId, { ...candidate, query: { ...context, zoom: 17 } });
+      else active.delete(candidate.socketId);
+      complete(userPoint);
+      await pending;
+      expect(emit).not.toHaveBeenCalled();
+    },
+  );
+
+  it('drops a delayed leave after a subscription is replaced', async () => {
+    const { emit, resolveForViewer, candidatesForEntity, handler, active } = createPublisher(null);
+    const candidate = { socketId: 'socket-a', viewerId: 'viewer-1', query: context };
+    candidatesForEntity.mockReturnValueOnce([candidate]);
+    let complete!: (point: DiscoveryPoint | null) => void;
+    resolveForViewer.mockImplementationOnce(() => new Promise<DiscoveryPoint | null>(resolve => { complete = resolve; }));
+    const pending = handler()?.({ type: 'change', kind: 'user', entityId: 'nearby-user',
+      location: { lat: 43.2, lng: 27.9 }, change: 'update' });
+    active.set(candidate.socketId, { ...candidate });
+    complete(null);
+    await pending;
+    expect(emit).not.toHaveBeenCalled();
   });
 
   it('emits canonical leave keys to the viewer room', () => {

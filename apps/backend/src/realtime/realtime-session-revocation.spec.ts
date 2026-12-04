@@ -377,7 +377,7 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     expect(h.to).not.toHaveBeenCalledWith('user:' + revoked);
   });
 
-  it('publishes approximate cell deltas and removes old cell subscriptions', async () => {
+  it('isolates legacy cell broadcasts while retaining cell subscriptions and viewer-safe discovery', async () => {
     const h = setup();
     h.client.data.rooms.add('cell:old');
     const payload = { location: { lat: 43.213456, lng: 27.934567 } } as Parameters<RealtimeGateway['onPresenceUpdate']>[1];
@@ -386,11 +386,10 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     expect(h.client.data.rooms.has('cell:old')).toBe(false);
     expect(h.client.data.rooms.has('cell:new')).toBe(true);
     expect(h.client.data.rooms.has(h.room)).toBe(true);
-    expect(h.emit).toHaveBeenCalledWith('presence:delta', { cellId: 'old', added: [], removed: [subject] });
-    const added = h.emit.mock.calls.find((args) => args[0] === 'presence:delta' && args[1].cellId === 'new')?.[1].added;
-    expect(added).toHaveLength(1);
-    expect(added[0]).toMatchObject({ userId: subject });
-    expect(added[0]).not.toMatchObject({ lat: 43.213456, lng: 27.934567 });
+    expect(h.emit.mock.calls.some(args => args[0] === 'presence:delta')).toBe(false);
+    expect(h.to).not.toHaveBeenCalledWith('cell:old');
+    expect(h.to).not.toHaveBeenCalledWith('cell:new');
+    expect(h.publishHeartbeat).toHaveBeenCalledWith(subject, { lat: 43.213456, lng: 27.934567 });
   });
 
   it('does not emit presence when heartbeat fails', async () => {

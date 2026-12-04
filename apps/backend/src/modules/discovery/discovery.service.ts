@@ -77,7 +77,9 @@ const DISCOVERY_OWNER_ID_SQL = `CASE v_discoverable_entity.kind
 END`;
 
 function blockIsolationSql(requesterParam: string): string {
-  return `AND NOT EXISTS (
+  return `AND EXISTS (SELECT 1 FROM users viewer WHERE viewer.id = ${requesterParam} AND viewer.deleted_at IS NULL)
+         AND EXISTS (SELECT 1 FROM users owner WHERE owner.id = (${DISCOVERY_OWNER_ID_SQL}) AND owner.deleted_at IS NULL)
+         AND NOT EXISTS (
            SELECT 1
              FROM user_blocks ub
             WHERE (ub.blocker_id = ${requesterParam}
@@ -324,7 +326,11 @@ export class DiscoveryService {
     let friendsClause = '';
     if (friendIds != null) {
       queryParams.push(friendIds);
-      friendsClause = `AND id = ANY($${queryParams.length}::uuid[])`;
+      friendsClause = `AND id = ANY($${queryParams.length}::uuid[]) AND EXISTS (
+           SELECT 1 FROM friendships f
+            WHERE f.user_low_id = LEAST($3::uuid, v_discoverable_entity.id)
+              AND f.user_high_id = GREATEST($3::uuid, v_discoverable_entity.id)
+         )`;
     }
     let datingClause = '';
     if (datingOnly) {
@@ -388,7 +394,11 @@ export class DiscoveryService {
     if (friendIds != null) {
       queryParams.push(friendIds);
       friendParam = queryParams.length;
-      friendsClause = `AND id = ANY($${friendParam}::uuid[])`;
+      friendsClause = `AND id = ANY($${friendParam}::uuid[]) AND EXISTS (
+           SELECT 1 FROM friendships f
+            WHERE f.user_low_id = LEAST($3::uuid, v_discoverable_entity.id)
+              AND f.user_high_id = GREATEST($3::uuid, v_discoverable_entity.id)
+         )`;
     }
     let datingClause = '';
     if (datingOnly) {
@@ -589,12 +599,23 @@ export class DiscoveryService {
         ELSE NULL END DESC NULLS LAST, kind ASC, id ASC`;
     }
     queryParams.push(MAX_POINTS_PER_RESPONSE);
-    const rows: EntityRow[] = await this.db.query(
+    const readRows = (): Promise<EntityRow[]> => this.db.query(
       `
       SELECT id, kind,
              ${latSql} AS lat,
              ${lngSql} AS lng,
-             meta
+             meta,
+             (kind = 'user' AND EXISTS (
+           SELECT 1 FROM friendships f
+            WHERE f.user_low_id = LEAST($3::uuid, v_discoverable_entity.id)
+              AND f.user_high_id = GREATEST($3::uuid, v_discoverable_entity.id)
+         )) AS is_friend,
+             EXISTS (
+               SELECT 1 FROM users subject
+                WHERE subject.id = v_discoverable_entity.id
+                  AND subject.deleted_at IS NULL
+                  AND COALESCE(subject.friends_see_online_status, true)
+             ) AS allows_online
       ${baseWhere}
         ${selectedFilter}
       ${orderClause}
@@ -603,6 +624,7 @@ export class DiscoveryService {
       queryParams,
     );
 
+    const rows = await readRows();
     let filteredRows = rows;
     if (datingOnly) {
       const userIdsForDating = rows.filter((r) => r.kind === 'user').map((r) => r.id);
@@ -667,11 +689,19 @@ export class DiscoveryService {
         ? await this.presence.lastSeenMap(presenceIds)
         : new Map<string, string>();
 
+    // After async social and Redis reads, use fresh visibility, block, owner,
+    // relationship, coordinates and metadata from one authoritative statement.
+    // Preserve the initial kind-aware candidate set (including dating filters).
+    const initiallyEligible = new Set(filteredRows.map(row => row.kind + ':' + row.id));
+    if (userIds.length > 0) {
+      filteredRows = (await readRows()).filter(row => initiallyEligible.has(row.kind + ':' + row.id));
+    }
+    const sampledPresence = new Set(presenceIds);
     let points: DiscoveryPoint[] = filteredRows.map((r) => {
       if (r.kind === 'user') {
         const viewMeta = r.meta as unknown as UserMeta;
-        const isFriend = friendIdSet.has(r.id);
-        const canShowPresence = isFriend && allowOnlineSet.has(r.id);
+        const isFriend = r.is_friend === true;
+        const canShowPresence = isFriend && r.allows_online === true && sampledPresence.has(r.id);
         return {
           kind: 'user' as const,
           id: r.id,
@@ -913,6 +943,8 @@ interface DiscoverableEntityViewRow {
 interface EntityRow extends Pick<DiscoverableEntityViewRow, 'id' | 'kind' | 'meta'> {
   lat: number;
   lng: number;
+  is_friend: boolean;
+  allows_online: boolean;
 }
 
 /** Small ranking projection fetched for every authorized candidate, not full meta. */

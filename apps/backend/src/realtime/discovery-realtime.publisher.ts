@@ -122,7 +122,7 @@ export class DiscoveryRealtimePublisher implements OnModuleInit {
     };
 
     for (const candidate of previousCandidates) {
-      if (!currentSocketIds.has(candidate.socketId)) {
+      if (!currentSocketIds.has(candidate.socketId) && this.subscriptions.get(candidate.socketId) === candidate) {
         this.emitLeaveToSocket(candidate.socketId, leaveEvent);
       }
     }
@@ -162,6 +162,9 @@ export class DiscoveryRealtimePublisher implements OnModuleInit {
     },
     candidate: ActiveDiscoverySubscription,
   ): Promise<number> {
+    // Store.set creates a new object for each subscription generation.
+    // Unsubscribe, replacement and socket reuse invalidate in-flight resolution.
+    if (this.subscriptions.get(candidate.socketId) !== candidate) return 0;
     const point = await this.resolver.resolveForViewer({
       viewerId: candidate.viewerId,
       kind: params.kind,
@@ -169,6 +172,7 @@ export class DiscoveryRealtimePublisher implements OnModuleInit {
       context: candidate.query,
     });
 
+    if (this.subscriptions.get(candidate.socketId) !== candidate) return 0;
     if (point == null || point.kind === 'cluster') {
       this.emitLeaveToSocket(candidate.socketId, {
         key: `${params.kind}:${params.entityId}` as DiscoveryPointKey,

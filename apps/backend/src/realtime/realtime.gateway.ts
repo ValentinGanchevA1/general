@@ -425,18 +425,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       client.join(newRoom);
       client.data.rooms.add(newRoom);
 
-      if (result.prevCellId) {
-        this.server.to(this.cellRoom(result.prevCellId)).emit('presence:delta', {
-          cellId: result.prevCellId,
-          added: [],
-          removed: [client.data.userId],
-        });
-        this.server.to(newRoom).emit('presence:delta', {
-          cellId: result.cellId,
-          added: [{ userId: client.data.userId, ...approximatePublicLocation(result.lat, result.lng) }],
-          removed: [],
-        });
-      }
+      // Cell membership is not viewer authorization. Never broadcast user
+      // identities or coordinates through the legacy shared presence:delta.
+      // DiscoveryPresencePublisher resolves each active viewer independently.
 
       if (!client.data.friendPresenceAnnounced) {
         client.data.friendPresenceAnnounced = true;
