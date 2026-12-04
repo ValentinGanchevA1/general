@@ -150,6 +150,7 @@ const realtime = new WebRealtimeClient();
 let accessToken: string | null = null;
 let refreshInFlight: Promise<boolean> | null = null;
 let discoveryController: AbortController | null = null;
+let discoveryGeneration = 0;
 let connectionsRefreshTimer: number | null = null;
 const connectionsGate = new PresenceRequestGate();
 let connectionsController: AbortController | null = null;
@@ -288,7 +289,9 @@ async function logout(): Promise<void> {
   notice('Signed out. Demo mode active.');
 }
 function clearLocalSessionState(): void {
+  discoveryGeneration += 1;
   discoveryController?.abort();
+  discoveryController = null;
   if (connectionsRefreshTimer !== null) window.clearTimeout(connectionsRefreshTimer);
   connectionsRefreshTimer = null;
   connectionsGate.invalidate();
@@ -360,6 +363,13 @@ async function connectRealtime(): Promise<void> {
   }
 }
 async function loadDiscovery(): Promise<void> {
+  const generation = ++discoveryGeneration;
+  discoveryController?.abort();
+  discoveryController = null;
+  const viewerId = state.user?.id;
+  const queryKey = JSON.stringify([state.mapViewport, state.mapCamera.zoom, [...state.kinds].sort()]);
+  const isCurrent = () => generation === discoveryGeneration && state.user?.id === viewerId && Boolean(token())
+    && queryKey === JSON.stringify([state.mapViewport, state.mapCamera.zoom, [...state.kinds].sort()]);
   if (!token()) {
     state.points = demoPoints;
     return;
@@ -380,11 +390,11 @@ async function loadDiscovery(): Promise<void> {
         rankBy: 'relevance',
       }),
     });
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted || !isCurrent()) return;
     state.points = data.points;
     render();
   } catch (error: unknown) {
-    if (isAbortError(error)) return;
+    if (isAbortError(error) || controller.signal.aborted || !isCurrent()) return;
     state.points = demoPoints;
     notice('Live discovery unavailable; demo results shown.');
   } finally {
