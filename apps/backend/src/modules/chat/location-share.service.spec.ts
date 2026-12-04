@@ -140,3 +140,66 @@ describe('LocationShareService sweepExpired', () => {
     expect(query).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('LocationShareService final statement authorization', () => {
+  function fixture() {
+    const row = {
+      id: 'session-a', conversation_id: 'conversation-a', sharer_id: 'user-a',
+      status: 'active', duration: '15m', started_at: new Date().toISOString(),
+      ends_at: new Date(Date.now() + 600000).toISOString(),
+      last_lat: 43.2, last_lng: 27.9,
+      last_updated_at: new Date(Date.now() - 10000).toISOString(),
+      ended_at: null, end_reason: null,
+    };
+    const query = jest.fn();
+    const chat = { isDmParticipant: jest.fn().mockResolvedValue(true),
+      getParticipantIds: jest.fn().mockResolvedValue(['user-a', 'user-b']) };
+    const service = new LocationShareService({ query } as unknown as DataSource, chat as unknown as ChatService);
+    return { row, query, service };
+  }
+
+  it('checks current live DM, bilateral blocks and expiry in the coordinate read itself', async () => {
+    const { query, service } = fixture();
+    query.mockResolvedValueOnce([{ exists: false }]).mockResolvedValueOnce([]);
+    await expect(service.findActiveForConversation('conversation-a', 'user-b')).resolves.toBeNull();
+    expect(query).toHaveBeenCalledTimes(2);
+    const [sql, params] = query.mock.calls[1]!;
+    expect(params).toEqual(['conversation-a', 'user-b']);
+    expect(sql).toContain("c.kind = 'dm'");
+    expect(sql).toContain('$2 = ANY(c.participant_ids)');
+    expect(sql).toContain('live.deleted_at IS NULL');
+    expect(sql).toContain('FROM user_blocks b');
+    expect(sql).toContain('s.ends_at > NOW()');
+    expect(sql).toContain("INTERVAL '90 seconds'");
+  });
+
+  it('returns an eligible active session from the guarded snapshot', async () => {
+    const { row, query, service } = fixture();
+    query.mockResolvedValueOnce([{ exists: false }]).mockResolvedValueOnce([row]);
+    await expect(service.findActiveForConversation('conversation-a', 'user-b')).resolves.toMatchObject({
+      id: row.id, lastLocation: { lat: 43.2, lng: 27.9 },
+    });
+  });
+
+  it.each([{ raw: [] }, { raw: [[], 0] }])('rejects a zero-row guarded update rather than reporting false success: %j', async ({ raw }) => {
+    const { row, query, service } = fixture();
+    query.mockResolvedValueOnce([row]).mockResolvedValueOnce([{ exists: false }]).mockResolvedValueOnce(raw);
+    await expect(service.update('user-a', row.id, { lat: 43.3, lng: 27.8 })).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'location.ended' }),
+    });
+    const [sql, params] = query.mock.calls[2]!;
+    expect(sql).toContain('s.sharer_id = $5');
+    expect(sql).toContain('FROM user_blocks b');
+    expect(sql).toContain("INTERVAL '5 seconds'");
+    expect(sql).toContain('RETURNING s.id');
+    expect(params[4]).toBe('user-a');
+  });
+
+  it('accepts a guarded update returning a PostgreSQL mutation tuple', async () => {
+    const { row, query, service } = fixture();
+    query.mockResolvedValueOnce([row]).mockResolvedValueOnce([{ exists: false }]).mockResolvedValueOnce([[{ id: row.id }], 1]);
+    await expect(service.update('user-a', row.id, { lat: 43.3, lng: 27.8 })).resolves.toMatchObject({
+      conversationId: row.conversation_id, updatedAt: expect.any(String),
+    });
+  });
+});

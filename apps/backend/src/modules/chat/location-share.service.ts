@@ -17,6 +17,7 @@ import type {
 } from '@g88/shared';
 
 import { ChatService } from './chat.service';
+import { LIVE_DM_PAIR_SQL, UNBLOCKED_DM_PAIR_SQL } from './chat-authorization.sql';
 
 interface SessionRow {
   id: string;
@@ -145,12 +146,26 @@ export class LocationShareService {
     await this.assertUpdateAllowed(session, location);
 
     const updatedAt = new Date().toISOString();
-    await this.db.query(
-      `UPDATE chat_location_sessions
+    const raw: unknown = await this.db.query(
+      `UPDATE chat_location_sessions AS s
           SET last_lat = $2, last_lng = $3, last_updated_at = $4::timestamptz
-        WHERE id = $1 AND status = 'active'`,
-      [sessionId, location.lat, location.lng, updatedAt],
+         FROM conversations c
+        WHERE s.id = $1 AND s.status = 'active' AND s.sharer_id = $5
+          AND c.id = s.conversation_id AND c.kind = 'dm'
+          AND $5 = ANY(c.participant_ids)
+          AND (${LIVE_DM_PAIR_SQL}) AND (${UNBLOCKED_DM_PAIR_SQL})
+          AND (s.ends_at IS NULL OR s.ends_at > NOW())
+          AND s.last_updated_at >= NOW() - INTERVAL '90 seconds'
+          AND s.last_updated_at <= NOW() - INTERVAL '5 seconds'
+        RETURNING s.id`,
+      [sessionId, location.lat, location.lng, updatedAt, userId],
     );
+    if (mutationRows<{ id: string }>(raw).length === 0) {
+      throw new GoneException({
+        code: 'location.ended',
+        message: 'Location share session unavailable',
+      });
+    }
 
     return { updatedAt, conversationId: session.conversation_id };
   }
@@ -183,11 +198,17 @@ export class LocationShareService {
     await this.assertNotBlockedInConversation(userId, conversationId);
 
     const [row] = await this.db.query<SessionRow[]>(
-      `SELECT * FROM chat_location_sessions
-        WHERE conversation_id = $1 AND status = 'active'
-        ORDER BY started_at DESC
+      `SELECT s.* FROM chat_location_sessions s
+         JOIN conversations c ON c.id = s.conversation_id
+        WHERE s.conversation_id = $1 AND s.status = 'active'
+          AND c.kind = 'dm' AND $2 = ANY(c.participant_ids)
+          AND s.sharer_id = ANY(c.participant_ids)
+          AND (${LIVE_DM_PAIR_SQL}) AND (${UNBLOCKED_DM_PAIR_SQL})
+          AND (s.ends_at IS NULL OR s.ends_at > NOW())
+          AND s.last_updated_at >= NOW() - INTERVAL '90 seconds'
+        ORDER BY s.started_at DESC
         LIMIT 1`,
-      [conversationId],
+      [conversationId, userId],
     );
     return row ? this.toSession(row) : null;
   }
