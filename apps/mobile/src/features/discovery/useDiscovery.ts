@@ -120,7 +120,8 @@ export function useDiscovery({
 }: UseDiscoveryArgs): UseDiscoveryResult {
   const dispatch = useAppDispatch();
   const viewerId = useAppSelector((state) => state.auth.user?.id ?? null);
-  const enabled = requestedEnabled && viewerId !== null;
+  const committedGeneration = useAppSelector((state) => state.auth.sessionGeneration);
+  const enabled = requestedEnabled && viewerId !== null && committedGeneration !== null;
   const points = useAppSelector((state) => state.discovery.points);
   const { on, socket, connected } = useSocket();
   const marketplaceKindFilter = useSyncExternalStore(
@@ -172,7 +173,7 @@ export function useDiscovery({
   });
   const filterRef = useRef(filterKey);
   const ownerRef = useRef(viewerId);
-  const sessionRef = useRef(tokenStore.getSessionGeneration());
+  const sessionRef = useRef(committedGeneration);
 
   const clearPrivateSnapshot = useCallback(() => {
     activeViewportGeneration.current = null;
@@ -200,12 +201,12 @@ export function useDiscovery({
   }), [clearPrivateSnapshot]);
 
   useLayoutEffect(() => {
-    if (ownerRef.current === viewerId) return;
+    if (ownerRef.current === viewerId && sessionRef.current === committedGeneration) return;
     ownerRef.current = viewerId;
-    sessionRef.current = tokenStore.getSessionGeneration();
+    sessionRef.current = committedGeneration;
     clearPrivateSnapshot();
     requestBudgetRef.current = new DiscoveryRequestBudget();
-  }, [viewerId, clearPrivateSnapshot]);
+  }, [viewerId, committedGeneration, clearPrivateSnapshot]);
 
   useLayoutEffect(() => {
     if (filterRef.current === filterKey) return;
@@ -226,7 +227,8 @@ export function useDiscovery({
       rb?: DiscoveryRankBy,
     ) => {
       const sessionGeneration = sessionRef.current;
-      if (viewerId === null || ownerRef.current !== viewerId || tokenStore.getSessionGeneration() !== sessionGeneration) return;
+      if (viewerId === null || sessionGeneration === null || sessionGeneration !== committedGeneration
+        || ownerRef.current !== viewerId || tokenStore.getSessionGeneration() !== sessionGeneration) return;
       dispatch(setDiscoveryZoom(z));
 
       if (isViewportTooLarge(vp)) {
@@ -340,7 +342,7 @@ export function useDiscovery({
         if (abortRef.current === ctrl) abortRef.current = null;
       }
     },
-    [dispatch, viewerId],
+    [dispatch, viewerId, committedGeneration],
   );
 
   useLayoutEffect(() => {
@@ -421,7 +423,8 @@ export function useDiscovery({
     }
 
     const subscriptionSession = sessionRef.current;
-    if (tokenStore.getSessionGeneration() !== subscriptionSession) return;
+    if (subscriptionSession === null || subscriptionSession !== committedGeneration
+      || tokenStore.getSessionGeneration() !== subscriptionSession) return;
     const generation = String(++nextViewportGeneration);
     activeViewportGeneration.current = generation;
     const payload: MarketplaceDiscoverySubscriptionPayload = {
@@ -460,6 +463,7 @@ export function useDiscovery({
   }, [
     connected,
     viewerId,
+    committedGeneration,
     datingOnly,
     enabled,
     friendsOnly,
@@ -565,6 +569,7 @@ export function useDiscovery({
     rankBy,
     subscriptionEpoch,
     viewerId,
+    committedGeneration,
     on,
     dispatch,
   ]);
@@ -604,9 +609,10 @@ export function useDiscovery({
 
   const canonicalData = useMemo<DiscoveryResponse | null>(() => {
     if (!enabled || ownerRef.current !== viewerId || filterRef.current !== filterKey
+      || committedGeneration !== sessionRef.current
       || tokenStore.getSessionGeneration() !== sessionRef.current || data == null) return null;
     return { ...data, points };
-  }, [data, points, enabled, viewerId, filterKey]);
+  }, [data, points, enabled, viewerId, filterKey, committedGeneration]);
 
   const visibleLoading = enabled && viewport != null ? loading : false;
   return { data: canonicalData, loading: visibleLoading, error: enabled && ownerRef.current === viewerId ? error : null, refresh };
