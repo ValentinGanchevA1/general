@@ -67,6 +67,10 @@ A map-first social app: see who and what is nearby, then act on it — wave, cha
 
 The current **mobile navigation v3** is **Map / Experiences / Opportunities / Connections / Identity**. Experiences and Opportunities select spatial lenses on the same Map, while Pulse remains a contextual live activity surface. Legacy Discover, Pulse and You routes remain hidden for compatibility. The browser v1 navigation still uses **Map / Discover / Pulse / Connections / You**; do not present the two platform implementations as identical until a deliberate cross-platform IA decision is shipped. See `docs/IA_NAVIGATION.md` for the mobile runtime contract.
 
+## Worlds boundary
+
+Worlds are optional presentation/context layers over the same account, map and social graph, not separate authorization systems. See [Worlds privacy contract](docs/worlds/W2-5-PRIVACY-REALTIME-ABUSE-CONTRACT.md). [World Fusion #1198](https://github.com/ValentinGanchevA1/general/pull/1198) remains a draft with isolated Android QA and physical acceptance outstanding; do not describe it as a shipped production feature.
+
 ## Non-goals (explicit)
 
 - Anonymous-only social (verification ladder is core).

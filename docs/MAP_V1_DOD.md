@@ -40,7 +40,7 @@ Use a mid-range Android device and verify:
 
 1. Cold launch to Map; map becomes interactive without a blocking overlay.
 2. Pan/zoom continuously for 30–60 seconds; no visible request-loop flicker or marker thrash.
-3. Switch Map → Pulse → Map repeatedly; camera/filters remain unchanged.
+3. Switch Map → Experiences → Opportunities → Map repeatedly; camera persists, selected lens filters change intentionally, and no second map mounts. Also exercise the hidden legacy Pulse route via its supported notification/deep-link entry; see [navigation v3](IA_NAVIGATION.md).
 4. Select user/event/listing; only one contextual surface is visible and `Events Near You` is hidden.
 5. Dismiss detail; camera returns to the exact pre-selection region.
 6. User → full profile → back; entity context returns.

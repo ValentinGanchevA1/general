@@ -1,4 +1,4 @@
-# NEXA password recovery
+# NEXUS password recovery
 
 From login, tap **Forgot password?**, enter the account email, then enter the
 8-digit email code and a matching new password. Success returns to sign-in;
@@ -84,9 +84,7 @@ live; rotating it invalidates outstanding codes/outbox payloads.
 - Password update, session-version increment, refresh revocation and challenge
   consumption share one transaction with row locks. Pre-reset in-flight login
   or refresh cannot issue a refresh token against a new user version.
-- Already-issued access JWTs, including established realtime sessions, retain
-  the pre-existing lifetime/connection policy. This change does not implement
-  immediate access-token or active-socket eviction. Access JWT TTL is 15 minutes.
+- The original recovery slice did not revoke already-issued access JWTs immediately. On pinned master 1138d428, [JwtStrategy](../apps/backend/src/modules/auth/jwt.strategy.ts) validates the current credential epoch and [the socket sweep](../apps/backend/src/modules/auth/socket-epoch-sweep.ts) reconciles passive sessions on a 10-second interval. Stale credentials fail subsequent checks; this is not instantaneous cancellation or a guaranteed delivery-time deadline. See [revocation gate](qa/NEXUS_ACCESS_TOKEN_REVOCATION_GATE.md) for deployment and installed-client reconnect acceptance.
 - Delivery may be duplicated after an ambiguous transport failure, crash, or
   lost acknowledgement. Only the latest challenge works. A claim has a
   60-second lease and at most 3 claims total. Transient failures (408, 429,
