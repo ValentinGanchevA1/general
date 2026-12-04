@@ -3,7 +3,7 @@
 **Public display name:** NEXUS  
 **Android package / applicationId:** `com.g88` *(compatibility identifier; intentionally unchanged)*  
 **targetSdk:** 36 · **minSdk:** 24  
-**Reported Play Alpha baseline (2026-12-04):** release 2, version 1.0.1 (13), per open draft [#1242](https://github.com/ValentinGanchevA1/general/pull/1242). **versionCode:** explicit workflow override or `github.run_number` fallback  
+**Reported Play Alpha baseline (2026-12-04):** release 2, version 1.0.1 (13), per merged [#1242](https://github.com/ValentinGanchevA1/general/pull/1242). **versionCode:** explicit workflow override or `github.run_number` fallback  
 **AAB workflow:** `.github/workflows/android-release.yml` (`workflow_dispatch` + `v*` tags)
 
 **AAB upload safety (PR #1072):** `v*` tag pushes **build only** even if the Play service-account secret exists. Upload requires a human-triggered `workflow_dispatch` run with `publish=true` and available `PLAY_SERVICE_ACCOUNT_JSON`. Default `publish=false` creates an AAB artifact without changing Play. The workflow verifies an actual JAR signature and rejects Android Debug certificates, but you must still compare the actual upload certificate SHA-256 against **Play Console → App integrity** before any rollout. Do not use automated publishing merely to finish the Play setup checklist.
