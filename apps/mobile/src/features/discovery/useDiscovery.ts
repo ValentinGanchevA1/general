@@ -115,9 +115,11 @@ export function useDiscovery({
   datingOnly = false,
   rankBy = 'relevance',
   debounceMs = 250,
-  enabled = true,
+  enabled: requestedEnabled = true,
 }: UseDiscoveryArgs): UseDiscoveryResult {
   const dispatch = useAppDispatch();
+  const viewerId = useAppSelector((state) => state.auth.user?.id ?? null);
+  const enabled = requestedEnabled && viewerId !== null;
   const points = useAppSelector((state) => state.discovery.points);
   const { on, socket, connected } = useSocket();
   const marketplaceKindFilter = useSyncExternalStore(
@@ -162,6 +164,31 @@ export function useDiscovery({
   const lastFriendsOnlyRef = useRef(false);
   const lastDatingOnlyRef = useRef(false);
   const lastRankByRef = useRef<DiscoveryRankBy>('relevance');
+  const ownerRef = useRef(viewerId);
+
+  // The hook can survive navigation or an account replacement. Never carry
+  // a previous viewer's HTTP baseline, mutations or subscription into a new login.
+  useLayoutEffect(() => {
+    if (ownerRef.current === viewerId) return;
+    ownerRef.current = viewerId;
+    activeViewportGeneration.current = null;
+    acknowledgedViewportGeneration.current = null;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    if (budgetTimerRef.current) clearTimeout(budgetTimerRef.current);
+    debounceTimer.current = null;
+    budgetTimerRef.current = null;
+    lastFetchKey.current = '';
+    prevHashRef.current = null;
+    cachedPointsRef.current = [];
+    mutationLogRef.current.reset();
+    requestBudgetRef.current = new DiscoveryRequestBudget();
+    dispatch(setPoints([]));
+    setData(null);
+    setError(null);
+    setLoading(false);
+  }, [viewerId, dispatch]);
 
   const fetchNow = useCallback(
     async (
@@ -175,6 +202,7 @@ export function useDiscovery({
       dating?: boolean,
       rb?: DiscoveryRankBy,
     ) => {
+      if (viewerId === null || ownerRef.current !== viewerId) return;
       dispatch(setDiscoveryZoom(z));
 
       if (isViewportTooLarge(vp)) {
@@ -282,7 +310,7 @@ export function useDiscovery({
           { signal: ctrl.signal },
         );
 
-        if (ctrl.signal.aborted || abortRef.current !== ctrl) return;
+        if (ctrl.signal.aborted || abortRef.current !== ctrl || ownerRef.current !== viewerId) return;
 
         prevHashRef.current = res.viewportHash;
         const httpPoints = res.diff
@@ -307,7 +335,7 @@ export function useDiscovery({
         if (abortRef.current === ctrl) abortRef.current = null;
       }
     },
-    [dispatch],
+    [dispatch, viewerId],
   );
 
   useLayoutEffect(() => {
@@ -419,6 +447,7 @@ export function useDiscovery({
     };
   }, [
     connected,
+    viewerId,
     datingOnly,
     enabled,
     friendsOnly,
@@ -470,7 +499,7 @@ export function useDiscovery({
     };
 
     const isCurrent = (received: string | undefined) =>
-      received === generation && activeViewportGeneration.current === generation
+      ownerRef.current === viewerId && received === generation && activeViewportGeneration.current === generation
       && acknowledgedViewportGeneration.current === generation;
     const unsubscribeEnter = on('discovery:entity:enter', ({ point, clientGeneration }) => {
       if (isCurrent(clientGeneration)) applyRealtimePoint(point);
@@ -522,6 +551,7 @@ export function useDiscovery({
     socket,
     rankBy,
     subscriptionEpoch,
+    viewerId,
     on,
     dispatch,
   ]);
@@ -560,10 +590,10 @@ export function useDiscovery({
   ]);
 
   const canonicalData = useMemo<DiscoveryResponse | null>(() => {
-    if (data == null) return null;
+    if (!enabled || ownerRef.current !== viewerId || data == null) return null;
     return { ...data, points };
-  }, [data, points]);
+  }, [data, points, enabled, viewerId]);
 
   const visibleLoading = enabled && viewport != null ? loading : false;
-  return { data: canonicalData, loading: visibleLoading, error, refresh };
+  return { data: canonicalData, loading: visibleLoading, error: enabled && ownerRef.current === viewerId ? error : null, refresh };
 }

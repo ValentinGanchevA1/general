@@ -33,6 +33,7 @@ const MAX_TRACKED_ENTITIES = 500;
 export class DiscoveryRealtimePublisher implements OnModuleInit {
   // Weak keys release history automatically when a subscription is replaced.
   private readonly delivered = new WeakMap<ActiveDiscoverySubscription, Set<DiscoveryPointKey>>();
+  private readonly pendingResolutions = new WeakMap<ActiveDiscoverySubscription, Map<DiscoveryPointKey, symbol>>();
 
   constructor(
     private readonly realtime: RealtimeEmitterService,
@@ -169,38 +170,49 @@ export class DiscoveryRealtimePublisher implements OnModuleInit {
     // Store.set creates a new object for each subscription generation.
     // Unsubscribe, replacement and socket reuse invalidate in-flight resolution.
     if (this.subscriptions.get(candidate.socketId) !== candidate) return 0;
-    const point = await this.resolver.resolveForViewer({
-      viewerId: candidate.viewerId,
-      kind: params.kind,
-      entityId: params.entityId,
-      context: candidate.query,
-    });
+    const key = `${params.kind}:${params.entityId}` as DiscoveryPointKey;
+    let pending = this.pendingResolutions.get(candidate);
+    if (!pending) {
+      pending = new Map();
+      this.pendingResolutions.set(candidate, pending);
+    }
+    const token = Symbol();
+    pending.set(key, token);
+    try {
+      const point = await this.resolver.resolveForViewer({
+        viewerId: candidate.viewerId,
+        kind: params.kind,
+        entityId: params.entityId,
+        context: candidate.query,
+      });
 
-    if (this.subscriptions.get(candidate.socketId) !== candidate) return 0;
-    if (point == null || point.kind === 'cluster') {
-      this.emitKnownLeave(candidate, `${params.kind}:${params.entityId}` as DiscoveryPointKey);
-      return 0;
-    }
+      if (this.subscriptions.get(candidate.socketId) !== candidate || pending.get(key) !== token) return 0;
+      if (point == null || point.kind === 'cluster') {
+        this.emitKnownLeave(candidate, key);
+        return 0;
+      }
 
-    const event: DiscoveryEntityUpsertEvent = { point, ...this.generation(candidate) };
-    if (params.change === 'enter') {
-      this.emitEnterToSocket(candidate.socketId, event);
-    } else {
-      this.emitUpdateToSocket(candidate.socketId, event);
+      const event: DiscoveryEntityUpsertEvent = { point, ...this.generation(candidate) };
+      if (params.change === 'enter') {
+        this.emitEnterToSocket(candidate.socketId, event);
+      } else {
+        this.emitUpdateToSocket(candidate.socketId, event);
+      }
+      let known = this.delivered.get(candidate);
+      if (!known) {
+        known = new Set();
+        this.delivered.set(candidate, known);
+      }
+      known.delete(key);
+      known.add(key);
+      if (known.size > MAX_TRACKED_ENTITIES) {
+        const oldest = known.values().next().value;
+        if (oldest !== undefined) known.delete(oldest);
+      }
+      return 1;
+    } finally {
+      if (pending.get(key) === token) pending.delete(key);
     }
-    const key = `${point.kind}:${point.id}` as DiscoveryPointKey;
-    let known = this.delivered.get(candidate);
-    if (!known) {
-      known = new Set();
-      this.delivered.set(candidate, known);
-    }
-    known.delete(key);
-    known.add(key);
-    if (known.size > MAX_TRACKED_ENTITIES) {
-      const oldest = known.values().next().value;
-      if (oldest !== undefined) known.delete(oldest);
-    }
-    return 1;
   }
 
   private generation(candidate: ActiveDiscoverySubscription): { clientGeneration?: string } {
@@ -210,6 +222,8 @@ export class DiscoveryRealtimePublisher implements OnModuleInit {
 
   private emitKnownLeave(candidate: ActiveDiscoverySubscription, key: DiscoveryPointKey): void {
     if (this.subscriptions.get(candidate.socketId) !== candidate) return;
+    // A movement leave or newer denial must also fence an unresolved upsert.
+    this.pendingResolutions.get(candidate)?.delete(key);
     if (!this.delivered.get(candidate)?.delete(key)) {
       // REST-only pins are not proof that this socket was allowed to know the
       // entity. Send only an opaque hint to generation-aware clients.

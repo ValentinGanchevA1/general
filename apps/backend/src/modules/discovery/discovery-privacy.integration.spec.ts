@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import type Redis from 'ioredis';
 import type { DiscoveryResponse } from '@g88/shared';
 import { DiscoveryService } from './discovery.service';
+import { DiscoveryEntityResolver } from './discovery-entity-resolver.service';
 import { FriendsService } from '../friends/friends.service';
 import type { FriendsNotifyService } from '../friends/friends-notify.service';
 import type { BlocksService } from '../blocks/blocks.service';
@@ -37,6 +38,7 @@ suite('Map privacy against real disposable PostgreSQL/PostGIS', () => {
   let db: DataSource;
   let created = false;
   let discovery: DiscoveryService;
+  let resolver: DiscoveryEntityResolver;
   const online = jest.fn<Promise<Set<string>>, [string[]]>();
   const lastSeenMap = jest.fn<Promise<Map<string, string>>, [string[]]>();
   const redis = { set: jest.fn().mockResolvedValue('OK'), get: jest.fn().mockResolvedValue(null) } as unknown as Redis;
@@ -65,6 +67,9 @@ suite('Map privacy against real disposable PostgreSQL/PostGIS', () => {
         deleted_at timestamptz,
         visibility text NOT NULL DEFAULT 'public',
         friends_see_online_status boolean,
+        open_to_dating boolean NOT NULL DEFAULT false,
+        gender text,
+        seeking_genders text[],
         location geometry(Point,4326) NOT NULL,
         location_h3_r8 text NOT NULL DEFAULT 'qa-cell'
       );
@@ -73,14 +78,25 @@ suite('Map privacy against real disposable PostgreSQL/PostGIS', () => {
         PRIMARY KEY(user_low_id,user_high_id)
       );
       CREATE TABLE user_blocks (blocker_id uuid NOT NULL, blocked_id uuid NOT NULL, PRIMARY KEY(blocker_id,blocked_id));
+      CREATE TABLE qa_entities (
+        id uuid PRIMARY KEY,
+        kind text NOT NULL,
+        location geometry(Point,4326) NOT NULL,
+        location_h3_r8 text NOT NULL DEFAULT 'qa-cell',
+        visibility text NOT NULL DEFAULT 'public',
+        meta jsonb NOT NULL
+      );
       CREATE VIEW v_discoverable_entity AS
         SELECT id, 'user'::text AS kind, location, location_h3_r8, visibility,
                jsonb_build_object('displayName','QA','verification','email') AS meta
           FROM users WHERE deleted_at IS NULL
+        UNION ALL
+        SELECT id,kind,location,location_h3_r8,visibility,meta FROM qa_entities
     `);
     const presence = { whichAreOnline: online, lastSeenMap } as unknown as PresenceService;
     const friends = new FriendsService(db, {} as BlocksService, presence, {} as FriendsNotifyService);
     discovery = new DiscoveryService(db, presence, friends, redis);
+    resolver = new DiscoveryEntityResolver(db, presence, friends);
   }, 30_000);
 
   afterAll(async () => {
@@ -92,7 +108,7 @@ suite('Map privacy against real disposable PostgreSQL/PostGIS', () => {
   beforeEach(async () => {
     online.mockReset().mockImplementation(async ids => new Set(ids));
     lastSeenMap.mockReset().mockImplementation(async ids => new Map(ids.map(id => [id, '2026-10-25T12:00:00.000Z'])));
-    await db.query('TRUNCATE user_blocks, friendships, users');
+    await db.query('TRUNCATE qa_entities, user_blocks, friendships, users');
     await db.query('INSERT INTO users(id,friends_see_online_status,location) SELECT id,true,ST_SetSRID(ST_MakePoint(1.02,1.02),4326) FROM unnest($1::uuid[]) id', [[viewer,peer,unaffected]]);
     await db.query('INSERT INTO friendships VALUES ($1,$2),($2,$3)', [peer, viewer, unaffected]);
   });
@@ -135,6 +151,69 @@ suite('Map privacy against real disposable PostgreSQL/PostGIS', () => {
     else expect(point(result, peer)).toMatchObject({ meta: { online: false, lastSeenAt: null } });
     if (label === 'deleted viewer') expect(result.points).toEqual([]);
     else expect(point(result, unaffected)).toMatchObject({ meta: { online: true } });
+  });
+
+  it.each([
+    { label: 'viewer opt-out', sql: 'UPDATE users SET open_to_dating=false WHERE id=$1', id: viewer },
+    { label: 'candidate opt-out', sql: 'UPDATE users SET open_to_dating=false WHERE id=$1', id: peer },
+    { label: 'viewer preference change', sql: "UPDATE users SET seeking_genders=ARRAY['male'] WHERE id=$1", id: viewer },
+    { label: 'candidate preference change', sql: "UPDATE users SET seeking_genders=ARRAY['female'] WHERE id=$1", id: peer },
+  ])('rechecks Dating consent and mutual preferences after $label during presence sampling', async ({ sql, id }) => {
+    const originalEnabled = process.env.NEXUS_DATING_ENABLED;
+    const originalApproved = process.env.NEXUS_DATING_RC1_APPROVED;
+    process.env.NEXUS_DATING_ENABLED = 'true';
+    process.env.NEXUS_DATING_RC1_APPROVED = 'true';
+    try {
+      for (const mode of ['rest', 'realtime'] as const) {
+        await db.query("UPDATE users SET open_to_dating=true, gender='female', seeking_genders=ARRAY['male']");
+        await db.query("UPDATE users SET gender='male', seeking_genders=ARRAY['female'] WHERE id=$1", [viewer]);
+        const read = async () => {
+          if (mode === 'realtime') {
+            return resolver.resolveForViewer({ viewerId: viewer, kind: 'user', entityId: peer,
+              context: { viewport, zoom: 16, datingOnly: true } });
+          }
+          const response = await discovery.nearby({ viewport, zoom: 16, requesterId: viewer,
+            kinds: ['user'], rankBy: 'distance', datingOnly: true });
+          return point(response, peer) ?? null;
+        };
+        await expect(read()).resolves.toMatchObject({ id: peer });
+        let entered!: () => void;
+        let release!: () => void;
+        const started = new Promise<void>(resolve => { entered = resolve; });
+        const resume = new Promise<void>(resolve => { release = resolve; });
+        online.mockImplementationOnce(async ids => {
+          entered();
+          await resume;
+          return new Set(ids);
+        });
+        const pending = read();
+        try {
+          await Promise.race([started, pending.then(() => { throw new Error('Expected Dating presence barrier'); })]);
+          await db.query(sql, [id]);
+        } finally { release(); }
+        await expect(pending).resolves.toBeNull();
+      }
+    } finally {
+      if (originalEnabled === undefined) delete process.env.NEXUS_DATING_ENABLED;
+      else process.env.NEXUS_DATING_ENABLED = originalEnabled;
+      if (originalApproved === undefined) delete process.env.NEXUS_DATING_RC1_APPROVED;
+      else process.env.NEXUS_DATING_RC1_APPROVED = originalApproved;
+    }
+  });
+
+  it.each(['event', 'listing'] as const)('rejects a public %s whose owner is deleted or missing', async kind => {
+    const id = randomUUID();
+    const ownerKey = kind === 'event' ? 'hostId' : 'sellerId';
+    await db.query(
+      'INSERT INTO qa_entities(id,kind,location,meta) VALUES($1,$2,ST_SetSRID(ST_MakePoint(1.02,1.02),4326),$3::jsonb)',
+      [id,kind,JSON.stringify({ [ownerKey]: peer })],
+    );
+    const resolve = () => resolver.resolveForViewer({ viewerId: viewer, kind, entityId: id });
+    await expect(resolve()).resolves.toMatchObject({ id, kind });
+    await db.query('UPDATE users SET deleted_at=NOW() WHERE id=$1', [peer]);
+    await expect(resolve()).resolves.toBeNull();
+    await db.query('DELETE FROM users WHERE id=$1', [peer]);
+    await expect(resolve()).resolves.toBeNull();
   });
 
   it('does not alter relevance score or candidate order when presence preference changes in JS or SQL top-K', async () => {

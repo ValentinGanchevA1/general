@@ -1,3 +1,4 @@
+import { assertDatingFeatureEnabled } from '../dating/dating-feature';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -23,7 +24,6 @@ import {
 import { REDIS_CLIENT } from '../../config/redis.provider';
 import { PresenceService } from '../presence/presence.service';
 import { FriendsService } from '../friends/friends.service';
-import { assertDatingFeatureEnabled } from '../dating/dating-feature';
 import { buildDiscoveryDiffFromSnapshot } from './discoveryDiff';
 import { completeClusterCoverage, type ClusterCoverage } from './cluster-coverage';
 import { buildRelevanceTopKSql } from './ranking/sql-topk';
@@ -43,6 +43,8 @@ const H3_CELL_AREA_KM2: Record<number, number> = {
   4: 1770.3, 5: 252.9, 6: 36.13, 7: 5.161, 8: 0.7373, 9: 0.1053, 10: 0.01504,
 };
 const SNAPSHOT_TTL_SECONDS = 30;
+const MAX_PENDING_SNAPSHOT_WRITES = 64;
+const SNAPSHOT_TOKEN_PATTERN = /^[a-f0-9]{12}-[a-f0-9]{64}$/;
 
 function listingModeSql(mode: ListingMode | undefined): string {
   if (mode === 'buy') return `AND (kind <> 'listing' OR meta->>'mode' = 'buy')`;
@@ -93,6 +95,7 @@ function blockIsolationSql(requesterParam: string): string {
 @Injectable()
 export class DiscoveryService {
   private readonly logger = new Logger(DiscoveryService.name);
+  private pendingSnapshotWrites = 0;
 
   constructor(
     @InjectDataSource() private readonly db: DataSource,
@@ -226,6 +229,9 @@ export class DiscoveryService {
       );
     }
 
+    // Read the exact client baseline before authoritative authorization queries.
+    // Legacy viewport-only tokens cannot identify a specific snapshot.
+    const rawSnapshot = await this.readSnapshot(params.requesterId, params.prevViewportHash);
     const discoveryResult: { points: DiscoveryPoint[]; resolution: number } = isEntityZoom(params.zoom)
       ? { points: await this.entitiesInCells(
           cells,
@@ -253,7 +259,7 @@ export class DiscoveryService {
         );
     const { points, resolution: responseResolution } = discoveryResult;
 
-    const viewportHash = this.hashViewport(
+    const viewportKey = this.hashViewport(
       params.viewport,
       params.zoom,
       kinds,
@@ -264,15 +270,13 @@ export class DiscoveryService {
       rankBy,
       datingOnly,
     );
-    await this.storeSnapshot(params.requesterId, viewportHash, points);
+    const snapshot = JSON.stringify(points);
+    const viewportHash = viewportKey + '-' + this.snapshotDigest(snapshot);
+    // Never await cache work after the authoritative visibility snapshot.
+    this.storeSnapshot(params.requesterId, viewportHash, snapshot);
 
-    if (params.prevViewportHash) {
-      const rawSnapshot = await this.redis.get(
-        this.snapshotKey(params.requesterId, params.prevViewportHash),
-      );
-      const diff = rawSnapshot === null
-        ? null
-        : buildDiscoveryDiffFromSnapshot(rawSnapshot, points);
+    if (rawSnapshot !== null) {
+      const diff = buildDiscoveryDiffFromSnapshot(rawSnapshot, points);
       if (diff) {
         return {
           points: [],
@@ -297,17 +301,27 @@ export class DiscoveryService {
     return `discovery:snap:${requesterId}:${hash}`;
   }
 
-  private async storeSnapshot(
-    requesterId: string,
-    hash: string,
-    points: DiscoveryPoint[],
-  ): Promise<void> {
-    await this.redis.set(
-      this.snapshotKey(requesterId, hash),
-      JSON.stringify(points),
-      'EX',
-      SNAPSHOT_TTL_SECONDS,
-    );
+  private snapshotDigest(snapshot: string): string {
+    return createHash('sha256').update(snapshot).digest('hex');
+  }
+
+  private async readSnapshot(requesterId: string, token?: string): Promise<string | null> {
+    if (!token || !SNAPSHOT_TOKEN_PATTERN.test(token)) return null;
+    try {
+      const snapshot = await this.redis.get(this.snapshotKey(requesterId, token));
+      return snapshot !== null && token.endsWith('-' + this.snapshotDigest(snapshot)) ? snapshot : null;
+    } catch {
+      this.logger.warn('Discovery snapshot unavailable; returning full response');
+      return null;
+    }
+  }
+
+  private storeSnapshot(requesterId: string, hash: string, snapshot: string): void {
+    if (this.pendingSnapshotWrites >= MAX_PENDING_SNAPSHOT_WRITES || this.redis.status !== 'ready') return;
+    this.pendingSnapshotWrites += 1;
+    void this.redis.set(this.snapshotKey(requesterId, hash), snapshot, 'EX', SNAPSHOT_TTL_SECONDS)
+      .catch(() => this.logger.warn('Discovery snapshot write unavailable'))
+      .finally(() => { this.pendingSnapshotWrites -= 1; });
   }
 
   private async clusterByCell(
@@ -338,10 +352,17 @@ export class DiscoveryService {
     if (datingOnly) {
       datingClause = `AND kind = 'user' AND EXISTS (
            SELECT 1 FROM users du
+           JOIN users dv ON dv.id = $3
             WHERE du.id = v_discoverable_entity.id
               AND du.open_to_dating = true
               AND du.deleted_at IS NULL
-         )`;
+              AND dv.open_to_dating = true
+              AND dv.deleted_at IS NULL
+              AND (COALESCE(cardinality(dv.seeking_genders), 0) = 0
+                   OR du.gender IS NULL OR du.gender::text = ANY(dv.seeking_genders::text[]))
+              AND (COALESCE(cardinality(du.seeking_genders), 0) = 0
+                   OR dv.gender IS NULL OR dv.gender::text = ANY(du.seeking_genders::text[]))
+          )`;
     }
     let topicClause = '';
     if (topicSlug) {
@@ -406,10 +427,17 @@ export class DiscoveryService {
     if (datingOnly) {
       datingClause = `AND kind = 'user' AND EXISTS (
            SELECT 1 FROM users du
+           JOIN users dv ON dv.id = $3
             WHERE du.id = v_discoverable_entity.id
               AND du.open_to_dating = true
               AND du.deleted_at IS NULL
-         )`;
+              AND dv.open_to_dating = true
+              AND dv.deleted_at IS NULL
+              AND (COALESCE(cardinality(dv.seeking_genders), 0) = 0
+                   OR du.gender IS NULL OR du.gender::text = ANY(dv.seeking_genders::text[]))
+              AND (COALESCE(cardinality(du.seeking_genders), 0) = 0
+                   OR dv.gender IS NULL OR dv.gender::text = ANY(du.seeking_genders::text[]))
+          )`;
     }
     let topicClause = '';
     let topicParam: number | null = null;

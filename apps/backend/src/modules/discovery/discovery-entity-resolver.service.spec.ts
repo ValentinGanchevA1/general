@@ -53,6 +53,8 @@ describe('DiscoveryEntityResolver', () => {
     expect(sql).toContain('id <> $3');
     expect(sql).toContain("WHEN 'event' THEN NULLIF(v_discoverable_entity.meta->>'hostId', '')::uuid");
     expect(sql).toContain("WHEN 'listing' THEN NULLIF(v_discoverable_entity.meta->>'sellerId', '')::uuid");
+    expect(sql).toContain('owner.deleted_at IS NULL');
+    expect(sql).toContain('viewer.deleted_at IS NULL');
     expect(sql).toContain('ub.blocker_id = $3');
     expect(sql).toContain('ub.blocked_id = $3');
     expect(params).toEqual(['event-1', 'event', 'viewer']);
@@ -125,6 +127,14 @@ describe('DiscoveryEntityResolver', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  it.each(['NEXUS_DATING_ENABLED', 'NEXUS_DATING_RC1_APPROVED'] as const)('rejects Dating resolution when %s is disabled before DB access', async flag => {
+    process.env[flag] = 'false';
+    await expect(resolver.resolveForViewer({
+      viewerId: 'viewer', kind: 'user', entityId: 'u1', context: { ...context, datingOnly: true },
+    })).resolves.toBeNull();
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it('rejects dating mode when the viewer is not open to dating', async () => {
     query.mockResolvedValueOnce([{ open_to_dating: false }]);
     await expect(
@@ -163,14 +173,6 @@ describe('DiscoveryEntityResolver', () => {
         context: { ...context, datingOnly: true },
       }),
     ).resolves.toBeNull();
-  });
-
-  it('returns null for Dating subscription while disabled', async () => {
-    delete process.env.NEXUS_DATING_ENABLED;
-    await expect(resolver.resolveForViewer({
-      viewerId: 'viewer', kind: 'user', entityId: 'u1', context: { ...context, datingOnly: true },
-    })).resolves.toBeNull();
-    expect(query).not.toHaveBeenCalled();
   });
 
   it('returns null when the entity is not visible to the viewer', async () => {
@@ -244,6 +246,7 @@ describe('DiscoveryEntityResolver', () => {
     else expect(point).toMatchObject({ meta: { isFriend: expectedFriend, online: false, lastSeenAt: null } });
     expect(query).toHaveBeenCalledTimes(2);
     expect(query.mock.calls[1]?.[0]).toContain('viewer.deleted_at IS NULL');
+    expect(query.mock.calls[1]?.[0]).toContain('owner.deleted_at IS NULL');
     expect(query.mock.calls[1]?.[0]).toContain('user_blocks');
   });
 

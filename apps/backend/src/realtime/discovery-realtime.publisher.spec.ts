@@ -217,6 +217,38 @@ describe('DiscoveryRealtimePublisher', () => {
     expect(emit).not.toHaveBeenCalled();
   });
 
+  it.each(['denial', 'movement'] as const)(
+    'does not resurrect an entity after a newer %s in the same subscription', async mode => {
+      const { emit, resolveForViewer, candidatesForEntity, handler } = createPublisher(userPoint);
+      const candidate = { socketId: 'socket-a', viewerId: 'viewer-1', query: { ...context, clientGeneration: 'a' } };
+      const mutation = { type: 'change' as const, kind: 'user' as const, entityId: 'nearby-user',
+        location: { lat: 43.2, lng: 27.9 }, change: 'update' as const };
+      candidatesForEntity.mockReturnValueOnce([candidate]);
+      await handler()?.(mutation);
+      emit.mockClear();
+
+      let complete!: (point: DiscoveryPoint | null) => void;
+      resolveForViewer.mockImplementationOnce(() => new Promise<DiscoveryPoint | null>(resolve => { complete = resolve; }));
+      candidatesForEntity.mockReturnValueOnce([candidate]);
+      const pending = handler()?.(mutation);
+      expect(resolveForViewer).toHaveBeenCalledTimes(2);
+
+      if (mode === 'denial') {
+        resolveForViewer.mockResolvedValueOnce(null);
+        candidatesForEntity.mockReturnValueOnce([candidate]);
+        await handler()?.(mutation);
+      } else {
+        candidatesForEntity.mockReturnValueOnce([candidate]).mockReturnValueOnce([]);
+        await handler()?.({ type: 'movement', kind: 'user', entityId: 'nearby-user',
+          previousLocation: mutation.location, location: { lat: 44, lng: 29 } });
+      }
+      expect(emit.mock.calls).toEqual([['discovery:entity:leave', { key: 'user:nearby-user', clientGeneration: 'a' }]]);
+      complete(userPoint);
+      await pending;
+      expect(emit).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('emits canonical leave keys to the viewer room', () => {
     const { publisher, emit, to } = createPublisher();
 

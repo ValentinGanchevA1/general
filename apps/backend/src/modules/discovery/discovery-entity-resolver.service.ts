@@ -1,3 +1,4 @@
+import { datingFeatureEnabled } from '../dating/dating-feature';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -11,7 +12,6 @@ import type {
 
 import { FriendsService } from '../friends/friends.service';
 import { PresenceService } from '../presence/presence.service';
-import { datingFeatureEnabled } from '../dating/dating-feature';
 
 type DiscoverableKind = EntityKind;
 
@@ -126,10 +126,17 @@ export class DiscoveryEntityResolver {
     if (datingOnly) {
       filters += `\n          AND kind = 'user' AND EXISTS (
             SELECT 1 FROM users du
+            JOIN users dv ON dv.id = $3
              WHERE du.id = v_discoverable_entity.id
                AND du.open_to_dating = true
                AND du.deleted_at IS NULL
-          )`;
+               AND dv.open_to_dating = true
+               AND dv.deleted_at IS NULL
+               AND (COALESCE(cardinality(dv.seeking_genders), 0) = 0
+                    OR du.gender IS NULL OR du.gender::text = ANY(dv.seeking_genders::text[]))
+               AND (COALESCE(cardinality(du.seeking_genders), 0) = 0
+                    OR dv.gender IS NULL OR dv.gender::text = ANY(du.seeking_genders::text[]))
+           )`;
     }
 
     const readRows = () => this.db.query<EntityRow[]>(
@@ -153,6 +160,7 @@ export class DiscoveryEntityResolver {
           AND visibility = 'public'
           AND id <> $3
           AND EXISTS (SELECT 1 FROM users viewer WHERE viewer.id = $3 AND viewer.deleted_at IS NULL)
+          AND EXISTS (SELECT 1 FROM users owner WHERE owner.id = (${OWNER_ID_SQL}) AND owner.deleted_at IS NULL)
           AND NOT EXISTS (
             SELECT 1
               FROM user_blocks ub
