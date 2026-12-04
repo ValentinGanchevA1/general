@@ -545,7 +545,7 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
       server: realtimeA,
       db: { query },
       logger: { error: jest.fn() },
-    }) as {
+    }) as unknown as {
       deliverToCurrentSessions(recipientIds: readonly string[], deliver: (socketId: string) => void): Promise<void>;
     };
     const deliver = () => gateway.deliverToCurrentSessions([userId, activeId], socketId => {

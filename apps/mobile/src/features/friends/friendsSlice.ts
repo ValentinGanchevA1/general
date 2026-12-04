@@ -58,6 +58,9 @@ function pathForTab(tab: Exclude<FriendsTab, 'requests'>): string {
   return '/friends/followers';
 }
 
+// React Native provides the monotonic timer without the DOM TypeScript library.
+declare const performance: { now(): number };
+
 export function friendPresenceClock(): PresenceClock {
   return { wall: Date.now(), monotonic: performance.now() };
 }
