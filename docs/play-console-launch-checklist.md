@@ -1,15 +1,11 @@
 # NEXUS — Play Console closed-testing and production checklist
 
-> **Current readiness snapshot (2026-12-03):** [NEXUS Google Play release gate](qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md). Production is **NO-GO**. Exact owner-approved Terms v1.0 hosted bytes are verified; #1188 is merged, but staging migration 0079, runtime parity and signed-device QA remain open. Historical Console counts and AAB evidence are not current.
+> **Current readiness snapshot (2026-12-04):** [NEXUS Google Play release gate](qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md). Production is **NO-GO**. Exact owner-approved Terms v1.0 hosted bytes are verified. PR #1188 is merged. Staging migration 0079 and runtime parity remain open.
+>
+> **Scope:** owner-side Google Play Console steps for shipping **NEXUS** while preserving Android package `com.g88`.
+> Background: `DEPLOY.md` → "Mobile release". Store copy: `docs/play-store-listing.md` and `docs/play-release-notes.md`.
 
-> **Scope:** owner-side Google Play Console steps for shipping **NEXUS** while preserving the existing Android package `com.g88` for compatibility.
-> Core release automation exists, but live Terms enforcement, Child Safety evidence, real Console declarations and the current signed-AAB device check remain open. The 26 November device observation below is historical.
-> Background + rationale: `DEPLOY.md` → "Mobile release". Paste-ready store copy:
-> `docs/play-store-listing.md` and `docs/play-release-notes.md`.
-
-Work top to bottom. Do not treat a successful CI build as device or production sign-off.
-
-**Evidence checkpoint (26 Nov 2026):** ADB lists a Huawei FOA-L29, but installed `com.g88` is a sideload APK at 1.0.0 / versionCode 2555. The latest AAB artifact is for old commit `e6c6c50`; no AAB for current master `27b6ae2` is available. Do not mark #580 complete from the installed APK.
+**Evidence checkpoint (4 Dec 2026):** [Closed testing – Alpha release 2](https://play.google.com/console/u/0/developers/7979767954237794759/app/4973636174477114914/tracks/4700188876323504579/releases/2/details) serves version code 13 (1.0.1). Play's maximum uploaded code was 13. The original Play AAB matched [Actions build #13](https://github.com/ValentinGanchevA1/general/actions/runs/45887520833) by SHA-256. The Play-signed universal APK passed sign-in, map, Photos and Storyline thumbnail smoke checks when sideloaded on Huawei Nova 11. Standalone StoryViewer, Play Store delivery, and final release sign-off remain open.
 
 ---
 
