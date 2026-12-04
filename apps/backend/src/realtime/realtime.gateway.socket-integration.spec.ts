@@ -65,6 +65,8 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
   let invalidationLookupFails = false;
   const epochByUser = new Map<string, number>();
   let sessionDbUnavailable = false;
+  let termsMode: 'missing' | 'unavailable' | 'accepted' = 'missing';
+  const termsHash = 'a'.repeat(64);
   let locationUpdate: jest.Mock;
   let getRecipientIds: jest.Mock<Promise<string[]>, [string, boolean?]>;
   const clients: SocketIoWireClient[] = [];
@@ -87,6 +89,10 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
         if (!Array.isArray(ids)) throw new Error('Expected fixture subjects');
         return ids.filter((id): id is string => typeof id === 'string')
           .map(id => ({ id, auth_version: epochByUser.get(id) ?? 0 }));
+      }
+      if (sql.includes('FROM user_ugc_terms_acceptances')) {
+        if (termsMode === 'unavailable') throw new Error('Fixture Terms lookup unavailable');
+        return termsMode === 'accepted' ? [{ terms_sha256: termsHash, accepted_at: updatedAt }] : [];
       }
       if (sql.includes('INSERT INTO user_blocks')) {
         blocked = true;
@@ -137,7 +143,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
           provide: DiscoveryPresencePublisher,
           useValue: { clear: jest.fn(), publishHeartbeat: jest.fn() },
         },
-        { provide: ChatService, useValue: {} },
+        { provide: ChatService, useValue: { persist: jest.fn(async () => lifecycleStart.message) } },
         { provide: ChatRealtimeAccessService, useValue: { getRecipientIds } },
         {
           provide: GroupConversationsService,
@@ -217,6 +223,57 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
     await Promise.all(clients.map(client => client.close()));
     await sleep(25);
     await app.close();
+  });
+
+  it.each(['missing', 'unavailable'] as const)('denies content mutations when Terms are %s but permits stopping live location', async mode => {
+    const previousEnv = jest.replaceProperty(process, 'env', {
+      ...process.env, NEXUS_REQUIRE_UGC_TERMS: 'true', NEXUS_TERMS_VERSION: '1.0', NEXUS_TERMS_SHA256: termsHash,
+    });
+    const sender = new SocketIoWireClient(socketUrl);
+    const locationService = app.get(LocationShareService);
+    const chatService = app.get(ChatService);
+    const start = jest.spyOn(locationService, 'start');
+    const update = jest.spyOn(locationService, 'update');
+    const stop = jest.spyOn(locationService, 'stop');
+    const persist = jest.spyOn(chatService, 'persist');
+    start.mockClear(); update.mockClear(); stop.mockClear(); persist.mockClear();
+    try {
+      termsMode = mode;
+      await sender.connect(sharerId);
+      await expect(sender.emitWithAck('conversation:join', {conversationId})).resolves.toMatchObject({ok:true});
+      const code = mode === 'missing' ? 'legal.terms_acceptance_required' : 'legal.terms_acceptance_unavailable';
+      for (const [event, payload] of [
+        ['chat:send', {conversationId, body:'QA Terms denial'}],
+        ['location:share:start', {conversationId, duration:'15m', location}],
+        ['location:share:update', {sessionId, location}],
+      ] as const) {
+        await expect(sender.emitWithAck(event, payload)).resolves.toMatchObject({ok:false, code});
+      }
+      expect(persist).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+      await expect(sender.emitWithAck('location:share:stop', {sessionId})).resolves.toMatchObject({ok:true});
+      expect(stop).toHaveBeenCalledWith(sharerId, sessionId);
+      termsMode = 'accepted';
+      await expect(sender.emitWithAck('location:share:update', {sessionId, location})).resolves.toMatchObject({ok:true});
+      expect(update).toHaveBeenCalledTimes(1);
+    } finally {
+      termsMode = 'missing';
+      previousEnv.restore();
+      await sender.close();
+    }
+  });
+
+  it.each(['false', 'true'])('emits Dating events only with explicit release approval %s', async approval => {
+    const previousEnv = jest.replaceProperty(process, 'env', {
+      ...process.env, NEXUS_DATING_ENABLED: 'true', NEXUS_DATING_RC1_APPROVED: approval,
+    });
+    const to = jest.spyOn(gateway.server, 'to');
+    try {
+      await gateway.emitDatingMatchCreated(peerId, {peerUserId:sharerId,peerDisplayName:'QA',peerAvatarUrl:null,datingConversationId:conversationId,createdAt:updatedAt});
+      await gateway.emitDatingLikeReceived(peerId, {likeId:messageId,fromUser:{id:sharerId,displayName:'QA',avatarUrl:null},createdAt:updatedAt});
+      expect(to).toHaveBeenCalledTimes(approval === 'true' ? 2 : 0);
+    } finally { to.mockRestore(); previousEnv.restore(); }
   });
 
   it('sends an event poll only to currently authorized sockets, not stale event room members', async () => {

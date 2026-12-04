@@ -1,3 +1,4 @@
+import { datingFeatureEnabled } from '../modules/dating/dating-feature';
 import { UgcTermsAcceptanceService, ugcTermsAcceptanceEnabled } from '../modules/auth/ugc-terms-acceptance.service';
 import { PresencePrivacyNotifier } from '../modules/auth/presence-privacy-notifier';
 import {
@@ -574,6 +575,17 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     return { ok: true, data: { left: true } };
   }
 
+  private async termsDenial(userId: string): Promise<{ ok: false; code: string; message: string } | null> {
+    if (!ugcTermsAcceptanceEnabled()) return null;
+    try {
+      if (await new UgcTermsAcceptanceService(this.db).hasCurrentAcceptance(userId)) return null;
+      return { ok: false, code: 'legal.terms_acceptance_required', message: 'Accept the current NEXUS Terms before creating user content.' };
+    } catch {
+      this.logger.warn('Socket Terms acceptance verification unavailable');
+      return { ok: false, code: 'legal.terms_acceptance_unavailable', message: 'Could not verify the current Terms. Try again.' };
+    }
+  }
+
   @SubscribeMessage('chat:send')
   @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   async onChatSend(
@@ -585,7 +597,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
 
     try {
-      if (ugcTermsAcceptanceEnabled()) await new UgcTermsAcceptanceService(this.db).assertCurrentAcceptance(client.data.userId);
+      const denial = await this.termsDenial(client.data.userId);
+      if (denial) return denial;
       const msg = await this.chat.persist(
         payload.conversationId,
         client.data.userId,
@@ -619,7 +632,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
 
     try {
-      if (ugcTermsAcceptanceEnabled()) await new UgcTermsAcceptanceService(this.db).assertCurrentAcceptance(client.data.userId);
+      const denial = await this.termsDenial(client.data.userId);
+      if (denial) return denial;
       const { session, message } = await this.locationShare.start(
         client.data.userId,
         payload.conversationId,
@@ -653,7 +667,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @MessageBody() payload: LocationShareUpdateDto,
   ): Promise<AckResult<{ updatedAt: string }>> {
     try {
-      if (ugcTermsAcceptanceEnabled()) await new UgcTermsAcceptanceService(this.db).assertCurrentAcceptance(client.data.userId);
+      const denial = await this.termsDenial(client.data.userId);
+      if (denial) return denial;
       const { updatedAt, conversationId } = await this.locationShare.update(
         client.data.userId,
         payload.sessionId,
@@ -917,6 +932,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       createdAt: string;
     },
   ): Promise<void> {
+    if (!datingFeatureEnabled()) return;
     this.server.to(this.userRoom(toUserId)).emit('dating:match_created', evt);
   }
 
@@ -932,6 +948,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       createdAt: string;
     },
   ): Promise<void> {
+    if (!datingFeatureEnabled()) return;
     this.server.to(this.userRoom(toUserId)).emit('dating:like_received', evt);
   }
 
