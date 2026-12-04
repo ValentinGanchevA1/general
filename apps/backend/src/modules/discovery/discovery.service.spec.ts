@@ -325,6 +325,33 @@ describe('DiscoveryService', () => {
     });
   });
   describe('global ranking before response cap', () => {
+    it('does not use private activity or friendship in shortlist or returned relevance score', async () => {
+      const row = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.02,
+        verification: 'email', meta: { displayName: 'Synthetic', verification: 'email' },
+        is_friend: true, allows_online: true };
+      query.mockResolvedValue([row]);
+      listFriendIds.mockResolvedValue(['u1']);
+      listWhoAllowFriendsOnline.mockResolvedValue(new Set(['u1']));
+      whichAreOnline.mockResolvedValue(new Set(['u1']));
+      lastSeenMap.mockResolvedValue(new Map([['u1', new Date().toISOString()]]));
+      const first = await call();
+      expect(whichAreOnline).toHaveBeenCalledTimes(1);
+      expect(asPoints(first.points)[0]?.meta?.online).toBe(true);
+      whichAreOnline.mockClear().mockResolvedValue(new Set());
+      lastSeenMap.mockResolvedValue(new Map());
+      query.mockResolvedValue([{ ...row, is_friend: false, allows_online: false }]);
+      listFriendIds.mockResolvedValue([]);
+      const second = await call();
+      expect(whichAreOnline).not.toHaveBeenCalled();
+      expect(asPoints(second.points)[0]?.rankScore).toBe(asPoints(first.points)[0]?.rankScore);
+    });
+
+    it('orders distance shortlist on snapped public user coordinates', async () => {
+      await call({ rankBy: 'distance' });
+      expect(String(query.mock.calls[0]?.[0])).toContain(
+        "ORDER BY (CASE WHEN kind = 'user' THEN ST_SnapToGrid(location::geometry, 0.02)",
+      );
+    });
     it('ranks all 10k light candidates and hydrates only the best 500', async () => {
       const candidates = Array.from({ length: 10_000 }, (_, index) => ({
         id: `u-${String(index).padStart(5, '0')}`,

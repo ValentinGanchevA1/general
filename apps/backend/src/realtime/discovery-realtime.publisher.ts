@@ -22,6 +22,7 @@ type DiscoverableKind = EntityKind;
 type DiscoveryRealtimeChange = 'enter' | 'update';
 
 const RESOLVER_CONCURRENCY = 16;
+const MAX_TRACKED_ENTITIES = 500;
 
 /**
  * Emits discovery deltas only to sockets with an active matching discovery
@@ -30,6 +31,9 @@ const RESOLVER_CONCURRENCY = 16;
  */
 @Injectable()
 export class DiscoveryRealtimePublisher implements OnModuleInit {
+  // Weak keys release history automatically when a subscription is replaced.
+  private readonly delivered = new WeakMap<ActiveDiscoverySubscription, Set<DiscoveryPointKey>>();
+
   constructor(
     private readonly realtime: RealtimeEmitterService,
     private readonly resolver: DiscoveryEntityResolver,
@@ -123,7 +127,7 @@ export class DiscoveryRealtimePublisher implements OnModuleInit {
 
     for (const candidate of previousCandidates) {
       if (!currentSocketIds.has(candidate.socketId) && this.subscriptions.get(candidate.socketId) === candidate) {
-        this.emitLeaveToSocket(candidate.socketId, leaveEvent);
+        this.emitKnownLeave(candidate, leaveEvent.key);
       }
     }
 
@@ -174,19 +178,40 @@ export class DiscoveryRealtimePublisher implements OnModuleInit {
 
     if (this.subscriptions.get(candidate.socketId) !== candidate) return 0;
     if (point == null || point.kind === 'cluster') {
-      this.emitLeaveToSocket(candidate.socketId, {
-        key: `${params.kind}:${params.entityId}` as DiscoveryPointKey,
-      });
+      this.emitKnownLeave(candidate, `${params.kind}:${params.entityId}` as DiscoveryPointKey);
       return 0;
     }
 
-    const event: DiscoveryEntityUpsertEvent = { point };
+    const event: DiscoveryEntityUpsertEvent = { point, ...this.generation(candidate) };
     if (params.change === 'enter') {
       this.emitEnterToSocket(candidate.socketId, event);
     } else {
       this.emitUpdateToSocket(candidate.socketId, event);
     }
+    const key = `${point.kind}:${point.id}` as DiscoveryPointKey;
+    let known = this.delivered.get(candidate);
+    if (!known) {
+      known = new Set();
+      this.delivered.set(candidate, known);
+    }
+    known.delete(key);
+    known.add(key);
+    if (known.size > MAX_TRACKED_ENTITIES) {
+      const oldest = known.values().next().value;
+      if (oldest !== undefined) known.delete(oldest);
+    }
     return 1;
+  }
+
+  private generation(candidate: ActiveDiscoverySubscription): { clientGeneration?: string } {
+    const value = candidate.query.clientGeneration;
+    return value === undefined ? {} : { clientGeneration: value };
+  }
+
+  private emitKnownLeave(candidate: ActiveDiscoverySubscription, key: DiscoveryPointKey): void {
+    if (this.subscriptions.get(candidate.socketId) !== candidate) return;
+    if (!this.delivered.get(candidate)?.delete(key)) return;
+    this.emitLeaveToSocket(candidate.socketId, { key, ...this.generation(candidate) });
   }
 
   private emitEnterToSocket(socketId: string, event: DiscoveryEntityUpsertEvent): void {

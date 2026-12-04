@@ -438,27 +438,8 @@ export class DiscoveryService {
       let selected: Array<{ id: string; kind: EntityKind }> = [];
       if (process.env.DISCOVERY_SQL_TOPK === '1' && !datingOnly) {
         // Opt-in until parity is verified on the production UNION schema.
-        // Never request friends' online data without sharing permission.
-        const allFriendIds = friendIds ?? (kinds.includes('user')
-          ? await this.friends.listFriendIds(requesterId)
-          : []);
-        const allowed = allFriendIds.length
-          ? await this.friends.listWhoAllowFriendsOnline(allFriendIds)
-          : new Set<string>();
-        const permissionedIds = allFriendIds.filter((id) => allowed.has(id));
-        const onlineSet = permissionedIds.length
-          ? await this.presence.whichAreOnline(permissionedIds)
-          : new Set<string>();
-        const lastSeenMap = permissionedIds.length
-          ? await this.presence.lastSeenMap(permissionedIds)
-          : new Map<string, string>();
-        const lastSeenMs: Record<string, number> = {};
-        for (const id of permissionedIds) {
-          const raw = lastSeenMap.get(id);
-          const ms = raw ? Date.parse(raw) : NaN;
-          if (Number.isFinite(ms)) lastSeenMs[id] = ms;
-        }
-        const onlineIds = permissionedIds.filter((id) => onlineSet.has(id));
+        // Ranking is independent of private activity and relationship snapshots.
+        // Presence is enriched only after shortlist selection and fresh authorization.
         const next = queryParams.length + 1;
         const bindings = {
           viewerLat: next,
@@ -472,7 +453,7 @@ export class DiscoveryService {
         const sqlParams = [
           ...queryParams,
           centreLat, centreLng, Date.now(),
-          allFriendIds, onlineIds, JSON.stringify(lastSeenMs),
+          [], [], '{}',
           MAX_POINTS_PER_RESPONSE,
         ];
         // Experimental source-specific shortlist. Fully authoritative hydration
@@ -511,43 +492,19 @@ export class DiscoveryService {
           : candidateRows;
         if (eligible.length === 0) return [];
 
-        // Presence is consulted only for friends who opted in to sharing it.
-        const candidateUsers = eligible.filter((row) => row.kind === 'user');
-        const allFriendIds = candidateUsers.length
-          ? (friendIds ?? await this.friends.listFriendIds(requesterId))
-          : [];
-        const friendSet = new Set(allFriendIds);
-        const eligibleFriendIds = candidateUsers
-          .filter((row) => friendSet.has(row.id))
-          .map((row) => row.id);
-        const permissioned = eligibleFriendIds.length
-          ? await this.friends.listWhoAllowFriendsOnline(eligibleFriendIds)
-          : new Set<string>();
-        const presenceIds = eligibleFriendIds.filter((id) => permissioned.has(id));
-        const online = presenceIds.length
-          ? await this.presence.whichAreOnline(presenceIds)
-          : new Set<string>();
-        const lastSeen = presenceIds.length
-          ? await this.presence.lastSeenMap(presenceIds)
-          : new Map<string, string>();
-
+        // Do not let a revoked presence/relationship signal change top-K membership.
         const ctx: RankContext = {
           viewerLat: centreLat,
           viewerLng: centreLng,
           viewerId: requesterId,
         };
         const rankedKeys = eligible.map((row) => {
-          const isFriend = row.kind === 'user' && friendSet.has(row.id);
-          const canShowPresence = isFriend && permissioned.has(row.id);
           const rankable: RankableEntity = {
             id: row.id,
             kind: row.kind,
             lat: row.lat,
             lng: row.lng,
             verification: row.kind === 'user' ? (row.verification ?? undefined) : undefined,
-            isFriend,
-            online: canShowPresence && online.has(row.id),
-            lastSeenAt: canShowPresence ? (lastSeen.get(row.id) ?? null) : null,
             startsAt: row.kind === 'event' ? row.starts_at : undefined,
             createdAt: row.kind === 'listing' ? row.created_at : undefined,
             mode: row.kind === 'listing' ? row.listing_mode : undefined,
@@ -590,7 +547,7 @@ export class DiscoveryService {
       const lngIdx = queryParams.length + 1;
       const latIdx = queryParams.length + 2;
       queryParams.push(centreLng, centreLat);
-      orderClause = `ORDER BY location::geography <-> ST_SetSRID(ST_MakePoint($${lngIdx}, $${latIdx}), 4326)::geography, kind ASC, id ASC`;
+      orderClause = `ORDER BY (CASE WHEN kind = 'user' THEN ST_SnapToGrid(location::geometry, 0.02) ELSE location::geometry END)::geography <-> ST_SetSRID(ST_MakePoint($${lngIdx}, $${latIdx}), 4326)::geography, kind ASC, id ASC`;
     } else if (rankBy === 'newest') {
       // Discoverable view timestamps originate from timestamptz columns.
       orderClause = `ORDER BY CASE
@@ -805,9 +762,6 @@ export class DiscoveryService {
         lat: p.lat,
         lng: p.lng,
         verification: m.verification,
-        isFriend: m.isFriend,
-        online: m.online,
-        lastSeenAt: m.lastSeenAt,
       };
     }
     if (p.kind === 'event') {

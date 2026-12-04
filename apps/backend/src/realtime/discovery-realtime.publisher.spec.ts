@@ -121,7 +121,7 @@ describe('DiscoveryRealtimePublisher', () => {
     expect(emit).toHaveBeenCalledWith('discovery:entity:update', { point: userPoint });
   });
 
-  it('emits a socket-scoped leave when a consumed candidate becomes ineligible', async () => {
+  it('never discloses an identity on leave to a candidate without prior authorized delivery', async () => {
     const { emit, candidatesForEntity, handler } = createPublisher(null);
     candidatesForEntity.mockReturnValueOnce([
       { socketId: 'socket-a', viewerId: 'viewer-1', query: context },
@@ -135,13 +135,20 @@ describe('DiscoveryRealtimePublisher', () => {
       change: 'update',
     });
 
-    expect(emit).toHaveBeenCalledWith('discovery:entity:leave', { key: 'user:nearby-user' });
+    expect(emit).not.toHaveBeenCalled();
   });
 
   it('routes movement leaves and updates when consumed on another instance', async () => {
     const { emit, to, resolveForViewer, candidatesForEntity, handler } = createPublisher(userPoint);
+    const old = { socketId: 'socket-old', viewerId: 'viewer-old', query: { ...context, clientGeneration: 'old-1' } };
+    const unknown = { socketId: 'socket-unknown', viewerId: 'viewer-unknown', query: context };
+    candidatesForEntity.mockReturnValueOnce([old]);
+    await handler()?.({ type: 'change', kind: 'user', entityId: 'nearby-user',
+      location: { lat: 43.2, lng: 27.9 }, change: 'enter' });
+    expect(emit).toHaveBeenCalledWith('discovery:entity:enter', { point: userPoint, clientGeneration: 'old-1' });
+    emit.mockClear(); to.mockClear(); resolveForViewer.mockClear();
     candidatesForEntity
-      .mockReturnValueOnce([{ socketId: 'socket-old', viewerId: 'viewer-old', query: context }])
+      .mockReturnValueOnce([old, unknown])
       .mockReturnValueOnce([{ socketId: 'socket-new', viewerId: 'viewer-new', query: context }]);
 
     await handler()?.({
@@ -153,7 +160,8 @@ describe('DiscoveryRealtimePublisher', () => {
     });
 
     expect(to).toHaveBeenCalledWith('socket-old');
-    expect(emit).toHaveBeenCalledWith('discovery:entity:leave', { key: 'user:nearby-user' });
+    expect(emit).toHaveBeenCalledWith('discovery:entity:leave', { key: 'user:nearby-user', clientGeneration: 'old-1' });
+    expect(to).not.toHaveBeenCalledWith('socket-unknown');
     expect(resolveForViewer).not.toHaveBeenCalledWith(expect.objectContaining({ viewerId: 'viewer-old' }));
     expect(resolveForViewer).toHaveBeenCalledWith(expect.objectContaining({ viewerId: 'viewer-new' }));
   });

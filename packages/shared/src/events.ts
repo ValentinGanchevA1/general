@@ -72,10 +72,13 @@ export interface PresenceDelta {
  */
 export interface DiscoveryEntityUpsertEvent {
   point: EntityPoint;
+  /** Echoed only for the subscribing socket's active query. */
+  clientGeneration?: string;
 }
 
 export interface DiscoveryEntityLeaveEvent {
   key: DiscoveryPointKey;
+  clientGeneration?: string;
 }
 
 /** Close-friend online change (room `user:{friendId}`). */
@@ -274,7 +277,7 @@ export interface PresenceUpdatePayload {
  * `prevViewportHash` is deliberately excluded: it is an HTTP diff cursor, not
  * part of the viewer's current visibility/filter subscription.
  */
-export type DiscoverySubscriptionPayload = Omit<DiscoveryQuery, 'prevViewportHash'>;
+export type DiscoverySubscriptionPayload = Omit<DiscoveryQuery, 'prevViewportHash'> & { clientGeneration?: string };
 
 export interface ChatSendPayload {
   conversationId: string;
