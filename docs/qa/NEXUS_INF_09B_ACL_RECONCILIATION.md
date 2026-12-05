@@ -1,5 +1,11 @@
 # INF-09B full runtime ACL reconciliation — candidate only
 
+## Current reconciliation — 2026-12-06
+
+The catalog snapshot and candidate ACL counts remain historical. Subsequent privileged routing and concurrency disposable acceptance do not establish managed grants or exhaustive endpoint authorization.
+
+See [STG-05 blocker tracker](NEXUS_STG_05_BLOCKER_TRACKER.md) and [INF-09C.6](NEXUS_INF_09C6_MODERATION_FALLBACK_REMOVAL.md) / [INF-09C.7](NEXUS_INF_09C7_LINKED_WAVE_CONCURRENCY.md). STG-05 BLOCKED / production NO-GO.
+
 Source: managed NEXUS-STAGING SELECT-only catalog audit on 2026-12-06 against PR #1243 at d934754f074db09a33fc037d9670b131391405fd. The committed fixture is metadata only (names, columns, direct runtime grants); no account rows or credentials. All 61 present relations and one sequence are owned by the migrator, with no explicit column ACLs, direct runtime grants from the owner without grant options, and no inherited runtime membership. The 71-file tracker exactly matches the first 71 manifest filenames. Three migrations remain unapplied; the outbox and Terms relations are absent.
 
 Managed audit: 26 matching, 35 drift, 2 absent; 62 missing and 9 excess table privileges; 470 missing and 80 excess effective column privileges (overlapping counts); missing analytics sequence USAGE. No API-role grants on audited objects. The target after migration includes seven additional effective Terms column privileges, so the simulated 74-file baseline has 477 missing effective column privileges.

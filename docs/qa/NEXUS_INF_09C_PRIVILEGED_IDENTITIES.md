@@ -1,4 +1,10 @@
 # INF-09C — Privileged worker and moderation candidate
+
+## Current reconciliation — 2026-12-06
+
+The identity descriptions below are historical candidate contracts. Legacy moderation binding and pending linked-wave concurrency statements are superseded for disposable application acceptance by INF-09C.6 and INF-09C.7. Managed identities and row/state authorization remain separate gates.
+
+See [STG-05 blocker tracker](NEXUS_STG_05_BLOCKER_TRACKER.md) and [INF-09C.6](NEXUS_INF_09C6_MODERATION_FALLBACK_REMOVAL.md) / [INF-09C.7](NEXUS_INF_09C7_LINKED_WAVE_CONCURRENCY.md). STG-05 BLOCKED / production NO-GO.
 Pinned source 21cbf721e0e39299e84c7c132cc10d2046cf5786; disposable only. No provider authorization.
  
 ## Identity contracts
