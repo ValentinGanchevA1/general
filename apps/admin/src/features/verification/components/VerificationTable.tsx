@@ -9,6 +9,7 @@ import { usePendingVerifications } from '../hooks/usePendingVerifications';
 import { adminApi } from '../api';
 import { pendingVerificationsPrefix } from '../query-keys';
 import { VerificationDetailModal } from './VerificationDetailModal';
+import { loadVerificationDetail, reviewOnKeyDown } from './verificationDetailActions';
 import { ClipboardCopy, Inbox, Loader2 } from 'lucide-react';
 
 function relativeWait(iso: string): string {
@@ -39,18 +40,14 @@ export function VerificationTable() {
   const rows: PendingVerificationSummary[] = data?.items ?? [];
   const total = data?.total ?? 0;
 
-  const openDetail = async (summary: PendingVerificationSummary) => {
-    setLoadingUserId(summary.userId);
-    try {
-      const detail = await adminApi.getDetail(summary.userId);
-      setSelectedVerification(detail);
-      setModalOpen(true);
-    } catch {
-      toast.error('Failed to load verification details');
-    } finally {
-      setLoadingUserId(null);
-    }
-  };
+  const openDetail = (summary: PendingVerificationSummary) =>
+    loadVerificationDetail(summary.userId, {
+      setLoadingUserId,
+      getDetail: (userId) => adminApi.getDetail(userId),
+      setSelectedVerification,
+      setModalOpen,
+      onError: () => toast.error('Failed to load verification details'),
+    });
 
   const copyId = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
@@ -126,13 +123,8 @@ export function VerificationTable() {
                   <tr
                     key={summary.id}
                     className="border-b last:border-0 cursor-pointer hover:bg-muted/50 transition-colors"
-                    onClick={() => openDetail(summary)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        openDetail(summary);
-                      }
-                    }}
+                    onClick={() => void openDetail(summary)}
+                    onKeyDown={(e) => reviewOnKeyDown(e, () => void openDetail(summary))}
                     tabIndex={0}
                     role="button"
                     aria-label={`Review verification for ${summary.userId}`}
@@ -146,7 +138,7 @@ export function VerificationTable() {
                           type="button"
                           className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
                           title="Copy full user id"
-                          onClick={(e) => copyId(e, summary.userId)}
+                          onClick={(e) => void copyId(e, summary.userId)}
                         >
                           <ClipboardCopy className="w-3.5 h-3.5" />
                         </button>
@@ -167,7 +159,7 @@ export function VerificationTable() {
                         className="text-sm font-medium text-cyan-700 hover:text-cyan-900 hover:underline disabled:opacity-50"
                         onClick={(e) => {
                           e.stopPropagation();
-                          openDetail(summary);
+                          void openDetail(summary);
                         }}
                       >
                         {busy ? 'Loading…' : 'Review'}
