@@ -17,7 +17,7 @@ import { RekognitionService } from './modules/id-verification/rekognition.servic
 import { PrivilegedDbConnections } from './common/privileged-db-connections';
 import { PostHogPrivacyService } from './modules/analytics/posthog-privacy.service';
 import { S3Service } from './common/s3.service';
-import { validateDeletionTarget } from './modules/users/account-deletion-worker';
+import { deleteAccountTransaction, validateDeletionTarget } from './modules/users/account-deletion-worker';
 
 import { SocketIoWireClient } from './realtime/socket-io-wire-test-client';
 import { RealtimeGateway } from './realtime/realtime.gateway';
@@ -553,6 +553,78 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     );
     return { ...account, email, token };
   }
+
+  it.each(['wave-first', 'deletion-first'] as const)('INF-09C.7 serializes linked-wave references: %s', async (order) => {
+    const departing = await passwordlessFixture();
+    const peer = await passwordlessFixture();
+    const third = await passwordlessFixture();
+    const [dm] = await db.query<Array<{id:string}>>(
+      "INSERT INTO conversations(participant_ids,status,kind) VALUES(ARRAY[$1,$2]::uuid[],'accepted','dm') RETURNING id",
+      [departing.id,peer.id]);
+    const worker = new DataSource({type:'postgres',url:process.env.ACCOUNT_DELETION_DATABASE_URL,entities:[],synchronize:false,extra:{max:1}});
+    const observer = new DataSource({type:'postgres',url:process.env.QA_CLEANUP_OBSERVER_URL,entities:[],synchronize:false});
+    const writer = db.createQueryRunner();
+    const blocker = db.createQueryRunner();
+    let pending: Promise<unknown>[] = [];
+    const waitBlocked = async (pid:number, by:number) => {
+      for(let attempt=0;attempt<100;attempt++){
+        const [row]=await observer.query<Array<{blocked:boolean}>>('SELECT $2::int=ANY(pg_blocking_pids($1::int)) AS blocked',[pid,by]);
+        if(row?.blocked)return;
+        await sleep(20);
+      }
+      throw new Error('Expected PostgreSQL blocking relationship was not observed');
+    };
+    try {
+      await worker.initialize();
+      await observer.initialize();
+      await writer.connect();
+      await blocker.connect();
+      const [w]=await worker.query<Array<{pid:number}>>('SELECT pg_backend_pid() AS pid');
+      const [a]=await writer.query('SELECT pg_backend_pid() AS pid') as Array<{pid:number}>;
+      const [b]=await blocker.query('SELECT pg_backend_pid() AS pid') as Array<{pid:number}>;
+      expect(new Set([w!.pid,a!.pid,b!.pid]).size).toBe(3);
+      await worker.query("SET statement_timeout='10s'");
+      await writer.query("SET statement_timeout='10s'");
+      await blocker.query("SET statement_timeout='10s'");
+      const snapshot={password_hash:null,auth_version:departing.auth_version};
+      const insert=()=>writer.query('INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)',[peer.id,third.id,dm!.id]);
+      if(order==='wave-first'){
+        await writer.startTransaction();
+        await insert();
+        const deletion=deleteAccountTransaction(worker,departing.id,snapshot);
+        pending.push(deletion); void deletion.catch(()=>undefined);
+        await waitBlocked(w!.pid,a!.pid);
+        await writer.commitTransaction();
+        await deletion;
+      } else {
+        const [wave]=await db.query<Array<{id:string}>>('INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3) RETURNING id',[peer.id,third.id,dm!.id]);
+        await blocker.startTransaction();
+        await blocker.query('UPDATE waves SET conversation_id=conversation_id WHERE id=$1',[wave!.id]);
+        const deletion=deleteAccountTransaction(worker,departing.id,snapshot);
+        pending.push(deletion); void deletion.catch(()=>undefined);
+        await waitBlocked(w!.pid,b!.pid);
+        // Use the opposite pair to avoid a duplicate-wave constraint masking the FK race.
+        const late=writer.query('INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)',[third.id,peer.id,dm!.id]);
+        pending.push(late); void late.catch(()=>undefined);
+        await waitBlocked(a!.pid,w!.pid);
+        await blocker.commitTransaction();
+        await deletion;
+        await expect(late).rejects.toMatchObject({code:'23503'});
+      }
+      expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([]);
+      expect(await db.query('SELECT id FROM waves WHERE conversation_id=$1',[dm!.id])).toEqual([]);
+      expect(await db.query('SELECT id FROM users WHERE id=$1',[departing.id])).toEqual([]);
+      expect(await observer.query('SELECT user_id FROM public.account_cleanup_outbox WHERE user_id=$1',[departing.id])).toEqual([{user_id:departing.id}]);
+    } finally {
+      if(writer.isTransactionActive)await writer.rollbackTransaction();
+      if(blocker.isTransactionActive)await blocker.rollbackTransaction();
+      await Promise.allSettled(pending);
+      await writer.query('RESET statement_timeout').finally(()=>writer.release());
+      await blocker.query('RESET statement_timeout').finally(()=>blocker.release());
+      if(worker.isInitialized)await worker.destroy();
+      if(observer.isInitialized)await observer.destroy();
+    }
+  });
 
   it('rejects stale realtime credentials and evicts idle sockets after a real restricted-runtime epoch change', async () => {
     const account = await passwordlessFixture();
