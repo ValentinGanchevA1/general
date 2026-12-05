@@ -87,42 +87,66 @@ export function destinations(lines) {
   return result;
 }
 
-export function checkLinks(files, documents) {
+function trackedDirectories(files) {
   const dirs = new Set(['.']);
   for (const file of files) {
     let dir = posix.dirname(file);
     while (!dirs.has(dir)) { dirs.add(dir); dir = posix.dirname(dir); }
   }
-  const headings = new Map([...documents].map(([file, source]) => [file, headingIds(visibleLines(source))]));
-  const errors = [];
-  const external = new Set();
-  let checked = 0;
-  let anchors = 0;
+  return dirs;
+}
+
+function decodeDestination(file, target) {
+  const hash = target.indexOf('#');
+  const path = hash < 0 ? target : target.slice(0, hash);
+  const fragment = hash < 0 ? '' : target.slice(hash + 1);
+  const decoded = decodeURIComponent(path.split('?')[0]);
+  const localPath = decoded.startsWith('/') ? decoded.slice(1) : posix.join(posix.dirname(file), decoded);
+  const resolved = decoded ? posix.normalize(localPath).replace(/\/$/u, '') : file;
+  return { resolved, anchor: decodeURIComponent(fragment) };
+}
+
+function checkDestination(file, { line, target }, context) {
+  if (/^https?:\/\//iu.test(target)) {
+    context.external.add(target);
+    return;
+  }
+  if (/^[a-z][a-z0-9+.-]*:|^\/\//iu.test(target)) return;
+  const error = (reason) => context.errors.push({ file, line, target, reason });
+  let destination;
+  try {
+    destination = decodeDestination(file, target);
+  } catch {
+    error('invalid URL encoding');
+    return;
+  }
+  const { resolved, anchor } = destination;
+  context.checked++;
+  if (resolved === '..' || resolved.startsWith('../') || (!context.files.has(resolved) && !context.dirs.has(resolved))) {
+    error('missing tracked target');
+    return;
+  }
+  if (!anchor || !context.headings.has(resolved)) return;
+  context.anchors++;
+  if (!context.headings.get(resolved).has(anchor)) error('missing Markdown heading or explicit anchor');
+}
+
+export function checkLinks(files, documents) {
+  const context = {
+    files,
+    dirs: trackedDirectories(files),
+    headings: new Map([...documents].map(([file, source]) => [file, headingIds(visibleLines(source))])),
+    errors: [],
+    external: new Set(),
+    checked: 0,
+    anchors: 0,
+  };
   for (const [file, source] of documents) {
-    for (const { line, target } of destinations(visibleLines(source))) {
-      if (/^https?:\/\//iu.test(target)) { external.add(target); continue; }
-      if (/^[a-z][a-z0-9+.-]*:|^\/\//iu.test(target)) continue;
-      const hash = target.indexOf('#');
-      const path = hash < 0 ? target : target.slice(0, hash);
-      const fragment = hash < 0 ? '' : target.slice(hash + 1);
-      const error = (reason) => errors.push({ file, line, target, reason });
-      let resolved, anchor;
-      try {
-        const decoded = decodeURIComponent(path.split('?')[0]);
-        resolved = decoded ? posix.normalize(decoded.startsWith('/') ? decoded.slice(1) : posix.join(posix.dirname(file), decoded)).replace(/\/$/u, '') : file;
-        anchor = decodeURIComponent(fragment);
-      } catch { error('invalid URL encoding'); continue; }
-      checked++;
-      if (resolved === '..' || resolved.startsWith('../') || (!files.has(resolved) && !dirs.has(resolved))) {
-        error('missing tracked target'); continue;
-      }
-      if (anchor && headings.has(resolved)) {
-        anchors++;
-        if (!headings.get(resolved).has(anchor)) error('missing Markdown heading or explicit anchor');
-      }
+    for (const destination of destinations(visibleLines(source))) {
+      checkDestination(file, destination, context);
     }
   }
-  return { documents: documents.size, checked, anchors, external: [...external].sort(), errors };
+  return { documents: documents.size, checked: context.checked, anchors: context.anchors, external: [...context.external].sort(), errors: context.errors };
 }
 
 export function readIndexEntries(index) {
