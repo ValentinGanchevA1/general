@@ -24,8 +24,9 @@ function stepCondition(name) {
 }
 
 describe('Android Play Release safety policy', () => {
-  it('does not publish merely because a version tag was pushed', () => {
-    assert.match(source, /\n  push:\n    tags:\n      - "v\*"/);
+  it('does not sign or publish merely because a version tag was pushed', () => {
+    assert.doesNotMatch(source, /^  push:/mu);
+    assert.match(source, /^  workflow_dispatch:/mu);
     assert.equal(
       stepCondition('Publish to Google Play'),
       "github.event_name == 'workflow_dispatch' && inputs.publish == true && env.HAS_PLAY_SA == 'true'",
@@ -68,5 +69,74 @@ describe('Android Play Release safety policy', () => {
     assert.match(signature, /keytool -printcert -jarfile "\$AAB"/);
     assert.match(signature, /Android Debug/);
     assert.match(signature, /exit 1/);
+  });
+});
+
+const ciSource = readFileSync(new URL('../../.github/workflows/android-build.yml', import.meta.url), 'utf8');
+const apkSource = readFileSync(new URL('../../.github/workflows/android-apk.yml', import.meta.url), 'utf8');
+const releaseGuard = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.sign_release == true && vars.NEXUS_ANDROID_SIGNING_ENABLED == 'true'";
+
+function withoutComments(workflow) {
+  return workflow.split('\n').filter(line => !line.trimStart().startsWith('#')).join('\n');
+}
+
+function eventNames(workflow) {
+  const block = workflow.slice(workflow.indexOf('on:\n'), workflow.indexOf('\npermissions:'));
+  return [...block.matchAll(/^  ([a-z_]+):/gmu)].map(match => match[1]);
+}
+
+function validateAutomaticWorkflow(workflow) {
+  const active = withoutComments(workflow);
+  assert.deepEqual(eventNames(active), ['workflow_dispatch', 'push', 'pull_request']);
+  assert.doesNotMatch(active, /\bsecrets\s*[.\[]|\btoJSON\s*\(\s*secrets/iu);
+  assert.doesNotMatch(active, /^\s*environment:/mu);
+  assert.doesNotMatch(active, /RELEASE_STORE_|ANDROID_UPLOAD_|PLAY_SERVICE_ACCOUNT_JSON|contents:\s*write/u);
+  assert.match(active, /persist-credentials: false/u);
+  assert.match(active, /API_HOST: android-ci\.invalid/u);
+  assert.match(active, /NEXUS_WORLDS_QA: "1"/u);
+  assert.match(active, /-PnexusWorldsQaApplicationId=true/u);
+  assert.match(active, /package: name='com\.g88\.qa'/u);
+  assert.match(active, /debug\.keystore/u);
+  assert.match(active, /verify --print-certs/u);
+  assert.match(active, /\[\[ "\$APK_SHA256" == "\$KEY_SHA256" \]\]/u);
+  assert.match(active, /name: nexus-credential-free-qa-apk/u);
+}
+
+function validateSigningWorkflow(workflow, job) {
+  const active = withoutComments(workflow);
+  assert.deepEqual(eventNames(active), ['workflow_dispatch']);
+  assert.match(active, /sign_release:\n        description:[^\n]+\n        type: boolean\n        required: true\n        default: false/u);
+  const jobStart = active.indexOf('  ' + job + ':\n');
+  assert.ok(jobStart >= 0);
+  const jobHeader = active.slice(jobStart, active.indexOf('    steps:', jobStart));
+  assert.ok(jobHeader.includes('    if: ' + releaseGuard + '\n'));
+  assert.ok(jobHeader.includes('    environment: android-release-signing\n'));
+  assert.match(active, /persist-credentials: false/u);
+  assert.match(active, /name: Remove release signing material\n        if: always\(\)/u);
+  assert.doesNotMatch(active.slice(0, jobStart), /\bsecrets\s*[.\[]/u);
+}
+
+describe('Android CI and release signing isolation', () => {
+  it('automatic builds cannot reference signing or provider secrets', () => {
+    validateAutomaticWorkflow(ciSource);
+  });
+  it('both release signing jobs require manual master dispatch, explicit opt-in and owner enablement', () => {
+    validateSigningWorkflow(apkSource, 'apk');
+    validateSigningWorkflow(source, 'release');
+  });
+  it('GitHub Release publication is separate from signing and defaults off', () => {
+    assert.match(apkSource, /publish_release:\n        description:[^\n]+\n        type: boolean\n        required: true\n        default: false/u);
+    assert.match(apkSource, /name: Publish GitHub Release\n        if: inputs\.publish_release == true/u);
+    assert.match(apkSource, /name: Verify the APK upload certificate/u);
+    assert.match(apkSource, /\[\[ "\$APK_SHA256" == "\$KEY_SHA256" \]\]/u);
+    assert.match(apkSource, /\[\[ "\$APK_SHA256" != "\$DEBUG_SHA256" \]\]/u);
+  });
+  it('policy rejects reintroduced credentials, production package or permissive signing triggers', () => {
+    assert.throws(() => validateAutomaticWorkflow(ciSource + '\n          X: ' + '$' + '{{ secrets.EXAMPLE }}'));
+    assert.throws(() => validateAutomaticWorkflow(ciSource.replace('android-ci.invalid', 'api.g88.app')));
+    assert.throws(() => validateAutomaticWorkflow(ciSource.replace('-PnexusWorldsQaApplicationId=true', '')));
+    assert.throws(() => validateSigningWorkflow(apkSource.replace('inputs.sign_release == true && ', ''), 'apk'));
+    assert.throws(() => validateSigningWorkflow(source.replace('  workflow_dispatch:', '  push:\n  workflow_dispatch:'), 'release'));
+    assert.throws(() => validateSigningWorkflow(source.replace('    environment: android-release-signing', ''), 'release'));
   });
 });
