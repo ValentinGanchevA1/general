@@ -87,7 +87,7 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
     this.mailer.assertConfigured();
     const normalized = email.trim().toLowerCase();
     // HMAC keys hide email addresses in durable abuse-control state. Limits apply to unknown accounts too.
-    const key = this.mailer.digest(`rate:${normalized}`);
+    const key = this.mailer.rateDigest(normalized);
     if (!(await this.consumeRequestAllowance(key))) return { ...GENERIC_RESPONSE };
     const id = randomUUID();
     const resetCode = String(randomInt(0, 100_000_000)).padStart(8, '0');
@@ -101,7 +101,7 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
          expires_at = EXCLUDED.expires_at, requested_at = NOW(), attempts = 0,
          delivery_ciphertext = EXCLUDED.delivery_ciphertext, delivery_attempts = 0,
          next_delivery_at = NOW(), delivery_claim = NULL, delivery_lease_until = NULL`,
-      [normalized, id, this.mailer.digest(`code:${id}:${resetCode}`), this.mailer.encrypt(resetCode, id)],
+      [normalized, id, await this.mailer.challengeDigest(`code:${id}`, resetCode), this.mailer.encrypt(resetCode, id)],
     );
     return { ...GENERIC_RESPONSE };
   }
@@ -122,7 +122,7 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
       const row = rows[0];
       if (!row) return false;
       const expected = Buffer.from(row.code_hash, 'hex');
-      const provided = Buffer.from(this.mailer.digest(`code:${row.id}:${input.resetCode}`), 'hex');
+      const provided = Buffer.from(await this.mailer.challengeDigest(`code:${row.id}`, input.resetCode), 'hex');
       if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
         await tx.query('UPDATE password_reset_requests SET attempts = attempts + 1 WHERE id = $1', [row.id]);
         return false; // Commit the failed attempt; throwing here would roll it back.

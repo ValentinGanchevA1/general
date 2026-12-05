@@ -55,7 +55,7 @@ export class DeletionChallengeService {
     const account = await this.account(userId);
     const id = randomUUID();
     const code = String(randomInt(0,100_000_000)).padStart(8,'0');
-    const digest = this.mailer.digest('account-delete:'+userId+':'+account.auth_version+':'+id+':'+code);
+    const digest = await this.mailer.challengeDigest('account-delete:'+userId+':'+account.auth_version+':'+id, code);
     const keys = this.keys(userId);
     const result = await this.redis.eval(ISSUE,3,...keys,id,digest,String(account.auth_version));
     if (result !== 1) throw new HttpException('Deletion challenge rate limit reached',429);
@@ -73,7 +73,7 @@ export class DeletionChallengeService {
   async consume(userId: string, epoch: number, id: string, code: string): Promise<boolean> {
     const account = await this.account(userId);
     if (account.auth_version !== epoch || !/^\d{8}$/.test(code)) return false;
-    const digest = this.mailer.digest('account-delete:'+userId+':'+epoch+':'+id+':'+code);
+    const digest = await this.mailer.challengeDigest('account-delete:'+userId+':'+epoch+':'+id, code);
     return await this.redis.eval(CONSUME,1,this.keys(userId)[0]!,id,digest,String(epoch)) === 1;
   }
 }

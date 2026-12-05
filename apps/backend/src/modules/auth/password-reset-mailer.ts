@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, scryptSync } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, scrypt, scryptSync } from 'node:crypto';
 import { Injectable, Logger, ServiceUnavailableException, type OnModuleInit } from '@nestjs/common';
 
 export type PasswordResetDeliveryFailure =
@@ -48,7 +48,8 @@ function classifyResponse(response: Response): PasswordResetDeliveryError {
 @Injectable()
 export class PasswordResetMailer implements OnModuleInit {
   private readonly logger = new Logger(PasswordResetMailer.name);
-  private keyCache: { secret: string; key: Buffer } | undefined;
+  private keyCache: { secret: string; key: Buffer; rateKey: Buffer; challengePepper: Buffer } | undefined;
+  private activeChallengeDerivations = 0;
 
   /** Report only fixed configuration labels, never values or recipient data. */
   private configurationProblems(): string[] {
@@ -75,23 +76,62 @@ export class PasswordResetMailer implements OnModuleInit {
     }
   }
 
-  digest(value: string): string {
-    this.assertConfigured();
-    return createHmac('sha256', process.env.PASSWORD_RESET_SECRET!).update(value).digest('hex');
+  /** Fast pseudonym for the durable request limiter, never a recovery-code verifier. */
+  rateDigest(normalizedEmail: string): string {
+    return createHmac('sha256', this.recoveryKeys().rateKey).update(normalizedEmail).digest('hex');
   }
 
-  private encryptionKey(): Buffer {
+  /**
+   * Low-entropy, eight-digit challenges need a slow keyed derivation, unlike
+   * the rate-limit pseudonym. The context includes the unique challenge ID
+   * and, for deletion, the account and credential epoch.
+   */
+  async challengeDigest(context: string, code: string): Promise<string> {
+    this.assertConfigured();
+    // Bound expensive work per process, with no unbounded waiting queue.
+    if (this.activeChallengeDerivations >= 2) {
+      throw new ServiceUnavailableException('Recovery verification is busy. Please try again later.');
+    }
+    const salt = Buffer.concat([this.recoveryKeys().challengePepper, Buffer.from(context, 'utf8')]);
+    this.activeChallengeDerivations += 1;
+    try {
+      const digest = await new Promise<Buffer>((resolve, reject) => {
+        scrypt(code, salt, 32, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }, (error, key) => {
+          if (error) reject(error);
+          else resolve(key);
+        });
+      });
+      try {
+        return digest.toString('hex');
+      } finally {
+        digest.fill(0);
+      }
+    } finally {
+      salt.fill(0);
+      this.activeChallengeDerivations -= 1;
+    }
+  }
+
+  private recoveryKeys(): { key: Buffer; rateKey: Buffer; challengePepper: Buffer } {
     this.assertConfigured();
     const secret = process.env.PASSWORD_RESET_SECRET!;
-    if (this.keyCache?.secret === secret) return this.keyCache.key;
-    // Domain-separated, memory-hard derivation from the deployment secret.
-    // Cache per configuration to avoid blocking every request/outbox poll.
+    if (this.keyCache?.secret === secret) return this.keyCache;
+    // Preserve the v2 AEAD key and derive independent keys for the other
+    // purposes. The expensive root derivation is cached per configuration.
     const key = scryptSync(secret, 'nexus-recovery-outbox:v2', 32, {
       N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024,
     });
+    const rateKey = Buffer.from(hkdfSync('sha256', key, 'nexus-recovery:v2', 'rate-limit', 32));
+    const challengePepper = Buffer.from(hkdfSync('sha256', key, 'nexus-recovery:v2', 'challenge-verifier', 32));
     this.keyCache?.key.fill(0);
-    this.keyCache = { secret, key };
-    return key;
+    this.keyCache?.rateKey.fill(0);
+    this.keyCache?.challengePepper.fill(0);
+    this.keyCache = { secret, key, rateKey, challengePepper };
+    return this.keyCache;
+  }
+
+  private encryptionKey(): Buffer {
+    return this.recoveryKeys().key;
   }
 
   encrypt(code: string, requestId: string): string {

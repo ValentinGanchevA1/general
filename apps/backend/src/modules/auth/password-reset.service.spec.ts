@@ -41,8 +41,8 @@ beforeEach(() => {
 });
 afterEach(() => { process.env = { ...savedEnv }; jest.restoreAllMocks(); });
 
-function challenge(attempts = 0): { id: string; user_id: string; code_hash: string; attempts: number } {
-  return { id, user_id: 'u1', code_hash: mailer.digest(`code:${id}:${code}`), attempts };
+async function challenge(attempts = 0): Promise<{ id: string; user_id: string; code_hash: string; attempts: number }> {
+  return { id, user_id: 'u1', code_hash: await mailer.challengeDigest(`code:${id}`, code), attempts };
 }
 
 it('returns the same public response for eligible and unknown accounts, without raw codes in storage', async () => {
@@ -57,11 +57,11 @@ it('returns the same public response for eligible and unknown accounts, without 
   const recovered = mailer.decrypt(params[3]!, params[1]!);
   expect(recovered).toMatch(/^\d{8}$/);
   expect(params).not.toContain(recovered);
-  expect(params[2]).toBe(mailer.digest(`code:${params[1]}:${recovered}`));
+  expect(params[2]).toBe(await mailer.challengeDigest(`code:${params[1]}`, recovered));
 
   const limiterCalls = db.query.mock.calls.filter(([sql]) => String(sql).includes('password_reset_rate_limits'));
   expect(limiterCalls).toHaveLength(2);
-  expect(limiterCalls[0]?.[1]).toEqual([mailer.digest(`rate:${email}`)]);
+  expect(limiterCalls[0]?.[1]).toEqual([mailer.rateDigest(email)]);
   expect(limiterCalls[0]?.[1]).not.toContain(email);
 });
 
@@ -89,7 +89,7 @@ it('fails closed for every account when recovery delivery is not configured', as
 });
 
 it('commits wrong-code attempts and never changes the password or revokes sessions', async () => {
-  tx.query.mockResolvedValueOnce([{ id: 'u1' }]).mockResolvedValueOnce([challenge()]).mockResolvedValueOnce([]);
+  tx.query.mockResolvedValueOnce([{ id: 'u1' }]).mockResolvedValueOnce([await challenge()]).mockResolvedValueOnce([]);
   await expect(service.reset({ email, resetCode: '00000000', newPassword: 'new-password' })).rejects.toBeInstanceOf(BadRequestException);
   expect(tx.query).toHaveBeenLastCalledWith(expect.stringContaining('attempts = attempts + 1'), [id]);
   expect(tx.query).toHaveBeenCalledTimes(3);
@@ -106,7 +106,7 @@ it('rejects when no usable challenge exists without mutating credentials', async
 });
 
 it('atomically hashes the new password, rotates auth version, revokes refresh tokens and consumes the code', async () => {
-  tx.query.mockResolvedValueOnce([{ id: 'u1' }]).mockResolvedValueOnce([challenge()]).mockResolvedValue([]);
+  tx.query.mockResolvedValueOnce([{ id: 'u1' }]).mockResolvedValueOnce([await challenge()]).mockResolvedValue([]);
   await expect(service.reset({ email, resetCode: code, newPassword: 'new-password' })).resolves.toHaveProperty('message');
   const update = tx.query.mock.calls[2] as [string, string[]];
   expect(update[0]).toContain('auth_version = auth_version + 1');
@@ -118,7 +118,7 @@ it('atomically hashes the new password, rotates auth version, revokes refresh to
 }, 15_000);
 
 it('does not send a session revocation hint when the reset transaction fails to commit', async () => {
-  tx.query.mockResolvedValueOnce([{ id: 'u1' }]).mockResolvedValueOnce([challenge()]).mockResolvedValue([]);
+  tx.query.mockResolvedValueOnce([{ id: 'u1' }]).mockResolvedValueOnce([await challenge()]).mockResolvedValue([]);
   db.transaction.mockImplementationOnce(async (work: (manager: typeof tx) => Promise<unknown>) => {
     await work(tx);
     throw new Error('commit failed');
