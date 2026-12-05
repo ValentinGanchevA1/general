@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { getDataSourceToken } from '@nestjs/typeorm';
@@ -75,7 +75,7 @@ describe('DiscoveryService', () => {
           provide: FriendsService,
           useValue: { listFriendIds, listWhoAllowFriendsOnline },
         },
-        { provide: REDIS_CLIENT, useValue: { get: redisGet, set: redisSet } },
+        { provide: REDIS_CLIENT, useValue: { get: redisGet, set: redisSet, status: 'ready' } },
       ],
     }).compile();
     service = mod.get(DiscoveryService);
@@ -85,12 +85,14 @@ describe('DiscoveryService', () => {
     service.nearby({ viewport: VIEWPORT, zoom: 16, requesterId: 'me', ...over });
 
   describe('guards', () => {
-    it('rejects Dating discovery while disabled before any database access', async () => {
-      delete process.env.NEXUS_DATING_ENABLED;
-      delete process.env.NEXUS_DATING_RC1_APPROVED;
-      await expect(call({ datingOnly: true })).rejects.toBeInstanceOf(NotFoundException);
+    it.each(['NEXUS_DATING_ENABLED', 'NEXUS_DATING_RC1_APPROVED'] as const)('rejects Dating discovery when %s is disabled before DB or cache access', async flag => {
+      process.env[flag] = 'false';
+      await expect(call({ datingOnly: true })).rejects.toMatchObject({ status: 404 });
       expect(query).not.toHaveBeenCalled();
+      expect(redisGet).not.toHaveBeenCalled();
+      expect(redisSet).not.toHaveBeenCalled();
     });
+
     it('returns empty (no DB hit) when the viewport produces no cells', async () => {
       (cellsForViewport as jest.Mock).mockReturnValue([]);
       const res = await call();
@@ -187,6 +189,42 @@ describe('DiscoveryService', () => {
   });
 
   describe('snapshot isolation', () => {
+    it('does not overwrite a client baseline when the same viewport changes', async () => {
+      (isEntityZoom as jest.Mock).mockReturnValue(false);
+      query.mockResolvedValueOnce([{ cell: 'c0', kind: 'user', n: '2' }]);
+      const first = await call();
+      const raw = redisSet.mock.calls[0]?.[1] as string;
+      redisGet.mockResolvedValueOnce(raw);
+      query.mockResolvedValueOnce([{ cell: 'c0', kind: 'user', n: '1' }]);
+      const second = await call({ prevViewportHash: first.viewportHash });
+      expect(second.viewportHash).not.toBe(first.viewportHash);
+      expect(redisGet).toHaveBeenCalledWith('discovery:snap:me:' + first.viewportHash);
+      expect(second.diff).toMatchObject({ added: [{ count: 1 }] });
+      const cacheReadOrder = redisGet.mock.invocationCallOrder[0];
+      const authorizationOrder = query.mock.invocationCallOrder[1];
+      if (cacheReadOrder === undefined || authorizationOrder === undefined) {
+        throw new Error('Expected cache read and second authorization query');
+      }
+      expect(cacheReadOrder).toBeLessThan(authorizationOrder);
+      expect(redisSet.mock.calls[1]?.[0]).not.toBe(redisSet.mock.calls[0]?.[0]);
+    });
+
+    it('falls back to a full response for a mismatched snapshot digest', async () => {
+      const first = await call();
+      redisGet.mockResolvedValueOnce('[{"kind":"user","id":"corrupt"}]');
+      const second = await call({ prevViewportHash: first.viewportHash });
+      expect(second.diff).toBeNull();
+    });
+
+    it('does not wait for a pending snapshot write after authorization', async () => {
+      let finish!: (value: string) => void;
+      redisSet.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+      try {
+        await expect(call()).resolves.toMatchObject({ diff: null });
+        expect(redisSet).toHaveBeenCalledTimes(1);
+      } finally { finish?.('OK'); }
+    });
+
     it('namespaces Redis snapshots by requester even when viewport hashes match', async () => {
       const first = await call({ requesterId: 'viewer-a' });
       const second = await call({ requesterId: 'viewer-b' });
@@ -200,9 +238,12 @@ describe('DiscoveryService', () => {
     });
 
     it('reads a previous diff snapshot only from the current requester namespace', async () => {
-      await call({ requesterId: 'viewer-a', prevViewportHash: 'previous-hash' });
+      const baseline = '[]';
+      const token = 'a'.repeat(12) + '-' + createHash('sha256').update(baseline).digest('hex');
+      redisGet.mockResolvedValueOnce(baseline);
+      await call({ requesterId: 'viewer-a', prevViewportHash: token });
 
-      expect(redisGet).toHaveBeenCalledWith('discovery:snap:viewer-a:previous-hash');
+      expect(redisGet).toHaveBeenCalledWith('discovery:snap:viewer-a:' + token);
     });
   });
 
@@ -253,7 +294,8 @@ describe('DiscoveryService', () => {
 
     it('sets online + lastSeenAt for friends who allow presence', async () => {
       const person = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.02, meta: { ...userMeta } };
-      query.mockResolvedValueOnce([person]).mockResolvedValueOnce([person]);
+      query.mockResolvedValueOnce([person]).mockResolvedValueOnce([person])
+        .mockResolvedValueOnce([{ ...person, is_friend: true, allows_online: true }]);
       listFriendIds.mockResolvedValue(['u1']);
       listWhoAllowFriendsOnline.mockResolvedValue(new Set(['u1']));
       whichAreOnline.mockResolvedValue(new Set(['u1']));
@@ -272,9 +314,54 @@ describe('DiscoveryService', () => {
       expect(lastSeenMap).toHaveBeenCalledWith(['u1']);
     });
 
+    it.each([
+      { label: 'opt-out', final: { is_friend: true, allows_online: false } },
+      { label: 'unfriend', final: { is_friend: false, allows_online: true } },
+      { label: 'block', final: null },
+      { label: 'private visibility', final: null },
+      { label: 'deleted viewer or owner', final: null },
+    ])('rechecks the map projection after pending presence on $label', async ({ final }) => {
+      const person = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.02, meta: { ...userMeta } };
+      query.mockResolvedValueOnce([person]).mockResolvedValueOnce(
+        final ? [{ ...person, ...final, lat: 1.04 }] : [],
+      );
+      listFriendIds.mockResolvedValue(['u1']);
+      listWhoAllowFriendsOnline.mockResolvedValue(new Set(['u1']));
+      lastSeenMap.mockResolvedValue(new Map([['u1', '2026-09-19T12:00:00.000Z']]));
+      let entered!: () => void;
+      let finish!: (value: Set<string>) => void;
+      const started = new Promise<void>(resolve => { entered = resolve; });
+      whichAreOnline.mockImplementationOnce(() => {
+        entered();
+        return new Promise<Set<string>>(resolve => { finish = resolve; });
+      });
+      const pending = call({ rankBy: 'distance' });
+      await Promise.race([started, pending.then(() => { throw new Error('Expected presence barrier'); })]);
+      finish(new Set(['u1']));
+      const response = await pending;
+      if (!final) expect(response.points).toEqual([]);
+      else expect(response.points).toMatchObject([{ id: 'u1', lat: 1.04,
+        meta: { online: false, lastSeenAt: null, isFriend: final.is_friend } }]);
+      expect(query).toHaveBeenCalledTimes(2);
+      const sql = String(query.mock.calls[1]?.[0]);
+      for (const fragment of ['viewer.deleted_at IS NULL', 'owner.deleted_at IS NULL', 'user_blocks', 'friendships', 'allows_online']) {
+        expect(sql).toContain(fragment);
+      }
+    });
+
+    it('rechecks current friendship in the friends-only hydration query', async () => {
+      const person = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.02, meta: { ...userMeta } };
+      listFriendIds.mockResolvedValue(['u1']);
+      query.mockResolvedValueOnce([person]).mockResolvedValueOnce([]);
+      const response = await call({ rankBy: 'distance', friendsOnly: true });
+      expect(response.points).toEqual([]);
+      expect(String(query.mock.calls[1]?.[0])).toContain('AND id = ANY($4::uuid[]) AND EXISTS');
+    });
+
     it('hides online and lastSeen when friend disallows friends_see_online_status', async () => {
       const person = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.02, meta: { ...userMeta } };
-      query.mockResolvedValueOnce([person]).mockResolvedValueOnce([person]);
+      query.mockResolvedValueOnce([person]).mockResolvedValueOnce([person])
+        .mockResolvedValueOnce([{ ...person, is_friend: true, allows_online: false }]);
       listFriendIds.mockResolvedValue(['u1']);
       listWhoAllowFriendsOnline.mockResolvedValue(new Set());
 
@@ -290,6 +377,33 @@ describe('DiscoveryService', () => {
     });
   });
   describe('global ranking before response cap', () => {
+    it('does not use private activity or friendship in shortlist or returned relevance score', async () => {
+      const row = { id: 'u1', kind: 'user', lat: 1.02, lng: 1.02,
+        verification: 'email', meta: { displayName: 'Synthetic', verification: 'email' },
+        is_friend: true, allows_online: true };
+      query.mockResolvedValue([row]);
+      listFriendIds.mockResolvedValue(['u1']);
+      listWhoAllowFriendsOnline.mockResolvedValue(new Set(['u1']));
+      whichAreOnline.mockResolvedValue(new Set(['u1']));
+      lastSeenMap.mockResolvedValue(new Map([['u1', new Date().toISOString()]]));
+      const first = await call();
+      expect(whichAreOnline).toHaveBeenCalledTimes(1);
+      expect(asPoints(first.points)[0]?.meta?.online).toBe(true);
+      whichAreOnline.mockClear().mockResolvedValue(new Set());
+      lastSeenMap.mockResolvedValue(new Map());
+      query.mockResolvedValue([{ ...row, is_friend: false, allows_online: false }]);
+      listFriendIds.mockResolvedValue([]);
+      const second = await call();
+      expect(whichAreOnline).not.toHaveBeenCalled();
+      expect(asPoints(second.points)[0]?.rankScore).toBe(asPoints(first.points)[0]?.rankScore);
+    });
+
+    it('orders distance shortlist on snapped public user coordinates', async () => {
+      await call({ rankBy: 'distance' });
+      expect(String(query.mock.calls[0]?.[0])).toContain(
+        "ORDER BY (CASE WHEN kind = 'user' THEN ST_SnapToGrid(location::geometry, 0.02)",
+      );
+    });
     it('ranks all 10k light candidates and hydrates only the best 500', async () => {
       const candidates = Array.from({ length: 10_000 }, (_, index) => ({
         id: `u-${String(index).padStart(5, '0')}`,
@@ -333,7 +447,7 @@ describe('DiscoveryService', () => {
       const points = asPoints(response.points);
       expect(points).toHaveLength(500);
       expect(points.some((point) => point.id === top.id)).toBe(true);
-      expect(query).toHaveBeenCalledTimes(2);
+      expect(query).toHaveBeenCalledTimes(3);
       const [candidateSql] = query.mock.calls[0] as [string, unknown[]];
       const [hydrateSql, hydrateParams] = query.mock.calls[1] as [string, unknown[]];
       expect(candidateSql).not.toContain('LIMIT');
@@ -462,7 +576,7 @@ describe('DiscoveryService', () => {
         const result = await call({ rankBy: 'relevance' });
         expect(result.points).toHaveLength(1);
         expect(result.points[0]).toMatchObject({ kind: 'user', id });
-        expect(query).toHaveBeenCalledTimes(2);
+        expect(query).toHaveBeenCalledTimes(3);
         const [sqlRank, rankParams] = query.mock.calls[0] as [string, unknown[]];
         expect(sqlRank).toContain('WITH candidates AS MATERIALIZED');
         expect(sqlRank).toContain("visibility = 'public'");

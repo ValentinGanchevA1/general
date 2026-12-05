@@ -12,6 +12,8 @@ import type { InboxItem, InboxResponse } from '../../packages/shared/src/friends
 import type { ChatMessageEvent, FriendPresenceEvent } from '../../packages/shared/src/events';
 import { mountNexaMap, type MapCamera, type MapViewport } from './map';
 import { WebRealtimeClient } from './realtime';
+import { PresenceRequestGate, invalidateConversationPresence } from './presence-cache';
+import { remainingPresenceLease, type PresenceClock } from '../../packages/shared/src/presence-lease';
 import { manyWorldsPreviewEnabled, worldFromSearch, worldPickerMarkup, worldUrl } from './world-switcher';
 import { WORLD_DEFINITIONS, WORLD_IDS, type WorldId } from '../../packages/shared/src/worlds';
 import {
@@ -148,7 +150,38 @@ const realtime = new WebRealtimeClient();
 let accessToken: string | null = null;
 let refreshInFlight: Promise<boolean> | null = null;
 let discoveryController: AbortController | null = null;
+let discoveryGeneration = 0;
 let connectionsRefreshTimer: number | null = null;
+const connectionsGate = new PresenceRequestGate();
+let connectionsController: AbortController | null = null;
+let connectionsPresenceLease: PresenceClock | null = null;
+let presenceExpiryTimer: number | null = null;
+function presenceClock(): PresenceClock {
+  return { wall: Date.now(), monotonic: performance.now() };
+}
+function clearPresenceLease(): void {
+  connectionsPresenceLease = null;
+  if (presenceExpiryTimer !== null) globalThis.clearTimeout(presenceExpiryTimer);
+  presenceExpiryTimer = null;
+}
+function expireConnectionPresence(): void {
+  if (remainingPresenceLease(connectionsPresenceLease, presenceClock()) > 0
+      && document.visibilityState === 'visible') return;
+  clearPresenceLease();
+  if (state.conversations.some(row => row.peerOnline != null)) {
+    state.conversations = invalidateConversationPresence(state.conversations, () => true);
+  }
+}
+function schedulePresenceExpiry(): void {
+  if (presenceExpiryTimer !== null) globalThis.clearTimeout(presenceExpiryTimer);
+  const remaining = remainingPresenceLease(connectionsPresenceLease, presenceClock());
+  presenceExpiryTimer = remaining > 0 ? globalThis.setTimeout(() => {
+    presenceExpiryTimer = null;
+    expireConnectionPresence();
+    if (connectionsPresenceLease) schedulePresenceExpiry();
+    else if (state.tab === 'connections') render();
+  }, Math.ceil(remaining)) : null;
+}
 
 const appRoot = document.querySelector<HTMLDivElement>('#app');
 if (!appRoot) throw new Error('Missing #app root');
@@ -256,8 +289,15 @@ async function logout(): Promise<void> {
   notice('Signed out. Demo mode active.');
 }
 function clearLocalSessionState(): void {
+  discoveryGeneration += 1;
   discoveryController?.abort();
+  discoveryController = null;
   if (connectionsRefreshTimer !== null) window.clearTimeout(connectionsRefreshTimer);
+  connectionsRefreshTimer = null;
+  connectionsGate.invalidate();
+  connectionsController?.abort();
+  connectionsController = null;
+  clearPresenceLease();
   realtime.disconnect();
   accessToken = null;
   state.user = null;
@@ -295,6 +335,8 @@ async function connectRealtime(): Promise<void> {
       onConnectionChange: (connected) => {
         state.realtimeConnected = connected;
         state.conversationJoined = false;
+        clearConnectionPresence();
+        if (connected) scheduleConnectionsRefresh();
         if (connected && state.activeConversationId) void joinActiveConversation();
         if (state.tab === 'connections') render();
       },
@@ -302,6 +344,10 @@ async function connectRealtime(): Promise<void> {
       onFriendRequest: () => scheduleConnectionsRefresh(),
       onFriendAccepted: () => scheduleConnectionsRefresh(),
       onFriendPresence: handleFriendPresence,
+      onFriendPresenceInvalidated: () => {
+        clearConnectionPresence();
+        if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();
+      },
       onWaveReceived: () => scheduleConnectionsRefresh(),
       onWaveMutual: () => scheduleConnectionsRefresh(),
       onConversationOpened: () => scheduleConnectionsRefresh(),
@@ -317,12 +363,23 @@ async function connectRealtime(): Promise<void> {
   }
 }
 async function loadDiscovery(): Promise<void> {
+  const generation = ++discoveryGeneration;
+  discoveryController?.abort();
+  discoveryController = null;
+  const viewerId = state.user?.id;
+  const getQueryKey = () => JSON.stringify([
+    state.mapViewport,
+    state.mapCamera.zoom,
+    [...state.kinds].sort((a, b) => a.localeCompare(b)),
+  ]);
+  const queryKey = getQueryKey();
+  const isCurrent = () => generation === discoveryGeneration && state.user?.id === viewerId && Boolean(token())
+    && queryKey === getQueryKey();
   if (!token()) {
     state.points = demoPoints;
     return;
   }
 
-  discoveryController?.abort();
   const controller = new AbortController();
   discoveryController = controller;
 
@@ -337,11 +394,11 @@ async function loadDiscovery(): Promise<void> {
         rankBy: 'relevance',
       }),
     });
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted || !isCurrent()) return;
     state.points = data.points;
     render();
   } catch (error: unknown) {
-    if (isAbortError(error)) return;
+    if (isAbortError(error) || controller.signal.aborted || !isCurrent()) return;
     state.points = demoPoints;
     notice('Live discovery unavailable; demo results shown.');
   } finally {
@@ -361,7 +418,31 @@ async function loadFeed(): Promise<void> {
   }
   render();
 }
+function applyConnectionsSnapshot(inbox: InboxResponse, conversations: ConversationSummary[], started: PresenceClock): void {
+  state.inbox = inbox.items;
+  clearPresenceLease();
+  const presenceValid = document.visibilityState === 'visible' && remainingPresenceLease(started, presenceClock()) > 0;
+  state.conversations = presenceValid ? conversations : invalidateConversationPresence(conversations, () => true);
+  if (presenceValid) {
+    connectionsPresenceLease = started;
+    schedulePresenceExpiry();
+  }
+  if (
+    state.activeConversationId &&
+    !conversations.some((conversation) => conversation.id === state.activeConversationId)
+  ) {
+    state.activeConversationId = null;
+    state.messages = [];
+    state.conversationJoined = false;
+  }
+}
 async function loadConnections(): Promise<void> {
+  const request = connectionsGate.begin();
+  connectionsController?.abort();
+  connectionsController = null;
+  const started = presenceClock();
+  const viewerId = state.user?.id;
+  const isCurrent = () => connectionsGate.isCurrent(request) && state.user?.id === viewerId && Boolean(token());
   if (!token()) {
     state.inbox = [];
     state.conversations = [];
@@ -369,28 +450,25 @@ async function loadConnections(): Promise<void> {
     return;
   }
 
+  const controller = new AbortController();
+  connectionsController = controller;
   state.connectionsLoading = true;
   if (state.tab === 'connections') render();
   try {
     const [inbox, conversations] = await Promise.all([
-      api<InboxResponse>('/interactions/inbox?limit=24'),
-      api<ConversationSummary[]>('/conversations'),
+      api<InboxResponse>('/interactions/inbox?limit=24', { signal: controller.signal }),
+      api<ConversationSummary[]>('/conversations', { signal: controller.signal }),
     ]);
-    state.inbox = inbox.items;
-    state.conversations = conversations;
-    if (
-      state.activeConversationId &&
-      !conversations.some((conversation) => conversation.id === state.activeConversationId)
-    ) {
-      state.activeConversationId = null;
-      state.messages = [];
-      state.conversationJoined = false;
-    }
+    if (!isCurrent()) return;
+    applyConnectionsSnapshot(inbox, conversations, started);
   } catch (error: unknown) {
-    notice(error instanceof Error ? `Connections unavailable: ${error.message}` : 'Connections unavailable.');
+    if (isCurrent()) notice(error instanceof Error ? `Connections unavailable: ${error.message}` : 'Connections unavailable.');
   } finally {
-    state.connectionsLoading = false;
-    if (state.tab === 'connections') render();
+    if (connectionsController === controller) connectionsController = null;
+    if (isCurrent()) {
+      state.connectionsLoading = false;
+      if (state.tab === 'connections') render();
+    }
   }
 }
 function scheduleConnectionsRefresh(): void {
@@ -458,13 +536,37 @@ function appendMessage(event: ChatMessageEvent): void {
   if (state.messages.some((message) => message.id === event.id)) return;
   state.messages = [...state.messages, event].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
-function handleFriendPresence(event: FriendPresenceEvent): void {
-  state.conversations = state.conversations.map((conversation) => {
-    const peerId = peerForConversation(conversation)?.id;
-    return peerId === event.userId ? { ...conversation, peerOnline: event.online } : conversation;
-  });
+function clearConnectionPresence(userId?: string): void {
+  connectionsGate.invalidate();
+  connectionsController?.abort();
+  connectionsController = null;
+  if (userId === undefined) clearPresenceLease();
+  state.connectionsLoading = false;
+  state.conversations = invalidateConversationPresence(state.conversations, conversation =>
+    userId === undefined || peerForConversation(conversation)?.id === userId,
+  );
   if (state.tab === 'connections') render();
 }
+function handleFriendPresence(event: FriendPresenceEvent): void {
+  // A legacy WS boolean is a hint, not authorization to reveal the peer's status.
+  clearConnectionPresence(event.userId);
+  scheduleConnectionsRefresh();
+}
+
+function revalidateConnectionsOnResume(): void {
+  if (connectionsRefreshTimer !== null) globalThis.clearTimeout(connectionsRefreshTimer);
+  connectionsRefreshTimer = null;
+  clearConnectionPresence();
+  if (document.visibilityState === 'visible' && state.tab === 'connections' && token()) {
+    void loadConnections();
+  }
+}
+document.addEventListener('visibilitychange', revalidateConnectionsOnResume);
+window.addEventListener('pageshow', revalidateConnectionsOnResume);
+globalThis.setInterval(() => {
+  clearConnectionPresence();
+  if (document.visibilityState === 'visible' && state.tab === 'connections') scheduleConnectionsRefresh();
+}, 30_000);
 function onMapViewportSettled(camera: MapCamera, viewport: MapViewport): void {
   state.mapCamera = camera;
   state.mapViewport = viewport;
@@ -515,6 +617,7 @@ function switchTab(tab: Tab): void {
   if (tab === 'opportunities') state.kinds = new Set<EntityKind>(['listing']);
   render();
   if (changing && isSpatialTab(tab) && token()) void loadDiscovery();
+  if (changing && tab === 'connections' && token()) void loadConnections();
 }
 function nav(tab: Tab, icon: string, tone: 'discovery' | 'action'): string {
   const label = tab[0]?.toUpperCase() + tab.slice(1);
@@ -774,6 +877,7 @@ function bind(): void {
   if (messageList) messageList.scrollTop = messageList.scrollHeight;
 }
 function render(): void {
+  expireConnectionPresence();
   const preservedMap = isSpatialTab(state.tab)
     ? root.querySelector<HTMLElement>('#nexa-map')
     : null;

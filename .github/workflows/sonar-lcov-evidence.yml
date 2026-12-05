@@ -1,0 +1,54 @@
+name: Sonar LCOV evidence
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'apps/backend/src/**'
+      - 'apps/mobile/src/**'
+      - 'packages/shared/src/**'
+      - 'scripts/ci/normalize-lcov*'
+      - '.github/workflows/sonar-lcov-evidence.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'apps/backend/src/**'
+      - 'apps/mobile/src/**'
+      - 'packages/shared/src/**'
+      - 'scripts/ci/normalize-lcov*'
+      - '.github/workflows/sonar-lcov-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [backend, mobile]
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - run: node --test scripts/ci/normalize-lcov.test.mjs
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @g88/shared build
+      - name: Generate Jest LCOV (no remote database or provider credentials)
+        run: pnpm --filter @g88/${{ matrix.component }} exec jest --ci --runInBand --coverage --coverageReporters=lcov --coverageReporters=text-summary --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/*.{spec,test}.{ts,tsx}' --collectCoverageFrom='!src/**/*.d.ts'
+      - name: Validate repository-relative LCOV mapping
+        run: |
+          node scripts/ci/normalize-lcov.mjs apps/${{ matrix.component }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sonar-lcov-${{ matrix.component }}
+          path: coverage-evidence/${{ matrix.component }}.lcov
+          if-no-files-found: error
+          retention-days: 7
