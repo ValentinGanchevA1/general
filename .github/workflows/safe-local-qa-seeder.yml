@@ -1,0 +1,50 @@
+name: Safe Local QA Seeder PostGIS
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'apps/backend/scripts/seed*'
+      - 'apps/backend/scripts/migrate.js'
+      - 'apps/backend/migrations/**'
+      - 'apps/backend/package.json'
+      - '.github/workflows/safe-local-qa-seeder.yml'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  seed-integration:
+    name: disposable PostGIS seed and rollback
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: g88_qa_seed
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: g88_qa_seed
+        ports: ['127.0.0.1:5433:5432']
+        options: >-
+          --health-cmd "pg_isready -U g88_qa_seed -d g88_qa_seed"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    env:
+      NEXUS_LOCAL_SEED_CI_DISPOSABLE: 'true'
+      NEXUS_LOCAL_SEED_DATABASE_URL: postgresql://g88_qa_seed:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5433/g88_qa_seed
+      NEXUS_LOCAL_SEED_PASSWORD: fixture-${{ github.run_id }}-${{ github.run_attempt }}-local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Apply migrations and verify seed behavior on fresh local PostGIS
+        run: node --test apps/backend/scripts/seed.pg.test.cjs
