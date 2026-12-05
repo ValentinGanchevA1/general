@@ -10,7 +10,7 @@ IMMUTABLE
 PARALLEL SAFE
 SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp
-AS $
+AS $$
   SELECT pg_catalog.regexp_replace(
            pg_catalog.regexp_replace(
              pg_catalog.regexp_replace(
@@ -25,7 +25,7 @@ $$;
 -- Source: 0052_event_reviews.sql (unchanged)
 CREATE OR REPLACE FUNCTION public.enforce_event_review_update() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp
-AS $
+AS $$
 BEGIN
   IF TG_OP = 'UPDATE' AND (NEW.id <> OLD.id OR NEW.created_at <> OLD.created_at OR NEW.editable_until <> OLD.editable_until OR
      NEW.event_id <> OLD.event_id OR NEW.user_id <> OLD.user_id) THEN
@@ -47,7 +47,7 @@ RETURNS trigger
 LANGUAGE plpgsql
 SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp
-AS $
+AS $$
 BEGIN
   IF NEW.status <> 'going' THEN
     NEW.pulse_shared_at := NULL;
@@ -62,7 +62,7 @@ RETURNS trigger
 LANGUAGE plpgsql
 SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp
-AS $
+AS $$
 BEGIN
   INSERT INTO public.analytics_external_deletion_requests (provider, kind, subject_hash)
   VALUES ('posthog', 'subject', OLD.subject_hash)
@@ -77,7 +77,7 @@ RETURNS trigger
 LANGUAGE plpgsql
 SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp
-AS $
+AS $$
 BEGIN
   IF NEW.kind <> 'dm' THEN
     RETURN NEW;
