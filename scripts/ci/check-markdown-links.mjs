@@ -7,19 +7,30 @@ import { pathToFileURL } from 'node:url';
 // ATX and Setext headings, explicit HTML id/name anchors, outside code fences.
 // This is a conservative subset, not a CommonMark/GFM parser. CLI reads the Git
 // index (staged content), never filesystem symlink targets.
+function fenceMarker(line) {
+  let start = 0;
+  while (start < 3 && line[start] === ' ') start++;
+  const char = line[start];
+  if (char !== String.fromCharCode(96) && char !== '~') return null;
+  let end = start;
+  while (line[end] === char) end++;
+  if (end - start < 3) return null;
+  return { marker: line.slice(start, end), rest: line.slice(end) };
+}
+
 export function visibleLines(source) {
   const lines = source.split(/\r?\n/u);
   let fence = null;
   let comment = false;
   return lines.map((line) => {
-    const marker = line.match(/^ {0,3}(\x60{3,}|~{3,})(.*)$/u);
+    const marker = fenceMarker(line);
     if (fence) {
-      if (marker && marker[1][0] === fence[0] &&
-          marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      if (marker && marker.marker[0] === fence[0] &&
+          marker.marker.length >= fence.length && !marker.rest.trim()) fence = null;
       return '';
     }
     if (!comment && marker) {
-      fence = marker[1];
+      fence = marker.marker;
       return '';
     }
     let rest = line;
@@ -42,33 +53,209 @@ export function visibleLines(source) {
   });
 }
 
-// Heading IDs are plain text identifiers, never HTML. Tokenize the supported
-// inline tag subset and project the remaining text onto the slug alphabet.
-// In particular, do not use a tag-stripping substitution as an HTML sanitizer.
+// Scan inline code spans by matching entire delimiter runs. Each delimiter
+// run is visited a bounded number of times, including unmatched runs.
+function codeSpans(line) {
+  const ticks = String.fromCharCode(96);
+  const runs = [];
+  for (let i = 0; i < line.length;) {
+    if (line[i] !== ticks) { i++; continue; }
+    const start = i;
+    while (line[i] === ticks) i++;
+    runs.push({ start, end: i, length: i - start });
+  }
+  const next = new Map();
+  const closers = new Map();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i];
+    closers.set(i, next.get(run.length));
+    next.set(run.length, i);
+  }
+  const spans = [];
+  for (let i = 0; i < runs.length; i++) {
+    const close = closers.get(i);
+    if (close === undefined) continue;
+    spans.push({ start: runs[i].start, end: runs[close].end, value: line.slice(runs[i].end, runs[close].start) });
+    i = close;
+  }
+  return spans;
+}
+
+function inlineText(line, heading) {
+  const parts = [];
+  let cursor = 0;
+  let inLabel = false;
+  for (const span of codeSpans(line)) {
+    const before = line.slice(cursor, span.start);
+    parts.push(before);
+    for (const char of before) {
+      if (char === '[') inLabel = true;
+      if (char === ']') inLabel = false;
+    }
+    parts.push(heading || inLabel ? span.value : '');
+    cursor = span.end;
+  }
+  parts.push(line.slice(cursor));
+  return parts.join('');
+}
+
+function isSpace(char) {
+  return char !== undefined && /\s/u.test(char);
+}
+function skipSpace(line, start) {
+  let i = start;
+  while (isSpace(line[i])) i++;
+  return i;
+}
+
+// Small documented subset, not a CommonMark parser. Scan each label once;
+// a new opening bracket restarts the label rather than repeatedly rescanning
+// a malformed prefix. Angle destinations allow spaces, bare ones do not.
+function linkDestination(line, start, reference) {
+  let i = skipSpace(line, start);
+  let target;
+  if (line[i] === '<') {
+    const begin = ++i;
+    while (i < line.length && line[i] !== '>' && line[i] !== '<') i++;
+    if (line[i] !== '>' || i === begin) return { end: i, target: null };
+    target = line.slice(begin, i++);
+  } else {
+    const begin = i;
+    while (i < line.length && !isSpace(line[i]) && line[i] !== ')' && line[i] !== '[') i++;
+    if (i === begin) return { end: i, target: null };
+    target = line.slice(begin, i);
+  }
+  if (reference) return { end: i, target };
+  const after = i;
+  i = skipSpace(line, i);
+  if (i > after && (line[i] === '"' || line[i] === "'")) {
+    const quote = line[i++];
+    while (i < line.length && line[i] !== quote && line[i] !== '[') i++;
+    if (line[i] !== quote) return { end: i, target: null };
+    i = skipSpace(line, i + 1);
+  }
+  return { end: line[i] === ')' ? i + 1 : i, target: line[i] === ')' ? target : null };
+}
+
+function scanLinks(line) {
+  const matches = [];
+  let start = -1;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '[') { start = i; continue; }
+    if (line[i] !== ']' || start < 0) continue;
+    const labelStart = start;
+    start = -1;
+    const inline = line[i + 1] === '(';
+    const reference = line[i + 1] === ':' && labelStart <= 3 &&
+      line.slice(0, labelStart).trim() === '' && i > labelStart + 1;
+    if (!inline && !reference) continue;
+    const label = line.slice(labelStart + 1, i);
+    const parsed = linkDestination(line, i + 2, reference);
+    if (parsed.target !== null) {
+      matches.push({ start: inline && line[labelStart - 1] === '!' ? labelStart - 1 : labelStart,
+        end: parsed.end, label, target: parsed.target, reference });
+    }
+    // A malformed destination may stop at another label; process it next.
+    i = Math.max(i, parsed.end - 1);
+  }
+  return matches;
+}
+
+function headingLinkText(source) {
+  const parts = [];
+  let cursor = 0;
+  for (const link of scanLinks(source)) {
+    if (link.reference) continue;
+    parts.push(source.slice(cursor, link.start), link.label);
+    cursor = link.end;
+  }
+  parts.push(source.slice(cursor));
+  return parts.join('');
+}
+
+function tagTokens(line) {
+  const tokens = [];
+  let start = -1;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '<') start = i;
+    else if (line[i] === '>' && start >= 0) {
+      tokens.push({ start, end: i + 1, text: line.slice(start + 1, i) });
+      start = -1;
+    }
+  }
+  return tokens;
+}
+
+function explicitAnchorIds(line) {
+  const ids = [];
+  for (const { text } of tagTokens(line)) {
+    const nameEnd = text.search(/\s/u);
+    if (nameEnd < 0) continue;
+    const name = text.slice(0, nameEnd).toLowerCase();
+    if (name !== 'a' && !/^h[1-6]$/u.test(name)) continue;
+    // Attributes are parsed left to right; data-id is not an id attribute.
+    let i = nameEnd;
+    while (i < text.length) {
+      i = skipSpace(text, i);
+      const begin = i;
+      while (i < text.length && !isSpace(text[i]) && text[i] !== '=') i++;
+      const key = text.slice(begin, i).toLowerCase();
+      i = skipSpace(text, i);
+      if (text[i] !== '=') { if (i === begin) i++; continue; }
+      i = skipSpace(text, i + 1);
+      const quote = text[i];
+      if (quote !== '"' && quote !== "'") {
+        while (i < text.length && !isSpace(text[i])) i++;
+        continue;
+      }
+      const valueStart = ++i;
+      while (i < text.length && text[i] !== quote) i++;
+      if (i < text.length && (key === 'id' || key === 'name') && i > valueStart) ids.push(text.slice(valueStart, i));
+      i++;
+    }
+  }
+  return ids;
+}
+
+function atxHeading(line) {
+  let start = 0;
+  while (start < 3 && line[start] === ' ') start++;
+  let end = start;
+  while (line[end] === '#') end++;
+  if (end === start || end - start > 6 || !isSpace(line[end])) return null;
+  return line.slice(skipSpace(line, end)).trim() || null;
+}
+
+// Plain identifiers, never HTML. Project text to a restricted alphabet.
 export function headingSlug(source) {
-  const label = source
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
-    .replace(/(\x60+)(.*?)\1/gu, '$2')
+  const label = inlineText(headingLinkText(source), true)
     .replace(/(^|[\s(])(_{1,2})([^_\n]+)\2(?=$|[\s).,!?:;])/gu, '$1$3');
-  const tokens = label.match(/<[^<>]*>|[^<>]+|[<>]/gu) ?? [];
-  const plain = tokens.filter((token) => !token.startsWith('<') || !token.endsWith('>')).join('');
-  return plain.toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '').replace(/\s/gu, '-');
+  const parts = [];
+  let cursor = 0;
+  for (const token of tagTokens(label)) {
+    parts.push(label.slice(cursor, token.start));
+    cursor = token.end;
+  }
+  parts.push(label.slice(cursor));
+  return parts.join('').toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '').replace(/\s/gu, '-');
 }
 
 export function headingIds(lines) {
   const ids = new Set();
   const generated = new Set();
+  const suffixes = new Map();
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    for (const match of line.matchAll(/<(?:a|h[1-6])\b[^>]*\b(?:id|name)=["']([^"']+)["']/giu)) ids.add(match[1]);
-    const atx = line.match(/^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/u);
+    for (const id of explicitAnchorIds(line)) ids.add(id);
+    const atx = atxHeading(line);
     const setext = i > 0 && /^ {0,3}(?:=+|-+)\s*$/u.test(line) &&
       lines[i - 1].trim() && !/^\s*(?:#|[-*+] |\||>)/u.test(lines[i - 1]);
     if (!atx && !setext) continue;
-    const label = headingSlug(atx ? atx[1] : lines[i - 1].trim());
+    const label = headingSlug(atx ?? lines[i - 1].trim());
     let id = label;
-    let suffix = 0;
+    let suffix = suffixes.get(label) ?? 0;
     while (generated.has(id)) id = label + '-' + ++suffix;
+    suffixes.set(label, suffix);
     generated.add(id);
     ids.add(id);
   }
@@ -78,13 +265,15 @@ export function headingIds(lines) {
 export function destinations(lines) {
   const result = [];
   for (const [index, raw] of lines.entries()) {
-    // Preserve inline code in link labels but ignore stand-alone code examples.
-    const line = raw.replace(/(\x60+)(.*?)\1/gu, (all, _tick, value, offset) =>
-      raw.slice(0, offset).lastIndexOf('[') > raw.slice(0, offset).lastIndexOf(']') ? value : '');
-    const pattern = /!?\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+["'][^"']*["'])?\s*\)|^ {0,3}\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))/gu;
-    for (const m of line.matchAll(pattern)) result.push({ line: index + 1, target: m[1] ?? m[2] ?? m[3] ?? m[4] });
+    for (const match of scanLinks(inlineText(raw, false))) result.push({ line: index + 1, target: match.target });
   }
   return result;
+}
+
+function compareText(left, right) {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
 }
 
 export function checkLinks(files, documents) {
@@ -122,7 +311,7 @@ export function checkLinks(files, documents) {
       }
     }
   }
-  return { documents: documents.size, checked, anchors, external: [...external].sort(), errors };
+  return { documents: documents.size, checked, anchors, external: [...external].sort(compareText), errors };
 }
 
 export function readIndexEntries(index) {

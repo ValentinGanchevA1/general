@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkLinks, headingIds, headingSlug, visibleLines, readIndexEntries, readStagedDocuments } from './check-markdown-links.mjs';
+import { checkLinks, headingIds, headingSlug, visibleLines, destinations, readIndexEntries, readStagedDocuments } from './check-markdown-links.mjs';
 
 test('relative paths, encoded filenames, directory, duplicates and explicit anchors', () => {
   const docs = new Map([
@@ -86,4 +86,32 @@ test('malformed staged blob IDs never reach cat-file', () => {
     return '100644 --help 0\tREADME.md\0';
   }), /Unsupported/);
   assert.equal(calls, 1);
+});
+
+test('external inventory preserves explicit UTF-16 lexical ordering and deduplicates', () => {
+  const docs = new Map([['README.md', '[z](https://example.com/z)\n[A](https://example.com/A)\n[a](https://example.com/a)\n[z](https://example.com/z)']]);
+  assert.deepEqual(checkLinks(new Set(docs.keys()), docs).external,
+    ['https://example.com/A', 'https://example.com/a', 'https://example.com/z']);
+});
+test('long malformed lines terminate without hiding subsequent valid links', { timeout: 5000 }, () => {
+  const lines = visibleLines('['.repeat(100_000) + '\n' + '<'.repeat(100_000) + '\n# ' + ' '.repeat(100_000) + 'Title\n[ok](README.md#title)');
+  assert.ok(headingIds(lines).has('title'));
+  assert.deepEqual(destinations(lines), [{ line: 4, target: 'README.md#title' }]);
+  assert.equal(headingSlug('['.repeat(100_000)), '');
+});
+test('reference and inline destinations, quoted titles and code examples', () => {
+  const ticks = String.fromCharCode(96);
+  const lines = ['[ref]: <docs/A B.md>', '[a](docs/A.md "title") [b](#here)', ticks + '[bad](absent)' + ticks, '[' + ticks + 'label' + ticks + '](README.md)'];
+  assert.deepEqual(destinations(lines).map(x => x.target), ['docs/A B.md', 'docs/A.md', '#here', 'README.md']);
+});
+test('explicit anchors require the actual attribute name', () => {
+  const ids = headingIds(visibleLines('<a data-id="not-an-anchor" id="real"></a>\n<h2 name="named">title</h2>'));
+  assert.ok(!ids.has('not-an-anchor'));
+  assert.ok(ids.has('real'));
+  assert.ok(ids.has('named'));
+});
+test('duplicate heading runs maintain unique anchors', () => {
+  const ids = headingIds(Array.from({ length: 10_000 }, () => '# Same'));
+  assert.equal(ids.size, 10_000);
+  assert.ok(ids.has('same-9999'));
 });
