@@ -587,6 +587,9 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       await writer.query("SET statement_timeout='10s'");
       await blocker.query("SET statement_timeout='10s'");
       const snapshot={password_hash:null,auth_version:departing.auth_version};
+      if(order==='wave-first'){
+        await db.query("UPDATE users SET display_name='QA Rollback Fault' WHERE id=$1",[departing.id]);
+      }
       const insert=()=>writer.query('INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)',[peer.id,third.id,dm!.id]);
       if(order==='wave-first'){
         await writer.startTransaction();
@@ -595,7 +598,13 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
         pending.push(deletion); void deletion.catch(()=>undefined);
         await waitBlocked(w!.pid,a!.pid);
         await writer.commitTransaction();
-        await deletion;
+        await expect(deletion).rejects.toThrow('QA injected deletion failure');
+        expect(await db.query('SELECT id FROM users WHERE id=$1',[departing.id])).toEqual([{id:departing.id}]);
+        expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
+        expect(await db.query('SELECT conversation_id FROM waves WHERE conversation_id=$1',[dm!.id])).toEqual([{conversation_id:dm!.id}]);
+        expect(await observer.query('SELECT user_id FROM public.account_cleanup_outbox WHERE user_id=$1',[departing.id])).toEqual([]);
+        await db.query("UPDATE users SET display_name='QA Email Fixture' WHERE id=$1",[departing.id]);
+        await deleteAccountTransaction(worker,departing.id,snapshot);
       } else {
         const [wave]=await db.query<Array<{id:string}>>('INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3) RETURNING id',[peer.id,third.id,dm!.id]);
         await blocker.startTransaction();
