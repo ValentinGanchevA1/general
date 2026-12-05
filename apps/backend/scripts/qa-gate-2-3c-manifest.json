@@ -294,6 +294,10 @@
     {
       "filename": "0079_user_ugc_terms_acceptances.sql",
       "gitBlob": "1145b9490b1bfa7b6f80d64996ca977c57f16601"
+    },
+    {
+      "filename": "0080_function_search_path_hardening.sql",
+      "gitBlob": "6178ccf19d13de02a550f73569f47afbd1b43115"
     }
   ],
   "relations": [

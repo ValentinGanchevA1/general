@@ -26,7 +26,7 @@ function verifyMigrationBytes() {
   assert.equal(review.status, 'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION');
   const dir = join(__dirname, '..', 'migrations');
   const names = readdirSync(dir).filter((name) => name.endsWith('.sql')).sort(compareAscii);
-  assert.equal(names.length, 73);
+  assert.equal(names.length, 74);
   assert.deepEqual(names, review.migrations.map((entry) => entry.filename).sort(compareAscii));
   // Pin exact worktree SQL bytes with the independently verified SHA-256
   // manifest. Git blob IDs remain historical metadata, not security hashes.
@@ -40,6 +40,8 @@ function verifyMigrationBytes() {
   assert.equal(digest, 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1', 'Migration bytes differ from reviewed manifest');
   assert.equal(createHash('sha256').update(entries.slice(0,72).join('')).digest('hex'), '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a', 'Full C2 migration manifest mismatch');
   assert.equal(entries[72], 'ce208f190495900173af036da760c239bf93191b1490563ea63f9d9840e95ddd  0079_user_ugc_terms_acceptances.sql\n', '0079 Terms migration bytes mismatch');
+  assert.equal(createHash('sha256').update(entries.slice(0,73).join('')).digest('hex'), 'b4bb70e68b1267efa3b3b91f44b152e94767dbed75cc45ed85cfe5f57720f626', 'Reviewed 73-file prefix mismatch');
+  assert.equal(entries[73], '0b32f1cb0175ae28f2ea845427440a52d5f58267287000e091fbcd22624d751d  0080_function_search_path_hardening.sql\n', 'INF-08 migration bytes mismatch');
   assert.equal(review.relations.length, 63);
   assert.equal(new Set(review.relations.map((r) => r.relation)).size, 63);
 }
@@ -283,7 +285,7 @@ async function exerciseDeletion(admin,owner,runtime,connect) {
 }
 
 
-// INF-08: apply reviewed forward candidate only in the existing disposable harness.
+// INF-08: verify the tracked forward migration; never reapply the archived patch here.
 async function verifyInf08Functions(admin, owner, runtime) {
   assert.equal(process.env.GITHUB_ACTIONS, 'true');
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL, '1');
@@ -320,18 +322,11 @@ async function verifyInf08Functions(admin, owner, runtime) {
     return { routines,triggers };
   }
   const before=await snapshot();
-  assert.ok(before.routines.every(r=>r.config===null));
-  const patch=readFileSync(join(__dirname,'inf-08-function-hardening.sql'),'utf8');
-  assert.equal((patch.match(/\$\$/g)||[]).length,10);
-  const expected=before.routines.map(r=>({...r,config:['search_path=pg_catalog, pg_temp']}));
-  await transaction(owner,async()=>{
-    await owner.query("SET LOCAL lock_timeout='5s'");
-    await owner.query("SET LOCAL statement_timeout='30s'");
-    await owner.query(patch);
-    const after=await snapshot();
-    assert.deepEqual(after.routines,expected,'Function owner, ACL, OID, attributes or path changed unexpectedly');
-    assert.deepEqual(after.triggers,before.triggers,'Trigger binding changed');
-  },true);
+  assert.ok(before.routines.every(r=>JSON.stringify(r.config)===JSON.stringify(['search_path=pg_catalog, pg_temp'])));
+  const patch=readFileSync(join(__dirname,'..','migrations','0080_function_search_path_hardening.sql'),'utf8');
+  assert.equal(createHash('sha256').update(patch).digest('hex'),'0b32f1cb0175ae28f2ea845427440a52d5f58267287000e091fbcd22624d751d');
+  const {rows:[tracked]}=await owner.query("SELECT count(*)::int AS n FROM public.schema_migrations WHERE filename=$1",['0080_function_search_path_hardening.sql']);
+  assert.equal(tracked.n,1);
   // A restricted ordinary caller does not need public or extensions on its
   // search_path when invoking the explicitly qualified slugify function.
   await transaction(runtime,async()=>{
@@ -340,11 +335,11 @@ async function verifyInf08Functions(admin, owner, runtime) {
     assert.deepEqual(slug,{slug:'qa-test',empty:''});
   });
   const final=await snapshot();
-  assert.deepEqual(final.routines,expected);
+  assert.deepEqual(final.routines,before.routines);
   assert.deepEqual(final.triggers,before.triggers);
   return {
-    gate:'INF-08',migrationCount:73,functionsPinned:5,triggerBindingsPreserved:4,
-    ownerAclOidAttributesPreserved:true,securityInvokerPreserved:true,apiExecuteDenied:true,
+    gate:'INF-08',migrationCount:74,functionsPinned:5,triggerBindingsVerified:4,
+    migrationTracked:true,ownerAclAttributesVerified:true,securityInvokerPreserved:true,apiExecuteDenied:true,
     slugifyRestrictedCallerPathVerified:true,patchSha256:createHash('sha256').update(patch).digest('hex'),
     disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'
   };
@@ -434,7 +429,7 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   assert.ok(worlds.WORLD_IDS.filter(x=>x!=='nexus').every(x=>worlds.WORLD_DEFINITIONS[x].status==='preview'));
   assert.ok(worlds.WORLD_IDS.every(x=>!worlds.isWorldEnabled(x,{manyWorldsEnabled:false,enabledWorlds:[x]})));
   process.stdout.write(JSON.stringify({
-    gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:73,
+    gate:'2.3C',reviewSource:review.sourceCommit, migrationFilesByteMatched:74,
     relationAclChecks:63,columnPrivilegeChecks:columns, applicationTriggers:4,
     sequenceUsageVerified:true, providerExtensionSchemasVerified:true, providerRoutineAclChecks:5, apiSequenceAccessDenied:true, domainFixtureCoverage:domainChecks, negativeSqlChecks:deniedStatements.length, termsNegativeSqlChecks:3,
     analyticsQueueCascade:true, accountDeletionWaveFkBlockerReproduced:true,

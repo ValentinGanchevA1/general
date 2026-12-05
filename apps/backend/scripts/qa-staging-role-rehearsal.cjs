@@ -196,7 +196,7 @@ async function verifyInf09aAclRoundTrip(owner, runtime) {
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL, '1');
   const policy = require('./qa-gate-2-3c-manifest.json');
   assert.equal(policy.status, 'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION');
-  assert.equal(policy.migrations.length, 73);
+  assert.equal(policy.migrations.length, 74);
   await verifyLogin(owner, 'nexus_staging_migrator');
   await verifyLogin(runtime, 'nexus_staging_runtime');
   const targets = ['refresh_tokens', 'user_id_verifications', 'users'];
@@ -378,7 +378,7 @@ async function verifyInf09aAclRoundTrip(owner, runtime) {
   assert.deepEqual(await snapshot(), b);
   process.stdout.write(JSON.stringify({
     gate: 'INF-09A.5',
-    migrationCount: 73,
+    migrationCount: 74,
     source: 'managed ACL baseline simulation on actual migrated disposable schema',
     effectiveRuntimeColumnGrants: [234,154,234,154],
     runtimeTableGrantCounts: [9,0,9,0],

@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
 const { test } = require('node:test');
 const { baselineFromManifest, pgpassField, inspectSnapshot } = require('./staging-logical-archive.cjs');
 
@@ -65,10 +66,14 @@ const termsHash = 'ce208f190495900173af036da760c239bf93191b1490563ea63f9d9840e95
 test('accepts only the pinned archive baseline and rejects modified hashes or a newer manifest', { skip: !manifestFile }, () => {
   const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
   let historicalFixture = manifest;
-  if (manifest.files.length === 73) {
+  if (manifest.files.length === 74) {
     // The disposable rehearsal now includes Terms. This is not authorization
     // to capture a remote archive with a different migration manifest.
-    assert.equal(manifest.manifestSha256, termsDigest);
+    const digest = files => createHash('sha256').update(files.map(f=>f.sha256+'  '+f.filename+'\n').join('')).digest('hex');
+    assert.equal(digest(manifest.files.slice(0,73)),termsDigest);
+    assert.equal(manifest.manifestSha256,digest(manifest.files));
+    assert.equal(manifest.files[73].filename,'0080_function_search_path_hardening.sql');
+    assert.equal(manifest.files[73].sha256,'0b32f1cb0175ae28f2ea845427440a52d5f58267287000e091fbcd22624d751d');
     const terms = manifest.files[72];
     assert.equal(terms.filename, '0079_user_ugc_terms_acceptances.sql');
     assert.equal(terms.sha256, termsHash);

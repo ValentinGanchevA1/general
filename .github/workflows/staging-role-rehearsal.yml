@@ -18,6 +18,7 @@ on:
       - 'web/e2e/chrome-cdp.mjs'
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
       - 'apps/backend/scripts/qa-gate-2-3c-runtime.cjs'
+      - 'apps/backend/scripts/qa-gate-2-3c-manifest.json'
       - 'apps/backend/scripts/inf-08-function-hardening.sql'
       - 'apps/backend/scripts/qa-staging-outbox-upgrade.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
@@ -124,13 +125,15 @@ jobs:
               entries.append({'filename':name.decode(),'gitBlob':blob,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()})
           entries.sort(key=lambda item:item['filename'])
           digest = hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries).encode()).hexdigest()
-          assert len(entries) == 73 and manifest['files'] == entries
+          assert len(entries) == 74 and manifest['files'] == entries
           assert entries[71]['filename'] == '0077_account_cleanup_outbox.sql'
           assert entries[71]['gitBlob'] == 'a9163f2746ada5664663c5a6939e4d1efd53031f'
           assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:71]).encode()).hexdigest() == 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1'
           assert manifest['commit'] == git('rev-parse','HEAD').decode().strip()
           assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:72]).encode()).hexdigest() == '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a'
           assert entries[72]['filename'] == '0079_user_ugc_terms_acceptances.sql' and entries[72]['gitBlob'] == '1145b9490b1bfa7b6f80d64996ca977c57f16601' and entries[72]['sha256'] == 'ce208f190495900173af036da760c239bf93191b1490563ea63f9d9840e95ddd'
+          assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:73]).encode()).hexdigest() == 'b4bb70e68b1267efa3b3b91f44b152e94767dbed75cc45ed85cfe5f57720f626'
+          assert entries[73]['filename'] == '0080_function_search_path_hardening.sql' and entries[73]['gitBlob'] == '6178ccf19d13de02a550f73569f47afbd1b43115' and entries[73]['sha256'] == '0b32f1cb0175ae28f2ea845427440a52d5f58267287000e091fbcd22624d751d'
           assert manifest['manifestSha256'] == digest
           print(json.dumps({'independentManifestVerified':True,'commit':manifest['commit'],'migrationCount':len(entries),'manifestSha256':digest}))
           PY
@@ -167,6 +170,36 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
         run: node apps/admin/e2e/verification-socket.e2e.mjs
+
+  clean-bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgis/postgis:17-3.7
+        env:
+          POSTGRES_USER: nexa_qa
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: nexa_qa_bootstrap
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nexa_qa -d nexa_qa_bootstrap"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    env:
+      DATABASE_URL: postgresql://nexa_qa:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_qa_bootstrap
+      NEXUS_INF10_CLEAN_BOOTSTRAP: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify clean PostgreSQL 17 bootstrap and idempotent rerun
+        run: node apps/backend/scripts/qa-empty-db-bootstrap.cjs
 
   security-coverage:
     runs-on: ubuntu-24.04
