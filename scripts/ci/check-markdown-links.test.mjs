@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkLinks, headingIds, visibleLines, readIndexEntries } from './check-markdown-links.mjs';
+import { checkLinks, headingIds, headingSlug, visibleLines, readIndexEntries, readStagedDocuments } from './check-markdown-links.mjs';
 
 test('relative paths, encoded filenames, directory, duplicates and explicit anchors', () => {
   const docs = new Map([
@@ -47,4 +47,43 @@ test('index reader rejects Markdown symlinks and conflicted entries', () => {
     '120000 ' + sha + ' 0\tlink.txt\0')], [['README.md', sha]]);
   assert.throws(() => readIndexEntries('120000 ' + sha + ' 0\tunsafe.md\0'), /Non-regular Markdown/);
   assert.throws(() => readIndexEntries('100644 ' + sha + ' 2\tREADME.md\0'), /unmerged/);
+});
+
+test('heading projection never emits markup, including nested tag fragments', () => {
+  assert.equal(headingSlug('Hello <em>world</em>'), 'hello-world');
+  assert.equal(headingSlug('literal_name'), 'literal_name');
+  for (const value of ['<scr<script>ipt>', '<img src=x onerror=alert(1)>', '<><script>text</script>', 'x &lt;tag&gt;']) {
+    assert.match(headingSlug(value), /^[\p{L}\p{N}\p{M}_-]*$/u);
+  }
+  assert.equal(headingSlug('**Hello**'), 'hello');
+});
+test('staged reader uses an absolute Git binary and a fixed environment for both commands', () => {
+  const sha = 'a'.repeat(40);
+  const calls = [];
+  const execute = (file, args, options) => {
+    calls.push({ file, args, options });
+    return calls.length === 1 ? '100644 ' + sha + ' 0\tREADME.md\0' : '# Intro';
+  };
+  const result = readStagedDocuments(execute);
+  assert.equal(result.documents.get('README.md'), '# Intro');
+  assert.equal(calls.length, 2);
+  for (const { file, options } of calls) {
+    assert.equal(file, '/usr/bin/git');
+    assert.deepEqual(options.env, {
+      PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_REPLACE_OBJECTS: '1',
+    });
+    assert.equal(options.timeout, 10000);
+    assert.ok(!options.shell);
+  }
+  assert.deepEqual(calls[0].args, ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', 'ls-files', '--stage', '-z']);
+  assert.deepEqual(calls[1].args.slice(-3), ['cat-file', 'blob', sha]);
+});
+test('malformed staged blob IDs never reach cat-file', () => {
+  let calls = 0;
+  assert.throws(() => readStagedDocuments(() => {
+    calls++;
+    return '100644 --help 0\tREADME.md\0';
+  }), /Unsupported/);
+  assert.equal(calls, 1);
 });

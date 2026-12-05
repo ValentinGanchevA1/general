@@ -42,6 +42,19 @@ export function visibleLines(source) {
   });
 }
 
+// Heading IDs are plain text identifiers, never HTML. Tokenize the supported
+// inline tag subset and project the remaining text onto the slug alphabet.
+// In particular, do not use a tag-stripping substitution as an HTML sanitizer.
+export function headingSlug(source) {
+  const label = source
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
+    .replace(/(\x60+)(.*?)\1/gu, '$2')
+    .replace(/(^|[\s(])(_{1,2})([^_\n]+)\2(?=$|[\s).,!?:;])/gu, '$1$3');
+  const tokens = label.match(/<[^<>]*>|[^<>]+|[<>]/gu) ?? [];
+  const plain = tokens.filter((token) => !token.startsWith('<') || !token.endsWith('>')).join('');
+  return plain.toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '').replace(/\s/gu, '-');
+}
+
 export function headingIds(lines) {
   const ids = new Set();
   const generated = new Set();
@@ -52,15 +65,7 @@ export function headingIds(lines) {
     const setext = i > 0 && /^ {0,3}(?:=+|-+)\s*$/u.test(line) &&
       lines[i - 1].trim() && !/^\s*(?:#|[-*+] |\||>)/u.test(lines[i - 1]);
     if (!atx && !setext) continue;
-    const label = (atx ? atx[1] : lines[i - 1].trim())
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
-      .replace(/<[^>]*>/gu, '')
-      .replace(/(\x60+)(.*?)\1/gu, '$2')
-      .replace(/(^|[\s(])(_{1,2})([^_\n]+)\2(?=$|[\s).,!?:;])/gu, '$1$3')
-      .replace(/[*]/gu, '')
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '')
-      .replace(/\s/gu, '-');
+    const label = headingSlug(atx ? atx[1] : lines[i - 1].trim());
     let id = label;
     let suffix = 0;
     while (generated.has(id)) id = label + '-' + ++suffix;
@@ -132,12 +137,35 @@ export function readIndexEntries(index) {
   return files;
 }
 
-export function main() {
-  const entries = readIndexEntries(execFileSync('git', ['ls-files', '--stage', '-z'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
+// Linux CI and WSL use the system Git installation, not an executable found
+// in the caller's PATH. Do not inherit Git configuration overrides or secrets.
+function runGit(args, maxBuffer, execute) {
+  return execute('/usr/bin/git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args], {
+    encoding: 'utf8',
+    maxBuffer,
+    timeout: 10000,
+    env: {
+      PATH: '/usr/bin:/bin',
+      LANG: 'C.UTF-8',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_NO_REPLACE_OBJECTS: '1',
+    },
+  });
+}
+
+export function readStagedDocuments(execute = execFileSync) {
+  const entries = readIndexEntries(runGit(['ls-files', '--stage', '-z'], 16 * 1024 * 1024, execute));
   const files = new Set(entries.keys());
   const documents = new Map([...entries].filter(([file]) => /\.md$/iu.test(file)).map(([file, sha]) => [
-    file, execFileSync('git', ['cat-file', 'blob', sha], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }),
+    file, runGit(['cat-file', 'blob', sha], 4 * 1024 * 1024, execute),
   ]));
+  return { files, documents };
+}
+
+export function main() {
+  if (process.platform !== 'linux') throw new Error('Run this checker on Linux or WSL with /usr/bin/git');
+  const { files, documents } = readStagedDocuments();
   const result = checkLinks(files, documents);
   for (const error of result.errors) console.error('Markdown link error: ' + JSON.stringify(error));
   console.log(JSON.stringify({ documents: result.documents, checked: result.checked, anchors: result.anchors, externalInventory: result.external.length, errors: result.errors.length }));
