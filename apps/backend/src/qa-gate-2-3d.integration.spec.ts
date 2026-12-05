@@ -86,6 +86,16 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     moderationDb = await new DataSource({ type: 'postgres', url: process.env.QA_MODERATION_DATABASE_URL }).initialize();
     expect(await moderationDb.query('SELECT current_user::text AS role, session_user::text AS login'))
       .toEqual([{ role: 'nexus_qa_moderation', login: 'nexus_qa_moderation' }]);
+    // Use real recovery crypto with disposable-only configuration. Only mail
+    // delivery is replaced; no provider credentials or network calls.
+    if (process.env.SENDGRID_API_KEY !== 'disposable-mail-transport-disabled'
+      || process.env.SENDGRID_FROM_EMAIL !== 'qa-recovery@example.invalid'
+      || !/^[0-9a-f]{64}$/.test(process.env.PASSWORD_RESET_SECRET ?? '')) {
+      throw new Error('Gate 2.3D requires isolated recovery fixture configuration');
+    }
+    const mailer = new PasswordResetMailer();
+    jest.spyOn(mailer, 'send').mockImplementation((email, code, purpose) =>
+      sendDeletionEmail(email, code, purpose ?? 'password-reset'));
     const moduleRef=await Test.createTestingModule({
       imports:[AppModule, { module: class QaModerationModule {}, global: true,
         providers: [{ provide: MODERATION_DATA_SOURCE, useValue: moderationDb }],
@@ -93,7 +103,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       }],
     })
       .overrideProvider(REDIS_CLIENT).useValue(redis)
-      .overrideProvider(PasswordResetMailer).useValue({assertConfigured:()=>undefined,digest:(value:string)=>createHmac('sha256','disposable-deletion-test-secret').update(value).digest('hex'),send:sendDeletionEmail})
+      .overrideProvider(PasswordResetMailer).useValue(mailer)
       .overrideProvider(S3Service).useValue({
         deleteUserObjects: mediaCleanup, mediaReadUrl: jest.fn(async (url: string) => url),
         verificationReadUrl: jest.fn(async (key: string) => 'https://verification.example.invalid/' + key),
