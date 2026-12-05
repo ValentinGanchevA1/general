@@ -1,0 +1,22 @@
+name: SONAR VII-D numeric API regression
+on:
+  pull_request:
+    paths:
+      - 'apps/mobile/src/screens/EventCreateScreen.tsx'
+      - 'apps/mobile/src/screens/ListingCreateScreen.tsx'
+      - 'apps/mobile/src/screens/ListingDetailScreen.tsx'
+      - 'scripts/ci/numeric-api-modernization.test.mjs'
+      - '.github/workflows/sonar-vii-numeric-regression.yml'
+permissions:
+  contents: read
+jobs:
+  offline-numeric:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+      - run: node --test scripts/ci/numeric-api-modernization.test.mjs
