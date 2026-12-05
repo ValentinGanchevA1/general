@@ -15,6 +15,8 @@ import { PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { DeletionChallengeService } from './modules/users/deletion-challenge.service';
 import { RekognitionService } from './modules/id-verification/rekognition.service';
 import { MODERATION_DATA_SOURCE } from './common/moderation-data-source';
+import { PrivilegedDbConnections } from './common/privileged-db-connections';
+import { PostHogPrivacyService } from './modules/analytics/posthog-privacy.service';
 import { S3Service } from './common/s3.service';
 import { validateDeletionTarget } from './modules/users/account-deletion-worker';
 
@@ -35,6 +37,9 @@ const safe=process.env.GITHUB_ACTIONS==='true' && optedIn
   && safeDb(process.env.DATABASE_URL,'nexus_staging_runtime')
   && safeDb(process.env.ACCOUNT_DELETION_DATABASE_URL,'nexus_staging_deletion_worker')
   && safeDb(process.env.QA_MODERATION_DATABASE_URL,'nexus_qa_moderation')
+  && safeDb(process.env.MODERATION_DATABASE_URL,'nexus_qa_moderation')
+  && process.env.MODERATION_DATABASE_URL===process.env.QA_MODERATION_DATABASE_URL
+  && safeDb(process.env.ANALYTICS_PRIVACY_DATABASE_URL,'nexus_qa_analytics_privacy')
   && safeDb(process.env.QA_CLEANUP_OBSERVER_URL,'nexus_qa_cleanup_observer')
   && process.env.REDIS_URL==='redis://127.0.0.1:6379/15'
   && process.env.ACCOUNT_DELETION_REQUIRE_WORKER==='true';
@@ -262,6 +267,93 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(await request('GET', path + '/status', 200, token)).toEqual({
       status: 'verified', verifiedAt: expect.any(String),
     });
+  });
+
+
+  it('uses the real moderation pool for admin reports and hide, never runtime fallback', async()=>{
+    const password='QaFixture-'+randomUUID();
+    const a=await request<LoginResponse>('POST','/auth/register',201,undefined,{email:'qa-'+randomUUID()+'@example.invalid',password,displayName:'QA Event Moderator',dateOfBirth:'1990-01-01'});
+    const b=await request<LoginResponse>('POST','/auth/register',201,undefined,{email:'qa-'+randomUUID()+'@example.invalid',password,displayName:'QA Review Author',dateOfBirth:'1990-01-01'});
+    const at=a.tokens.accessToken,bt=b.tokens.accessToken;
+    const event=await request<{id:string}>('POST','/events',201,at,{title:'QA moderation event',startsAt:new Date(Date.now()+3600000).toISOString(),location:{lat:43.2,lng:27.9}});
+    const [review]=await db.query<Array<{id:string}>>("INSERT INTO event_reviews(event_id,user_id,rating,tags,comment) VALUES($1,$2,4,ARRAY['welcoming'],'QA') RETURNING id",[event.id,b.user.id]);
+    expect(review).toBeDefined();
+    await db.query("INSERT INTO event_review_reports(review_id,reporter_id,reason) VALUES($1,$2,'spam')",[review!.id,a.user.id]);
+    const queue='/admin/event-reviews/reports';
+    const hide='/admin/event-reviews/'+event.id+'/'+review!.id+'/hide';
+    const raw=process.env.MODERATION_DATABASE_URL!;
+    await withFixtureAdmin(a.user.id,async()=>{
+      await request('GET',queue,401);
+      await request('GET',queue,403,bt);
+      await request('POST',hide,403,bt);
+      try {
+        delete process.env.MODERATION_DATABASE_URL;
+        expect(await request<{code:string}>('GET',queue,503,at)).toMatchObject({code:'privileged.database_unavailable'});
+        process.env.MODERATION_DATABASE_URL=process.env.DATABASE_URL!;
+        expect(await request<{code:string}>('POST',hide,503,at)).toMatchObject({code:'privileged.database_unavailable'});
+      } finally {process.env.MODERATION_DATABASE_URL=raw;}
+      expect((await request<{items:Array<{reviewId:string}>}>('GET',queue,200,at)).items).toContainEqual(expect.objectContaining({reviewId:review!.id}));
+      const pools=app!.get(PrivilegedDbConnections);
+      const moderator=await pools.moderation();
+      expect(await moderator.query('SELECT session_user::text AS login,current_user::text AS role')).toEqual([{login:'nexus_qa_moderation',role:'nexus_qa_moderation'}]);
+      await expect(db.query('UPDATE event_reviews SET hidden_at=now() WHERE id=$1',[review!.id])).rejects.toMatchObject({code:'42501'});
+      expect(await request('POST',hide,201,at)).toEqual({hidden:true});
+      const [hidden]=await moderator.query<Array<{hidden_at:Date|null}>>('SELECT hidden_at FROM event_reviews WHERE id=$1',[review!.id]);
+      expect(hidden?.hidden_at).toBeInstanceOf(Date);
+      // A cached connection must not bypass a newly missing configuration.
+      try {
+        delete process.env.MODERATION_DATABASE_URL;
+        await request('GET',queue,503,at);
+      } finally {process.env.MODERATION_DATABASE_URL=raw;}
+      expect((await request<{items:Array<{reviewId:string}>}>('GET',queue,200,at)).items).not.toContainEqual(expect.objectContaining({reviewId:review!.id}));
+    });
+  });
+
+  it('routes actual analytics retention and queue processing through the independent pool',async()=>{
+    const privacy=app!.get(PostHogPrivacyService);
+    const pools=app!.get(PrivilegedDbConnections);
+    const raw=process.env.ANALYTICS_PRIVACY_DATABASE_URL!;
+    const cutoff=new Date('2000-01-01T00:00:00Z');
+    try {
+      delete process.env.ANALYTICS_PRIVACY_DATABASE_URL;
+      await expect(privacy.enqueueRetentionDeletion(cutoff)).rejects.toMatchObject({response:{code:'privileged.database_unavailable'}});
+      process.env.ANALYTICS_PRIVACY_DATABASE_URL=process.env.DATABASE_URL!;
+      await expect(privacy.enqueueRetentionDeletion(cutoff)).rejects.toMatchObject({response:{code:'privileged.database_unavailable'}});
+    } finally {process.env.ANALYTICS_PRIVACY_DATABASE_URL=raw;}
+    await privacy.enqueueRetentionDeletion(cutoff);
+    const worker=await pools.analytics();
+    expect(await worker.query('SELECT session_user::text AS login,current_user::text AS role')).toEqual([{login:'nexus_qa_analytics_privacy',role:'nexus_qa_analytics_privacy'}]);
+    expect(await worker.query("SELECT status FROM analytics_external_deletion_requests WHERE kind='retention' AND cutoff_at=$1",[cutoff.toISOString()])).toEqual([{status:'queued'}]);
+    await expect(db.query('SELECT id FROM analytics_external_deletion_requests')).rejects.toMatchObject({code:'42501'});
+    const subject='a'.repeat(64);
+    await privacy.enqueueSubjectDeletion(subject);
+    expect(await worker.query("SELECT status FROM analytics_external_deletion_requests WHERE subject_hash=$1",[subject])).toEqual([{status:'queued'}]);
+    const keys=['POSTHOG_PRIVACY_ENABLED','POSTHOG_DELETION_QUERY_VERIFIED','POSTHOG_PERSONAL_API_KEY','POSTHOG_PROJECT_ID','POSTHOG_APP_HOST'] as const;
+    const previous=keys.map(key=>process.env[key]);
+    const providerId=randomUUID();
+    const fake=jest.spyOn(globalThis,'fetch').mockImplementation(async (input,init)=>{
+      expect(String(input)).toMatch(/^https:\/\/posthog\.example\.invalid\/api\/projects\/123\/data_deletion_requests\//);
+      return new Response(JSON.stringify(init?.method==='POST'?{id:providerId}:String(input).includes('?')?{results:[]}:{id:providerId,status:'completed'}),{status:200});
+    });
+    try {
+      process.env.POSTHOG_PRIVACY_ENABLED='true';
+      process.env.POSTHOG_DELETION_QUERY_VERIFIED='true';
+      process.env.POSTHOG_PERSONAL_API_KEY='fixture-only-no-provider-credential';
+      process.env.POSTHOG_PROJECT_ID='123';
+      process.env.POSTHOG_APP_HOST='https://posthog.example.invalid';
+      await privacy.processPending(50);
+      expect(await worker.query("SELECT status,provider_request_id FROM analytics_external_deletion_requests WHERE kind='retention' AND cutoff_at=$1",[cutoff.toISOString()])).toEqual([{status:'submitted',provider_request_id:providerId}]);
+      await privacy.processPending(50);
+      expect(await worker.query("SELECT status FROM analytics_external_deletion_requests WHERE kind='retention' AND cutoff_at=$1",[cutoff.toISOString()])).toEqual([{status:'completed'}]);
+      expect(fake).toHaveBeenCalled();
+      try {
+        delete process.env.ANALYTICS_PRIVACY_DATABASE_URL;
+        await expect(privacy.processPending()).rejects.toMatchObject({response:{code:'privileged.database_unavailable'}});
+      } finally {process.env.ANALYTICS_PRIVACY_DATABASE_URL=raw;}
+    } finally {
+      fake.mockRestore();
+      keys.forEach((key,i)=>{const value=previous[i];if(value===undefined)delete process.env[key];else process.env[key]=value;});
+    }
   });
 
   it('registers, logs in, discovers, chats, RSVPs, trades, blocks and deletes via the worker',async()=>{

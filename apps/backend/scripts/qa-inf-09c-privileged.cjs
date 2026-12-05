@@ -1,7 +1,7 @@
 'use strict';
 // Candidate role contracts; only called by the existing isolated Gate 2.3D.
 const assert=require('node:assert/strict');
-const {randomBytes,randomUUID}=require('node:crypto');
+const {randomUUID}=require('node:crypto');
 const {Client}=require('pg');
 const contracts={
   nexus_staging_deletion_worker:{
@@ -61,14 +61,16 @@ async function login(role,password) {
   assert.deepEqual(identity,{db:'nexa_qa_bootstrap',login:role,effective:role});
   return db;
 }
-async function verifyInf09c(admin,owner,deletionPassword,moderationPassword,runtimePassword) {
+async function verifyInf09c(admin,owner,deletionPassword,moderationPassword,runtimePassword,analyticsPassword) {
   assert.equal(process.env.GITHUB_ACTIONS,'true');
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL,'1');
   for(const [db,role] of [[admin,'nexa_qa'],[owner,'nexus_staging_migrator']]){
     const {rows:[identity]}=await db.query("SELECT current_database() AS db,session_user::text AS login,current_user::text AS effective,inet_server_addr()::text AS addr");
     assert.equal(identity.db,'nexa_qa_bootstrap');assert.equal(identity.login,role);assert.equal(identity.effective,role);assert.equal(db.host,'127.0.0.1');assert.equal(Number(db.port),5432);assert.ok(identity.addr, 'Expected TCP connection to the runner-local service');
   }
-  const pw=randomBytes(32).toString('hex');
+  const pw=analyticsPassword;
+  assert.match(pw,/^[0-9a-f]{64}$/);
+  assert.equal(new Set([pw,deletionPassword,moderationPassword,runtimePassword]).size,4);
   const role='nexus_qa_analytics_privacy';
   await admin.query("CREATE ROLE nexus_qa_analytics_privacy LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+pw+"'");
   await admin.query('GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO nexus_qa_analytics_privacy');

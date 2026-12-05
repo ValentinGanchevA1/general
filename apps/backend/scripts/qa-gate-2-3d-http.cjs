@@ -58,12 +58,15 @@ async function verifyGate23d(admin,owner,runtimePassword) {
       UPDATE(status, reviewed_by, reviewed_at, review_note) ON public.content_abuse_reports FROM nexus_staging_runtime;
     REVOKE UPDATE(id_verified_at) ON public.users FROM nexus_staging_runtime;
   `);
-  const inf09c=await verifyInf09c(admin,owner,pw,moderationPassword,runtimePassword);
+  const analyticsPassword=randomBytes(32).toString('hex');
+  const inf09c=await verifyInf09c(admin,owner,pw,moderationPassword,runtimePassword,analyticsPassword);
   process.stdout.write(JSON.stringify(inf09c)+'\n');
   const db=(user,password)=>'postgresql://'+user+':'+password+'@127.0.0.1:5432/nexa_qa_bootstrap';
   // Whitelist environment: no inherited provider/production secrets or endpoints.
   const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
     QA_MODERATION_DATABASE_URL:db('nexus_qa_moderation',moderationPassword),
+    MODERATION_DATABASE_URL:db('nexus_qa_moderation',moderationPassword),
+    ANALYTICS_PRIVACY_DATABASE_URL:db('nexus_qa_analytics_privacy',analyticsPassword),
     QA_CLEANUP_OBSERVER_URL:db('nexus_qa_cleanup_observer',observerPassword),
     NEXUS_GATE_23D_DISPOSABLE:'1',DATABASE_URL:db('nexus_staging_runtime',runtimePassword),
     ACCOUNT_DELETION_DATABASE_URL:db('nexus_staging_deletion_worker',pw),ACCOUNT_DELETION_REQUIRE_WORKER:'true',
@@ -72,7 +75,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
     PASSWORD_RESET_SECRET:randomBytes(32).toString('hex'),
     SENDGRID_API_KEY:'disposable-mail-transport-disabled',SENDGRID_FROM_EMAIL:'qa-recovery@example.invalid',
     POSTHOG_ENABLED:'false',POSTHOG_PRIVACY_ENABLED:'false',SOCKET_IO_REDIS_ADAPTER:'false'};
-  const result=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/qa-gate-2-3d.integration.spec.ts','src/modules/stories/stories-cleanup.service.spec.ts'],{cwd:join(__dirname,'..'),env,stdio:'inherit',timeout:240000});
+  const result=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/qa-gate-2-3d.integration.spec.ts','src/modules/stories/stories-cleanup.service.spec.ts','src/common/privileged-db-connections.spec.ts','src/modules/analytics/posthog-privacy.service.spec.ts','src/modules/events/event-reviews.service.spec.ts'],{cwd:join(__dirname,'..'),env,stdio:'inherit',timeout:240000});
   if(result.error||result.status!==0) {
     process.stderr.write('Gate 2.3D child exit: '+JSON.stringify({status:result.status,signal:result.signal,errorCode:result.error?.code??null})+'\n');
     throw new Error('Gate 2.3D HTTP/socket rehearsal failed');
@@ -82,6 +85,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   const committed=await owner.query("SELECT count(*)::int AS n FROM public.account_cleanup_outbox WHERE status='queued'");
   assert.equal(committed.rows[0].n,2,'Each successful HTTP deletion should persist one cleanup job');
   await owner.query('DROP TRIGGER qa_reject_account_delete ON public.users; DROP FUNCTION public.qa_reject_account_delete()');
-  process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true,linkedWaveRollbackAndDeletionVerified:true})+'\n');
+  process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true,linkedWaveRollbackAndDeletionVerified:true})
+    +'\n'+JSON.stringify({gate:'INF-09C.4-5',analyticsApplicationRoutingVerified:true,eventModerationHttpRoutingVerified:true,missingAndMismatchedCredentialsDenied:true,externalProviderNetworkCalls:0,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
 }
 module.exports={verifyGate23d};

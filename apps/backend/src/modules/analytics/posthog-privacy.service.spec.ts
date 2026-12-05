@@ -75,7 +75,7 @@ describe('PostHogPrivacyService worker coordination', () => {
     enableWorker();
     const query = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     const db = { query } as unknown as DataSource;
-    const service = new PostHogPrivacyService(db);
+    const service = new PostHogPrivacyService({ query: jest.fn().mockRejectedValue(new Error('Unexpected runtime query')) } as unknown as DataSource, { analytics: async () => db });
 
     await service.processPending(10);
 
@@ -117,7 +117,7 @@ describe('PostHogPrivacyService worker coordination', () => {
         ],
       }),
     } as Response);
-    const service = new PostHogPrivacyService(db);
+    const service = new PostHogPrivacyService({ query: jest.fn().mockRejectedValue(new Error('Unexpected runtime query')) } as unknown as DataSource, { analytics: async () => db });
 
     await service.processPending();
 
@@ -155,7 +155,7 @@ describe('PostHogPrivacyService worker coordination', () => {
         },
       ],
     } as Response);
-    const service = new PostHogPrivacyService(db);
+    const service = new PostHogPrivacyService({ query: jest.fn().mockRejectedValue(new Error('Unexpected runtime query')) } as unknown as DataSource, { analytics: async () => db });
 
     await service.processPending();
 
@@ -182,7 +182,7 @@ describe('PostHogPrivacyService worker coordination', () => {
     const fetchSpy = jest
       .spyOn(globalThis, 'fetch')
       .mockRejectedValue(new Error('network unavailable'));
-    const service = new PostHogPrivacyService(db);
+    const service = new PostHogPrivacyService({ query: jest.fn().mockRejectedValue(new Error('Unexpected runtime query')) } as unknown as DataSource, { analytics: async () => db });
 
     await service.processPending();
 
@@ -213,7 +213,7 @@ describe('PostHogPrivacyService worker coordination', () => {
       ok: true,
       json: async () => ({ items: [] }),
     } as Response);
-    const service = new PostHogPrivacyService(db);
+    const service = new PostHogPrivacyService({ query: jest.fn().mockRejectedValue(new Error('Unexpected runtime query')) } as unknown as DataSource, { analytics: async () => db });
 
     await service.processPending();
 
