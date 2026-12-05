@@ -39,10 +39,11 @@ async function verifyContract(owner,role,contract) {
   const {rows:objects}=await owner.query("SELECT c.relname AS name,c.oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p','v') AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e') ORDER BY c.relname");
   assert.equal(objects.length,63);
   const names=objects.map(x=>x.name);
-  const {rows:tables}=await owner.query("SELECT c.relname AS name,p.op,has_table_privilege($1,c.oid,p.op) AS allowed FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(op) WHERE n.nspname='public' AND c.relname=ANY($2::text[]) ORDER BY 1,2",[role,names]);
-  const {rows:columns}=await owner.query("SELECT c.relname AS name,a.attname AS col,p.op,has_column_privilege($1,c.oid,a.attnum,p.op) AS allowed FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) p(op) WHERE n.nspname='public' AND c.relname=ANY($2::text[]) ORDER BY 1,2,3",[role,names]);
+  const {rows:tables}=await owner.query("SELECT c.relname AS name,p.op,has_table_privilege($1,c.oid,p.op) AS allowed,has_table_privilege($1,c.oid,p.op||' WITH GRANT OPTION') AS grantable FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(op) WHERE n.nspname='public' AND c.relname=ANY($2::text[]) ORDER BY 1,2",[role,names]);
+  const {rows:columns}=await owner.query("SELECT c.relname AS name,a.attname AS col,p.op,has_column_privilege($1,c.oid,a.attnum,p.op) AS allowed,has_column_privilege($1,c.oid,a.attnum,p.op||' WITH GRANT OPTION') AS grantable FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) p(op) WHERE n.nspname='public' AND c.relname=ANY($2::text[]) ORDER BY 1,2,3",[role,names]);
   assert.equal(tables.length,504);
   assert.equal(columns.length,2020);
+  assert.ok([...tables,...columns].every(row=>!row.grantable),role+': unexpected grant option');
   for(const row of tables)assert.equal(row.allowed,contract[row.name]?.[row.op]===true,role+':'+row.name+':'+row.op);
   for(const row of columns){const p=contract[row.name]?.[row.op];assert.equal(row.allowed,p===true||(Array.isArray(p)&&p.includes(row.col)),role+':'+row.name+'.'+row.col+':'+row.op);}
   for(const [name,ops] of Object.entries(contract))for(const [op,cols] of Object.entries(ops)){
@@ -83,7 +84,7 @@ async function verifyInf09c(admin,owner,deletionPassword,moderationPassword,runt
     const [deletion,moderation,analytics,runtime]=clients;
     const forbidden=[
       [deletion,'SELECT email FROM public.users'],[deletion,'UPDATE public.users SET password_hash=NULL WHERE false'],
-      [deletion,'UPDATE public.user_id_verifications SET status=NULL WHERE false'],[deletion,'SELECT id FROM public.account_cleanup_outbox'],
+      [deletion,'UPDATE public.user_id_verifications SET status=NULL WHERE false'],[deletion,'SELECT user_id FROM public.account_cleanup_outbox'],
       [deletion,'SELECT id FROM public.analytics_external_deletion_requests'],[deletion,'INSERT INTO public.analytics_external_deletion_requests(provider,kind,cutoff_at) VALUES(NULL,NULL,NULL)'],
       [moderation,'SELECT password_hash FROM public.users'],[moderation,'DELETE FROM public.users WHERE false'],
       [moderation,'UPDATE public.event_reviews SET rating=1 WHERE false'],[moderation,'UPDATE public.user_id_verifications SET selfie_url=NULL WHERE false'],
@@ -128,7 +129,7 @@ async function verifyInf09c(admin,owner,deletionPassword,moderationPassword,runt
       await moderation.query('UPDATE public.event_reviews SET hidden_at=COALESCE(hidden_at,clock_timestamp()) WHERE false');
       await moderation.query('SELECT p.id,p.review_id,r.event_id,p.reason,p.created_at FROM public.event_review_reports p JOIN public.event_reviews r ON r.id=p.review_id WHERE r.hidden_at IS NULL AND false ORDER BY p.id');
     } finally {await moderation.query('ROLLBACK');}
-    return {gate:'INF-09C',rolesVerified:3,roleAclChecks:checks,negativeSqlChecks:forbidden.length,independentLogins:4,analyticsQueueLifecycle:true,eventModerationSqlShape:true,providerCalls:0,applicationAnalyticsRouting:'PENDING',applicationEventModerationRouting:'PENDING',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'};
+    return {gate:'INF-09C',rolesVerified:3,roleAclChecks:checks,tableColumnGrantOptionChecks:3*(504+2020),negativeSqlChecks:forbidden.length,independentLogins:4,analyticsQueueLifecycle:true,eventModerationSqlShape:true,providerCalls:0,applicationAnalyticsRouting:'PENDING',applicationEventModerationRouting:'PENDING',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'};
   } finally {await Promise.allSettled(clients.map(db=>db.end()));}
 }
 module.exports={verifyInf09c,contracts};
