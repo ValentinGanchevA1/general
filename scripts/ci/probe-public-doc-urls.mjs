@@ -46,12 +46,20 @@ export const targets = Object.freeze([
   "https://render.com/docs/service-previews",
   "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"
 ]);
-const hosts = new Set(targets.map((target) => new URL(target).hostname));
+const destinations = new Set(targets);
+const terms = 'https://g88-legal.onrender.com/terms';
 const redirects = new Set([301, 302, 303, 307, 308]);
 
-function allowed(url) {
-  return url.protocol === 'https:' && !url.port && !url.username &&
-    !url.password && hosts.has(url.hostname);
+function allowed(url, target) {
+  if (url.protocol !== 'https:' || url.port || url.username || url.password ||
+      url.hash || !destinations.has(url.href)) return false;
+  // Never follow arbitrary same-host paths or queries. Only these explicitly
+  // reviewed aliases may replace an initial URL; all others require review.
+  if (url.href === target) return true;
+  if ((target === terms || target === terms + '/') &&
+      (url.href === terms || url.href === terms + '/')) return true;
+  return target.startsWith('https://support.google.com/googleplay/android-developer/answer/') &&
+    target.endsWith('?hl=en') && url.href === target.slice(0, -6);
 }
 function display(url) {
   return url.origin + url.pathname;
@@ -61,7 +69,7 @@ export async function probe(target, request = fetch) {
   let url = new URL(target);
   const hops = [];
   for (let count = 0; count <= 5; count++) {
-    if (!allowed(url)) return { target, outcome: 'blocked-redirect', hops };
+    if (!allowed(url, target)) return { target, outcome: 'blocked-redirect', hops };
     let response;
     try {
       response = await request(url, {
@@ -83,7 +91,7 @@ export async function probe(target, request = fetch) {
     if (!location) return { target, outcome: 'missing-location', hops };
     try { url = new URL(location, url); }
     catch { return { target, outcome: 'invalid-location', hops }; }
-    if (!allowed(url)) return { target, outcome: 'blocked-redirect', hops };
+    if (!allowed(url, target)) return { target, outcome: 'blocked-redirect', hops };
   }
   return { target, outcome: 'redirect-limit', hops };
 }

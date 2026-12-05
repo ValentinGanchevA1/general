@@ -16,7 +16,7 @@
 - [ ] `docs/play-store-listing.md` (NEXUS name, short/full description, Data Safety notes).
 - [ ] `docs/play-release-notes.md` (tester-facing release notes).
 - [ ] Privacy policy URL: `https://g88-legal.onrender.com/privacy` — verify it loads and visibly says **NEXUS**.
-- [ ] Issue #592 — use the no-automatic-publication procedure in `docs/legal-review/NEXUS_TERMS_PUBLICATION_GUIDE.md`. The Terms source is a review candidate, not an approval record; keep `/terms` unpublished until counsel + owner approval, exact candidate SHA-256 manifest, independent verification and a reviewed publication PR. Anonymous public reachability has not been verified here.
+- [ ] Issue #592 — follow the no-automatic-publication procedure in `docs/legal-review/NEXUS_TERMS_PUBLICATION_GUIDE.md` for future revisions. Owner-approved Terms v1.0 is already published; external counsel sign-off was waived, not performed. Verify current runtime hash/version, migration 0079 and signed-device enforcement. Public HTTP reachability is separate from content and runtime acceptance.
 - [ ] Physical-device NEXUS release audit on current candidate (historical #580 closed as not_planned, not passed).
 - [ ] Tester email addresses (Google Group or explicit list).
 
@@ -101,7 +101,7 @@ A grey/blank map on Play-installed builds is a release blocker until this restri
   - Complete the Play Console precise-location justification when offered. Google's November 2026 declaration precedes **27 January 2027** enforcement; do not wait for the mandatory deadline.
   - Re-check the final merged/signed AAB manifest and runtime permissions; source manifest alone is insufficient.
 - [ ] **Data Safety precision:** NEXUS's public ~120m H3 cell is still below Google's **3 km²** threshold for *precise* location. Mark precise-location collection based on off-device processing and optional live DM persistence, not solely on how coarsened pins look.
-- [ ] **UGC Terms acceptance:** master still lacks an actual acceptance state. The current PR adds version/hash-bound explicit acceptance and server-side write checks; it is not merged or deployed. The limited-use option must preserve report, block and account deletion while the API rejects content creation/upload/message sending. Keep enforcement disabled until the approved Terms hash, Privacy/Data Safety update, migration and staging/device QA are complete.
+- [ ] **UGC Terms acceptance:** #1188 merged version/hash-bound explicit acceptance and server-side write checks. Deployed runtime configuration and signed-device enforcement are not certified. The limited-use option must preserve report, block and account deletion while the API rejects content creation/upload/message sending. Keep enforcement disabled until the approved Terms hash, Privacy/Data Safety update, migration and staging/device QA are complete.
 
 ### 6A. 18+ enforcement and Child Safety Standards
 
@@ -112,8 +112,8 @@ A grey/blank map on Play-installed builds is a release blocker until this restri
 - [ ] Verify the complete in-app report/feedback and block mechanisms on the exact signed AAB and deployed API; run synthetic report → admin queue → authorized moderation action → audit trail tests. The Terms gate must leave these safety/account routes usable without consent. Do not claim CSAM operational handling solely from source files.
 - [ ] Confirm the named Child Safety point of contact, exact Play developer-account mailbox, monitored access and successful test delivery. Do not publish an address until the owner confirms it and delivery is verified.
 - [ ] Record operational coverage, backup responder, lawful escalation route and evidence-retention/deletion process with counsel. Do not promise a 24/7 or fixed response SLA without staffed capacity.
-- [ ] Product owner reviews the release candidate first; a qualified legal reviewer then approves the exact final Terms, Privacy and Child Safety text/version/effective date before public publication and Play submission.
-- [ ] **Publication warning:** Render `g88-legal` auto-deploys `master` and publishes `docs/legal`. Merging a final Terms/Child Safety page publishes it automatically. Keep legal candidate pages in review until the approval record is complete.
+- [ ] Record the product owner's exact policy approvals and any qualified legal review or explicit waiver separately for Terms, Privacy and Child Safety. The recorded Terms v1.0 waiver does not establish approval of other policies or future revisions.
+- [ ] **Publication warning:** Render `g88-legal` serves `docs/legal`; auto-deploy was reported OFF in #1235. Recheck the live setting before any publication. Do not treat merging a legal candidate as publication authorization; use a separate reviewed publication operation.
 - [ ] Verify anonymous HTTPS 200 + final page content, version/date, NEXUS branding, policy links and mobile layout after approved publication.
 
 Policy references:
@@ -127,7 +127,7 @@ Policy references:
 
 Closed testing may proceed while Terms are under review, but production must remain **NO-GO** until all items below pass:
 
-- [ ] #592 is resolved with legal-reviewed Terms content for the actual NEXUS feature set.
+- [ ] #592 is resolved with the approved Terms content and actual runtime enforcement for the NEXUS feature set; external counsel review of v1.0 was waived, not performed.
 - [ ] Dedicated public Terms URL is live (preferred compatibility path: `https://g88-legal.onrender.com/terms`).
 - [ ] Terms page title/header/footer visibly use **NEXUS**.
 - [ ] `TERMS_OF_SERVICE_URL` resolves to `/terms`, not `/privacy`.

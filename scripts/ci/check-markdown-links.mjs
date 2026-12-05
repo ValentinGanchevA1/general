@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // Deliberately offline: no network requests or credentials on pull requests.
 // Supported Markdown subset: inline links/images, reference definitions,
 // ATX and Setext headings, explicit HTML id/name anchors, outside code fences.
+// This is a conservative subset, not a CommonMark/GFM parser. CLI reads the Git
+// index (staged content), never filesystem symlink targets.
 export function visibleLines(source) {
   const lines = source.split(/\r?\n/u);
   let fence = null;
@@ -43,6 +44,7 @@ export function visibleLines(source) {
 
 export function headingIds(lines) {
   const ids = new Set();
+  const generated = new Set();
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     for (const match of line.matchAll(/<(?:a|h[1-6])\b[^>]*\b(?:id|name)=["']([^"']+)["']/giu)) ids.add(match[1]);
@@ -53,13 +55,16 @@ export function headingIds(lines) {
     const label = (atx ? atx[1] : lines[i - 1].trim())
       .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
       .replace(/<[^>]*>/gu, '')
-      .replace(/[\x60*_]/gu, '')
+      .replace(/(\x60+)(.*?)\1/gu, '$2')
+      .replace(/(^|[\s(])(_{1,2})([^_\n]+)\2(?=$|[\s).,!?:;])/gu, '$1$3')
+      .replace(/[*]/gu, '')
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}\p{M}\s-]/gu, '')
+      .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '')
       .replace(/\s/gu, '-');
     let id = label;
     let suffix = 0;
-    while (ids.has(id)) id = label + '-' + ++suffix;
+    while (generated.has(id)) id = label + '-' + ++suffix;
+    generated.add(id);
     ids.add(id);
   }
   return ids;
@@ -115,13 +120,28 @@ export function checkLinks(files, documents) {
   return { documents: documents.size, checked, anchors, external: [...external].sort(), errors };
 }
 
+export function readIndexEntries(index) {
+  const files = new Map();
+  for (const entry of index.split('\0').filter(Boolean)) {
+    const m = entry.match(/^([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) ([0-3])\t([\s\S]+)$/u);
+    if (!m || m[3] !== '0') throw new Error('Unsupported or unmerged Git index entry');
+    const [, mode, sha, file] = m;
+    if (mode === '100644' || mode === '100755') files.set(file, sha);
+    else if (/\.md$/iu.test(file)) throw new Error('Non-regular Markdown index entry: ' + JSON.stringify(file));
+  }
+  return files;
+}
+
 export function main() {
-  const files = new Set(execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean));
-  const documents = new Map([...files].filter((file) => /\.md$/iu.test(file)).map((file) => [file, readFileSync(file, 'utf8')]));
+  const entries = readIndexEntries(execFileSync('git', ['ls-files', '--stage', '-z'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
+  const files = new Set(entries.keys());
+  const documents = new Map([...entries].filter(([file]) => /\.md$/iu.test(file)).map(([file, sha]) => [
+    file, execFileSync('git', ['cat-file', 'blob', sha], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }),
+  ]));
   const result = checkLinks(files, documents);
-  for (const error of result.errors) console.error(error.file + ':' + error.line + ': ' + error.reason + ' (' + error.target + ')');
+  for (const error of result.errors) console.error('Markdown link error: ' + JSON.stringify(error));
   console.log(JSON.stringify({ documents: result.documents, checked: result.checked, anchors: result.anchors, externalInventory: result.external.length, errors: result.errors.length }));
-  if (process.argv.includes('--inventory')) console.log(result.external.join('\n'));
+  if (process.argv.includes('--inventory')) console.log(JSON.stringify(result.external));
   if (result.errors.length) process.exitCode = 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

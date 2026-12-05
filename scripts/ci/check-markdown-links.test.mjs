@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkLinks, headingIds, visibleLines } from './check-markdown-links.mjs';
+import { checkLinks, headingIds, visibleLines, readIndexEntries } from './check-markdown-links.mjs';
 
 test('relative paths, encoded filenames, directory, duplicates and explicit anchors', () => {
   const docs = new Map([
@@ -31,4 +31,20 @@ test('fences, comments, inline examples, reference definitions and Setext headin
 test('bad encoding is reported, not thrown', () => {
   const docs = new Map([['README.md', '[bad](%ZZ.md)']]);
   assert.equal(checkLinks(new Set(docs.keys()), docs).errors[0].reason, 'invalid URL encoding');
+});
+
+test('heading IDs preserve literal underscores and separate explicit anchors', () => {
+  const ids = headingIds(visibleLines('# foo_bar\n# _Hello_\n<a id="repeat"></a>\n# Repeat\n# Repeat'));
+  assert.ok(ids.has('foo_bar'));
+  assert.ok(ids.has('hello'));
+  assert.ok(ids.has('repeat'));
+  assert.ok(ids.has('repeat-1'));
+  assert.ok(!ids.has('repeat-2'));
+});
+test('index reader rejects Markdown symlinks and conflicted entries', () => {
+  const sha = 'a'.repeat(40);
+  assert.deepEqual([...readIndexEntries('100644 ' + sha + ' 0\tREADME.md\0' +
+    '120000 ' + sha + ' 0\tlink.txt\0')], [['README.md', sha]]);
+  assert.throws(() => readIndexEntries('120000 ' + sha + ' 0\tunsafe.md\0'), /Non-regular Markdown/);
+  assert.throws(() => readIndexEntries('100644 ' + sha + ' 2\tREADME.md\0'), /unmerged/);
 });
