@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkLinks, headingIds, headingSlug, visibleLines, readIndexEntries, readStagedDocuments } from './check-markdown-links.mjs';
+import { checkLinks, headingIds, headingSlug, destinations, visibleLines, readIndexEntries, readStagedDocuments } from './check-markdown-links.mjs';
 
 test('relative paths, encoded filenames, directory, duplicates and explicit anchors', () => {
   const docs = new Map([
@@ -86,4 +86,120 @@ test('malformed staged blob IDs never reach cat-file', () => {
     return '100644 --help 0\tREADME.md\0';
   }), /Unsupported/);
   assert.equal(calls, 1);
+});
+
+test('linear scanner retains supported inline labels, titles, references and code examples', () => {
+  const tick = String.fromCharCode(96);
+  const lines = [
+    '[first](a.md "title") [second](<docs/A B.md>)',
+    '[reference]: <docs/A B.md> "title"',
+    '[' + tick + 'label' + tick + '](#intro)',
+    tick + '[ignored](missing)' + tick,
+    '[malformed](oops [valid](#intro)',
+  ];
+  assert.deepEqual(destinations(lines), [
+    { line: 1, target: 'a.md' }, { line: 1, target: 'docs/A B.md' },
+    { line: 2, target: 'docs/A B.md' }, { line: 3, target: '#intro' },
+    { line: 5, target: '#intro' },
+  ]);
+  assert.equal(headingSlug('A [link](https://example.com) __word__'), 'a-link-word');
+  assert.equal(headingSlug(tick + 'foo_bar' + tick), 'foo_bar');
+});
+
+test('long malformed delimiter runs terminate without fabricated links or markup IDs', () => {
+  const tick = String.fromCharCode(96);
+  const inputs = [
+    '['.repeat(100_000),
+    '<a '.repeat(30_000),
+    '_ '.repeat(50_000),
+    tick.repeat(100_000),
+    '[label](' + '<'.repeat(100_000),
+  ];
+  for (const input of inputs) {
+    assert.deepEqual(destinations([input]), []);
+    assert.match(headingSlug(input), /^[\p{L}\p{N}\p{M}_-]*$/u);
+  }
+  assert.equal(visibleLines(tick.repeat(100_000) + 'js\nhidden\n' + tick.repeat(100_000))[1], '');
+});
+
+test('external inventory preserves code-unit ordering and repeat headings are stable', () => {
+  const docs = new Map([['README.md', '[z](https://example.com/z) [Z](https://example.com/Z) [a](https://example.com/a)']]);
+  assert.deepEqual(checkLinks(new Set(docs.keys()), docs).external,
+    ['https://example.com/Z', 'https://example.com/a', 'https://example.com/z']);
+  const ids = headingIds(Array.from({ length: 10_000 }, () => '# Repeat'));
+  assert.equal(ids.size, 10_000);
+  assert.ok(ids.has('repeat-9999'));
+});
+
+test('code spans pair complete equal-length runs and skip unmatched delimiters', () => {
+  const tick = String.fromCharCode(96);
+  const double = tick.repeat(2);
+  assert.deepEqual(destinations([
+    double + '[ignored](missing)' + tick + 'x' + double + ' [kept](#intro)',
+    '[' + double + 'label' + tick + 'x' + double + '](#intro)',
+    tick + 'unmatched [kept](#intro)',
+  ]), [{ line: 1, target: '#intro' }, { line: 2, target: '#intro' }, { line: 3, target: '#intro' }]);
+  assert.ok(headingIds(['# Repeat', '# Repeat-1', '# Repeat']).has('repeat-2'));
+});
+
+test('malformed targets and titles cannot consume a later supported link', () => {
+  const lines = [
+    '[bad](target "unclosed [valid](#intro)',
+    '[bad](<unclosed [valid](#intro)',
+    '[bad](<text [valid](#intro)> not-a-title [also](#intro)',
+  ];
+  assert.deepEqual(destinations(lines), [
+    { line: 1, target: '#intro' }, { line: 2, target: '#intro' },
+    { line: 3, target: '#intro' }, { line: 3, target: '#intro' },
+  ]);
+  const docs = new Map([['README.md', '# Intro\n[bad](target "unclosed [missing](#absent)']]);
+  assert.equal(checkLinks(new Set(docs.keys()), docs).errors[0].reason, 'missing Markdown heading or explicit anchor');
+});
+
+test('indexed recovery has a deterministic linear work bound on repeated malformed candidates', () => {
+  for (const repetitions of [100, 200, 400, 800, 1600, 3200]) {
+    const line = '[x]('.repeat(repetitions);
+    const metrics = { indexedCharacters: 0, candidates: 0 };
+    assert.deepEqual(destinations([line], metrics), []);
+    assert.equal(metrics.indexedCharacters, line.length);
+    assert.equal(metrics.candidates, repetitions);
+    assert.ok(metrics.indexedCharacters + metrics.candidates <= 2 * line.length);
+  }
+  for (const prefix of ['[x](<', '[x](target "']) {
+    const line = prefix.repeat(2000) + '[kept](#intro)';
+    const metrics = { indexedCharacters: 0, candidates: 0 };
+    assert.ok(destinations([line], metrics).some(link => link.target === '#intro'));
+    assert.equal(metrics.indexedCharacters, line.length);
+    assert.ok(metrics.candidates <= line.length);
+  }
+});
+
+test('explicit anchors require actual attribute names and balanced quotes outside code', () => {
+  const tick = String.fromCharCode(96);
+  const lines = [
+    '<a data-id="ghost"></a>',
+    '<a title="id=\'ghost\'" id="real"></a>',
+    '<a id="mismatch\'>',
+    '<a id="first" name="second"></a>',
+    '<a title="greater > than" ID = "upper"></a>',
+    '<a id="first-duplicate" id="second-duplicate"></a>',
+    '<article title="<a id=\'nested\'>"></article>',
+    tick + '<a id="code-example"></a>' + tick,
+  ];
+  const ids = headingIds(visibleLines(lines.join('\n')));
+  assert.deepEqual([...ids], ['real', 'first', 'second', 'upper', 'first-duplicate']);
+  const docs = new Map([['README.md', lines.join('\n') + '\n[bad](#ghost)\n[ok](#real)']]);
+  assert.deepEqual(checkLinks(new Set(docs.keys()), docs).errors.map(error => error.target), ['#ghost']);
+});
+
+test('preserves supported master constructs lost in the parallel parser', () => {
+  assert.deepEqual(destinations([
+    '[x](file.md "title [example]")',
+    '[ref]: a(b).md',
+    '[ok](<file[1].md>)',
+    '[bad](<unclosed [valid](#intro)',
+  ]).map(link => link.target), ['file.md', 'a(b).md', 'file[1].md', '#intro']);
+  assert.ok(headingIds(['# Title ###']).has('title'));
+  const tick = String.fromCharCode(96);
+  assert.deepEqual(destinations([tick + '[' + tick + ' ' + tick + '[ignored](missing)' + tick]), []);
 });
