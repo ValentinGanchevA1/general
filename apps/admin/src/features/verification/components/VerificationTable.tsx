@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type {
@@ -9,7 +9,7 @@ import { usePendingVerifications } from '../hooks/usePendingVerifications';
 import { adminApi } from '../api';
 import { pendingVerificationsPrefix } from '../query-keys';
 import { VerificationDetailModal } from './VerificationDetailModal';
-import { loadVerificationDetail, reviewOnKeyDown } from './verificationDetailActions';
+import { cancelVerificationDetail, createDetailRequestGate, loadVerificationDetail, reviewOnKeyDown } from './verificationDetailActions';
 import { ClipboardCopy, Inbox, Loader2 } from 'lucide-react';
 
 function relativeWait(iso: string): string {
@@ -34,18 +34,29 @@ export function VerificationTable() {
     useState<AdminVerificationDetailDto | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [loadingUserId, setLoadingUserId] = useState<string | null>(null);
+  const [requestGate] = useState(createDetailRequestGate);
 
   const queryClient = useQueryClient();
   const { data, isLoading, isError, isFetching } = usePendingVerifications();
   const rows: PendingVerificationSummary[] = data?.items ?? [];
   const total = data?.total ?? 0;
 
+  const detailState = { setLoadingUserId, setSelectedVerification, setModalOpen };
+  const cancelDetail = () => cancelVerificationDetail(requestGate, detailState);
+  const queueUnavailable = isLoading || isError || rows.length === 0;
+
+  // Cleanup invalidates pending completions without writing to unmounted state.
+  useLayoutEffect(() => () => requestGate.invalidate(), [requestGate]);
+  useLayoutEffect(() => {
+    if (queueUnavailable) {
+      cancelVerificationDetail(requestGate, { setLoadingUserId, setSelectedVerification, setModalOpen });
+    }
+  }, [queueUnavailable, requestGate]);
+
   const openDetail = (summary: PendingVerificationSummary) =>
-    loadVerificationDetail(summary.userId, {
-      setLoadingUserId,
+    loadVerificationDetail(summary, requestGate, {
+      ...detailState,
       getDetail: (userId) => adminApi.getDetail(userId),
-      setSelectedVerification,
-      setModalOpen,
       onError: () => toast.error('Failed to load verification details'),
     });
 
@@ -98,6 +109,11 @@ export function VerificationTable() {
             Showing {rows.length}
             {total > rows.length ? ` of ${total}` : ''} · oldest first
           </span>
+          {loadingUserId !== null && (
+            <button type="button" className="underline" onClick={cancelDetail}>
+              Cancel loading verification
+            </button>
+          )}
           {isFetching && !isLoading && (
             <span className="flex items-center gap-1">
               <Loader2 className="w-3 h-3 animate-spin" />
@@ -173,16 +189,21 @@ export function VerificationTable() {
         </div>
       </div>
 
-      <VerificationDetailModal
-        verification={selectedVerification}
-        open={modalOpen}
-        onOpenChange={setModalOpen}
-        onDecisionMade={() =>
-          queryClient.invalidateQueries({
-            queryKey: [...pendingVerificationsPrefix],
-          })
-        }
-      />
+      {modalOpen && selectedVerification && (
+        <VerificationDetailModal
+          key={selectedVerification.id}
+          verification={selectedVerification}
+          open={modalOpen}
+          onOpenChange={(open) => {
+            if (!open) cancelDetail();
+          }}
+          onDecisionMade={() =>
+            queryClient.invalidateQueries({
+              queryKey: [...pendingVerificationsPrefix],
+            })
+          }
+        />
+      )}
     </>
   );
 }
