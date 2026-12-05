@@ -17,6 +17,8 @@ on:
       - 'apps/admin/tsconfig.json'
       - 'web/e2e/chrome-cdp.mjs'
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
+      - 'apps/backend/scripts/qa-gate-2-3c-runtime.cjs'
+      - 'apps/backend/scripts/inf-08-function-hardening.sql'
       - 'apps/backend/scripts/qa-staging-outbox-upgrade.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
       - 'apps/backend/scripts/qa-socket-sigterm.cjs'
