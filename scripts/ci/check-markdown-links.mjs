@@ -125,7 +125,7 @@ export function readIndexEntries(index) {
   for (const entry of index.split('\0').filter(Boolean)) {
     const m = entry.match(/^([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) ([0-3])\t([\s\S]+)$/u);
     if (!m || m[3] !== '0') throw new Error('Unsupported or unmerged Git index entry');
-    const [, mode, sha, file] = m;
+    const [, mode, sha, , file] = m;
     if (mode === '100644' || mode === '100755') files.set(file, sha);
     else if (/\.md$/iu.test(file)) throw new Error('Non-regular Markdown index entry: ' + JSON.stringify(file));
   }
