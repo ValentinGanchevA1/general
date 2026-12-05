@@ -1,0 +1,98 @@
+name: Android artifact handoff regression
+
+# Inert test artifacts only. Never builds, signs, deploys or publishes an app.
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/android-apk.yml'
+      - '.github/workflows/android-release.yml'
+      - '.github/workflows/android-artifact-handoff-regression.yml'
+      - 'scripts/ci/check-play-release-workflow.test.mjs'
+      - 'scripts/ci/VerifyAabSigner.java'
+      - 'scripts/ci/verify-aab-signer.test.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  produce:
+    name: Produce disposable handoff fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - name: Create inert expected and decoy fixtures
+        id: digest
+        run: |
+          set -euo pipefail
+          mkdir expected decoy
+          printf '%s\n' 'NEXUS disposable handoff fixture' > expected/app-release.aab
+          printf '%s\n' 'NEXUS decoy fixture' > decoy/app-release.aab
+          sha256="$(sha256sum expected/app-release.aab | cut -d ' ' -f 1)"
+          [[ "$sha256" =~ ^[0-9a-f]{64}$ ]]
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload expected inert artifact
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nexus-handoff-expected-fixture
+          path: expected/app-release.aab
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload unrelated decoy artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nexus-handoff-decoy-fixture
+          path: decoy/app-release.aab
+          if-no-files-found: error
+          retention-days: 1
+
+  consume:
+    name: Verify exact ID and digest across jobs
+    needs: produce
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate artifact handoff metadata
+        env:
+          EXPECTED_ARTIFACT_ID: ${{ needs.produce.outputs.artifact_id }}
+          EXPECTED_SHA256: ${{ needs.produce.outputs.artifact_sha256 }}
+        run: |
+          set -euo pipefail
+          # Exactly one decimal ID, bounded below JavaScript's safe integer limit.
+          [[ "$EXPECTED_ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test ! -e release-artifact && test ! -L release-artifact
+
+      - name: Download exact inert artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.produce.outputs.artifact_id }}
+          path: release-artifact
+
+      - name: Verify artifact handoff digest
+        env:
+          EXPECTED_SHA256: ${{ needs.produce.outputs.artifact_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test -f release-artifact/app-release.aab
+          test ! -L release-artifact/app-release.aab
+          printf '%s  %s\n' "$EXPECTED_SHA256" release-artifact/app-release.aab | sha256sum --check --strict
+
+      - name: Prove unrelated bytes fail verification
+        env:
+          EXPECTED_SHA256: ${{ needs.produce.outputs.artifact_sha256 }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'NEXUS decoy fixture' > release-artifact/app-release.aab
+          if printf '%s  %s\n' "$EXPECTED_SHA256" release-artifact/app-release.aab | sha256sum --check --strict; then
+            echo "::error::Unexpected artifact bytes accepted"
+            exit 1
+          fi
+          echo "Expected digest mismatch rejected."

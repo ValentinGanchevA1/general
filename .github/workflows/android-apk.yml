@@ -352,6 +352,17 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Validate artifact handoff metadata
+        env:
+          EXPECTED_ARTIFACT_ID: ${{ needs.apk.outputs.artifact_id }}
+          EXPECTED_SHA256: ${{ needs.apk.outputs.artifact_sha256 }}
+        run: |
+          set -euo pipefail
+          # Exactly one decimal ID, bounded below JavaScript's safe integer limit.
+          [[ "$EXPECTED_ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test ! -e release-artifact && test ! -L release-artifact
+
       - name: Download exact signed artifact
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
@@ -365,6 +376,7 @@ jobs:
           set -euo pipefail
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
           test -f release-artifact/app-release.apk
+          test ! -L release-artifact/app-release.apk
           printf '%s  %s\n' "$EXPECTED_SHA256" release-artifact/app-release.apk | sha256sum --check --strict
 
       - name: Stage APK for release

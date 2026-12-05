@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, X509Certificate } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 import { rootCertificates } from 'node:tls';
@@ -44,6 +47,11 @@ function validatePublication(workflow, signer, input, environment, permission, a
   assert.ok(publishing.includes('artifact-ids: ' + '$' + '{{ needs.' + signer + '.outputs.artifact_id }}'));
   assert.ok(publishing.includes('EXPECTED_SHA256: ' + '$' + '{{ needs.' + signer + '.outputs.artifact_sha256 }}'));
   assert.match(publishing, /sha256sum --check --strict/u);
+  assert.ok(publishing.includes('EXPECTED_ARTIFACT_ID: ' + '$' + '{{ needs.' + signer + '.outputs.artifact_id }}'));
+  assert.ok(publishing.indexOf('name: Validate artifact handoff metadata') >= 0);
+  assert.ok(publishing.indexOf('name: Validate artifact handoff metadata') < publishing.indexOf('name: Download exact signed artifact'));
+  assert.ok(publishing.indexOf('name: Download exact signed artifact') < publishing.indexOf('name: Verify artifact handoff digest'));
+  assert.match(publishing, /\[\[ "\$EXPECTED_ARTIFACT_ID" =~ \^\[1-9\]\[0-9\]\{0,14\}\$ \]\]/u);
   assert.ok(publishing.includes('release-artifact/' + artifact));
   assert.match(signing, /id: upload/u);
   assert.match(signing, /id: digest/u);
@@ -173,6 +181,8 @@ describe('Android CI and release signing isolation', () => {
     assert.throws(() => validate(source.replace("inputs.publish == true && ", "")));
     assert.throws(() => validate(source.replace("      contents: read", "      contents: write")));
     assert.throws(() => validate(source.replace("sha256sum --check --strict", "echo unchecked")));
+    assert.throws(() => validate(source.replace("name: Validate artifact handoff metadata", "name: Omit metadata guard")));
+    assert.throws(() => validate(source.replace('^[1-9][0-9]{0,14}$', '.*')));
     assert.throws(() => validate(source.replace("    name: Signed AAB", "    name: Signed AAB\n    env: { PLAY_SERVICE_ACCOUNT_JSON: unsafe }")));
   });
 });
@@ -207,4 +217,59 @@ describe('QA APK certificate verification', () => {
       assert.throws(() => verifyDebugCertificate(invalid, der));
     }
   });
+});
+
+
+// Execute the actual Bash from the release workflows against local inert fixtures.
+// This is not a signed build or a publication workflow dispatch.
+function handoffShell(workflow, step) {
+  const block = jobBody(workflow, 'publish');
+  const start = block.indexOf('      - name: ' + step + '\n');
+  assert.ok(start >= 0, 'Missing handoff step: ' + step);
+  const next = block.indexOf('\n      - name: ', start + 1);
+  const body = block.slice(start, next < 0 ? block.length : next);
+  const run = body.indexOf('        run: |\n');
+  assert.ok(run >= 0, 'Missing Bash body: ' + step);
+  return body.slice(run + '        run: |\n'.length).split('\n')
+    .map(line => line.replace(/^ {10}/u, '')).join('\n');
+}
+
+describe('Executable artifact handoff policy', () => {
+  for (const [workflow, artifact] of [[apkSource, 'app-release.apk'], [source, 'app-release.aab']]) {
+    it('fails closed before download and verifies exact bytes for ' + artifact, () => {
+      const dir = mkdtempSync(join(tmpdir(), 'nexus-handoff-'));
+      const bytes = 'disposable artifact handoff fixture';
+      const digest = createHash('sha256').update(bytes).digest('hex');
+      const run = (step, id, hash) => spawnSync('bash', ['-c', handoffShell(workflow, step)], {
+        cwd: dir, env: { PATH: process.env.PATH, EXPECTED_ARTIFACT_ID: id, EXPECTED_SHA256: hash },
+        encoding: 'utf8',
+      }).status;
+      const preflight = 'Validate artifact handoff metadata';
+      const verify = 'Verify artifact handoff digest';
+      try {
+        assert.equal(run(preflight, '12345678901', digest), 0);
+        for (const id of ['', '0', '01', '1,2', '1suffix', '-1', '1.0', ' 1', '9007199254740993']) {
+          assert.equal(run(preflight, id, digest), 1, 'accepted invalid ID: ' + id);
+        }
+        for (const hash of ['', 'bad', 'A'.repeat(64)]) {
+          assert.equal(run(preflight, '123', hash), 1);
+        }
+        assert.equal(run(verify, '123', digest), 1);
+        mkdirSync(join(dir, 'release-artifact'));
+        assert.equal(run(preflight, '123', digest), 1);
+        const file = join(dir, 'release-artifact', artifact);
+        writeFileSync(file, bytes);
+        assert.equal(run(verify, '123', digest), 0);
+        assert.equal(run(verify, '123', '0'.repeat(64)), 1);
+        writeFileSync(file, 'changed bytes');
+        assert.equal(run(verify, '123', digest), 1);
+        rmSync(file);
+        writeFileSync(join(dir, 'target'), bytes);
+        symlinkSync(join(dir, 'target'), file);
+        assert.equal(run(verify, '123', digest), 1);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 });
