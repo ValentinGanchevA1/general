@@ -155,3 +155,51 @@ test('malformed targets and titles cannot consume a later supported link', () =>
   const docs = new Map([['README.md', '# Intro\n[bad](target "unclosed [missing](#absent)']]);
   assert.equal(checkLinks(new Set(docs.keys()), docs).errors[0].reason, 'missing Markdown heading or explicit anchor');
 });
+
+test('indexed recovery has a deterministic linear work bound on repeated malformed candidates', () => {
+  for (const repetitions of [100, 200, 400, 800, 1600, 3200]) {
+    const line = '[x]('.repeat(repetitions);
+    const metrics = { indexedCharacters: 0, candidates: 0 };
+    assert.deepEqual(destinations([line], metrics), []);
+    assert.equal(metrics.indexedCharacters, line.length);
+    assert.equal(metrics.candidates, repetitions);
+    assert.ok(metrics.indexedCharacters + metrics.candidates <= 2 * line.length);
+  }
+  for (const prefix of ['[x](<', '[x](target "']) {
+    const line = prefix.repeat(2000) + '[kept](#intro)';
+    const metrics = { indexedCharacters: 0, candidates: 0 };
+    assert.ok(destinations([line], metrics).some(link => link.target === '#intro'));
+    assert.equal(metrics.indexedCharacters, line.length);
+    assert.ok(metrics.candidates <= line.length);
+  }
+});
+
+test('explicit anchors require actual attribute names and balanced quotes outside code', () => {
+  const tick = String.fromCharCode(96);
+  const lines = [
+    '<a data-id="ghost"></a>',
+    '<a title="id=\'ghost\'" id="real"></a>',
+    '<a id="mismatch\'>',
+    '<a id="first" name="second"></a>',
+    '<a title="greater > than" ID = "upper"></a>',
+    '<a id="first-duplicate" id="second-duplicate"></a>',
+    '<article title="<a id=\'nested\'>"></article>',
+    tick + '<a id="code-example"></a>' + tick,
+  ];
+  const ids = headingIds(visibleLines(lines.join('\n')));
+  assert.deepEqual([...ids], ['real', 'first', 'second', 'upper', 'first-duplicate']);
+  const docs = new Map([['README.md', lines.join('\n') + '\n[bad](#ghost)\n[ok](#real)']]);
+  assert.deepEqual(checkLinks(new Set(docs.keys()), docs).errors.map(error => error.target), ['#ghost']);
+});
+
+test('preserves supported master constructs lost in the parallel parser', () => {
+  assert.deepEqual(destinations([
+    '[x](file.md "title [example]")',
+    '[ref]: a(b).md',
+    '[ok](<file[1].md>)',
+    '[bad](<unclosed [valid](#intro)',
+  ]).map(link => link.target), ['file.md', 'a(b).md', 'file[1].md', '#intro']);
+  assert.ok(headingIds(['# Title ###']).has('title'));
+  const tick = String.fromCharCode(96);
+  assert.deepEqual(destinations([tick + '[' + tick + ' ' + tick + '[ignored](missing)' + tick]), []);
+});

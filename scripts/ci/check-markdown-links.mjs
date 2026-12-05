@@ -80,70 +80,100 @@ function skipSpace(line, cursor) {
   return cursor;
 }
 
-function readTarget(line, start, reference) {
-  const angle = line[start] === '<';
-  let cursor = start + Number(angle);
-  const from = cursor;
-  while (cursor < line.length) {
-    const char = line[cursor];
-    if (angle ? char === '>' || char === '<' : /\s/u.test(char) || (!reference && char === ')')) break;
-    cursor++;
+// Index delimiter boundaries once. Recovery can revisit a candidate opener,
+// but never rescans a destination suffix or an unmatched quoted title.
+// All lookups are constant time; successful token slices are disjoint.
+function linkBoundaries(line, metrics) {
+  const size = line.length + 1;
+  const next = {
+    open: new Uint32Array(size),
+    close: new Uint32Array(size),
+    nonspace: new Uint32Array(size),
+    bare: new Uint32Array(size),
+    reference: new Uint32Array(size),
+    angle: new Uint32Array(size),
+    single: new Uint32Array(size),
+    double: new Uint32Array(size),
+  };
+  for (const column of Object.values(next)) column[line.length] = line.length;
+  for (let i = line.length - 1; i >= 0; i--) {
+    const char = line[i];
+    const space = /\s/u.test(char);
+    next.open[i] = char === '[' ? i : next.open[i + 1];
+    next.close[i] = char === ']' ? i : next.close[i + 1];
+    next.nonspace[i] = space ? next.nonspace[i + 1] : i;
+    next.bare[i] = space || char === ')' ? i : next.bare[i + 1];
+    next.reference[i] = space ? i : next.reference[i + 1];
+    next.angle[i] = char === '>' || char === '<' ? i : next.angle[i + 1];
+    next.single[i] = char === "'" ? i : next.single[i + 1];
+    next.double[i] = char === '"' ? i : next.double[i + 1];
+    if (metrics) metrics.indexedCharacters++;
   }
-  if (cursor === from || (angle && line[cursor] !== '>')) return { end: cursor };
-  return { target: line.slice(from, cursor), end: cursor + Number(angle) };
+  return next;
 }
 
-function readInlineEnd(line, cursor) {
-  const start = cursor;
-  cursor = skipSpace(line, cursor);
+function readTarget(line, next, start, reference) {
+  const angle = line[start] === '<';
+  const from = start + Number(angle);
+  let boundary = next.bare;
+  if (angle) boundary = next.angle;
+  else if (reference) boundary = next.reference;
+  const end = boundary[from];
+  if (end === from || (angle && line[end] !== '>')) return { end };
+  return { from, to: end, end: end + Number(angle) };
+}
+
+function readInlineEnd(line, next, start) {
+  let cursor = next.nonspace[start];
   const quote = line[cursor];
   if (cursor > start && (quote === '"' || quote === "'")) {
-    const end = line.indexOf(quote, cursor + 1);
-    if (end < 0) return { end: line.length, valid: false };
-    cursor = skipSpace(line, end + 1);
+    const end = (quote === '"' ? next.double : next.single)[cursor + 1];
+    if (end === line.length) return { end, valid: false };
+    cursor = next.nonspace[end + 1];
   }
   const valid = line[cursor] === ')';
   return { end: cursor + Number(valid), valid };
 }
 
-// A malformed destination or title must not hide a later supported link.
-// Resume at the first unconsumed opener inside the failed candidate.
-function recoverAtBracket(line, start, end) {
-  const next = line.indexOf('[', start);
-  return next >= 0 && next < end ? next : end;
+function recoverAtBracket(next, start, end) {
+  return Math.min(next.open[start], end);
 }
 
-function parseLinkToken(line, open, close) {
+function parseLinkToken(line, next, open, close) {
   const reference = line[close + 1] === ':' && close > open + 1 &&
     open <= 3 && /^ *$/u.test(line.slice(0, open));
   const inline = line[close + 1] === '(';
   if (!reference && !inline) return { next: close + 1 };
-  const target = readTarget(line, skipSpace(line, close + 2), reference);
-  const cursor = Math.max(close + 2, target.end);
-  if (target.target === undefined) return { next: recoverAtBracket(line, close + 2, cursor) };
-  const end = reference ? { end: cursor, valid: true } : readInlineEnd(line, cursor);
-  if (!end.valid) return { next: recoverAtBracket(line, close + 2, end.end) };
+  const start = close + 2;
+  const target = readTarget(line, next, next.nonspace[start], reference);
+  const cursor = Math.max(start, target.end);
+  if (target.from === undefined) return { next: recoverAtBracket(next, start, cursor) };
+  const end = reference ? { end: cursor, valid: true } : readInlineEnd(line, next, cursor);
+  if (!end.valid) return { next: recoverAtBracket(next, start, end.end) };
   return {
     next: end.end,
     token: {
       start: line[open - 1] === '!' ? open - 1 : open,
       end: end.end,
       label: line.slice(open + 1, close),
-      target: target.target,
+      target: line.slice(target.from, target.to),
       reference,
     },
   };
 }
 
-function linkTokens(line) {
+function linkTokens(line, metrics) {
+  if (!line.includes('[')) return [];
+  const next = linkBoundaries(line, metrics);
   const tokens = [];
   let cursor = 0;
   while (cursor < line.length) {
-    const open = line.indexOf('[', cursor);
-    if (open < 0) break;
-    const close = line.indexOf(']', open + 1);
-    if (close < 0) break;
-    const parsed = parseLinkToken(line, open, close);
+    const open = next.open[cursor];
+    if (open === line.length) break;
+    const close = next.close[open + 1];
+    if (close === line.length) break;
+    if (metrics) metrics.candidates++;
+    const parsed = parseLinkToken(line, next, open, close);
     cursor = parsed.next;
     if (parsed.token) tokens.push(parsed.token);
   }
@@ -200,14 +230,90 @@ export function headingSlug(source) {
   return plain.toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '').replace(/\s/gu, '-');
 }
 
-function explicitAnchors(line) {
+// Only complete, quote-balanced tags outside code spans can declare anchors.
+// The attribute name must be exactly id or name, not a suffix or quoted text.
+function tagEnd(line, start) {
+  let quote = '';
+  for (let i = start; i < line.length; i++) {
+    const char = line[i];
+    if (quote) {
+      if (char === quote) quote = '';
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === '>') {
+      return { end: i + 1, valid: true };
+    } else if (char === '<') {
+      return { end: i, valid: false };
+    }
+  }
+  return { end: line.length, valid: false };
+}
+
+function attributeNameEnd(tag, start) {
+  let i = start;
+  while (i < tag.length && !/[\s=/"'<>]/u.test(tag[i])) i++;
+  return i;
+}
+
+function readAttribute(tag, start) {
+  const nameEnd = attributeNameEnd(tag, start);
+  if (nameEnd === start) return null;
+  const name = tag.slice(start, nameEnd).toLowerCase();
+  let end = skipSpace(tag, nameEnd);
+  if (tag[end] !== '=') return { name, end };
+  end = skipSpace(tag, end + 1);
+  const quote = tag[end];
+  if (quote === '"' || quote === "'") {
+    const close = tag.indexOf(quote, end + 1);
+    if (close < 0) return null;
+    return { name, value: tag.slice(end + 1, close), end: close + 1 };
+  }
+  const from = end;
+  while (end < tag.length && !/\s/u.test(tag[end])) end++;
+  if (from === end) return null;
+  // Unquoted anchor values are outside the supported subset.
+  return { name, end };
+}
+
+function anchorAttributes(tag) {
+  const prefix = tag.match(/^<(?:a|h[1-6])(?=\s|\/?$)/iu);
+  if (!prefix) return [];
   const ids = [];
-  for (const token of line.match(/<[^<>]*>/gu) ?? []) {
-    if (!/^<(?:a|h[1-6])\b/iu.test(token)) continue;
-    const attribute = token.match(/\b(?:id|name)=["']([^"']+)["']/iu);
-    if (attribute) ids.push(attribute[1]);
+  const seen = new Set();
+  let cursor = skipSpace(tag, prefix[0].length);
+  while (cursor < tag.length && tag[cursor] !== '/') {
+    const attribute = readAttribute(tag, cursor);
+    if (!attribute) return [];
+    if (!seen.has(attribute.name) && (attribute.name === 'id' || attribute.name === 'name')) {
+      if (attribute.value) ids.push(attribute.value);
+      seen.add(attribute.name);
+    }
+    cursor = skipSpace(tag, attribute.end);
+  }
+  if (cursor < tag.length && tag.slice(cursor) !== '/') return [];
+  return ids;
+}
+
+function anchorsInText(line) {
+  const ids = [];
+  let cursor = 0;
+  while (cursor < line.length) {
+    const open = line.indexOf('<', cursor);
+    if (open < 0) break;
+    if (!/[A-Za-z/]/u.test(line[open + 1] ?? '')) {
+      cursor = open + 1;
+      continue;
+    }
+    const token = tagEnd(line, open + 1);
+    cursor = token.end;
+    if (token.valid) ids.push(...anchorAttributes(line.slice(open, token.end - 1)));
   }
   return ids;
+}
+
+function explicitAnchors(line) {
+  return codeSegments(line).filter(segment => !segment.code)
+    .flatMap(segment => anchorsInText(segment.value));
 }
 
 function atxLabel(line) {
@@ -246,7 +352,8 @@ function visibleLinkLine(raw) {
   const pieces = [];
   let insideLabel = false;
   for (const segment of codeSegments(raw)) {
-    if (!segment.code || insideLabel) pieces.push(segment.value);
+    if (segment.code && !insideLabel) continue;
+    pieces.push(segment.value);
     const open = segment.value.lastIndexOf('[');
     const close = segment.value.lastIndexOf(']');
     if (open >= 0 || close >= 0) insideLabel = open > close;
@@ -254,10 +361,10 @@ function visibleLinkLine(raw) {
   return pieces.join('');
 }
 
-export function destinations(lines) {
+export function destinations(lines, metrics) {
   const result = [];
   for (const [index, raw] of lines.entries()) {
-    for (const token of linkTokens(visibleLinkLine(raw))) {
+    for (const token of linkTokens(visibleLinkLine(raw), metrics)) {
       result.push({ line: index + 1, target: token.target });
     }
   }
