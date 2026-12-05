@@ -106,7 +106,7 @@ async function assertTarget(client) {
     "SELECT current_database() AS database, current_user AS role, session_user AS session_role, pg_catalog.shobj_description(oid, 'pg_database') AS marker FROM pg_catalog.pg_database WHERE datname = current_database()",
   );
   const target = rows[0];
-  if (!target || target.database !== TARGET || target.role !== TARGET ||
+  if (target?.database !== TARGET || target.role !== TARGET ||
       target.session_role !== TARGET || target.marker !== MARKER) {
     throw new Error('Dedicated database identity/marker check failed.');
   }
