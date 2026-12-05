@@ -438,4 +438,4 @@ async function verifyGate23c(admin,owner,runtime,connect) {
     open:['full backend endpoint/device flows','column narrowing for baseline ACLs','moderation identity split','account deletion source repair','provider TLS and Data API','remote staging runtime LOGIN']
   },null,2)+'\n');
 }
-module.exports={verifyMigrationBytes,verifyGate23c};
+module.exports={verifyMigrationBytes,verifyGate23c,exerciseDomain,exerciseAnalytics};

@@ -13,9 +13,10 @@ const { verifyDeletionOutbox } = require('./qa-staging-deletion-outbox.cjs');
 
 const assert = require('node:assert/strict');
 const { verifyAccountCleanup } = require('./qa-account-cleanup-recovery.cjs');
-const { verifyMigrationBytes, verifyGate23c } = require('./qa-gate-2-3c-runtime.cjs');
+const { verifyMigrationBytes, verifyGate23c, exerciseDomain, exerciseAnalytics } = require('./qa-gate-2-3c-runtime.cjs');
 const { verifyRuntimeAclExpansion } = require('./qa-staging-runtime-acl-expansion.cjs');
 const { verifyGate23d } = require('./qa-gate-2-3d-http.cjs');
+const { verifyInf09b } = require('./qa-inf-09b-acl.cjs');
 
 // The only credentials created here are ephemeral random hex fixture passwords.
 // The fixed role names and restricted alphabet keep DDL literal inputs safe.
@@ -444,6 +445,16 @@ async function verifyIndependentLogins(admin) {
       ['runtime ACL expansion', () => verifyRuntimeAclExpansion(migrator, runtime)],
       ['Gate 2.3C restricted SQL', () => verifyGate23c(admin, migrator, runtime, fixtureConnection)],
       ['INF-09A.5 managed ACL baseline apply/rollback/reapply', () => verifyInf09aAclRoundTrip(migrator, runtime)],
+      ['INF-09B full manifest ACL round-trip', async () => {
+        await verifyInf09b(migrator, runtime);
+        const domain=await exerciseDomain(runtime);
+        await exerciseAnalytics(migrator,runtime);
+        process.stdout.write(JSON.stringify({
+          gate:'INF-09B-functional-regression',
+          domainFixtureCoverage:domain,analyticsQueueCascade:true,
+          disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',
+        })+'\n');
+      }],
       ['Application cleanup recovery', () => verifyAccountCleanup(admin, migrator, runtime)],
       ['Gate 2.3D restricted HTTP and Socket.IO', () => verifyGate23d(admin, migrator, runtimePassword)],
     ]) {
