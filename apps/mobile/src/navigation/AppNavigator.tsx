@@ -394,7 +394,15 @@ export function AppNavigator(): React.JSX.Element {
 	const worldModes = useAppSelector((s) => s.worldModes);
 	const launchInteractionsReady = useNexaLaunchInteractionsReady();
 	const prevUserRef = useRef<string | null>(null);
-	const [navigationReady, setNavigationReady] = useState(false);
+	const [readyNavigation, setReadyNavigation] = useState<typeof navigationRef.current>(null);
+	const isNavigationReady = useCallback(
+		() => readyNavigation !== null && readyNavigation === navigationRef.current && navigationRef.isReady(),
+		[readyNavigation],
+	);
+	const onNavigationReady = useCallback(() => {
+		setReadyNavigation(navigationRef.current);
+		navigationIntegration.registerNavigationContainer(navigationRef);
+	}, []);
 	const pendingPlaceDeepLinkId = useSyncExternalStore(
 		placeDeepLinkQueue.subscribe,
 		placeDeepLinkQueue.getSnapshot,
@@ -412,14 +420,14 @@ export function AppNavigator(): React.JSX.Element {
 		void dispatch(checkUgcTermsAcceptance(userId));
 	}, [dispatch, userId, restoring, ageReady, termsGate.userId, termsGate.phase]);
 	useEffect(() => {
-		if (!navigationReady || !userId || navigationRef.getCurrentRoute()?.name !== 'TermsAcceptance') return;
+		if (!userId || !ageReady || !isNavigationReady() || navigationRef.getCurrentRoute()?.name !== 'TermsAcceptance') return;
 		if (termsReady) {
 			if (profileSetupComplete) navigationRef.navigate('Main');
 			else navigationRef.navigate('ProfileCreation');
 		} else if (termsDeferred) {
 			navigationRef.navigate('Main');
 		}
-	}, [navigationReady, userId, termsReady, termsDeferred, profileSetupComplete]);
+	}, [isNavigationReady, userId, ageReady, termsReady, termsDeferred, profileSetupComplete]);
 	useEffect(() => {
 		if (WORLD_MODES_ENABLED && userId && ageReady && termsReady && !restoring) {
 			void dispatch(hydrateWorldMode(userId));
@@ -439,10 +447,10 @@ export function AppNavigator(): React.JSX.Element {
 		};
 	}, []);
 	useEffect(() => {
-		if (!navigationReady || !userId || !ageReady || !termsReady || !profileSetupComplete || pendingPlaceDeepLinkId == null) return;
+		if (!userId || !ageReady || !termsReady || !profileSetupComplete || pendingPlaceDeepLinkId == null || !isNavigationReady()) return;
 		openViaRef('PlaceDetail', { placeId: pendingPlaceDeepLinkId });
 		placeDeepLinkQueue.clear(pendingPlaceDeepLinkId);
-	}, [navigationReady, pendingPlaceDeepLinkId, ageReady, termsReady, profileSetupComplete, userId]);
+	}, [isNavigationReady, pendingPlaceDeepLinkId, ageReady, termsReady, profileSetupComplete, userId]);
 	useEffect(() => { if (!userId || !ageReady || !termsReady) return; return setupNotificationHandlers((screen, params) => { openViaRef(screen as Parameters<typeof openViaRef>[0], params); }); }, [userId, ageReady, termsReady]);
 	useEffect(() => { if (!userId) prevUserRef.current = null; if (!launchInteractionsReady || !ageReady || !termsReady) return; if (userId && prevUserRef.current !== userId) { prevUserRef.current = userId; void registerPushToken(); void pingGamification(); } }, [launchInteractionsReady, userId, ageReady, termsReady]);
 	useEffect(() => { if (!launchInteractionsReady || !userId || !ageReady || !termsReady || restoring) return; let cancelled = false; const t = setTimeout(() => { void (async () => { const phone = await takePendingPhoneVerify(); if (cancelled || !phone) return; openViaRef('Verification', { initialPhone: phone }); })(); }, 700); return () => { cancelled = true; clearTimeout(t); }; }, [launchInteractionsReady, userId, ageReady, termsReady, restoring]);
@@ -454,9 +462,11 @@ export function AppNavigator(): React.JSX.Element {
 	const renderTermsAcceptance = (): React.JSX.Element => (
 		<TermsAcceptanceScreen onContinueWithoutPosting={() => dispatch(deferTermsForSession())} />
 	);
-	return <View style={{ flex: 1 }}><NavigationContainer ref={navigationRef} theme={navigationTheme} onReady={() => { setNavigationReady(true); navigationIntegration.registerNavigationContainer(navigationRef); }}><BottomSheetModalProvider>
+	return <View style={{ flex: 1 }}><NavigationContainer ref={navigationRef} theme={navigationTheme} onReady={onNavigationReady}><BottomSheetModalProvider>
 		<Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: themeColors.bg } }}>
 			{user ? (ageReady ? (termsReady || termsDeferred ? <>{!profileSetupComplete ? <Stack.Screen name="ProfileCreation" component={ProfileCreationScreen} /> : null}{profileSetupComplete && WORLD_MODES_ENABLED && worldModes.firstRunPending ? <Stack.Screen name="WorldSelection" component={WorldSelectionScreen} /> : null}<Stack.Screen name="Main" component={MainTabs} /><Stack.Screen name="Chat" component={ChatScreen} /><Stack.Screen name="AlertComposer" component={AlertComposerScreen} /><Stack.Screen name="UserProfile" component={UserProfileScreen} /><Stack.Screen name="MutualFriends" component={MutualFriendsScreen} options={{ headerShown: false }} /><Stack.Screen name="PlaceDetail" component={PlaceDetailScreen} /><Stack.Screen name="GiftsInbox" component={GiftsInboxScreen} /><Stack.Screen name="Interactions" component={InteractionsScreen} options={{ headerShown: false }} /><Stack.Screen name="Gamification" component={GamificationNavigator} options={{ headerShown: false }} /><Stack.Screen name="Commerce" component={CommerceNavigator} options={{ headerShown: false }} /><Stack.Screen name="Account" component={AccountNavigator} options={{ headerShown: false }} /><Stack.Screen name="Social" component={SocialNavigator} options={{ headerShown: false }} /><Stack.Screen name="Events" component={EventsNavigator} options={{ headerShown: false }} /><Stack.Screen name="TermsAcceptance">{renderTermsAcceptance}</Stack.Screen></> : <Stack.Screen name="TermsAcceptance">{renderTermsAcceptance}</Stack.Screen>) : <Stack.Screen name="AgeEligibility" component={AgeEligibilityScreen} />) : <Stack.Screen name="Auth" component={AuthScreen} />}
 		</Stack.Navigator>{user && ageReady ? <AmbientToastHost /> : null}<AppAlertHost />
-	</BottomSheetModalProvider></NavigationContainer>{user && ageReady && termsDeferred && !termsReady ? <TermsAcceptanceBanner colors={themeColors} onPress={() => navigationRef.navigate('TermsAcceptance')} /> : null}</View>;
+	</BottomSheetModalProvider></NavigationContainer>{user && ageReady && termsDeferred && !termsReady ? <TermsAcceptanceBanner colors={themeColors} onPress={() => {
+		if (isNavigationReady()) navigationRef.navigate('TermsAcceptance');
+	}} /> : null}</View>;
 }
