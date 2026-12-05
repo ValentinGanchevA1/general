@@ -34,6 +34,18 @@ pnpm --filter @g88/backend dev
 
 Keep the backend running. Open [the health endpoint](http://127.0.0.1:3001/health) and look for `"status":"ok"` to confirm that the API process is responding. REST routes use `/api/v1` and Socket.IO uses the `/realtime` namespace.
 
+## Run Android locally
+
+Install the Android SDK and platform-tools, configure your JDK, and make sure `adb` is on your `PATH`. Start an Android emulator or connect a phone with USB debugging enabled and accept the debugging prompt. Run `adb devices` and confirm your target is listed as `device`.
+
+Once the backend health check passes, leave the backend running. Open a separate terminal at the repository root and run the Android command below.
+
+```sh
+pnpm --filter @g88/mobile android
+```
+
+With `API_HOST` unset, the emulator uses `http://10.0.2.2:3001/api/v1` for the local REST API. For a USB-connected phone, set `API_HOST=localhost` in `apps/mobile/.env` and run `adb reverse tcp:3001 tcp:3001`. For a phone on Wi-Fi, set `API_HOST` to your computer's reachable LAN IP. See the [mobile environment example](apps/mobile/.env.example) for details.
+
 ## Repository layout
 
 | Workspace | Purpose | Local entry point |
