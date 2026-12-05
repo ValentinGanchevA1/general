@@ -223,7 +223,14 @@ function atxHeading(line) {
   let end = start;
   while (line[end] === '#') end++;
   if (end === start || end - start > 6 || !isSpace(line[end])) return null;
-  return line.slice(skipSpace(line, end)).trim() || null;
+  const heading = line.slice(skipSpace(line, end)).trimEnd();
+  let closingStart = heading.length;
+  while (closingStart > 0 && heading[closingStart - 1] === '#') closingStart--;
+  if (closingStart === 0) return null;
+  if (closingStart < heading.length && isSpace(heading[closingStart - 1])) {
+    return heading.slice(0, closingStart).trimEnd();
+  }
+  return heading;
 }
 
 // Plain identifiers, never HTML. Project text to a restricted alphabet.

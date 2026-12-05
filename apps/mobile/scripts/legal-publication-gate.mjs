@@ -13,9 +13,7 @@ const HASH_PATTERN = /^[0-9a-f]{64}$/i;
 const MAX_HTML_BYTES = 1_000_000;
 
 function normalizePath(pathname) {
-  let end = pathname.length;
-  while (end > 1 && pathname[end - 1] === '/') end--;
-  return pathname.slice(0, end) || '/';
+  return pathname.replace(/\/+$/, '') || '/';
 }
 
 async function loadHtml(url, label, fetchImpl) {

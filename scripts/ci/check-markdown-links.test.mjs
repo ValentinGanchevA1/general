@@ -115,3 +115,11 @@ test('duplicate heading runs maintain unique anchors', () => {
   assert.equal(ids.size, 10_000);
   assert.ok(ids.has('same-9999'));
 });
+
+test('ATX closing markers preserve the heading anchor and its duplicate suffix', () => {
+  const docs = new Map([
+    ['README.md', '## Heading ##\n## Heading\t###   \n[one](#heading) [two](#heading-1)'],
+  ]);
+  assert.deepEqual(checkLinks(new Set(docs.keys()), docs).errors, []);
+  assert.deepEqual([...headingIds(visibleLines('## ##\n## C#\n## Text###'))], ['c', 'text']);
+});

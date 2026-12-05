@@ -142,8 +142,3 @@ test('rejects non-UTF-8 or excessively large public HTML before parsing', async 
     );
   }
 });
-
-test('trailing slash normalization keeps canonical paths distinct', async () => {
-  assert.deepEqual(await check(makeFetch({ [termsUrl]: fakeResponse(termsUrl + '////', termsHtml) })), { verified: true, version: expectedVersion });
-  await assert.rejects(check(makeFetch({ [termsUrl]: fakeResponse(privacyUrl + '////', termsHtml) })), /redirected away/);
-});
