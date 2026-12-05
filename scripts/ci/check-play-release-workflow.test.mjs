@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash, X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
+import { rootCertificates } from 'node:tls';
+import { verifyDebugCertificate } from './verify-qa-apk.mjs';
 
 const source = readFileSync(
   fileURLToPath(new URL('../../.github/workflows/android-release.yml', import.meta.url)),
@@ -72,8 +75,8 @@ describe('Android Play Release safety policy', () => {
   });
 });
 
-const ciSource = readFileSync(new URL('../../.github/workflows/android-build.yml', import.meta.url), 'utf8');
-const apkSource = readFileSync(new URL('../../.github/workflows/android-apk.yml', import.meta.url), 'utf8');
+const ciSource = readFileSync(new URL('../../.github/workflows/android-build.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const apkSource = readFileSync(new URL('../../.github/workflows/android-apk.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const releaseGuard = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.sign_release == true && vars.NEXUS_ANDROID_SIGNING_ENABLED == 'true'";
 
 function withoutComments(workflow) {
@@ -95,10 +98,11 @@ function validateAutomaticWorkflow(workflow) {
   assert.match(active, /API_HOST: android-ci\.invalid/u);
   assert.match(active, /NEXUS_WORLDS_QA: "1"/u);
   assert.match(active, /-PnexusWorldsQaApplicationId=true/u);
-  assert.match(active, /package: name='com\.g88\.qa'/u);
-  assert.match(active, /debug\.keystore/u);
-  assert.match(active, /verify --print-certs/u);
-  assert.match(active, /\[\[ "\$APK_SHA256" == "\$KEY_SHA256" \]\]/u);
+  assert.match(active, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/u);
+  assert.match(active, /EXPECTED_SOURCE_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/u);
+  assert.doesNotMatch(active, /github\.head_ref/u);
+  assert.match(active, /node \.\.\/\.\.\/scripts\/ci\/verify-qa-apk\.mjs/u);
+  assert.match(active, /qa-apk-metadata\.json\n          if-no-files-found: error/u);
   assert.match(active, /name: nexus-credential-free-qa-apk/u);
 }
 
@@ -138,5 +142,37 @@ describe('Android CI and release signing isolation', () => {
     assert.throws(() => validateSigningWorkflow(apkSource.replace('inputs.sign_release == true && ', ''), 'apk'));
     assert.throws(() => validateSigningWorkflow(source.replace('  workflow_dispatch:', '  push:\n  workflow_dispatch:'), 'release'));
     assert.throws(() => validateSigningWorkflow(source.replace('    environment: android-release-signing', ''), 'release'));
+  });
+});
+
+describe('QA APK certificate verification', () => {
+  const [certificate, otherCertificate] = rootCertificates;
+  const der = new X509Certificate(certificate).raw;
+  const output = (pem, label = 'Signer #1') => [
+    'Verifies', 'Number of signers: 1', label + ' certificate DN: fixture', pem, '',
+  ].join('\n');
+
+  it('accepts a single matching DER certificate independently of the digest label and CRLF', () => {
+    const expected = createHash('sha256').update(der).digest('hex');
+    assert.equal(verifyDebugCertificate(output(certificate), der), expected);
+    const sdkRange = output(certificate, 'Signer (minSdkVersion=24, maxSdkVersion=32)');
+    assert.equal(verifyDebugCertificate(sdkRange.replaceAll('\n', '\r\n'), der), expected);
+  });
+
+  it('rejects a different certificate even if the printed digest is the expected one', () => {
+    const expected = createHash('sha256').update(der).digest('hex');
+    const forgedDigest = `Signer #1 certificate SHA-256 digest: ${expected}`;
+    assert.throws(() => verifyDebugCertificate(output(otherCertificate) + forgedDigest, der), /does not match/u);
+  });
+
+  it('rejects absent, duplicate, malformed and ambiguous certificates', () => {
+    const valid = output(certificate);
+    for (const invalid of [
+      '', output(''), output('-----BEGIN CERTIFICATE-----\nmalformed'), output(certificate + '\n' + certificate),
+      valid.replace('Number of signers: 1', 'Number of signers: 2'), valid + 'Number of signers: 1\n',
+      valid + '-----BEGIN CERTIFICATE-----\n',
+    ]) {
+      assert.throws(() => verifyDebugCertificate(invalid, der));
+    }
   });
 });

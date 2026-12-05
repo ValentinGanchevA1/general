@@ -20,12 +20,14 @@ on:
       - "apps/mobile/**"
       - "packages/shared/**"
       - ".github/workflows/android-build.yml"
+      - "scripts/ci/verify-qa-apk.mjs"
   pull_request:
     branches: [master]
     paths:
       - "apps/mobile/**"
       - "packages/shared/**"
       - ".github/workflows/android-build.yml"
+      - "scripts/ci/verify-qa-apk.mjs"
 
 permissions:
   contents: read
@@ -45,6 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -72,7 +75,7 @@ jobs:
           sudo apt-get install -y -qq libz3-4
           CANDIDATES=$(find node_modules -type f -name "hermesc" 2>/dev/null || true)
           if [ -z "$CANDIDATES" ]; then
-            echo "::error::No hermesc binary found under node_modules — run pnpm install"
+            echo "::error::No hermesc binary found under node_modules вЂ” run pnpm install"
             exit 1
           fi
           ELF_COUNT=0
@@ -157,55 +160,27 @@ jobs:
               exit 1
             fi
             sleep_s=$((i * 45))
-            echo "::warning::Gradle failed (attempt $i/$ATTEMPTS) — sleeping ${sleep_s}s (Maven 429 is common on GHA)"
+            echo "::warning::Gradle failed (attempt $i/$ATTEMPTS) вЂ” sleeping ${sleep_s}s (Maven 429 is common on GHA)"
             sleep "$sleep_s"
           done
 
-      - name: Verify APK embeds JS bundle
+      - name: Verify isolated QA APK and record provenance
         env:
           CALIBRATION_ARCHITECTURE: ${{ inputs.architecture }}
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           APK=android/app/build/outputs/apk/release/app-release.apk
-          test -f "$APK" || { echo "::error::APK not produced at $APK"; exit 1; }
-          # Release builds must ship index.android.bundle inside assets.
-          if ! unzip -Z1 "$APK" | grep -Fx "assets/index.android.bundle" >/dev/null; then
-            echo "::error::APK is missing assets/index.android.bundle — would crash with Unable to load script on device"
-            unzip -l "$APK" | sed -n '1,40p'
-            exit 1
-          fi
-          if [ "${CALIBRATION_ARCHITECTURE:-universal}" = "arm64-v8a" ]; then
-            ABIS=$(unzip -Z1 "$APK" | awk -F/ '/^lib\/[^/]+\/.*\.so$/ { print $2 }' | sort -u)
-            if [ "$ABIS" != "arm64-v8a" ]; then
-              echo "::error::arm64 calibration APK contains unexpected ABI set: $ABIS"
-              exit 1
-            fi
-            echo "✓ arm64-v8a-only native payload verified"
-          fi
-          echo "✓ index.android.bundle present ($(unzip -l "$APK" | grep index.android.bundle))"
-          ls -lh "$APK"
-
-      - name: Verify isolated QA package and debug certificate
-        run: |
-          set -euo pipefail
-          APK=android/app/build/outputs/apk/release/app-release.apk
-          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)"
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)"
-          test -x "$AAPT"
-          test -x "$APKSIGNER"
-          "$AAPT" dump badging "$APK" | grep -F "package: name='com.g88.qa' " >/dev/null
-          CERT_OUTPUT="$(LC_ALL=C "$APKSIGNER" verify --print-certs "$APK")"
-          APK_SHA256="$(printf '%s\n' "$CERT_OUTPUT" | sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p')"
-          KEY_SHA256="$(keytool -exportcert -keystore android/app/debug.keystore -storepass android -alias androiddebugkey | sha256sum | awk '{print $1}')"
-          [[ "$APK_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$KEY_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$APK_SHA256" == "$KEY_SHA256" ]]
-          [[ "$(printf '%s\n' "$CERT_OUTPUT" | grep -c '^Signer #[0-9][0-9]* certificate SHA-256 digest:')" == 1 ]]
-          echo "QA package com.g88.qa and repository debug signer verified"
+          # Match the SDK Build Tools version used by Gradle.
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          node ../../scripts/ci/verify-qa-apk.mjs "$APK" "$BUILD_TOOLS/aapt" "$BUILD_TOOLS/apksigner"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: nexus-credential-free-qa-apk
-          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          path: |
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            apps/mobile/android/app/build/outputs/apk/release/qa-apk-metadata.json
+          if-no-files-found: error
           retention-days: 5

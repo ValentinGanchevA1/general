@@ -1,4 +1,4 @@
-# NEXUS Phase VII — Android signing isolation
+# NEXUS Phase VII вЂ” Android signing isolation
 
 Status: validation-only draft. Production remains NO-GO; STG-05 remains BLOCKED.
 
@@ -22,3 +22,5 @@ PR #1247/#1248 added an identical temporary branch-specific skip and #1243 added
 ## Acceptance
 
 Offline policy tests reject secret reintroduction, missing approval guards, tag/push signing and wrong QA identity. A successful credential-free Android Build must verify the actual package and debug certificate. Full CI, CodeQL and SonarCloud are required. Signed release execution and settings verification are deliberately not part of automated acceptance; report them as owner-controlled gates.
+
+The credential-free Android job builds the pull request head directly and fails if the checked-out SHA differs from the event's expected source SHA. The downloadable artifact pairs the APK with `qa-apk-metadata.json`, which records the tested and event SHAs, run ID and attempt, package, Android Build Tools version, ABI list, certificate SHA-256, and the APK and embedded bundle sizes and SHA-256 hashes. Independently compare these values against the downloaded APK and the repository debug certificate.

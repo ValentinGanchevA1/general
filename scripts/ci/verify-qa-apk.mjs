@@ -1,0 +1,85 @@
+import { execFileSync } from 'node:child_process';
+import { createHash, X509Certificate } from 'node:crypto';
+import { createReadStream, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const bundleEntry = 'assets/index.android.bundle';
+const packageName = 'com.g88.qa';
+
+export function verifyDebugCertificate(output, expectedDer) {
+  const lines = output.split(/\r?\n/u);
+  const signerCounts = lines.filter(line => line.startsWith('Number of signers:'));
+  if (signerCounts.length !== 1 || signerCounts[0] !== 'Number of signers: 1') {
+    throw new Error('Expected exactly one verified APK signer');
+  }
+  const certificates = output.match(/-----BEGIN CERTIFICATE-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+-----END CERTIFICATE-----/gu);
+  if (certificates?.length !== 1 || lines.filter(line => line === '-----BEGIN CERTIFICATE-----' || line === '-----END CERTIFICATE-----').length !== 2) {
+    throw new Error('Expected exactly one complete APK signing certificate');
+  }
+  const actual = new X509Certificate(certificates[0]);
+  const expected = new X509Certificate(expectedDer);
+  if (!actual.raw.equals(expected.raw)) {
+    throw new Error('APK signer does not match the repository debug certificate');
+  }
+  return createHash('sha256').update(actual.raw).digest('hex');
+}
+
+async function main(apk, aapt, apksigner) {
+  const env = { ...process.env, LC_ALL: 'C' };
+  const run = (file, args) => execFileSync(file, args, { env });
+  const checkedOutSha = run('git', ['rev-parse', 'HEAD']).toString().trim();
+  if (!/^[a-f0-9]{40}$/u.test(checkedOutSha) || checkedOutSha !== env.EXPECTED_SOURCE_SHA) {
+    throw new Error('APK build checkout does not match the expected source commit');
+  }
+
+  const packageLines = run(aapt, ['dump', 'badging', apk]).toString().split('\n')
+    .filter(line => line.startsWith('package:'));
+  if (packageLines.length !== 1 || !packageLines[0].startsWith(`package: name='${packageName}' `)) {
+    throw new Error(`APK must have the isolated package ${packageName}`);
+  }
+  const entries = run('unzip', ['-Z1', apk]).toString().trimEnd().split('\n');
+  if (entries.filter(entry => entry === bundleEntry).length !== 1) {
+    throw new Error(`Expected exactly one ${bundleEntry}`);
+  }
+  const bundle = execFileSync('unzip', ['-p', apk, bundleEntry], { env, maxBuffer: 64 * 1024 * 1024 });
+  if (bundle.length === 0) throw new Error('Embedded JS bundle is empty');
+
+  const abis = [...new Set(entries.map(entry => /^lib\/([^/]+)\/.+\.so$/u.exec(entry)?.[1]).filter(Boolean))].sort();
+  const architecture = env.CALIBRATION_ARCHITECTURE || 'universal';
+  if (architecture === 'arm64-v8a' && (abis.length !== 1 || abis[0] !== architecture)) {
+    throw new Error(`Unexpected ABI set for arm64 calibration: ${abis.join(', ')}`);
+  }
+
+  const certificates = run(apksigner, ['verify', '--verbose', '--print-certs-pem', apk]).toString();
+  const debugCertificate = run('keytool', [
+    '-exportcert', '-keystore', 'android/app/debug.keystore', '-storepass', 'android', '-alias', 'androiddebugkey',
+  ]);
+  const signerSha256 = verifyDebugCertificate(certificates, debugCertificate);
+  const apkHash = createHash('sha256');
+  for await (const chunk of createReadStream(apk)) apkHash.update(chunk);
+
+  const metadata = {
+    schemaVersion: 1,
+    repository: env.GITHUB_REPOSITORY,
+    sourceSha: checkedOutSha,
+    workflowEventSha: env.GITHUB_SHA,
+    event: env.GITHUB_EVENT_NAME,
+    runId: env.GITHUB_RUN_ID,
+    runAttempt: env.GITHUB_RUN_ATTEMPT,
+    apk: { name: basename(apk), bytes: statSync(apk).size, sha256: apkHash.digest('hex') },
+    packageName,
+    signerSha256,
+    bundle: { entry: bundleEntry, bytes: bundle.length, sha256: createHash('sha256').update(bundle).digest('hex') },
+    architecture,
+    abis,
+    androidBuildTools: basename(dirname(apksigner)),
+  };
+  const json = JSON.stringify(metadata, null, 2) + '\n';
+  writeFileSync(join(dirname(apk), 'qa-apk-metadata.json'), json);
+  process.stdout.write(json);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  await main(...process.argv.slice(2));
+}
