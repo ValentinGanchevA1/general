@@ -19,29 +19,51 @@ function stepBody(name) {
   return source.slice(start, next === -1 ? source.length : next);
 }
 
-function stepCondition(name) {
-  const block = stepBody(name);
-  const match = block.match(/\n        if: >-\n((?:          .*\n)+)/);
-  assert.ok(match, `No explicit multiline guard for ${name}`);
-  return match[1].trim().replace(/\s+/g, ' ');
+const publicationGuard = (input) =>
+  "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.sign_release == true && inputs." +
+  input + " == true && vars.NEXUS_ANDROID_SIGNING_ENABLED == 'true' && vars.NEXUS_ANDROID_PUBLISHING_ENABLED == 'true'";
+
+function jobBody(workflow, job) {
+  const match = workflow.match(new RegExp('^  ' + job + ':\\n[\\s\\S]*?(?=^  [a-z][a-z_-]*:\\n|(?![\\s\\S]))', 'mu'));
+  assert.ok(match, 'Missing job: ' + job);
+  return match[0];
+}
+
+function validatePublication(workflow, signer, input, environment, permission, artifact) {
+  const active = withoutComments(workflow);
+  const signing = jobBody(active, signer);
+  const publishing = jobBody(active, 'publish');
+  assert.match(active, /^permissions:\n  contents: read$/mu);
+  assert.match(signing, /^    permissions:\n      contents: read$/mu);
+  assert.doesNotMatch(signing, /contents:\s*write|PLAY_SERVICE_ACCOUNT_JSON|upload-google-play|action-gh-release/u);
+  assert.ok(publishing.includes('    needs: ' + signer + '\n'));
+  assert.ok(publishing.includes('    if: ' + publicationGuard(input) + '\n'));
+  assert.ok(publishing.includes('    environment: ' + environment + '\n'));
+  assert.ok(publishing.includes('    permissions:\n      contents: ' + permission + '\n'));
+  assert.doesNotMatch(publishing, /ANDROID_UPLOAD_KEYSTORE|ANDROID_UPLOAD_STORE_PASSWORD|ANDROID_UPLOAD_KEY_PASSWORD|RELEASE_STORE_|GOOGLE_SERVICES_JSON|NEXA_MAPTILER_API_KEY/u);
+  assert.ok(publishing.includes('artifact-ids: ' + '$' + '{{ needs.' + signer + '.outputs.artifact_id }}'));
+  assert.ok(publishing.includes('EXPECTED_SHA256: ' + '$' + '{{ needs.' + signer + '.outputs.artifact_sha256 }}'));
+  assert.match(publishing, /sha256sum --check --strict/u);
+  assert.ok(publishing.includes('release-artifact/' + artifact));
+  assert.match(signing, /id: upload/u);
+  assert.match(signing, /id: digest/u);
+  assert.match(signing, /if-no-files-found: error/u);
 }
 
 describe('Android Play Release safety policy', () => {
   it('does not sign or publish merely because a version tag was pushed', () => {
     assert.doesNotMatch(source, /^  push:/mu);
     assert.match(source, /^  workflow_dispatch:/mu);
-    assert.equal(
-      stepCondition('Publish to Google Play'),
-      "github.event_name == 'workflow_dispatch' && inputs.publish == true && env.HAS_PLAY_SA == 'true'",
-    );
+    validatePublication(source, 'release', 'publish', 'android-play-publishing', 'read', 'app-release.aab');
   });
 
-  it('defaults to build only and always reports skipped Play upload', () => {
+  it('defaults to build only and keeps Play credentials out of the signing job', () => {
     assert.match(source, /\n      publish:\n[\s\S]*?default: false/);
-    assert.equal(
-      stepCondition('Note when publish was skipped'),
-      "github.event_name != 'workflow_dispatch' || inputs.publish != true || env.HAS_PLAY_SA != 'true'",
-    );
+    const publishing = jobBody(source, 'publish');
+    assert.match(publishing, /name: Guard production legal URLs/u);
+    assert.match(publishing, /name: Require Play publication credential/u);
+    assert.match(publishing, /name: Publish to Google Play/u);
+    assert.ok(publishing.indexOf('name: Guard production legal URLs') < publishing.indexOf('name: Publish to Google Play'));
   });
 
   it('uses the production Android version in the app and Sentry release metadata', () => {
@@ -65,13 +87,15 @@ describe('Android Play Release safety policy', () => {
     assert.equal(sentryVersion, nativeVersion, 'Sentry upload release must match versionName');
   });
 
-  it('requires verifiable AAB signature and rejects debug certificates', () => {
-    const signature = stepBody('Verify the AAB is signed with a non-debug certificate');
-    assert.match(signature, /jarsigner -verify "\$AAB"/);
-    assert.match(signature, /jar verified\./);
-    assert.match(signature, /keytool -printcert -jarfile "\$AAB"/);
-    assert.match(signature, /Android Debug/);
-    assert.match(signature, /exit 1/);
+  it('requires the approved AAB signer before artifact upload and again before publication', () => {
+    const signing = jobBody(source, 'release');
+    const publishing = jobBody(source, 'publish');
+    for (const job of [signing, publishing]) {
+      assert.match(job, /EXPECTED_UPLOAD_CERT_SHA256: \$\{\{ vars\.NEXUS_ANDROID_UPLOAD_CERT_SHA256 \}\}/u);
+      assert.match(job, /java (?:\.\.\/\.\.\/)?scripts\/ci\/VerifyAabSigner\.java/u);
+    }
+    assert.ok(signing.indexOf('VerifyAabSigner.java') < signing.indexOf('name: Upload AAB artifact'));
+    assert.ok(publishing.indexOf('VerifyAabSigner.java') < publishing.indexOf('name: Publish to Google Play'));
   });
 });
 
@@ -130,7 +154,9 @@ describe('Android CI and release signing isolation', () => {
   });
   it('GitHub Release publication is separate from signing and defaults off', () => {
     assert.match(apkSource, /publish_release:\n        description:[^\n]+\n        type: boolean\n        required: true\n        default: false/u);
-    assert.match(apkSource, /name: Publish GitHub Release\n        if: inputs\.publish_release == true/u);
+    validatePublication(apkSource, 'apk', 'publish_release', 'android-github-publishing', 'write', 'app-release.apk');
+    assert.match(jobBody(apkSource, 'publish'), /name: Publish GitHub Release/u);
+    assert.match(apkSource, /\[\[ "\$APK_SHA256" == "\$EXPECTED_UPLOAD_CERT_SHA256" \]\]/u);
     assert.match(apkSource, /name: Verify the APK upload certificate/u);
     assert.match(apkSource, /\[\[ "\$APK_SHA256" == "\$KEY_SHA256" \]\]/u);
     assert.match(apkSource, /\[\[ "\$APK_SHA256" != "\$DEBUG_SHA256" \]\]/u);
@@ -142,6 +168,12 @@ describe('Android CI and release signing isolation', () => {
     assert.throws(() => validateSigningWorkflow(apkSource.replace('inputs.sign_release == true && ', ''), 'apk'));
     assert.throws(() => validateSigningWorkflow(source.replace('  workflow_dispatch:', '  push:\n  workflow_dispatch:'), 'release'));
     assert.throws(() => validateSigningWorkflow(source.replace('    environment: android-release-signing', ''), 'release'));
+    const validate = (workflow) => validatePublication(workflow, 'release', 'publish', 'android-play-publishing', 'read', 'app-release.aab');
+    assert.throws(() => validate(source.replace("    environment: android-play-publishing", "    environment: android-release-signing")));
+    assert.throws(() => validate(source.replace("inputs.publish == true && ", "")));
+    assert.throws(() => validate(source.replace("      contents: read", "      contents: write")));
+    assert.throws(() => validate(source.replace("sha256sum --check --strict", "echo unchecked")));
+    assert.throws(() => validate(source.replace("    name: Signed AAB", "    name: Signed AAB\n    env: { PLAY_SERVICE_ACCOUNT_JSON: unsafe }")));
   });
 });
 

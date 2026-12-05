@@ -45,10 +45,12 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.sign_release == true && vars.NEXUS_ANDROID_SIGNING_ENABLED == 'true'
     environment: android-release-signing
     runs-on: ubuntu-latest
-    # Surface secret presence as a plain env value so the publish step's `if:`
-    # can gate on it (the `secrets` context isn't allowed in `if:` directly).
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_sha256: ${{ steps.digest.outputs.sha256 }}
     env:
-      HAS_PLAY_SA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
       # These values are consumed by Babel while Metro creates the release JS bundle.
       # Keep them at job scope so every transform worker receives the same config.
       # Public OAuth client ID shared with Android CI; override in GitHub secret/variable
@@ -82,18 +84,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         working-directory: .
-
-      - name: Guard production legal URLs
-        if: inputs.publish == true
-        env:
-          NEXA_PLAY_TRACK: ${{ inputs.track || 'alpha' }}
-          # Exact immutable version approved by the release owner and configured for backend Terms acceptance.
-          # Empty until release-owner sign-off: a production dispatch must fail closed.
-          NEXUS_TERMS_VERSION: ${{ vars.NEXUS_TERMS_VERSION }}
-          # Exact approved HTML digest recorded by the human reviewer.
-          # Required only for production; never populate before release-owner sign-off.
-          NEXUS_TERMS_SHA256: ${{ vars.NEXUS_TERMS_SHA256 }}
-        run: node scripts/check-production-legal-urls.mjs
 
       - name: Guard required release secrets
         env:
@@ -224,67 +214,101 @@ jobs:
           fi
           echo "::notice::Generated AAB manifest contains neither READ_MEDIA_IMAGES nor READ_MEDIA_VIDEO."
 
-      - name: Verify the AAB is signed with a non-debug certificate
+      - name: Verify the exact AAB upload certificate
+        env:
+          EXPECTED_UPLOAD_CERT_SHA256: ${{ vars.NEXUS_ANDROID_UPLOAD_CERT_SHA256 }}
         run: |
-          AAB=android/app/build/outputs/bundle/release/app-release.aab
-          test -f "$AAB" || { echo "::error::AAB not produced"; exit 1; }
+          set -euo pipefail
+          java ../../scripts/ci/VerifyAabSigner.java android/app/build/outputs/bundle/release/app-release.aab
 
-          # A missing signer must be an error, not a successful "not debug-signed" check.
-          # Android App Bundles use JAR signing, which jarsigner can verify.
-          SIGNATURE_OUTPUT="$(jarsigner -verify "$AAB" 2>&1)" || {
-            echo "::error::AAB signature verification failed."
-            exit 1
-          }
-          if ! grep -Fq 'jar verified.' <<< "$SIGNATURE_OUTPUT"; then
-            echo "::error::AAB has no verifiable JAR signature."
-            exit 1
-          fi
-
-          CERT_INFO="$(keytool -printcert -jarfile "$AAB" 2>&1)" || {
-            echo "::error::Could not read AAB signing certificate."
-            exit 1
-          }
-          if ! grep -q '^Owner:' <<< "$CERT_INFO"; then
-            echo "::error::AAB signing certificate metadata missing."
-            exit 1
-          fi
-          if grep -qi 'Android Debug' <<< "$CERT_INFO"; then
-            echo "::error::AAB uses an Android Debug certificate, not the upload key."
-            exit 1
-          fi
-          echo "::notice::AAB JAR signature verified with a non-debug certificate. Confirm its SHA-256 against the Play Console upload certificate before upload."
+      - name: Record verified artifact digest
+        id: digest
+        run: |
+          set -euo pipefail
+          sha256="$(sha256sum android/app/build/outputs/bundle/release/app-release.aab | cut -d ' ' -f 1)"
+          [[ "$sha256" =~ ^[0-9a-f]{64}$ ]]
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
 
       - name: Upload AAB artifact
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: g88-release-aab
           path: apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
           retention-days: 14
-
-      # Publishing additionally requires explicit publish=true and a configured
-      # Play service account; pushes and tags cannot start this signing workflow.
-      # The first upload on a new app/track may still need to be performed in Console.
-      - name: Publish to Google Play
-        if: >-
-          github.event_name == 'workflow_dispatch' &&
-          inputs.publish == true &&
-          env.HAS_PLAY_SA == 'true'
-        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1
-        with:
-          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: com.g88
-          releaseFiles: apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
-          track: ${{ inputs.track || 'alpha' }}
-          status: ${{ inputs.status || 'completed' }}
-          whatsNewDirectory: apps/mobile/distribution/whatsnew
-
-      - name: Note when publish was skipped
-        if: >-
-          github.event_name != 'workflow_dispatch' ||
-          inputs.publish != true ||
-          env.HAS_PLAY_SA != 'true'
-        run: echo "::notice::Build-only AAB; Play upload skipped. Explicit manual publish=true plus PLAY_SERVICE_ACCOUNT_JSON are required. The first Play upload can be completed manually in the Console."
 
       - name: Remove release signing material
         if: always()
         run: rm -f android/app/upload.keystore android/local.properties android/app/google-services.json
+
+  publish:
+    name: Publish signed AAB to Google Play
+    needs: release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.sign_release == true && inputs.publish == true && vars.NEXUS_ANDROID_SIGNING_ENABLED == 'true' && vars.NEXUS_ANDROID_PUBLISHING_ENABLED == 'true'
+    environment: android-play-publishing
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Download exact signed artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.release.outputs.artifact_id }}
+          path: release-artifact
+
+      - name: Verify artifact handoff digest
+        env:
+          EXPECTED_SHA256: ${{ needs.release.outputs.artifact_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test -f release-artifact/app-release.aab
+          printf '%s  %s\n' "$EXPECTED_SHA256" release-artifact/app-release.aab | sha256sum --check --strict
+
+      - name: Reverify the exact AAB upload certificate
+        env:
+          EXPECTED_UPLOAD_CERT_SHA256: ${{ vars.NEXUS_ANDROID_UPLOAD_CERT_SHA256 }}
+        run: java scripts/ci/VerifyAabSigner.java release-artifact/app-release.aab
+
+      - name: Guard production legal URLs
+        env:
+          NEXA_PLAY_TRACK: ${{ inputs.track || 'alpha' }}
+          # Exact immutable version approved by the release owner and configured for backend Terms acceptance.
+          # Empty until release-owner sign-off: a production dispatch must fail closed.
+          NEXUS_TERMS_VERSION: ${{ vars.NEXUS_TERMS_VERSION }}
+          # Exact approved HTML digest recorded by the human reviewer.
+          # Required only for production; never populate before release-owner sign-off.
+          NEXUS_TERMS_SHA256: ${{ vars.NEXUS_TERMS_SHA256 }}
+        run: node apps/mobile/scripts/check-production-legal-urls.mjs
+
+      - name: Require Play publication credential
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          test -n "$PLAY_SERVICE_ACCOUNT_JSON" || { echo "::error::Play publication credential is not configured"; exit 1; }
+
+      - name: Publish to Google Play
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.g88
+          releaseFiles: release-artifact/app-release.aab
+          track: ${{ inputs.track || 'alpha' }}
+          status: ${{ inputs.status || 'completed' }}
+          whatsNewDirectory: apps/mobile/distribution/whatsnew

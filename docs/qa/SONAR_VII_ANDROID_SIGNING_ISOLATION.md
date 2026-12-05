@@ -1,26 +1,29 @@
-# NEXUS Phase VII вЂ” Android signing isolation
+# NEXUS Phase VII — Android signing isolation
 
-Status: validation-only draft. Production remains NO-GO; STG-05 remains BLOCKED.
+Status: #1255 merged; credential-free PR and integrated master builds passed on 2026-12-05. Production signing and publishing remain HOLD; STG-05 remains BLOCKED and production NO-GO. This follow-up is validation-only until independently approved.
+
+## Evidence
+
+- #1255 head `19ca6cda`: [credential-free Android job](https://github.com/ValentinGanchevA1/general/actions/runs/47543554650/job/145747000138), artifact 15942484543, package `com.g88.qa`.
+- Integrated master `dbc3820b`: [credential-free Android job](https://github.com/ValentinGanchevA1/general/actions/runs/47546060539/job/145754824917), artifact 15944202955. Both jobs report the same repository debug certificate fingerprint. CI verification is not independent binary inspection or release authorization.
+- #1247/#1248 integrated without overwriting the six canonical signing files. Reconcile the older #1243 branch-specific skip rather than restoring it.
 
 ## Policy
 
-- Automatic master/Claude push and pull request Android Build, and its optional manual architecture selection, compile release-mode JS with **QA identity com.g88.qa**, a reserved invalid API hostname, placeholder Google configuration and the repository debug certificate. No provider or signing secret expression. APK is a CI artifact only, not a Play or public sideload release.
-- Signed sideload APK and signed Play AAB are separate manual master workflows. Explicit `sign_release=true`, repository variable `NEXUS_ANDROID_SIGNING_ENABLED=true` and the `android-release-signing` environment are required. No push or tag signing. Explicit `publish_release=true` is additionally needed to publish a GitHub Release; existing `publish=true` opt-in remains required for Play upload.
-- Separate Gradle cache namespaces, checkout credentials not persisted, release signing files removed after release job. The QA artifact verifies package, embedded JS and actual debug signer. APK release verifies the actual certificate against the upload keystore and rejects the debug certificate.
+- Automatic master/Claude push and pull request Android Build compile release-mode JS with QA identity `com.g88.qa`, reserved invalid API hostname, placeholder Google configuration and repository debug certificate. No provider or signing secret expression. Artifacts are CI-only, never Play or public sideload releases.
+- Signed APK and AAB are separate manual master workflows. Require `sign_release=true`, repository variable `NEXUS_ANDROID_SIGNING_ENABLED=true` and protected `android-release-signing` environment. No push or tag signing. Signing jobs have contents:read only, separate Gradle cache namespaces, checkout credentials not persisted, and signing-material cleanup.
+- SIGN-01: owner supplies independently verified Play **upload** certificate SHA-256 as lowercase 64 hex in `NEXUS_ANDROID_UPLOAD_CERT_SHA256` in signing and Play publication environments. It is not the Play App Signing certificate. Missing, malformed, wrong or QA debug fingerprint fails closed. AAB verifier consumes all non-signature payload entries and requires one verified signer per entry matching the approved fingerprint, rejects unsigned additions, tampering, duplicate entries and missing signed base manifest. APK compares signer with both upload keystore and approved fingerprint, rejects debug certificate.
+- SIGN-02: separate jobs require explicit publication input plus `NEXUS_ANDROID_PUBLISHING_ENABLED=true`, successful signing dependency and protected environment. GitHub publication alone receives contents:write (`android-github-publishing`). Play publication receives only contents:read and Play service account credential (`android-play-publishing`); signing job does not reference it. Download exact same-run artifact by ID and verify signed artifact SHA-256 before publication. Play job reverifies signer and runs production legal gate before upload. Build-only remains default. Missing Play credential fails publication rather than reporting success.
+- SIGN-03: this document records integrated CI evidence and separate operational gates.
 
-## Owner-controlled activation (not performed in this draft)
+## Owner-controlled activation (not performed)
 
-1. Keep the repository signing enablement variable unset or false. Create/configure `android-release-signing` with required reviewers, prevent self-review where supported, master-only deployment branch restrictions, and no administrative bypass where supported. GitHub may create a missing environment without protection, so a YAML environment name alone is not evidence of approval enforcement.
-2. Move upload-key and password secrets out of repository scope into this protected environment. Move signing-specific provider and Play publishing credentials as appropriate, checking all existing consumers before removal. Do not copy secret values into evidence. Check repository rulesets / branch protection; protect master and workflow policy changes. If protection features are unavailable for the repository plan, keep signing disabled until an equivalent trusted release procedure exists.
-3. Independently confirm environment protection and exact expected upload certificate fingerprint, then explicitly enable signing only after owner sign-off. Do not dispatch either signed workflow as part of this remediation. Disable signing again when not needed.
-4. Existing manual provider canary / Worlds QA / privacy E2E workflows are distinct scopes, not part of this credential-free build; do not dispatch them during this audit. Preserve their QA credential isolation.
+1. Keep both enablement variables unset or false. Configure all three environments with required reviewers, prevent self-review where supported, master-only restrictions and no administrative bypass where supported. YAML names alone do not prove protection. Verify branch/ruleset protection for master and sensitive workflow changes.
+2. Scope upload-key/password and signing provider credentials to signing environment. Scope PLAY_SERVICE_ACCOUNT_JSON only to Play publication environment; remove unrestricted repository copies after reviewing other consumers. Confirm no signing credentials in publishing environments. Do not copy secret values into evidence.
+3. Independently verify expected upload fingerprint from Play Console and configure protected environment variables. Do not substitute observed QA/debug or Play App Signing certificate. Confirm upload certificate SHA-256 before enabling either workflow. No signed dispatch authorized by this draft.
+4. Only after owner approval enable signing for a build-only release. Keep publication disabled until separate review. Check artifact certificate, package, SHA-256, versionCode and exact source SHA. Publication remains independently opt-in and protected.
+5. Existing manual provider canary / Worlds QA / privacy E2E workflows have distinct scope and must preserve isolation.
 
-## Reconciliation
+## Regression and acceptance
 
-PR #1247/#1248 added an identical temporary branch-specific skip and #1243 added a different candidate skip. This patch makes automatic Android Build universally credential-free, so those temporary guards should be removed during subsequent reconciliation (not silently overwritten). Do not merge this draft alongside stale workflow content. Recheck all workflow events and exact-head evidence after integration. The former g88-sideload-apk automatic artifact becomes nexus-credential-free-qa-apk: QA package cannot be treated as a production upgrade. Production signed APK and AAB artifact names remain unchanged.
-
-## Acceptance
-
-Offline policy tests reject secret reintroduction, missing approval guards, tag/push signing and wrong QA identity. A successful credential-free Android Build must verify the actual package and debug certificate. Full CI, CodeQL and SonarCloud are required. Signed release execution and settings verification are deliberately not part of automated acceptance; report them as owner-controlled gates.
-
-The credential-free Android job builds the pull request head directly and fails if the checked-out SHA differs from the event's expected source SHA. The downloadable artifact pairs the APK with `qa-apk-metadata.json`, which records the tested and event SHAs, run ID and attempt, package, Android Build Tools version, ABI list, certificate SHA-256, and the APK and embedded bundle sizes and SHA-256 hashes. Independently compare these values against the downloaded APK and the repository debug certificate.
+CI runs workflow policy tests and real disposable JDK-generated JAR signing fixtures, including unsigned, wrong fingerprint, multi-signer, tampered payload and unsigned additions. No release credential or network provider is required. Final signed AAB execution and settings verification remain owner-controlled gates. Verify actual binary archive independently and record artifact evidence; passing offline checks do not authorize deployment or publication.

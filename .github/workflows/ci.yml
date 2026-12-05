@@ -28,8 +28,12 @@ jobs:
         run: node --test scripts/ci/check-no-secrets.test.mjs
       - name: Test G88 Supabase API ACL hardening script (static, no database writes)
         run: node --test scripts/ci/check-supabase-api-acl-hotfix.test.mjs
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
       - name: Test Play AAB manual publish and signature workflow guard
-        run: node --test scripts/ci/check-play-release-workflow.test.mjs
+        run: node --test scripts/ci/check-play-release-workflow.test.mjs scripts/ci/verify-aab-signer.test.mjs
       - name: Test disposable PostGIS credentials remain synchronized and localhost-only
         run: node --test scripts/ci/check-disposable-postgres-credentials.test.mjs
       - name: Secret / env scanning (hard gate)
