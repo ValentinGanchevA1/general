@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -52,11 +53,24 @@ interface EventRow {
 
 @Injectable()
 export class EventsService {
+  private readonly logger = new Logger(EventsService.name);
+
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly notifications: NotificationsService,
     private readonly realtime: RealtimeGateway,
   ) {}
+
+  /** Persistence has already succeeded. Realtime delivery is best effort;
+   * never turn a broadcast rejection into a failed write or a rollback. */
+  private async broadcastAfterWrite(send: () => Promise<void>): Promise<void> {
+    try {
+      await send();
+    } catch {
+      // Do not log recipient identifiers, payloads or provider errors.
+      this.logger.warn('Event realtime broadcast failed after persistence');
+    }
+  }
 
   // ─── Create / read ─────────────────────────────────────────────────────────
 
@@ -307,6 +321,7 @@ export class EventsService {
     const qr = this.db.createQueryRunner();
     await qr.connect();
     await qr.startTransaction();
+    let pollId: string;
     try {
       const [poll] = await qr.query(
         `INSERT INTO event_polls (event_id, question) VALUES ($1, $2) RETURNING id`,
@@ -324,16 +339,17 @@ export class EventsService {
         );
         position++;
       }
+      pollId = poll.id;
       await qr.commitTransaction();
-      const result = await this.pollResult(userId, poll.id);
-      this.realtime.emitEventPoll(this.toPollDelta(result));
-      return result;
     } catch (err) {
       await qr.rollbackTransaction();
       throw err;
     } finally {
       await qr.release();
     }
+    const result = await this.pollResult(userId, pollId);
+    await this.broadcastAfterWrite(() => this.realtime.emitEventPoll(this.toPollDelta(result)));
+    return result;
   }
 
   async listPolls(userId: string, eventId: string): Promise<PollResult[]> {
@@ -385,7 +401,7 @@ export class EventsService {
     );
 
     const result = await this.pollResult(userId, pollId);
-    this.realtime.emitEventPoll(this.toPollDelta(result));
+    await this.broadcastAfterWrite(() => this.realtime.emitEventPoll(this.toPollDelta(result)));
     return result;
   }
 
@@ -414,7 +430,7 @@ export class EventsService {
       createdAt: new Date(row.created_at).toISOString(),
     };
 
-    this.realtime.emitEventQuestion(this.toQuestionDelta(question));
+    await this.broadcastAfterWrite(() => this.realtime.emitEventQuestion(this.toQuestionDelta(question)));
     return question;
   }
 
@@ -457,6 +473,7 @@ export class EventsService {
     const qr = this.db.createQueryRunner();
     await qr.connect();
     await qr.startTransaction();
+    let saved: { eventId: string; upvotes: number; changed: boolean };
     try {
       const [question] = await qr.query(
         `SELECT q.event_id
@@ -504,22 +521,23 @@ export class EventsService {
       if (!row) {
         throw new NotFoundException({ code: 'question.not_found', message: 'Question not found.' });
       }
+      saved = { eventId: row.event_id, upvotes: row.upvotes, changed: inserted.length > 0 };
       await qr.commitTransaction();
-      // Only broadcast when this upvote actually changed the count (deduped).
-      if (inserted.length > 0) {
-        this.realtime.emitEventQuestionUpvote({
-          eventId: row.event_id,
-          questionId,
-          upvotes: row.upvotes,
-        });
-      }
-      return { id: questionId, upvotes: row.upvotes };
     } catch (err) {
       await qr.rollbackTransaction();
       throw err;
     } finally {
       await qr.release();
     }
+    // Only broadcast when this upvote actually changed the count (deduped).
+    if (saved.changed) {
+      await this.broadcastAfterWrite(() => this.realtime.emitEventQuestionUpvote({
+        eventId: saved.eventId,
+        questionId,
+        upvotes: saved.upvotes,
+      }));
+    }
+    return { id: questionId, upvotes: saved.upvotes };
   }
 
   // ─── helpers ────────────────────────────────────────────────────────────────
