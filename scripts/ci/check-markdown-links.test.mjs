@@ -48,3 +48,23 @@ test('index reader rejects Markdown symlinks and conflicted entries', () => {
   assert.throws(() => readIndexEntries('120000 ' + sha + ' 0\tunsafe.md\0'), /Non-regular Markdown/);
   assert.throws(() => readIndexEntries('100644 ' + sha + ' 2\tREADME.md\0'), /unmerged/);
 });
+
+test('destination refactor preserves counters, ordering, external deduplication and ignored schemes', () => {
+  const docs = new Map([
+    ['docs/README.md', '# Intro\n[root](/README.md?x=1#root)\n[local](?x=1#intro)\n[bad](#%ZZ)\n[missing](missing.md#x)\n[escape](../../escape.md)\n[anchor](#absent)\n[asset](image.png#ignored)\n[mail](mailto:a@example.test)\n[protocol](//example.test)\n[z](https://z.example)\n[a](https://a.example)\n[z](https://z.example)'],
+    ['README.md', '# Root'],
+  ]);
+  const result = checkLinks(new Set([...docs.keys(), 'docs/image.png']), docs);
+  assert.deepEqual(result, {
+    documents: 2,
+    checked: 6,
+    anchors: 3,
+    external: ['https://a.example', 'https://z.example'],
+    errors: [
+      { file: 'docs/README.md', line: 4, target: '#%ZZ', reason: 'invalid URL encoding' },
+      { file: 'docs/README.md', line: 5, target: 'missing.md#x', reason: 'missing tracked target' },
+      { file: 'docs/README.md', line: 6, target: '../../escape.md', reason: 'missing tracked target' },
+      { file: 'docs/README.md', line: 7, target: '#absent', reason: 'missing Markdown heading or explicit anchor' },
+    ],
+  });
+});
