@@ -1,6 +1,6 @@
 # INF-09C.7 — Linked-wave concurrency
 
-Status: disposable regression PASS at source head `595ae792127f8ff30234ca3f117262df9e63b1ce`; final sign-off pending refreshed CI and legacy consumer audit.
+Status: disposable regression PASS at source head `595ae792127f8ff30234ca3f117262df9e63b1ce`; disposable acceptance PASS at source head `42b2dbe2092bed2a98a15e95392f965052af878f`.
 
 Disposition: `DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION`. STG-05 BLOCKED; production NO-GO.
 
@@ -22,8 +22,11 @@ The restricted-runtime wave writer and deletion worker use independent PostgreSQ
 - Harness verifies four queued jobs across two HTTP and two concurrent deletion scenarios, and no cleanup job for a surviving account.
 - No production worker, ACL, rate-limit or historical migration changes in the concurrency test commits.
 
-## Pending evidence
+## Final disposable evidence
 
-- Dedicated INF-09C.7 JSON marker added at `f827e9b2cb757a20e3fd6927144a1832b1ed2af0`; refreshed run must confirm emission.
-- Legacy consumer checkout audit added at `e674c8c298804f73f4966c5aaf6f70151961f3e3`; scope apps and packages excluding the legacy token declaration. Zero consumers not yet confirmed.
-- Final CI and sign-off on latest head. No managed database mutation, remote grant/revoke, migration, deployment or merge is authorized by this evidence.
+- [Run 47583110679](https://github.com/ValentinGanchevA1/general/actions/runs/47583110679): all three jobs passed; 645/645 Jest tests, including 97/97 Gate 2.3D tests.
+- Checkout `6ed676d177fb31c57d02b90c138af5826d0223b0`.
+- Legacy audit: `legacyConsumers: 0` in apps and packages excluding token declaration.
+- INF-09C.7 JSON marker emitted with all five acceptance flags true.
+- Evidence applies to the validated source head, not automatically to subsequent commits. Full PR CI remains a separate check.
+- No managed database mutation, remote grant/revoke, migration, deployment or merge is authorized. STG-05 BLOCKED; production NO-GO.
