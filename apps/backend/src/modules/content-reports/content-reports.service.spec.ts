@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import type { DataSource } from 'typeorm';
 import { ContentReportsService } from './content-reports.service';
 
 describe('ContentReportsService', () => {
@@ -10,9 +11,21 @@ describe('ContentReportsService', () => {
     const query = jest.fn();
     const transaction = jest.fn(async (fn: (tx: { query: typeof query }) => Promise<unknown>) => fn({ query }));
     const db = { query, transaction };
-    const service = new ContentReportsService(db as never);
-    return { query, transaction, service };
+    const moderation = jest.fn().mockResolvedValue(db as unknown as DataSource);
+    const service = new ContentReportsService(db as unknown as DataSource, { moderation });
+    return { query, transaction, moderation, service };
   };
+
+  it('denies privileged reads and writes without falling back; public submission still works', async () => {
+    const { query, transaction, moderation, service } = make();
+    moderation.mockRejectedValue(new ServiceUnavailableException('Moderation unavailable'));
+    await expect(service.list({})).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(service.decide(admin,target,{decision:'review'})).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(query).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+    query.mockResolvedValueOnce([{id:target}]).mockResolvedValueOnce([]);
+    await expect(service.submit(reporter,{targetType:'user',targetId:target,reason:'spam'})).resolves.toEqual({reported:true});
+  });
 
   it('persists a validated user report after confirming a live target', async () => {
     const { query, service } = make();

@@ -1,9 +1,9 @@
 import {
-  BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional,
+  BadRequestException, ConflictException, Inject, Injectable, NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { MODERATION_DATA_SOURCE } from '../../common/moderation-data-source';
+import { PrivilegedDbConnections } from '../../common/privileged-db-connections';
 import type {
   ContentReport, AdminContentReport, AdminContentReportPage, CreateContentReportRequest,
   CreateContentReportResponse,
@@ -28,7 +28,7 @@ interface ReportRow {
 export class ContentReportsService {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
-    @Optional() @Inject(MODERATION_DATA_SOURCE) private readonly moderationDb: DataSource = db,
+    @Inject(PrivilegedDbConnections) private readonly privileged: Pick<PrivilegedDbConnections, 'moderation'>,
   ) {}
 
   async submit(reporterId: string, dto: CreateContentReportRequest): Promise<CreateContentReportResponse> {
@@ -68,7 +68,7 @@ export class ContentReportsService {
   async list(dto: ContentReportQueueDto): Promise<AdminContentReportPage> {
     const limit = dto.limit ?? 30;
     const offset = dto.offset ?? 0;
-    const rows = await this.moderationDb.query<ReportRow[]>(
+    const rows = await (await this.privileged.moderation()).query<ReportRow[]>(
       `SELECT r.id, r.reporter_id, r.target_type, r.target_id, r.reason, r.status,
          r.created_at, r.reviewed_at,
          COALESCE(tu.display_name, au.display_name) AS target_display_name,
@@ -97,7 +97,7 @@ export class ContentReportsService {
   }
 
   async decide(adminId: string, reportId: string, dto: DecideContentReportDto): Promise<{ status: ContentReport['status'] }> {
-    return this.moderationDb.transaction(async tx => {
+    return (await this.privileged.moderation()).transaction(async tx => {
       const [report] = await tx.query<Array<{ target_type: 'user' | 'story'; target_id: string; status: string }>>(
         'SELECT target_type, target_id, status FROM content_abuse_reports WHERE id = $1 FOR UPDATE',
         [reportId],

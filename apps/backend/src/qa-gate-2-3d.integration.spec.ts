@@ -14,7 +14,6 @@ import { REDIS_CLIENT } from './config/redis.provider';
 import { PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { DeletionChallengeService } from './modules/users/deletion-challenge.service';
 import { RekognitionService } from './modules/id-verification/rekognition.service';
-import { MODERATION_DATA_SOURCE } from './common/moderation-data-source';
 import { PrivilegedDbConnections } from './common/privileged-db-connections';
 import { PostHogPrivacyService } from './modules/analytics/posthog-privacy.service';
 import { S3Service } from './common/s3.service';
@@ -36,9 +35,7 @@ const optedIn=process.env.NEXUS_GATE_23D_DISPOSABLE==='1';
 const safe=process.env.GITHUB_ACTIONS==='true' && optedIn
   && safeDb(process.env.DATABASE_URL,'nexus_staging_runtime')
   && safeDb(process.env.ACCOUNT_DELETION_DATABASE_URL,'nexus_staging_deletion_worker')
-  && safeDb(process.env.QA_MODERATION_DATABASE_URL,'nexus_qa_moderation')
   && safeDb(process.env.MODERATION_DATABASE_URL,'nexus_qa_moderation')
-  && process.env.MODERATION_DATABASE_URL===process.env.QA_MODERATION_DATABASE_URL
   && safeDb(process.env.ANALYTICS_PRIVACY_DATABASE_URL,'nexus_qa_analytics_privacy')
   && safeDb(process.env.QA_CLEANUP_OBSERVER_URL,'nexus_qa_cleanup_observer')
   && process.env.REDIS_URL==='redis://127.0.0.1:6379/15'
@@ -88,9 +85,6 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       return client;
     });
     await redis.ping();
-    moderationDb = await new DataSource({ type: 'postgres', url: process.env.QA_MODERATION_DATABASE_URL }).initialize();
-    expect(await moderationDb.query('SELECT current_user::text AS role, session_user::text AS login'))
-      .toEqual([{ role: 'nexus_qa_moderation', login: 'nexus_qa_moderation' }]);
     // Use real recovery crypto with disposable-only configuration. Only mail
     // delivery is replaced; no provider credentials or network calls.
     if (process.env.SENDGRID_API_KEY !== 'disposable-mail-transport-disabled'
@@ -102,10 +96,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     jest.spyOn(mailer, 'send').mockImplementation((email, code, purpose) =>
       sendDeletionEmail(email, code, purpose ?? 'password-reset'));
     const moduleRef=await Test.createTestingModule({
-      imports:[AppModule, { module: class QaModerationModule {}, global: true,
-        providers: [{ provide: MODERATION_DATA_SOURCE, useValue: moderationDb }],
-        exports: [MODERATION_DATA_SOURCE],
-      }],
+      imports:[AppModule],
     })
       .overrideProvider(REDIS_CLIENT).useValue(redis)
       .overrideProvider(PasswordResetMailer).useValue(mailer)
@@ -125,6 +116,10 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     if(!address||typeof address==='string')throw new Error('Expected loopback HTTP address');
     origin='http://127.0.0.1:'+address.port;
     db=moduleRef.get<DataSource>(getDataSourceToken());
+    // Observe the actual application-managed pool; no test-only DI override.
+    moderationDb=await moduleRef.get(PrivilegedDbConnections).moderation();
+    expect(await moderationDb.query('SELECT current_user::text AS role, session_user::text AS login'))
+      .toEqual([{ role: 'nexus_qa_moderation', login: 'nexus_qa_moderation' }]);
     expect((await db.query("SELECT current_database() AS db,current_user::text AS role,session_user::text AS login"))[0]).toEqual({db:'nexa_qa_bootstrap',role:'nexus_staging_runtime',login:'nexus_staging_runtime'});
   });
   afterAll(async()=>{
@@ -133,11 +128,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     } finally {
       try { if(app)await app.close(); } finally {
         for(const client of redisClients)client.disconnect();
-        try {
-          if(db?.isInitialized)await db.destroy();
-        } finally {
-          if (moderationDb?.isInitialized) await moderationDb.destroy();
-        }
+        if(db?.isInitialized)await db.destroy();
       }
       await sleep(50);
       // Aggregate resource types only: never URLs, credentials or user data.
@@ -249,6 +240,19 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       await request('POST', decide, 403, token, approval);
 
       const adminToken = admin.tokens.accessToken;
+      const configured = process.env.MODERATION_DATABASE_URL!;
+      try {
+        for (const bad of [undefined, process.env.DATABASE_URL!, process.env.ANALYTICS_PRIVACY_DATABASE_URL!]) {
+          if (bad === undefined) delete process.env.MODERATION_DATABASE_URL;
+          else process.env.MODERATION_DATABASE_URL = bad;
+          for (const [method,route,body] of [['GET',queue,undefined],['GET',detail,undefined],['POST',decide,approval]] as const) {
+            expect(await request<{code:string}>(method,route,503,adminToken,body)).toMatchObject({code:'privileged.database_unavailable'});
+          }
+          expect(await request('GET',path+'/status',200,token)).toEqual({status:'pending',verifiedAt:null});
+        }
+      } finally {process.env.MODERATION_DATABASE_URL=configured;}
+      expect(await moderationDb.query('SELECT status,reviewed_by FROM user_id_verifications WHERE id=$1',[result.verificationId]))
+        .toEqual([{status:'pending',reviewed_by:null}]);
       const pending = await request<{ items: Array<{ id: string }> }>('GET', queue, 200, adminToken);
       expect(pending.items).toContainEqual(expect.objectContaining({ id: result.verificationId, userId: account.user.id }));
       expect(await request('GET', detail, 200, adminToken)).toMatchObject({
@@ -258,6 +262,10 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
 
       const approved = { status: 'verified', verificationId: result.verificationId };
       expect(await request('POST', decide, 201, adminToken, approval)).toEqual(approved);
+      try {
+        delete process.env.MODERATION_DATABASE_URL;
+        expect(await request<{code:string}>('POST',decide,503,adminToken,approval)).toMatchObject({code:'privileged.database_unavailable'});
+      } finally {process.env.MODERATION_DATABASE_URL=configured;}
       expect(await request('POST', decide, 201, adminToken, approval)).toEqual(approved);
       await request('POST', decide, 409, adminToken, { decision: 'rejected', reason: 'Fixture conflict' });
       expect(await request('GET', detail, 200, adminToken)).toMatchObject({
@@ -418,14 +426,35 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await request('POST','/reports',201,bt,{...reportTarget,reason:'child_safety'});
     await withFixtureAdmin(outsider.user.id, async () => {
       const queue = '/admin/content-reports';
+      await request('GET', queue, 401);
       await request('GET', queue, 403, bt);
+      const configured = process.env.MODERATION_DATABASE_URL!;
+      try {
+        delete process.env.MODERATION_DATABASE_URL;
+        // Public submission still works while the privileged pool is unavailable.
+        expect(await request('POST','/reports',201,bt,{...reportTarget,reason:'child_safety'})).toEqual({reported:true});
+        expect(await request<{code:string}>('GET',queue,503,ct)).toMatchObject({code:'privileged.database_unavailable'});
+      } finally {process.env.MODERATION_DATABASE_URL=configured;}
       const {items} = await request<AdminContentReportPage>('GET', queue, 200, ct);
       const report = items.find(item => item.reporterId === b.user.id && item.targetId === a.user.id);
       expect(report?.reason).toBe('child_safety');
       const decide = queue + '/' + report!.id + '/decide';
       const review = {decision:'review',note:'Disposable review'};
       await request('POST', decide, 403, bt, review);
+      for (const bad of [undefined,process.env.DATABASE_URL!,process.env.ANALYTICS_PRIVACY_DATABASE_URL!]) {
+        try {
+          if (bad===undefined) delete process.env.MODERATION_DATABASE_URL;
+          else process.env.MODERATION_DATABASE_URL=bad;
+          expect(await request<{code:string}>('GET',queue,503,ct)).toMatchObject({code:'privileged.database_unavailable'});
+          expect(await request<{code:string}>('POST',decide,503,ct,review)).toMatchObject({code:'privileged.database_unavailable'});
+        } finally {process.env.MODERATION_DATABASE_URL=configured;}
+      }
+      expect(await moderationDb.query('SELECT status,reviewed_at FROM content_abuse_reports WHERE id=$1',[report!.id]))
+        .toEqual([{status:'open',reviewed_at:null}]);
       expect(await request('POST', decide, 201, ct, review)).toEqual({status:'reviewed'});
+      expect(await moderationDb.query('SELECT status,reviewed_at FROM content_abuse_reports WHERE id=$1',[report!.id]))
+        .toEqual([{status:'reviewed',reviewed_at:expect.any(Date)}]);
+      await request('POST',decide,409,ct,review);
     });
     // Chat records analytics asynchronously using the real HMAC subject.
     // Wait for that specific event and reuse the canonical subject, not a

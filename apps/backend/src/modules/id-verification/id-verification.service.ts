@@ -5,13 +5,12 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 import type { IdVerificationStatus } from '@g88/shared';
-import { MODERATION_DATA_SOURCE } from '../../common/moderation-data-source';
+import { PrivilegedDbConnections } from '../../common/privileged-db-connections';
 import { S3Service } from '../../common/s3.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -93,7 +92,7 @@ export class IdVerificationService {
     private readonly notificationsService: NotificationsService,
     private readonly rekognitionService: RekognitionService,
     private readonly verificationGateway: IdVerificationGateway,
-    @Optional() @Inject(MODERATION_DATA_SOURCE) private readonly moderationDb: DataSource = db,
+    @Inject(PrivilegedDbConnections) private readonly privileged: Pick<PrivilegedDbConnections, 'moderation'>,
   ) {}
 
   async startVerification(userId: string) {
@@ -264,7 +263,7 @@ export class IdVerificationService {
     // Atomic conditional update: prevents double-process race between two admins.
     // Notification stays outside the transaction (side-effect convention).
     // The final SELECT makes TypeORM return rows instead of the UPDATE result tuple.
-    const result = await this.moderationDb.transaction(async (manager) => {
+    const result = await (await this.privileged.moderation()).transaction(async (manager) => {
       const updated = await manager.query<{ id: string }[]>(
         `WITH reviewed AS (
            UPDATE user_id_verifications
@@ -354,7 +353,7 @@ export class IdVerificationService {
     } catch (error) {
       if (!(error instanceof BadRequestException)) throw error;
 
-      const rows = await this.moderationDb.query<LatestDecisionRow[]>(
+      const rows = await (await this.privileged.moderation()).query<LatestDecisionRow[]>(
         `SELECT id, status FROM user_id_verifications
          WHERE user_id = $1
          ORDER BY created_at DESC
@@ -381,15 +380,16 @@ export class IdVerificationService {
     const limit = query.limit ?? 20;
     const offset = (page - 1) * limit;
 
+    const moderation = await this.privileged.moderation();
     const [rows, countRows] = await Promise.all([
-      this.moderationDb.query<{ id: string; user_id: string; created_at: string }[]>(
+      moderation.query<{ id: string; user_id: string; created_at: string }[]>(
         `SELECT id, user_id, created_at FROM user_id_verifications
          WHERE status = 'pending'
          ORDER BY created_at ASC
          LIMIT $1 OFFSET $2`,
         [limit, offset],
       ),
-      this.moderationDb.query<{ count: string }[]>(
+      moderation.query<{ count: string }[]>(
         `SELECT COUNT(*) FROM user_id_verifications WHERE status = 'pending'`,
       ),
     ]);
@@ -409,7 +409,7 @@ export class IdVerificationService {
   async getVerificationDetail(
     targetUserId: string,
   ): Promise<AdminVerificationDetailDto> {
-    const rows = await this.moderationDb.query<VerificationRow[]>(
+    const rows = await (await this.privileged.moderation()).query<VerificationRow[]>(
       `SELECT id, user_id, status, selfie_url, id_front_url, id_back_url,
               created_at, reviewed_by, reviewed_at, rejection_reason,
               face_similarity, selfie_face_count, id_front_face_count,
