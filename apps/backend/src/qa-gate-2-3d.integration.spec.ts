@@ -565,7 +565,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const observer = new DataSource({type:'postgres',url:process.env.QA_CLEANUP_OBSERVER_URL,entities:[],synchronize:false});
     const writer = db.createQueryRunner();
     const blocker = db.createQueryRunner();
-    let pending: Promise<unknown>[] = [];
+    const pending: Promise<unknown>[] = [];
     const waitBlocked = async (pid:number, by:number) => {
       for(let attempt=0;attempt<100;attempt++){
         const [row]=await observer.query<Array<{blocked:boolean}>>('SELECT $2::int=ANY(pg_blocking_pids($1::int)) AS blocked',[pid,by]);
