@@ -103,7 +103,7 @@ function planExisting(rows) {
 
 async function assertTarget(client) {
   const { rows } = await client.query(
-    "SELECT current_database() AS database, current_user AS role, session_user AS session_role, shobj_description(oid, 'pg_database') AS marker FROM pg_catalog.pg_database WHERE datname = current_database()",
+    "SELECT current_database() AS database, current_user AS role, session_user AS session_role, pg_catalog.shobj_description(oid, 'pg_database') AS marker FROM pg_catalog.pg_database WHERE datname = current_database()",
   );
   const target = rows[0];
   if (!target || target.database !== TARGET || target.role !== TARGET ||
@@ -115,6 +115,9 @@ async function assertTarget(client) {
 async function seedTransaction(client, options, { hashPassword, insertFixture }) {
   await client.query(options.apply ? 'BEGIN' : 'BEGIN READ ONLY');
   try {
+    // Refuse invisible rows instead of letting RLS silently filter the fixture scan.
+    await client.query('SET LOCAL row_security = off');
+    await client.query('SET LOCAL search_path = pg_catalog, public');
     await assertTarget(client);
     if (options.apply) {
       // Prevent concurrent inserts while the fixture-only check and writes run.
@@ -172,7 +175,7 @@ async function run() {
 if (require.main === module) {
   run().catch(() => {
     // Never print a DB URL, connection error detail, password or user data.
-    console.error('Local QA seed refused or failed. Check dedicated URL, database marker, fixture identities and schema. No partial seed is committed on transaction failure.');
+    console.error('Local QA seed refused or failed. Check dedicated URL, database marker, fixture identities and schema. If the connection failed at commit, verify the result with a dry run.');
     process.exitCode = 1;
   });
 }
