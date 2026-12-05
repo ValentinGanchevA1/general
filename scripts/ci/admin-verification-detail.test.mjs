@@ -5,6 +5,7 @@ import { cancelVerificationDetail, createDetailRequestGate, loadVerificationDeta
 
 const target = suffix => ({ id: 'submission-' + suffix, userId: 'user-' + suffix });
 const detail = suffix => ({ ...target(suffix), status: 'pending' });
+const selection = (suffix, request) => ({ detail: detail(suffix), request });
 
 function fixture(getDetail) {
   const calls = [];
@@ -40,7 +41,7 @@ test('success selects only the requested pending submission and clears loading',
     return detail('A');
   });
   await f.load(target('A'));
-  assert.deepEqual(f.calls, [['modal', false], ['selected', null], ['loading', 'user-A'], ['selected', detail('A')], ['modal', true], ['loading', null]]);
+  assert.deepEqual(f.calls, [['modal', false], ['selected', null], ['loading', 'user-A'], ['selected', selection('A', 1)], ['modal', true], ['loading', null]]);
 });
 
 test('current request failure is handled without opening a modal', async () => {
@@ -57,7 +58,7 @@ test('late success cannot overwrite newer selection or clear its loading', async
   f.a.resolve(detail('A'));
   await f.first;
   assert.deepEqual(f.calls, snapshot);
-  assert.deepEqual(f.calls.slice(-3), [['selected', detail('B')], ['modal', true], ['loading', null]]);
+  assert.deepEqual(f.calls.slice(-3), [['selected', selection('B', 2)], ['modal', true], ['loading', null]]);
 });
 
 test('stale rejection and finally cannot alter a newer pending request', async () => {
@@ -69,7 +70,7 @@ test('stale rejection and finally cannot alter a newer pending request', async (
   assert.deepEqual(f.calls.at(-1), ['loading', 'user-B']);
   f.b.resolve(detail('B'));
   await f.second;
-  assert.deepEqual(f.calls.slice(-3), [['selected', detail('B')], ['modal', true], ['loading', null]]);
+  assert.deepEqual(f.calls.slice(-3), [['selected', selection('B', 2)], ['modal', true], ['loading', null]]);
 });
 
 test('old success is ignored even when the new request fails', async () => {
@@ -119,7 +120,7 @@ test('cancel then reopen the same user still fences by generation', async () => 
   assert.deepEqual(f.calls, snapshot);
   b.resolve(detail('A'));
   await second;
-  assert.deepEqual(f.calls.slice(-3), [['selected', detail('A')], ['modal', true], ['loading', null]]);
+  assert.deepEqual(f.calls.slice(-3), [['selected', selection('A', 3)], ['modal', true], ['loading', null]]);
 });
 
 test('wrong user, wrong submission or non-pending response fails closed', async () => {
@@ -155,7 +156,33 @@ test('table wires cancellation, unmount cleanup and nested row action isolation'
   assert.ok(source.includes('onClick={(e) => void copyId(e, summary.userId)}'));
   assert.ok(source.includes('useLayoutEffect(() => () => requestGate.invalidate(), [requestGate])'));
   assert.ok(source.includes('onClick={cancelDetail}'));
-  assert.ok(source.includes('if (!open) cancelDetail();'));
-  assert.ok(source.includes('key={selectedVerification.id}'));
+  assert.ok(source.includes('if (!open) cancelVerificationDetail(requestGate, detailState, selectedVerification.request);'));
+  assert.ok(source.includes('key={selectedVerification.request}'));
+  assert.ok(source.includes('verification={selectedVerification.detail}'));
   assert.ok(source.includes('if (queueUnavailable)'));
+});
+
+test('obsolete modal close callback cannot cancel a newer pending selection', async () => {
+  const b = deferred();
+  const f = fixture(id => id === 'user-A' ? Promise.resolve(detail('A')) : b.promise);
+  await f.load(target('A'));
+  const selected = f.calls.find(call => call[0] === 'selected' && call[1] !== null)[1];
+  const next = f.load(target('B'));
+  const snapshot = [...f.calls];
+  cancelVerificationDetail(f.gate, f.actions, selected.request);
+  assert.deepEqual(f.calls, snapshot);
+  b.resolve(detail('B'));
+  await next;
+  assert.deepEqual(f.calls.slice(-3), [['selected', selection('B', 2)], ['modal', true], ['loading', null]]);
+  cancelVerificationDetail(f.gate, f.actions, 2);
+  assert.deepEqual(f.calls.slice(-3), [['modal', false], ['selected', null], ['loading', null]]);
+});
+
+test('modal submission completion is guarded after forced unmount and duplicate activation', () => {
+  const source = readFileSync(new URL('../../apps/admin/src/features/verification/components/VerificationDetailModal.tsx', import.meta.url), 'utf8');
+  assert.ok(source.includes('useLayoutEffect(() => () => decisionGate.invalidate(), [decisionGate])'));
+  assert.ok(source.includes('if (!verification || !decision || !open || submitting.current) return;'));
+  assert.ok(source.includes('if (submitting.current) return;'));
+  assert.ok(source.includes('if (!decisionGate.isCurrent(request)) return;'));
+  assert.ok(source.includes('if (decisionGate.isCurrent(request)) toast.error'));
 });

@@ -1,8 +1,13 @@
 import type { AdminVerificationDetailDto, PendingVerificationSummary } from '@g88/shared';
 
+export interface DetailSelection {
+  detail: AdminVerificationDetailDto;
+  request: number;
+}
+
 interface DetailState {
   setLoadingUserId: (userId: string | null) => void;
-  setSelectedVerification: (detail: AdminVerificationDetailDto | null) => void;
+  setSelectedVerification: (selection: DetailSelection | null) => void;
   setModalOpen: (open: boolean) => void;
 }
 
@@ -24,7 +29,12 @@ export function createDetailRequestGate() {
 
 type DetailRequestGate = ReturnType<typeof createDetailRequestGate>;
 
-export function cancelVerificationDetail(gate: DetailRequestGate, state: DetailState): void {
+export function cancelVerificationDetail(
+  gate: DetailRequestGate,
+  state: DetailState,
+  expectedRequest?: number,
+): void {
+  if (expectedRequest !== undefined && !gate.isCurrent(expectedRequest)) return;
   gate.invalidate();
   state.setModalOpen(false);
   state.setSelectedVerification(null);
@@ -51,7 +61,7 @@ export async function loadVerificationDetail(
       actions.onError();
       return;
     }
-    actions.setSelectedVerification(detail);
+    actions.setSelectedVerification({ detail, request });
     actions.setModalOpen(true);
   } catch {
     if (gate.isCurrent(request)) actions.onError();

@@ -26,6 +26,7 @@ import {
 
 import type { AdminVerificationDetailDto } from '@g88/shared';
 import { adminApi } from '../api';
+import { createDetailRequestGate } from './verificationDetailActions';
 
 interface VerificationDetailModalProps {
   verification: AdminVerificationDetailDto | null;
@@ -91,6 +92,10 @@ export function VerificationDetailModal({
   const [reason, setReason] = React.useState('');
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [lightbox, setLightbox] = React.useState<string | null>(null);
+  const [decisionGate] = React.useState(createDetailRequestGate);
+  const submitting = React.useRef(false);
+
+  React.useLayoutEffect(() => () => decisionGate.invalidate(), [decisionGate]);
 
   // Reset form whenever a different submission is opened
   React.useEffect(() => {
@@ -101,6 +106,8 @@ export function VerificationDetailModal({
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
+      if (submitting.current) return;
+      decisionGate.invalidate();
       setDecision(null);
       setReason('');
       setLightbox(null);
@@ -109,8 +116,10 @@ export function VerificationDetailModal({
   };
 
   const handleSubmit = async () => {
-    if (!verification || !decision) return;
+    if (!verification || !decision || !open || submitting.current) return;
 
+    const request = decisionGate.begin();
+    submitting.current = true;
     setIsSubmitting(true);
     try {
       await adminApi.decide(verification.userId, {
@@ -118,16 +127,23 @@ export function VerificationDetailModal({
         reason: reason.trim() || undefined,
       });
 
+      // The decision may already have reached the server; refresh the queue
+      // even if this modal was replaced, but never mutate a stale modal.
+      onDecisionMade?.();
+      if (!decisionGate.isCurrent(request)) return;
       toast.success(
         decision === 'approved' ? 'Verification approved' : 'Verification rejected',
       );
-
-      onDecisionMade?.();
+      submitting.current = false;
+      setIsSubmitting(false);
       handleOpenChange(false);
     } catch {
-      toast.error('Failed to process decision');
+      if (decisionGate.isCurrent(request)) toast.error('Failed to process decision');
     } finally {
-      setIsSubmitting(false);
+      if (decisionGate.isCurrent(request)) {
+        submitting.current = false;
+        setIsSubmitting(false);
+      }
     }
   };
 

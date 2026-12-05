@@ -2,14 +2,19 @@ import { useLayoutEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type {
-  AdminVerificationDetailDto,
   PendingVerificationSummary,
 } from '@g88/shared';
 import { usePendingVerifications } from '../hooks/usePendingVerifications';
 import { adminApi } from '../api';
 import { pendingVerificationsPrefix } from '../query-keys';
 import { VerificationDetailModal } from './VerificationDetailModal';
-import { cancelVerificationDetail, createDetailRequestGate, loadVerificationDetail, reviewOnKeyDown } from './verificationDetailActions';
+import {
+  cancelVerificationDetail,
+  createDetailRequestGate,
+  loadVerificationDetail,
+  reviewOnKeyDown,
+  type DetailSelection,
+} from './verificationDetailActions';
 import { ClipboardCopy, Inbox, Loader2 } from 'lucide-react';
 
 function relativeWait(iso: string): string {
@@ -31,7 +36,7 @@ function shortId(id: string): string {
 
 export function VerificationTable() {
   const [selectedVerification, setSelectedVerification] =
-    useState<AdminVerificationDetailDto | null>(null);
+    useState<DetailSelection | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [loadingUserId, setLoadingUserId] = useState<string | null>(null);
   const [requestGate] = useState(createDetailRequestGate);
@@ -191,11 +196,11 @@ export function VerificationTable() {
 
       {modalOpen && selectedVerification && (
         <VerificationDetailModal
-          key={selectedVerification.id}
-          verification={selectedVerification}
+          key={selectedVerification.request}
+          verification={selectedVerification.detail}
           open={modalOpen}
           onOpenChange={(open) => {
-            if (!open) cancelDetail();
+            if (!open) cancelVerificationDetail(requestGate, detailState, selectedVerification.request);
           }}
           onDecisionMade={() =>
             queryClient.invalidateQueries({
