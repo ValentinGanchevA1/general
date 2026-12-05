@@ -82,7 +82,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   const jobs=await owner.query("SELECT o.user_id FROM public.account_cleanup_outbox o JOIN public.users u ON u.id=o.user_id");
   assert.equal(jobs.rowCount,0,'No surviving user may have an account cleanup job');
   const committed=await owner.query("SELECT count(*)::int AS n FROM public.account_cleanup_outbox WHERE status='queued'");
-  assert.equal(committed.rows[0].n,2,'Each successful HTTP deletion should persist one cleanup job');
+  assert.equal(committed.rows[0].n,4,'Two HTTP deletions and two concurrent deletion scenarios must each persist one cleanup job');
   await owner.query('DROP TRIGGER qa_reject_account_delete ON public.users; DROP FUNCTION public.qa_reject_account_delete()');
   process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true,linkedWaveRollbackAndDeletionVerified:true})
     +'\n'+JSON.stringify({gate:'INF-09C.4-5',analyticsApplicationRoutingVerified:true,eventModerationHttpRoutingVerified:true,missingAndMismatchedCredentialsDenied:true,externalProviderNetworkCalls:0,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})
