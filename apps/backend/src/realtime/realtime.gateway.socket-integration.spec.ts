@@ -535,7 +535,7 @@ describe('RealtimeGateway real Socket.IO revocation integration', () => {
       await sleep(100);
       expect(staleMessages).toEqual([]);
       expect(renewedMessages).toEqual([lifecycleStart.message]);
-      expect((await second.gateway.server.local.in('user:' + peerId).fetchSockets()).length).toBe(2);
+      expect(await second.gateway.server.local.in('user:' + peerId).fetchSockets()).toHaveLength(2);
     } finally {
       epochByUser.delete(peerId);
       blocked = false;

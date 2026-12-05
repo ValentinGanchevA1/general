@@ -9,9 +9,13 @@ const review = require('./qa-gate-2-3c-manifest.json');
 const { latLngToCell } = require('h3-js');
 const h3Cells = Array.from({length:7},(_,i)=>latLngToCell(0,0,i+4));
 
-const compareAscii = (left, right) => left < right ? -1 : left > right ? 1 : 0;
+const compareAscii = (left, right) => {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+};
 const role = 'nexus_staging_runtime';
-const permitted = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
+const permitted = new Set(['SELECT', 'INSERT', 'UPDATE', 'DELETE']);
 const quote = (s) => {
   assert.match(s, /^[a-z][a-z0-9_]*$/);
   return '"' + s + '"';
@@ -79,7 +83,7 @@ async function applyManifest(owner) {
     const columnNames = attributes.map(a => quote(a.attname)).join(', ');
     if (columnNames) await owner.query('REVOKE ALL (' + columnNames + ') ON ' + rel + ' FROM ' + role);
     for (const op of [...r.baseline, ...r.additions]) {
-      assert.ok(permitted.includes(op));
+      assert.ok(permitted.has(op));
       const cols = review.columnOverrides[r.relation]?.[op];
       const privilege = cols ? op + ' (' + cols.map(quote).join(', ') + ')' : op;
       await owner.query('GRANT ' + privilege + ' ON ' + rel + ' TO ' + role);

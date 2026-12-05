@@ -70,8 +70,8 @@ export function usePeerLocationLease(
         if (!isCurrent()) return;
         const terminal = session?.endsAt == null ? Infinity : Date.parse(session.endsAt);
         const expiresAt = Math.min(began + PEER_LOCATION_LEASE_MS, terminal);
-        if (!session || session.conversationId !== conversationId || session.sharerId === viewerId
-          || session.status !== 'active' || !(expiresAt > Date.now())) {
+        if (session?.conversationId !== conversationId || session.sharerId === viewerId
+          || session.status !== 'active' || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
           clearLease();
           return;
         }

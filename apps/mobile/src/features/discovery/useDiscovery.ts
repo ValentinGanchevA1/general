@@ -35,6 +35,13 @@ import { marketplaceKindMapFilterStore } from '@/features/map/marketplaceKindMap
 import { useSocket } from '@/realtime/useSocket';
 import { extractMessage } from '@/utils/extractMessage';
 
+// Canonical ASCII order keeps filter and request keys independent of locale.
+function compareEntityKinds(left: EntityKind, right: EntityKind): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
 // Process-wide counter prevents a remounted hook from reusing a generation.
 let nextViewportGeneration = 0;
 
@@ -167,7 +174,7 @@ export function useDiscovery({
   // A filter transition is not an ordinary pan. Never carry the previous
   // filter's authorized baseline into a different discovery context.
   const filterKey = JSON.stringify({
-    kinds: [...new Set(kinds ?? [])].sort(),
+    kinds: [...new Set(kinds ?? [])].sort(compareEntityKinds),
     topic: topic ?? null,
     listingMode: listingMode ?? null,
     marketplaceKind: marketplaceKind ?? null,
@@ -264,7 +271,7 @@ export function useDiscovery({
         sessionGeneration,
         vp,
         z,
-        k: [...new Set(k ?? [])].sort(),
+        k: [...new Set(k ?? [])].sort(compareEntityKinds),
         t: t ?? null,
         lm: lm ?? null,
         mk: mk ?? null,

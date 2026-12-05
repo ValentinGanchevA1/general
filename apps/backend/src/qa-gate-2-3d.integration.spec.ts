@@ -403,12 +403,12 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
 
     expect(mediaCleanup).toHaveBeenCalledTimes(1);
     expect(mediaCleanup).toHaveBeenCalledWith(a.user.id);
-    expect((await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).length).toBe(0);
-    expect((await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).length).toBe(1);
-    expect((await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).length).toBe(0);
+    expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toHaveLength(0);
+    expect(await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).toHaveLength(1);
+    expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toHaveLength(0);
     expect((await moderationDb.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification!.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
-    expect((await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).length).toBe(0);
-    expect((await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).length).toBe(0);
+    expect(await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).toHaveLength(0);
+    expect(await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).toHaveLength(0);
     await request('GET','/worlds',401,at);
   });
 

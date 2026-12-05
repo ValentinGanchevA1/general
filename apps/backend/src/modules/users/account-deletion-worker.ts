@@ -90,7 +90,7 @@ export class AccountDeletionWorker implements OnModuleDestroy {
       return deleteAccountTransaction(this.runtime, userId, snapshot);
     }
     const expected = validateDeletionTarget(process.env.DATABASE_URL ?? '', raw);
-    if (!this.connection) this.connection = this.connect(raw, expected).catch(() => {
+    this.connection ??= this.connect(raw, expected).catch(() => {
       this.connection = undefined;
       throw unavailable();
     });

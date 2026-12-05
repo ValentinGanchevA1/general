@@ -37,7 +37,9 @@ let generation = 0;
 const sessionListeners = new Set<() => void>();
 
 function notifySessionChanged(): void {
-  for (const listener of [...sessionListeners]) listener();
+  // Snapshot before callbacks: subscriptions may change during notification.
+  const listeners = new Set(sessionListeners);
+  for (const listener of listeners) listener();
 }
 let writes: Promise<void> = Promise.resolve();
 

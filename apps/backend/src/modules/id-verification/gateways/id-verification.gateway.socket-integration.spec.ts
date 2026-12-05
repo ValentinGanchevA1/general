@@ -11,7 +11,7 @@ import { SocketIoWireClient } from '../../../realtime/socket-io-wire-test-client
 import { SessionRevocationNotifier } from '../../auth/session-revocation-notifier';
 import { IdVerificationGateway } from './id-verification.gateway';
 
-const clusterTest = process.env.NEXUS_DISPOSABLE_SOCKET_REHEARSAL === '1' ? it : it.skip;
+const clusterSuite = process.env.NEXUS_DISPOSABLE_SOCKET_REHEARSAL === '1' ? describe : describe.skip;
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 async function waitFor(check: () => Promise<boolean>, timeoutMs = 3000): Promise<void> {
   const end = Date.now() + timeoutMs;
@@ -22,9 +22,9 @@ async function waitFor(check: () => Promise<boolean>, timeoutMs = 3000): Promise
   throw new Error('Admin cluster condition not met');
 }
 
-describe('Admin namespace real Redis Socket.IO revocation', () => {
+clusterSuite('Admin namespace real Redis Socket.IO revocation', () => {
   jest.setTimeout(40_000);
-  clusterTest('revokes both nodes, preserves renewed sessions and falls back when a Redis hint is lost', async () => {
+  it('revokes both nodes, preserves renewed sessions and falls back when a Redis hint is lost', async () => {
     const subject = randomUUID(), other = randomUUID();
     const epochs = new Map<string, number>([[subject, 0], [other, 0]]);
     const channel = 'nexus-qa-admin-' + randomUUID();

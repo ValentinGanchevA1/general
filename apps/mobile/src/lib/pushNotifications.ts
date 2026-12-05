@@ -139,7 +139,8 @@ export async function unregisterPushToken(): Promise<void> {
   }
 
   // Finish requests already sent before removing their tokens.
-  await Promise.allSettled(registrations.get(generation) ?? []);
+  const pending = registrations.get(generation);
+  if (pending) await Promise.allSettled(pending);
   const tokens = registrationTokens.get(generation) ?? new Set<string>();
   registrationTokens.delete(generation);
   const currentToken = await Promise.resolve().then(() => getToken(messaging())).catch(() => null);
