@@ -65,7 +65,7 @@ async function verifyInf09c(admin,owner,deletionPassword,moderationPassword,runt
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL,'1');
   for(const [db,role] of [[admin,'nexa_qa'],[owner,'nexus_staging_migrator']]){
     const {rows:[identity]}=await db.query("SELECT current_database() AS db,session_user::text AS login,current_user::text AS effective,inet_server_addr()::text AS addr");
-    assert.equal(identity.db,'nexa_qa_bootstrap');assert.equal(identity.login,role);assert.equal(identity.effective,role);assert.ok(identity.addr.startsWith('127.'));
+    assert.equal(identity.db,'nexa_qa_bootstrap');assert.equal(identity.login,role);assert.equal(identity.effective,role);assert.equal(db.host,'127.0.0.1');assert.equal(Number(db.port),5432);assert.ok(identity.addr, 'Expected TCP connection to the runner-local service');
   }
   const pw=randomBytes(32).toString('hex');
   const role='nexus_qa_analytics_privacy';
