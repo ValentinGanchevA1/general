@@ -12,10 +12,10 @@ export function visibleLines(source) {
   let fence = null;
   let comment = false;
   return lines.map((line) => {
-    const marker = line.match(/^ {0,3}(\x60{3,}|~{3,})(.*)$/u);
+    const marker = line.match(/^ {0,3}(\x60{3,}|~{3,})/u);
     if (fence) {
       if (marker && marker[1][0] === fence[0] &&
-          marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+          marker[1].length >= fence.length && !line.slice(marker[0].length).trim()) fence = null;
       return '';
     }
     if (!comment && marker) {
@@ -42,49 +42,206 @@ export function visibleLines(source) {
   });
 }
 
-// Heading IDs are plain text identifiers, never HTML. Tokenize the supported
-// inline tag subset and project the remaining text onto the slug alphabet.
-// In particular, do not use a tag-stripping substitution as an HTML sanitizer.
+// Deliberately limited Markdown lexer. Each scan advances through the input;
+// unmatched delimiters are not repeatedly retried by a backtracking expression.
+function codeSegments(source) {
+  const runs = [...source.matchAll(/\x60+/gu)];
+  const next = new Map();
+  const closeAt = new Map();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const length = runs[i][0].length;
+    if (next.has(length)) closeAt.set(i, next.get(length));
+    next.set(length, i);
+  }
+  const segments = [];
+  let cursor = 0;
+  for (let i = 0; i < runs.length; i++) {
+    const close = closeAt.get(i);
+    if (close === undefined) continue;
+    const opening = runs[i];
+    const closing = runs[close];
+    segments.push({ code: false, value: source.slice(cursor, opening.index) });
+    segments.push({ code: true, value: source.slice(opening.index + opening[0].length, closing.index) });
+    cursor = closing.index + closing[0].length;
+    i = close;
+  }
+  segments.push({ code: false, value: source.slice(cursor) });
+  return segments;
+}
+
+function skipSpace(line, cursor) {
+  while (cursor < line.length && /\s/u.test(line[cursor])) cursor++;
+  return cursor;
+}
+
+function readTarget(line, start, reference) {
+  const angle = line[start] === '<';
+  let cursor = start + Number(angle);
+  const from = cursor;
+  while (cursor < line.length) {
+    const char = line[cursor];
+    if (angle ? char === '>' || char === '<' : /\s/u.test(char) || (!reference && char === ')')) break;
+    cursor++;
+  }
+  if (cursor === from || (angle && line[cursor] !== '>')) return { end: cursor };
+  return { target: line.slice(from, cursor), end: cursor + Number(angle) };
+}
+
+function readInlineEnd(line, cursor) {
+  const start = cursor;
+  cursor = skipSpace(line, cursor);
+  const quote = line[cursor];
+  if (cursor > start && (quote === '"' || quote === "'")) {
+    const end = line.indexOf(quote, cursor + 1);
+    if (end < 0) return { end: line.length, valid: false };
+    cursor = skipSpace(line, end + 1);
+  }
+  const valid = line[cursor] === ')';
+  return { end: cursor + Number(valid), valid };
+}
+
+function linkTokens(line) {
+  const tokens = [];
+  let cursor = 0;
+  while (cursor < line.length) {
+    const open = line.indexOf('[', cursor);
+    if (open < 0) break;
+    const close = line.indexOf(']', open + 1);
+    if (close < 0) break;
+    const reference = line[close + 1] === ':' && close > open + 1 &&
+      open <= 3 && /^ *$/u.test(line.slice(0, open));
+    const inline = line[close + 1] === '(';
+    cursor = close + 1;
+    if (!reference && !inline) continue;
+    const target = readTarget(line, skipSpace(line, close + 2), reference);
+    cursor = Math.max(cursor + 1, target.end);
+    if (target.target === undefined) continue;
+    const end = reference ? { end: cursor, valid: true } : readInlineEnd(line, cursor);
+    cursor = end.end;
+    if (!end.valid) continue;
+    tokens.push({ start: line[open - 1] === '!' ? open - 1 : open, end: cursor,
+      label: line.slice(open + 1, close), target: target.target, reference });
+  }
+  return tokens;
+}
+
+function projectLinkLabels(source) {
+  const pieces = [];
+  let cursor = 0;
+  for (const token of linkTokens(source)) {
+    if (token.reference) continue;
+    pieces.push(source.slice(cursor, token.start), token.label);
+    cursor = token.end;
+  }
+  pieces.push(source.slice(cursor));
+  return pieces.join('');
+}
+
+function emphasisAt(source, start) {
+  if (start > 0 && !/[\s(]/u.test(source[start - 1])) return null;
+  const length = source[start + 1] === '_' ? 2 : 1;
+  const from = start + length;
+  const close = source.indexOf('_', from);
+  if (close <= from || (length === 2 && source[close + 1] !== '_')) return null;
+  const end = close + length;
+  if (end < source.length && !/[\s).,!?:;]/u.test(source[end])) return null;
+  return { from, close, end };
+}
+
+function stripEmphasis(source) {
+  const pieces = [];
+  let cursor = 0;
+  let start = source.indexOf('_');
+  while (start >= 0) {
+    const match = emphasisAt(source, start);
+    if (match) {
+      pieces.push(source.slice(cursor, start), source.slice(match.from, match.close));
+      cursor = match.end;
+      start = source.indexOf('_', cursor);
+    } else {
+      start = source.indexOf('_', start + 1);
+    }
+  }
+  pieces.push(source.slice(cursor));
+  return pieces.join('');
+}
+
+// Heading IDs are plain-text identifiers, never HTML. Preserve the final
+// allowlist and do not treat tag removal as an HTML sanitizer.
 export function headingSlug(source) {
-  const label = source
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
-    .replace(/(\x60+)(.*?)\1/gu, '$2')
-    .replace(/(^|[\s(])(_{1,2})([^_\n]+)\2(?=$|[\s).,!?:;])/gu, '$1$3');
+  const label = stripEmphasis(codeSegments(projectLinkLabels(source)).map(segment => segment.value).join(''));
   const tokens = label.match(/<[^<>]*>|[^<>]+|[<>]/gu) ?? [];
-  const plain = tokens.filter((token) => !token.startsWith('<') || !token.endsWith('>')).join('');
+  const plain = tokens.filter(token => !token.startsWith('<') || !token.endsWith('>')).join('');
   return plain.toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '').replace(/\s/gu, '-');
+}
+
+function explicitAnchors(line) {
+  const ids = [];
+  for (const token of line.match(/<[^<>]*>/gu) ?? []) {
+    if (!/^<(?:a|h[1-6])\b/iu.test(token)) continue;
+    const attribute = token.match(/\b(?:id|name)=["']([^"']+)["']/iu);
+    if (attribute) ids.push(attribute[1]);
+  }
+  return ids;
+}
+
+function atxLabel(line) {
+  const prefix = line.match(/^ {0,3}#{1,6}\s+/u);
+  if (!prefix) return null;
+  const content = line.slice(prefix[0].length).trimEnd();
+  if (!content) return null;
+  let end = content.length;
+  while (end > 0 && content[end - 1] === '#') end--;
+  return content.slice(0, end).trimEnd();
 }
 
 export function headingIds(lines) {
   const ids = new Set();
   const generated = new Set();
+  const suffixes = new Map();
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    for (const match of line.matchAll(/<(?:a|h[1-6])\b[^>]*\b(?:id|name)=["']([^"']+)["']/giu)) ids.add(match[1]);
-    const atx = line.match(/^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/u);
+    for (const id of explicitAnchors(line)) ids.add(id);
+    const atx = atxLabel(line);
     const setext = i > 0 && /^ {0,3}(?:=+|-+)\s*$/u.test(line) &&
       lines[i - 1].trim() && !/^\s*(?:#|[-*+] |\||>)/u.test(lines[i - 1]);
-    if (!atx && !setext) continue;
-    const label = headingSlug(atx ? atx[1] : lines[i - 1].trim());
+    if (atx === null && !setext) continue;
+    const label = headingSlug(atx ?? lines[i - 1].trim());
     let id = label;
-    let suffix = 0;
+    let suffix = suffixes.get(label) ?? 0;
     while (generated.has(id)) id = label + '-' + ++suffix;
+    suffixes.set(label, suffix);
     generated.add(id);
     ids.add(id);
   }
   return ids;
 }
 
+function visibleLinkLine(raw) {
+  const pieces = [];
+  let insideLabel = false;
+  for (const segment of codeSegments(raw)) {
+    if (!segment.code || insideLabel) pieces.push(segment.value);
+    const open = segment.value.lastIndexOf('[');
+    const close = segment.value.lastIndexOf(']');
+    if (open >= 0 || close >= 0) insideLabel = open > close;
+  }
+  return pieces.join('');
+}
+
 export function destinations(lines) {
   const result = [];
   for (const [index, raw] of lines.entries()) {
-    // Preserve inline code in link labels but ignore stand-alone code examples.
-    const line = raw.replace(/(\x60+)(.*?)\1/gu, (all, _tick, value, offset) =>
-      raw.slice(0, offset).lastIndexOf('[') > raw.slice(0, offset).lastIndexOf(']') ? value : '');
-    const pattern = /!?\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+["'][^"']*["'])?\s*\)|^ {0,3}\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))/gu;
-    for (const m of line.matchAll(pattern)) result.push({ line: index + 1, target: m[1] ?? m[2] ?? m[3] ?? m[4] });
+    for (const token of linkTokens(visibleLinkLine(raw))) {
+      result.push({ line: index + 1, target: token.target });
+    }
   }
   return result;
+}
+
+function compareText(a, b) {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
 }
 
 export function checkLinks(files, documents) {
@@ -122,7 +279,7 @@ export function checkLinks(files, documents) {
       }
     }
   }
-  return { documents: documents.size, checked, anchors, external: [...external].sort(), errors };
+  return { documents: documents.size, checked, anchors, external: [...external].sort(compareText), errors };
 }
 
 export function readIndexEntries(index) {

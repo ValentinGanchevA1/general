@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkLinks, headingIds, headingSlug, visibleLines, readIndexEntries, readStagedDocuments } from './check-markdown-links.mjs';
+import { checkLinks, headingIds, headingSlug, destinations, visibleLines, readIndexEntries, readStagedDocuments } from './check-markdown-links.mjs';
 
 test('relative paths, encoded filenames, directory, duplicates and explicit anchors', () => {
   const docs = new Map([
@@ -86,4 +86,47 @@ test('malformed staged blob IDs never reach cat-file', () => {
     return '100644 --help 0\tREADME.md\0';
   }), /Unsupported/);
   assert.equal(calls, 1);
+});
+
+test('linear scanner retains supported inline labels, titles, references and code examples', () => {
+  const tick = String.fromCharCode(96);
+  const lines = [
+    '[first](a.md "title") [second](<docs/A B.md>)',
+    '[reference]: <docs/A B.md> "title"',
+    '[' + tick + 'label' + tick + '](#intro)',
+    tick + '[ignored](missing)' + tick,
+    '[malformed](oops [valid](#intro)',
+  ];
+  assert.deepEqual(destinations(lines), [
+    { line: 1, target: 'a.md' }, { line: 1, target: 'docs/A B.md' },
+    { line: 2, target: 'docs/A B.md' }, { line: 3, target: '#intro' },
+    { line: 5, target: '#intro' },
+  ]);
+  assert.equal(headingSlug('A [link](https://example.com) __word__'), 'a-link-word');
+  assert.equal(headingSlug(tick + 'foo_bar' + tick), 'foo_bar');
+});
+
+test('long malformed delimiter runs terminate without fabricated links or markup IDs', () => {
+  const tick = String.fromCharCode(96);
+  const inputs = [
+    '['.repeat(100_000),
+    '<a '.repeat(30_000),
+    '_ '.repeat(50_000),
+    tick.repeat(100_000),
+    '[label](' + '<'.repeat(100_000),
+  ];
+  for (const input of inputs) {
+    assert.deepEqual(destinations([input]), []);
+    assert.match(headingSlug(input), /^[\p{L}\p{N}\p{M}_-]*$/u);
+  }
+  assert.equal(visibleLines(tick.repeat(100_000) + 'js\nhidden\n' + tick.repeat(100_000))[1], '');
+});
+
+test('external inventory preserves code-unit ordering and repeat headings are stable', () => {
+  const docs = new Map([['README.md', '[z](https://example.com/z) [Z](https://example.com/Z) [a](https://example.com/a)']]);
+  assert.deepEqual(checkLinks(new Set(docs.keys()), docs).external,
+    ['https://example.com/Z', 'https://example.com/a', 'https://example.com/z']);
+  const ids = headingIds(Array.from({ length: 10_000 }, () => '# Repeat'));
+  assert.equal(ids.size, 10_000);
+  assert.ok(ids.has('repeat-9999'));
 });
