@@ -447,7 +447,7 @@ export class DiscoveryService {
         const lastSeenMs: Record<string, number> = {};
         for (const id of permissionedIds) {
           const raw = lastSeenMap.get(id);
-          const ms = raw ? Date.parse(raw) : NaN;
+          const ms = raw ? Date.parse(raw) : Number.NaN;
           if (Number.isFinite(ms)) lastSeenMs[id] = ms;
         }
         const onlineIds = permissionedIds.filter((id) => onlineSet.has(id));
