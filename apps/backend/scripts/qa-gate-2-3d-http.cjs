@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const {join}=require('node:path');
+const {verifyInf09c}=require('./qa-inf-09c-privileged.cjs');
 async function verifyGate23d(admin,owner,runtimePassword) {
   assert.equal(process.env.GITHUB_ACTIONS,'true');
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL,'1');
@@ -57,6 +58,8 @@ async function verifyGate23d(admin,owner,runtimePassword) {
       UPDATE(status, reviewed_by, reviewed_at, review_note) ON public.content_abuse_reports FROM nexus_staging_runtime;
     REVOKE UPDATE(id_verified_at) ON public.users FROM nexus_staging_runtime;
   `);
+  const inf09c=await verifyInf09c(admin,owner,pw,moderationPassword,runtimePassword);
+  process.stdout.write(JSON.stringify(inf09c)+'\n');
   const db=(user,password)=>'postgresql://'+user+':'+password+'@127.0.0.1:5432/nexa_qa_bootstrap';
   // Whitelist environment: no inherited provider/production secrets or endpoints.
   const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
@@ -79,6 +82,6 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   const committed=await owner.query("SELECT count(*)::int AS n FROM public.account_cleanup_outbox WHERE status='queued'");
   assert.equal(committed.rows[0].n,2,'Each successful HTTP deletion should persist one cleanup job');
   await owner.query('DROP TRIGGER qa_reject_account_delete ON public.users; DROP FUNCTION public.qa_reject_account_delete()');
-  process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true})+'\n');
+  process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true,linkedWaveRollbackAndDeletionVerified:true})+'\n');
 }
 module.exports={verifyGate23d};

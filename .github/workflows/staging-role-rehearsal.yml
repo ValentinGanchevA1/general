@@ -20,6 +20,8 @@ on:
       - 'apps/backend/scripts/qa-gate-2-3c-runtime.cjs'
       - 'apps/backend/scripts/qa-gate-2-3c-manifest.json'
       - 'apps/backend/scripts/qa-inf-09b-acl.cjs'
+      - 'apps/backend/scripts/qa-inf-09c-privileged.cjs'
+      - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
       - 'apps/backend/scripts/inf-09b-managed-baseline.json'
       - 'apps/backend/scripts/inf-08-function-hardening.sql'
       - 'apps/backend/scripts/qa-staging-outbox-upgrade.cjs'

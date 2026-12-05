@@ -314,7 +314,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     await request('DELETE','/blocks/'+a.user.id,200,bt);
     await Promise.all(clients.map(client => client.close()));
     // Regression fixtures: both previously blocking NO ACTION foreign keys.
-    await db.query("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3)",[a.user.id,b.user.id,dm!.id]);
+    const [linkedWave]=await db.query<Array<{id:string}>>("INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3) RETURNING id",[a.user.id,b.user.id,dm!.id]);
+    expect(linkedWave).toBeDefined();
     const [verification]=await db.query<Array<{id:string}>>("INSERT INTO user_id_verifications(user_id,selfie_url,id_front_url,status) VALUES($1,'qa-fixture','qa-fixture','verified') RETURNING id",[b.user.id]);
     await moderationDb.query('UPDATE user_id_verifications SET reviewed_by=$2 WHERE id=$1',[verification!.id,a.user.id]);
 
@@ -378,6 +379,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(mediaCleanup).not.toHaveBeenCalled();
     expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toEqual([{id:a.user.id}]);
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
+    expect(await db.query('SELECT conversation_id FROM waves WHERE id=$1',[linkedWave!.id])).toEqual([{conversation_id:dm!.id}]);
     expect(await db.query('SELECT user_id,role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[group!.id,a.user.id])).toEqual([{user_id:a.user.id,role:'owner'}]);
     expect(await db.query('SELECT user_id,role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2',[group!.id,b.user.id])).toEqual([{user_id:b.user.id,role:'admin'}]);
     expect(await moderationDb.query('SELECT reviewed_by FROM user_id_verifications WHERE id=$1',[verification!.id])).toEqual([{reviewed_by:a.user.id}]);
@@ -406,6 +408,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toHaveLength(0);
     expect(await db.query('SELECT id FROM users WHERE id=$1',[b.user.id])).toHaveLength(1);
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toHaveLength(0);
+    expect(await db.query('SELECT id FROM waves WHERE id=$1',[linkedWave!.id])).toHaveLength(0);
     expect((await moderationDb.query('SELECT reviewed_by,status FROM user_id_verifications WHERE id=$1',[verification!.id]))[0]).toEqual({reviewed_by:null,status:'verified'});
     expect(await db.query('SELECT id FROM analytics_events WHERE subject_hash=$1',[hash])).toHaveLength(0);
     expect(await db.query('SELECT user_id FROM analytics_subjects WHERE user_id=$1',[a.user.id])).toHaveLength(0);

@@ -260,7 +260,7 @@ async function exerciseDeletion(admin,owner,runtime,connect) {
       const {rows:[w]}=await runtime.query("INSERT INTO waves(from_user_id,to_user_id,context,conversation_id) VALUES($1,$2,'map',$3) RETURNING id",[a,b,dm]);
       return {a,b,dm,wave:w.id};
     },true);
-    // Real FK blocker: the deployed deletion order fails with a linked wave.
+    // Historical direct-delete probe: NO ACTION FK still rejects naive DELETE. Gate 2.3D uses the repaired application worker.
     await transaction(worker,async()=>{
       await expectedFailure(worker,'DELETE FROM conversations WHERE $1=ANY(participant_ids)','23503',[a]);
     });
