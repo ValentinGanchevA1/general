@@ -273,3 +273,34 @@ describe('Executable artifact handoff policy', () => {
     });
   }
 });
+
+
+describe('Real QA AAB rehearsal isolation', () => {
+  const rehearsal = readFileSync(new URL('../../.github/workflows/android-aab-qa-rehearsal.yml', import.meta.url), 'utf8');
+  const validate = (workflow) => {
+    const active = withoutComments(workflow);
+    assert.deepEqual(eventNames(active), ['pull_request']);
+    assert.match(active, /^permissions:\n  contents: read$/mu);
+    assert.doesNotMatch(active, /\bsecrets\s*[.\[]|\btoJSON\s*\(\s*secrets|^\s*environment:|contents:\s*write|upload-google-play|action-gh-release|ANDROID_UPLOAD_|RELEASE_STORE_/imu);
+    assert.match(active, /API_HOST: android-ci\.invalid/u);
+    assert.match(active, /NEXUS_WORLDS_QA: "1"/u);
+    assert.match(active, /-PnexusWorldsQaApplicationId=true/u);
+    assert.match(active, /gradlew bundleRelease/u);
+    assert.match(active, /keytool -genkeypair/u);
+    assert.match(active, /git restore --source=HEAD -- android\/app\/debug\.keystore/u);
+    assert.match(active, /java -jar "\$TOOL" validate --bundle="\$AAB"/u);
+    assert.match(active, /378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584/u);
+    assert.match(active, /artifact-ids: \$\{\{ needs\.build\.outputs\.artifact_id \}\}/u);
+    assert.match(active, /java scripts\/ci\/VerifyAabSigner\.java release-artifact\/app-release\.aab/u);
+    assert.match(active, /verify-qa-aab\.py --handoff/u);
+    assert.match(active, /persist-credentials: false/u);
+  };
+  it('uses only disposable PR QA build and verification steps', () => validate(rehearsal));
+  it('rejects production credentials, unsafe triggers or missing QA identity', () => {
+    assert.throws(() => validate(rehearsal.replace('android-ci.invalid', 'api.g88.app')));
+    assert.throws(() => validate(rehearsal.replace('-PnexusWorldsQaApplicationId=true', '')));
+    assert.throws(() => validate(rehearsal.replace('  pull_request:', '  push:\n  pull_request:')));
+    assert.throws(() => validate(rehearsal + '\n    environment: android-release-signing'));
+    assert.throws(() => validate(rehearsal + '\n          VALUE: ' + '$' + '{{ secrets.EXAMPLE }}'));
+  });
+});
