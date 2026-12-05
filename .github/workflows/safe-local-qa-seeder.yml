@@ -1,0 +1,39 @@
+name: Safe Local QA Seeder PostGIS
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'apps/backend/scripts/seed*'
+      - 'apps/backend/scripts/migrate.js'
+      - 'apps/backend/migrations/**'
+      - 'apps/backend/package.json'
+      - '.github/workflows/safe-local-qa-seeder.yml'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  seed-integration:
+    name: disposable PostGIS seed and rollback
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Apply migrations and verify seed behavior on fresh local PostGIS
+        env:
+          NEXUS_LOCAL_SEED_CI_DISPOSABLE: 'true'
+        run: node apps/backend/scripts/seed-ci-runner.cjs

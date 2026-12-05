@@ -357,3 +357,10 @@ test('rejects a duplicate component set rather than concealing conflicting libra
   assert.equal(page.children.filter((entry) =>
     entry.type === 'COMPONENT_SET' && entry.name === 'Button').length, 2);
 });
+
+test('numeric API modernization preserves generated RGB conversion and bundle parity', () => {
+  const colorLine = 'return { r: Number.parseInt(raw.slice(0, 2), 16) / 255, g: Number.parseInt(raw.slice(2, 4), 16) / 255, b: Number.parseInt(raw.slice(4, 6), 16) / 255, a: 1 };';
+  assert.ok(source.includes(colorLine));
+  assert.ok(bundle.includes(colorLine));
+  assert.deepEqual(['00', '80', 'ff'].map(channel => Number.parseInt(channel, 16) / 255), [0, 128 / 255, 1]);
+});
