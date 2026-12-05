@@ -100,3 +100,25 @@ test('apply failure during insertion rolls back instead of committing', async ()
   assert.equal(client.calls.at(-1), 'ROLLBACK');
   assert.equal(client.calls.includes('COMMIT'), false);
 });
+
+test('CI Docker uses absolute executable, local socket and minimal environment', () => {
+  const { docker } = require('./seed-ci-runner.cjs');
+  const { randomBytes } = require('node:crypto');
+  const credential = randomBytes(32).toString('hex');
+  const calls = [];
+  const fakeSpawn = (file, args, options) => {
+    calls.push({ file, args, options });
+    return { status: 0 };
+  };
+  docker(['run', '--env', 'POSTGRES_PASSWORD'], { databaseCredential: credential }, fakeSpawn);
+  docker(['rm', '-f', 'fixture-container'], { timeout: 15000 }, fakeSpawn);
+  for (const call of calls) {
+    assert.equal(call.file, '/usr/bin/docker');
+    assert.equal(call.args[0], '--host=unix:///var/run/docker.sock');
+    assert.equal(call.options.env.PATH, '/usr/bin:/bin');
+    assert.equal(call.args.some((arg) => arg.includes(credential)), false);
+  }
+  assert.deepEqual(calls[0].options.env, { PATH: '/usr/bin:/bin', POSTGRES_PASSWORD: credential });
+  assert.deepEqual(calls[1].options.env, { PATH: '/usr/bin:/bin' });
+  assert.equal(calls[1].options.timeout, 15000);
+});

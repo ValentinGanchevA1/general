@@ -8,8 +8,16 @@ const { spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
 
-function docker(args, options = {}) {
-  return spawnSync('docker', args, { encoding: 'utf8', timeout: 120000, ...options });
+const SYSTEM_PATH = '/usr/bin:/bin';
+
+// Ubuntu hosted runner's system Docker executable and local daemon only.
+// Do not inherit PATH, DOCKER_HOST, DOCKER_CONTEXT or unrelated credentials.
+function docker(args, { timeout = 120000, databaseCredential } = {}, spawn = spawnSync) {
+  const env = { PATH: SYSTEM_PATH };
+  if (databaseCredential !== undefined) env.POSTGRES_PASSWORD = databaseCredential;
+  return spawn('/usr/bin/docker', ['--host=unix:///var/run/docker.sock', ...args], {
+    encoding: 'utf8', timeout, env,
+  });
 }
 
 function requireSuccess(result, description) {
@@ -33,8 +41,7 @@ async function main() {
     process.stdout.write('::add-mask::' + secret + '\n');
   }
 
-  // This child receives only the database credential, not the fixture password.
-  const containerEnv = { ...process.env, POSTGRES_PASSWORD: databaseCredential };
+  // Only the Docker startup subprocess receives the database credential.
   const cleanUp = () => {
     docker(['rm', '-f', containerName], { timeout: 15000 });
   };
@@ -55,7 +62,7 @@ async function main() {
       '--env', 'POSTGRES_DB=g88_qa_seed',
       '--env', 'POSTGRES_PASSWORD',
       'postgis/postgis:16-3.4',
-    ], { env: containerEnv }), 'Disposable PostGIS startup');
+    ], { databaseCredential }), 'Disposable PostGIS startup');
 
     // TCP readiness excludes PostgreSQL's temporary socket-only init server.
     let ready = false;
@@ -73,7 +80,10 @@ async function main() {
     if (!ready) throw new Error('Disposable PostGIS did not become ready.');
 
     const testEnv = {
-      ...process.env,
+      PATH: SYSTEM_PATH,
+      GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
+      RUNNER_ENVIRONMENT: process.env.RUNNER_ENVIRONMENT,
+      NEXUS_LOCAL_SEED_CI_DISPOSABLE: process.env.NEXUS_LOCAL_SEED_CI_DISPOSABLE,
       NEXUS_LOCAL_SEED_DATABASE_URL: databaseUrl,
       NEXUS_LOCAL_SEED_PASSWORD: fixtureCredential,
     };
@@ -91,8 +101,12 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  // Child output from Docker is intentionally not printed.
-  console.error(error instanceof Error ? error.message : 'Disposable runner failed.');
-  process.exitCode = 1;
-});
+module.exports = { docker };
+
+if (require.main === module) {
+  main().catch((error) => {
+    // Child output from Docker is intentionally not printed.
+    console.error(error instanceof Error ? error.message : 'Disposable runner failed.');
+    process.exitCode = 1;
+  });
+}
