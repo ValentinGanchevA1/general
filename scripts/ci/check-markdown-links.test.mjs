@@ -130,3 +130,14 @@ test('external inventory preserves code-unit ordering and repeat headings are st
   assert.equal(ids.size, 10_000);
   assert.ok(ids.has('repeat-9999'));
 });
+
+test('code spans pair complete equal-length runs and skip unmatched delimiters', () => {
+  const tick = String.fromCharCode(96);
+  const double = tick.repeat(2);
+  assert.deepEqual(destinations([
+    double + '[ignored](missing)' + tick + 'x' + double + ' [kept](#intro)',
+    '[' + double + 'label' + tick + 'x' + double + '](#intro)',
+    tick + 'unmatched [kept](#intro)',
+  ]), [{ line: 1, target: '#intro' }, { line: 2, target: '#intro' }, { line: 3, target: '#intro' }]);
+  assert.ok(headingIds(['# Repeat', '# Repeat-1', '# Repeat']).has('repeat-2'));
+});

@@ -55,15 +55,21 @@ function codeSegments(source) {
   }
   const segments = [];
   let cursor = 0;
-  for (let i = 0; i < runs.length; i++) {
+  let i = 0;
+  while (i < runs.length) {
     const close = closeAt.get(i);
-    if (close === undefined) continue;
+    if (close === undefined) {
+      i++;
+      continue;
+    }
     const opening = runs[i];
     const closing = runs[close];
-    segments.push({ code: false, value: source.slice(cursor, opening.index) });
-    segments.push({ code: true, value: source.slice(opening.index + opening[0].length, closing.index) });
+    segments.push(
+      { code: false, value: source.slice(cursor, opening.index) },
+      { code: true, value: source.slice(opening.index + opening[0].length, closing.index) },
+    );
     cursor = closing.index + closing[0].length;
-    i = close;
+    i = close + 1;
   }
   segments.push({ code: false, value: source.slice(cursor) });
   return segments;
@@ -100,6 +106,28 @@ function readInlineEnd(line, cursor) {
   return { end: cursor + Number(valid), valid };
 }
 
+function parseLinkToken(line, open, close) {
+  const reference = line[close + 1] === ':' && close > open + 1 &&
+    open <= 3 && /^ *$/u.test(line.slice(0, open));
+  const inline = line[close + 1] === '(';
+  if (!reference && !inline) return { next: close + 1 };
+  const target = readTarget(line, skipSpace(line, close + 2), reference);
+  const cursor = Math.max(close + 2, target.end);
+  if (target.target === undefined) return { next: cursor };
+  const end = reference ? { end: cursor, valid: true } : readInlineEnd(line, cursor);
+  if (!end.valid) return { next: end.end };
+  return {
+    next: end.end,
+    token: {
+      start: line[open - 1] === '!' ? open - 1 : open,
+      end: end.end,
+      label: line.slice(open + 1, close),
+      target: target.target,
+      reference,
+    },
+  };
+}
+
 function linkTokens(line) {
   const tokens = [];
   let cursor = 0;
@@ -108,19 +136,9 @@ function linkTokens(line) {
     if (open < 0) break;
     const close = line.indexOf(']', open + 1);
     if (close < 0) break;
-    const reference = line[close + 1] === ':' && close > open + 1 &&
-      open <= 3 && /^ *$/u.test(line.slice(0, open));
-    const inline = line[close + 1] === '(';
-    cursor = close + 1;
-    if (!reference && !inline) continue;
-    const target = readTarget(line, skipSpace(line, close + 2), reference);
-    cursor = Math.max(cursor + 1, target.end);
-    if (target.target === undefined) continue;
-    const end = reference ? { end: cursor, valid: true } : readInlineEnd(line, cursor);
-    cursor = end.end;
-    if (!end.valid) continue;
-    tokens.push({ start: line[open - 1] === '!' ? open - 1 : open, end: cursor,
-      label: line.slice(open + 1, close), target: target.target, reference });
+    const parsed = parseLinkToken(line, open, close);
+    cursor = parsed.next;
+    if (parsed.token) tokens.push(parsed.token);
   }
   return tokens;
 }
