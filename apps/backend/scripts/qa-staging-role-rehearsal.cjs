@@ -67,7 +67,7 @@ async function verifyFresh(client) {
              WHERE n.nspname='public' AND NOT EXISTS (SELECT 1 FROM pg_depend d
                WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e')) AS routines,
            (SELECT count(*)::integer FROM pg_roles WHERE rolname IN
-             ('nexus_staging_migrator','nexus_staging_runtime','nexus_qa_deletion_worker','anon','authenticated','service_role')) AS roles
+             ('nexus_staging_migrator','nexus_staging_runtime','nexus_qa_deletion_worker','anon','authenticated','service_role','nexus_staging_api_login')) AS roles
   `);
   assert.equal(row?.db_ok, true);
   assert.equal(row.role_ok, true);
@@ -96,6 +96,7 @@ async function prepareRoles(client) {
     CREATE ROLE anon NOLOGIN;
     CREATE ROLE authenticated NOLOGIN;
     CREATE ROLE service_role NOLOGIN;
+    CREATE ROLE nexus_staging_api_login NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
     REVOKE CREATE ON SCHEMA public FROM PUBLIC;
     GRANT USAGE, CREATE ON SCHEMA public TO nexus_staging_migrator;
     GRANT USAGE ON SCHEMA public TO nexus_staging_runtime, anon, authenticated, service_role;
@@ -186,6 +187,213 @@ async function rehearseDeletionQueue(admin, migrator, runtime) {
   }
 }
 
+
+// INF-09A.5: reproduce the audited managed baseline on the real migrated CI schema.
+// Never consumes a provider URL or password. The caller has already verified the
+// empty runner-local PostgreSQL service, migration bytes and independent TCP logins.
+async function verifyInf09aAclRoundTrip(owner, runtime) {
+  assert.equal(process.env.GITHUB_ACTIONS, 'true');
+  assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL, '1');
+  const policy = require('./qa-gate-2-3c-manifest.json');
+  assert.equal(policy.status, 'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION');
+  assert.equal(policy.migrations.length, 73);
+  await verifyLogin(owner, 'nexus_staging_migrator');
+  await verifyLogin(runtime, 'nexus_staging_runtime');
+  const targets = ['refresh_tokens', 'user_id_verifications', 'users'];
+  const columnCounts = { refresh_tokens: 8, user_id_verifications: 19, users: 51 };
+  const ops = ['SELECT', 'INSERT', 'UPDATE'];
+  const sequence = 'analytics_events_id_seq';
+  const role = 'nexus_staging_runtime';
+  const apiRoles = ['anon', 'authenticated', 'service_role', 'nexus_staging_api_login'];
+  const quote = (s) => {
+    assert.match(s, /^[a-z][a-z0-9_]*$/);
+    return '"' + s + '"';
+  };
+  const relation = (s) => 'public.' + quote(s);
+  const scope = [...targets, sequence];
+  const actors = [role, ...apiRoles];
+
+  async function snapshot() {
+    const { rows: objects } = await owner.query(
+      "SELECT c.relname AS name, c.relkind AS kind, c.relowner::regrole::text AS owner, " +
+      "COALESCE((SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND c.relkind='r'),ARRAY[]::text[]) AS columns " +
+      "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[]) ORDER BY c.relname", [scope]);
+    assert.equal(objects.length, 4);
+    for (const o of objects) {
+      assert.equal(o.owner, 'nexus_staging_migrator');
+      if (o.name === sequence) assert.equal(o.kind, 'S');
+      else {
+        assert.equal(o.kind, 'r');
+        assert.equal(o.columns.length, columnCounts[o.name]);
+        for (const op of ops) {
+          const cols = policy.columnOverrides[o.name][op];
+          assert.equal(new Set(cols).size, cols.length);
+          for (const col of cols) assert.ok(o.columns.includes(col), o.name + '.' + col);
+        }
+      }
+    }
+    const { rows: roles } = await owner.query(
+      "SELECT rolname::text AS name FROM pg_roles WHERE rolname=ANY($1::text[]) ORDER BY rolname", [actors]);
+    assert.equal(roles.length, actors.length);
+    const { rows: columns } = await owner.query(
+      "SELECT r.rolname::text AS role,c.relname AS name,a.attname AS col,p.op,has_column_privilege(r.oid,c.oid,a.attnum,p.op) AS allowed " +
+      "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid " +
+      "CROSS JOIN pg_roles r CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) p(op) " +
+      "WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND a.attnum>0 AND NOT a.attisdropped AND r.rolname=ANY($2::text[]) ORDER BY 1,2,3,4", [targets,actors]);
+    const { rows: tables } = await owner.query(
+      "SELECT r.rolname::text AS role,c.relname AS name,p.op,has_table_privilege(r.oid,c.oid,p.op) AS allowed " +
+      "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN pg_roles r " +
+      "CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(op) " +
+      "WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND r.rolname=ANY($2::text[]) ORDER BY 1,2,3", [targets,actors]);
+    const { rows: sequences } = await owner.query(
+      "SELECT r.rolname::text AS role,p.op,has_sequence_privilege(r.oid,'public.analytics_events_id_seq',p.op) AS allowed " +
+      "FROM pg_roles r CROSS JOIN unnest(ARRAY['USAGE','SELECT','UPDATE']) p(op) WHERE r.rolname=ANY($1::text[]) ORDER BY 1,2", [actors]);
+    // Normalize NULL/default sequence ACLs; compare grantors, grant options and
+    // all grantees, not raw array ordering or owner-default serialization.
+    const { rows: grants } = await owner.query(
+      "WITH objects AS (SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[])), " +
+      "acl AS (SELECT c.relname AS name,NULL::text AS col,x.grantor,x.grantee,x.privilege_type,x.is_grantable FROM objects c CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl,acldefault(CASE WHEN c.relkind='S' THEN 's'::\"char\" ELSE 'r'::\"char\" END,c.relowner))) x " +
+      "UNION ALL SELECT c.relname,a.attname::text,x.grantor,x.grantee,x.privilege_type,x.is_grantable FROM objects c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped CROSS JOIN LATERAL aclexplode(a.attacl) x) " +
+      "SELECT name,col,grantor::regrole::text AS grantor,CASE WHEN grantee=0 THEN 'PUBLIC' ELSE grantee::regrole::text END AS grantee,privilege_type AS op,is_grantable AS grantable FROM acl ORDER BY name,col NULLS FIRST,grantor,grantee,op,grantable", [scope]);
+    const { rows: [isolation] } = await owner.query(
+      "SELECT NOT has_schema_privilege($1,'public','CREATE') AS no_create, NOT EXISTS(SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member WHERE r.rolname=ANY($2::text[])) AS no_parent_memberships", [role,actors]);
+    assert.deepEqual(isolation, { no_create: true, no_parent_memberships: true });
+    return { objects, columns, tables, sequences, grants };
+  }
+
+  function assertState(state, restricted) {
+    assert.equal(state.columns.length, 312 * actors.length);
+    assert.equal(state.tables.length, 24 * actors.length);
+    assert.equal(state.sequences.length, 3 * actors.length);
+    for (const row of state.columns) {
+      const expected = row.role === role && ops.includes(row.op) &&
+        (!restricted || policy.columnOverrides[row.name][row.op].includes(row.col));
+      assert.equal(row.allowed, expected, row.role + ':' + row.name + '.' + row.col + ':' + row.op);
+    }
+    for (const row of state.tables) {
+      assert.equal(row.allowed, row.role === role && !restricted && ops.includes(row.op), row.role + ':' + row.name + ':' + row.op);
+    }
+    for (const row of state.sequences) {
+      assert.equal(row.allowed, row.role === role && restricted && row.op === 'USAGE', row.role + ':' + row.op);
+    }
+    const direct = state.grants.filter((row) => row.grantee === role);
+    const expected = [];
+    for (const name of targets) {
+      for (const op of ops) {
+        for (const col of restricted ? policy.columnOverrides[name][op] : [null]) {
+          expected.push({ name, col, grantor: 'nexus_staging_migrator', grantee: role, op, grantable: false });
+        }
+      }
+    }
+    if (restricted) expected.push({ name: sequence, col: null, grantor: 'nexus_staging_migrator', grantee: role, op: 'USAGE', grantable: false });
+    const keys = (rows) => rows.map((r) => JSON.stringify([r.name,r.col,r.grantor,r.grantee,r.op,r.grantable])).sort();
+    assert.deepEqual(keys(direct), keys(expected));
+    assert.equal(state.columns.filter((r) => r.role === role && r.allowed).length, restricted ? 154 : 234);
+  }
+
+  async function changeState(restricted, current) {
+    await owner.query('BEGIN');
+    try {
+      await owner.query("SET LOCAL lock_timeout='5s'");
+      await owner.query("SET LOCAL statement_timeout='30s'");
+      for (const name of targets) {
+        const rel = relation(name);
+        const cols = current.objects.find((o) => o.name === name).columns;
+        await owner.query('REVOKE ALL ON TABLE ' + rel + ' FROM ' + role + ' RESTRICT');
+        await owner.query('REVOKE ALL (' + cols.map(quote).join(', ') + ') ON TABLE ' + rel + ' FROM ' + role + ' RESTRICT');
+        for (const op of ops) {
+          const privilege = restricted ? op + ' (' + policy.columnOverrides[name][op].map(quote).join(', ') + ')' : op;
+          await owner.query('GRANT ' + privilege + ' ON TABLE ' + rel + ' TO ' + role);
+        }
+      }
+      await owner.query('REVOKE ALL ON SEQUENCE ' + relation(sequence) + ' FROM ' + role + ' RESTRICT');
+      if (restricted) await owner.query('GRANT USAGE ON SEQUENCE ' + relation(sequence) + ' TO ' + role);
+      const state = await snapshot();
+      assertState(state, restricted);
+      await owner.query('COMMIT');
+      return state;
+    } catch (error) {
+      await owner.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async function runtimeChecks() {
+    await runtime.query('BEGIN');
+    try {
+      const email = 'inf09a-' + randomBytes(16).toString('hex') + '@example.invalid';
+      const { rows: [u] } = await runtime.query("INSERT INTO public.users(email,password_hash,display_name,visibility,date_of_birth) VALUES($1,'disposable-fixture','INF09A','private','1990-01-01') RETURNING id,auth_version", [email]);
+      assert.ok(u.id);
+      const { rows: [t] } = await runtime.query("INSERT INTO public.refresh_tokens(user_id,token_hash,family,expires_at,auth_version) VALUES($1,$2,gen_random_uuid(),now()+interval '1 hour',$3) RETURNING id", [u.id,randomBytes(32).toString('hex'),u.auth_version]);
+      assert.equal((await runtime.query('UPDATE public.refresh_tokens SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL RETURNING id',[t.id])).rowCount,1);
+      assert.equal((await runtime.query("UPDATE public.users SET display_name='INF09A changed' WHERE id=$1 RETURNING id",[u.id])).rowCount,1);
+      const { rows: [v] } = await runtime.query("INSERT INTO public.user_id_verifications(user_id,selfie_url,id_front_url,status) VALUES($1,'fixture-selfie','fixture-id','pending') RETURNING id",[u.id]);
+      assert.equal((await runtime.query("UPDATE public.user_id_verifications SET status='verified',reviewed_by=$1,reviewed_at=now(),rejection_reason=NULL WHERE id=$2 RETURNING id",[u.id,v.id])).rowCount,1);
+      const { rows: [seq] } = await runtime.query("SELECT nextval('public.analytics_events_id_seq') AS id");
+      assert.ok(Number(seq.id)>0);
+      const negatives = [
+        'UPDATE public.refresh_tokens SET token_hash=NULL WHERE false',
+        'UPDATE public.refresh_tokens SET user_id=NULL WHERE false',
+        'UPDATE public.users SET email=NULL WHERE false',
+        'UPDATE public.users SET id=NULL WHERE false',
+        'UPDATE public.users SET deleted_at=NULL WHERE false',
+        'UPDATE public.user_id_verifications SET face_similarity=NULL WHERE false',
+        'UPDATE public.user_id_verifications SET id_front_url=NULL WHERE false',
+        'DELETE FROM public.users WHERE false',
+        'SELECT stripe_subscription_id FROM public.users WHERE false',
+        'INSERT INTO public.refresh_tokens(revoked_at) VALUES(NULL)',
+        "SELECT setval('public.analytics_events_id_seq',1)",
+        'SELECT last_value FROM public.analytics_events_id_seq',
+        'CREATE TABLE public.qa_inf09a_forbidden(id integer)',
+        'SET ROLE nexus_staging_migrator',
+      ];
+      for (const sql of negatives) {
+        await runtime.query('SAVEPOINT inf09a_negative');
+        try {
+          await assert.rejects(runtime.query(sql), { code: '42501' });
+        } finally {
+          await runtime.query('ROLLBACK TO SAVEPOINT inf09a_negative');
+          await runtime.query('RELEASE SAVEPOINT inf09a_negative');
+        }
+      }
+      return negatives.length;
+    } finally {
+      await runtime.query('ROLLBACK');
+    }
+  }
+
+  // Existing Gate 2.3C has already applied the candidate policy. First prove
+  // it is the expected restricted state, then construct the audited A baseline.
+  const original = await snapshot();
+  assertState(original, true);
+  const a = await changeState(false, original);
+  const b = await changeState(true, a);
+  assert.deepEqual(b, original);
+  const firstNegativeCount = await runtimeChecks();
+  const c = await changeState(false, b);
+  assert.deepEqual(c, a);
+  const d = await changeState(true, c);
+  assert.deepEqual(d, b);
+  const secondNegativeCount = await runtimeChecks();
+  assert.deepEqual(await snapshot(), b);
+  process.stdout.write(JSON.stringify({
+    gate: 'INF-09A.5',
+    migrationCount: 73,
+    source: 'managed ACL baseline simulation on actual migrated disposable schema',
+    effectiveRuntimeColumnGrants: [234,154,234,154],
+    runtimeTableGrantCounts: [9,0,9,0],
+    columnChecksPerSnapshot: 312 * actors.length,
+    tableChecksPerSnapshot: 24 * actors.length,
+    sequenceChecksPerSnapshot: 3 * actors.length,
+    apiRolesDenied: apiRoles,
+    negativeRuntimeSqlChecks: firstNegativeCount + secondNegativeCount,
+    normalizedAclRollbackEqual: true,
+    normalizedAclReapplyEqual: true,
+    rawAclSerializationEqualityClaimed: false,
+    disposition: 'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',
+  }, null, 2) + '\n');
+}
+
 async function verifyIndependentLogins(admin) {
   const migratorPassword = fixturePassword();
   const runtimePassword = fixturePassword();
@@ -235,6 +443,7 @@ async function verifyIndependentLogins(admin) {
     for (const [label, verify] of [
       ['runtime ACL expansion', () => verifyRuntimeAclExpansion(migrator, runtime)],
       ['Gate 2.3C restricted SQL', () => verifyGate23c(admin, migrator, runtime, fixtureConnection)],
+      ['INF-09A.5 managed ACL baseline apply/rollback/reapply', () => verifyInf09aAclRoundTrip(migrator, runtime)],
       ['Application cleanup recovery', () => verifyAccountCleanup(admin, migrator, runtime)],
       ['Gate 2.3D restricted HTTP and Socket.IO', () => verifyGate23d(admin, migrator, runtimePassword)],
     ]) {
