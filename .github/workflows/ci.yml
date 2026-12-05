@@ -72,6 +72,8 @@ jobs:
         run: pnpm --filter @g88/shared build
       - name: Test runtime renderer policy verifier
         run: node --test scripts/check-runtime-renderer-policy.test.mjs
+      - name: Test safe local QA seeder (offline)
+        run: pnpm --filter @g88/backend seed:test
       - name: Test Render application build is migration-free (offline)
         run: node --test scripts/render/build-backend.test.cjs
       - name: Test Render PR-preview database isolation guard
