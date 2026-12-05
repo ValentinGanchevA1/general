@@ -211,7 +211,7 @@ describe('useDiscovery account isolation', () => {
       rerender({ kinds: ['event', 'user', 'event'] });
       expect(result.current.data?.viewportHash).toBe('same-filter');
       expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'discovery/setPoints', payload: [] });
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+      await act(async () => { await new Promise<void>(resolve => setTimeout(() => resolve(), 30)); });
       expect(mockPostJson).toHaveBeenCalledTimes(1);
     } finally { unmount(); }
   });

@@ -48,7 +48,7 @@ The Alpha track evidence in #1242 establishes a reported uploaded artifact and p
 | 7 | **Backend migrations / production env** | Confirm all migrations required by enabled tester features are applied |
 | 8 | **Content rating / target audience** | Complete Play Console declarations truthfully |
 | 9 | **Closed tester access** | Configure email list or Google Group and opt-in link |
-| 10 | **Physical-device visual QA** | Complete issue #580 on a real Android device using the exact current release build |
+| 10 | **Physical-device visual QA** | Repeat applicable historical #580 tests on a real Android device using the exact current release build; record new evidence |
 
 ## Release build parity
 
@@ -66,7 +66,7 @@ cd apps/mobile
 4. Download the AAB artifact or publish through the configured Play service account.
 5. Upload/promote only to the intended closed-testing track.
 6. Complete Play Console Data Safety, content rating, app access and listing assets.
-7. Run issue #580 against the exact release candidate on a physical Android device.
+7. Repeat the applicable historical #580 matrix against the exact release candidate on a physical Android device and record fresh evidence.
 8. Before any production rollout, resolve #592 and verify Privacy and Terms as separate public documents from a non-authenticated browser.
 
 ## NEXUS-specific device sign-off
@@ -85,7 +85,7 @@ checked for:
 - privacy-safe map presence and no exact-coordinate exposure;
 - TalkBack, larger text and 44dp interaction targets.
 
-> **Navigation QA baseline note (2026-11-05):** Issue #580 documents the older, frozen RC3 navigation baseline (Map / Discover / Pulse / Connections / You). For any new Android v3 APK, follow [the v3 device regression matrix](IA_NAVIGATION.md) and record the exact build run, commit SHA, APK SHA-256, Android version and device evidence. Passing the RC3 checklist alone does not sign off navigation v3.
+> **Navigation QA baseline note (2026-11-05):** Issue #580 documents the older, frozen RC3 navigation baseline (Map / Discover / Pulse / Connections / You). For any new Android v3 APK, follow [the v3 device regression matrix](IA_NAVIGATION.md) and record the exact build run, commit SHA, APK SHA-256, Android version and device evidence. Passing the RC3 checklist alone does not sign off navigation v3. #580 was closed as not_planned on 2026-11-25; closure does not certify current-device acceptance.
 
 ## Current residual risk
 
@@ -95,7 +95,7 @@ checked for:
 - The technical identifiers `com.g88`, `@g88/*`, storage keys and legacy service host names are **not** reasons to block the visual migration; renaming them is a separate compatibility project.
 
 **Decision:** closed testing becomes **GO** only after the Play operational gates and
-issue #580 physical-device pass are complete. Production remains **NO-GO** until
+current-candidate physical-device acceptance is complete. Production remains **NO-GO** until
 #592 is resolved, legal/store declarations match the production build, and broader
 release QA is complete.
 
