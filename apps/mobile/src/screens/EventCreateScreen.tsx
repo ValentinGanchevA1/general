@@ -130,7 +130,7 @@ export function EventCreateScreen(): React.JSX.Element {
 		try {
 			const dur = DURATIONS[durationIdx] ?? DURATIONS[0];
 			const endsAt = new Date(startsAt.getTime() + dur.hours * 3_600_000);
-			const cap = capacity.trim() ? parseInt(capacity.trim(), 10) : undefined;
+			const cap = capacity.trim() ? Number.parseInt(capacity.trim(), 10) : undefined;
 			const req: CreateEventRequest = {
 				title: title.trim(),
 				startsAt: startsAt.toISOString(),

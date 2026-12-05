@@ -15,7 +15,8 @@
     "migration:run": "node --env-file-if-exists=../../.env scripts/migrate.js",
     "migration:check-prefixes": "node scripts/check-migration-prefixes.mjs",
     "migration:check-schema": "node scripts/check-schema-migrations.mjs",
-    "seed": "node --env-file-if-exists=../../.env scripts/seed.js",
+    "seed": "node scripts/seed.js",
+    "seed:test": "node --test scripts/seed.test.cjs",
     "id:approve": "node --env-file-if-exists=../../.env scripts/approve-id-verification.mjs",
     "id:review": "node --env-file-if-exists=../../.env scripts/review-id-verifications.mjs"
   },
