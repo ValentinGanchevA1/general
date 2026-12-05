@@ -80,6 +80,18 @@ function skipSpace(line, cursor) {
   return cursor;
 }
 
+function writeBoundaries(next, i, char) {
+  const space = /\s/u.test(char);
+  next.open[i] = char === '[' ? i : next.open[i + 1];
+  next.close[i] = char === ']' ? i : next.close[i + 1];
+  next.nonspace[i] = space ? next.nonspace[i + 1] : i;
+  next.bare[i] = space || char === ')' ? i : next.bare[i + 1];
+  next.reference[i] = space ? i : next.reference[i + 1];
+  next.angle[i] = char === '>' || char === '<' ? i : next.angle[i + 1];
+  next.single[i] = char === "'" ? i : next.single[i + 1];
+  next.double[i] = char === '"' ? i : next.double[i + 1];
+}
+
 // Index delimiter boundaries once. Recovery can revisit a candidate opener,
 // but never rescans a destination suffix or an unmatched quoted title.
 // All lookups are constant time; successful token slices are disjoint.
@@ -97,16 +109,7 @@ function linkBoundaries(line, metrics) {
   };
   for (const column of Object.values(next)) column[line.length] = line.length;
   for (let i = line.length - 1; i >= 0; i--) {
-    const char = line[i];
-    const space = /\s/u.test(char);
-    next.open[i] = char === '[' ? i : next.open[i + 1];
-    next.close[i] = char === ']' ? i : next.close[i + 1];
-    next.nonspace[i] = space ? next.nonspace[i + 1] : i;
-    next.bare[i] = space || char === ')' ? i : next.bare[i + 1];
-    next.reference[i] = space ? i : next.reference[i + 1];
-    next.angle[i] = char === '>' || char === '<' ? i : next.angle[i + 1];
-    next.single[i] = char === "'" ? i : next.single[i + 1];
-    next.double[i] = char === '"' ? i : next.double[i + 1];
+    writeBoundaries(next, i, line[i]);
     if (metrics) metrics.indexedCharacters++;
   }
   return next;
