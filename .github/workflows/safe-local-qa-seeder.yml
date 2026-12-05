@@ -22,23 +22,10 @@ jobs:
     name: disposable PostGIS seed and rollback
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services:
-      postgres:
-        image: postgis/postgis:16-3.4
-        env:
-          POSTGRES_USER: g88_qa_seed
-          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
-          POSTGRES_DB: g88_qa_seed
-        ports: ['127.0.0.1:5433:5432']
-        options: >-
-          --health-cmd "pg_isready -U g88_qa_seed -d g88_qa_seed"
-          --health-interval 5s --health-timeout 5s --health-retries 15
-    env:
-      NEXUS_LOCAL_SEED_CI_DISPOSABLE: 'true'
-      NEXUS_LOCAL_SEED_DATABASE_URL: postgresql://g88_qa_seed:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5433/g88_qa_seed
-      NEXUS_LOCAL_SEED_PASSWORD: fixture-${{ github.run_id }}-${{ github.run_attempt }}-local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -47,4 +34,55 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
       - name: Apply migrations and verify seed behavior on fresh local PostGIS
-        run: node --test apps/backend/scripts/seed.pg.test.cjs
+        shell: bash
+        env:
+          NEXUS_LOCAL_SEED_CI_DISPOSABLE: 'true'
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_ENVIRONMENT" != github-hosted ]]; then
+            echo "Disposable GitHub-hosted runner required." >&2
+            exit 1
+          fi
+
+          # Generate independent, short-lived credentials after dependency installation.
+          POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          NEXUS_LOCAL_SEED_PASSWORD="$(openssl rand -hex 32)"
+          NEXUS_LOCAL_SEED_DATABASE_URL="postgresql://g88_qa_seed:$POSTGRES_PASSWORD@127.0.0.1:5433/g88_qa_seed"
+          printf '::add-mask::%s\n' "$POSTGRES_PASSWORD" "$NEXUS_LOCAL_SEED_PASSWORD" "$NEXUS_LOCAL_SEED_DATABASE_URL"
+
+          container_id=''
+          cleanup() {
+            if [[ -n "$container_id" ]]; then
+              docker rm -f "$container_id" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          export POSTGRES_PASSWORD
+          # Inherit the password by name, never place its value in Docker arguments.
+          container_id="$(docker run --detach --rm \
+            --publish 127.0.0.1:5433:5432 \
+            --env POSTGRES_USER=g88_qa_seed \
+            --env POSTGRES_DB=g88_qa_seed \
+            --env POSTGRES_PASSWORD \
+            postgis/postgis:16-3.4)"
+          unset POSTGRES_PASSWORD
+
+          # TCP readiness excludes the temporary Unix-socket-only init server.
+          ready=false
+          for attempt in {1..60}; do
+            if docker exec "$container_id" pg_isready -h 127.0.0.1 -p 5432 -U g88_qa_seed -d g88_qa_seed >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$ready" != true ]]; then
+            echo "Disposable PostGIS did not become ready." >&2
+            exit 1
+          fi
+
+          export NEXUS_LOCAL_SEED_DATABASE_URL NEXUS_LOCAL_SEED_PASSWORD
+          node --test apps/backend/scripts/seed.pg.test.cjs
