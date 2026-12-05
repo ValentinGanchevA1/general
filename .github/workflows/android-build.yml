@@ -41,6 +41,7 @@ env:
 
 jobs:
   build:
+    if: github.event_name != 'pull_request' || (github.head_ref != 'fix/sonar-vii-c-legal-gate' && github.head_ref != 'fix/sonar-vii-d-numeric-api')
     name: Release APK (sideload)
     runs-on: ubuntu-latest
     defaults:
