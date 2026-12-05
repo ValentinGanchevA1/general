@@ -12,6 +12,6 @@ Scope: application routing and the existing disposable moderation role contract,
 
 Validated source commit: `1e0a6e619c07e7147b9dd945acc12922283819aa`. [Staging Role Disposable Rehearsal run 47580296092](https://github.com/ValentinGanchevA1/general/actions/runs/47580296092): 3/3 jobs passed; Gate 2.3D 95/95 tests passed. The INF-09C.6 evidence reports all seven routing, override, credential rejection, public availability, state preservation and retry assertions true. Migration manifest remains 74 files. This is historical evidence for the validated commit, not a claim about subsequent commits.
 
-Repository-wide legacy consumer audit remains pending; the unused-token candidate file is retained until exact-branch consumers are verified. INF-09C.7 concurrent linked-wave acceptance remains pending. Independent managed sign-off is not granted.
+[Run 47583110679](https://github.com/ValentinGanchevA1/general/actions/runs/47583110679) validated source head `42b2dbe2092bed2a98a15e95392f965052af878f`, PR test-merge checkout `6ed676d177fb31c57d02b90c138af5826d0223b0`: 3/3 jobs passed, Gate 2.3D 97/97. The checked-out legacy consumer audit reported `legacyConsumers: 0` within apps and packages, excluding the retained token declaration. This is not a repository-wide audit outside those paths. INF-09C.7 concurrent linked-wave disposable acceptance passed in the same run; see [acceptance evidence](NEXUS_INF_09C7_LINKED_WAVE_CONCURRENCY.md). Independent managed sign-off is not granted.
 
 `DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION` — STG-05 BLOCKED / PRODUCTION NO-GO.
