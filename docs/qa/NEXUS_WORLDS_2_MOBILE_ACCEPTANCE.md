@@ -58,7 +58,7 @@ Historical implementation baseline: [PR #1147](https://github.com/ValentinGanche
 
 ## Splash / portal acceptance — tracked separately
 
-The existing Radiant Eye launch is retained. Do not alter animation timings from subjective review alone. Complete [issue #669](https://github.com/ValentinGanchevA1/general/issues/669) on a physical Android device before changing splash choreography.
+The existing Radiant Eye launch is retained. Do not alter animation timings from subjective review alone. Repeat the applicable historical [#669 calibration matrix](https://github.com/ValentinGanchevA1/general/issues/669) on the current physical Android candidate before changing splash choreography. #669 was closed as not_planned on 2026-11-25; no calibration pass follows from closure.
 
 - 10 cold starts with full motion and 5 with Android Reduce Motion.
 - Validate native frame/no flash, ray → eye → orbit → entity → NEXUS composition.

@@ -46,8 +46,8 @@ Core engineering hardening is shipped: Sentry/PII scrubbing, chat outbox, viewpo
 
 Production sign-off remains gated by:
 
-1. **#580 physical Android release audit** — real-device installation, visual/interaction/privacy/accessibility smoke.
-2. **#669 launch calibration** — physical-device recording + telemetry before changing launch timing constants.
+1. **Current physical Android release audit (historical #580 matrix)** — real-device installation, visual/interaction/privacy/accessibility smoke.
+2. **Current launch calibration (historical #669 matrix)** — physical-device recording + telemetry before changing launch timing constants.
 3. **#592 dedicated NEXUS Terms of Service** — still open. Owner approval and hosted v1.0 hash verification recorded; external counsel sign-off waived, not performed. #1188 merged. Verify staging migration 0079, runtime configuration and signed-device acceptance/REST/socket enforcement. Linked: #1067, #1068, #1071. Production NO-GO.
 4. **#616 Play Store visual set** — final screenshot capture after physical-device sign-off.
 
@@ -148,7 +148,7 @@ Do not introduce these because they are fashionable; require a measured product/
 | ID | Risk | Mitigation / gate |
 |---|---|---|
 | R-Legal | Hosted Terms mistaken for complete runtime acceptance | #592 open — publication verified; matching runtime, migration 0079 and signed-device enforcement remain gated |
-| R-Device | CI/simulator evidence cannot prove final device ergonomics, launch feel or provider behavior | #580 + #669 plus MapLibre physical-device canary evidence; include group-chat smoke on RC |
+| R-Device | CI/simulator evidence cannot prove final device ergonomics, launch feel or provider behavior | Fresh evidence from applicable historical #580/#669 matrices (both closed as not_planned, not passed) plus MapLibre physical-device canary evidence; include group-chat smoke on RC |
 | R-MapRollout | Merged MapLibre/runtime/kill-switch code could be mistaken for production activation | keep `legacy` default; require operational policy proof + manual provider/device evidence + separate activation PR |
 | R-WebRelease | Browser foundation mistaken for production-ready web product | final hosting/browser/provider/deployed-E2E gates remain explicit |
 | R-Analytics | Optional third-party analytics mirror expands processing surface | backend-only best-effort mirror; canonical persistence first; strict allow-list/privacy tests; disabled until configured |

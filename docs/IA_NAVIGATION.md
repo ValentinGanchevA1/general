@@ -50,4 +50,4 @@ The CI typecheck/unit tests and the web 320px emulator are necessary but do **no
 5. Verify Connections unread badge, Identity → Trust Center, and map contextual Create remain reachable.
 6. Repeat with permissions denied or location unavailable: show a recoverable state, not a blank screen.
 
-Record device/Android version, exact commit and artifact SHA-256, test evidence and failures on #580 before release sign-off. Partial Alpha 13 evidence in #1242 does not certify every step above.
+Record device/Android version, exact commit and artifact SHA-256, test evidence and failures in a current device QA record before release sign-off. Historical #580 was closed as not_planned on 2026-11-25, not passed. Partial Alpha 13 evidence in #1242 does not certify every step above.

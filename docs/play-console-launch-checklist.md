@@ -17,7 +17,7 @@
 - [ ] `docs/play-release-notes.md` (tester-facing release notes).
 - [ ] Privacy policy URL: `https://g88-legal.onrender.com/privacy` — verify it loads and visibly says **NEXUS**.
 - [ ] Issue #592 — use the no-automatic-publication procedure in `docs/legal-review/NEXUS_TERMS_PUBLICATION_GUIDE.md`. The Terms source is a review candidate, not an approval record; keep `/terms` unpublished until counsel + owner approval, exact candidate SHA-256 manifest, independent verification and a reviewed publication PR. Anonymous public reachability has not been verified here.
-- [ ] Issue #580 — physical-device NEXUS release audit.
+- [ ] Physical-device NEXUS release audit on current candidate (historical #580 closed as not_planned, not passed).
 - [ ] Tester email addresses (Google Group or explicit list).
 
 ---
@@ -142,7 +142,7 @@ Do not ship production with a control labeled **Terms of Service** that opens Pr
 - [ ] Copy the closed-testing opt-in URL from the configured track.
 - [ ] Install from Play on a real Android device.
 - [ ] Confirm Maps renders with the Play app-signing certificate.
-- [ ] Run the exact release candidate through issue #580.
+- [ ] Run the exact release candidate through applicable historical #580 tests and record new device evidence.
 - [ ] Smoke-test sign-in, map discovery, entity sheets, Connections, Marketplace and account settings.
 - [ ] Record device/Android version and the exact release versionCode used for sign-off.
 
@@ -176,7 +176,7 @@ If Play/API publishing is enabled later:
 
 Production is **GO** only when all of the following are true:
 
-- [ ] exact release candidate passes #580 on a physical Android device;
+- [ ] exact release candidate passes applicable historical #580 tests on a physical Android device with fresh evidence;
 - [ ] #592 dedicated Terms requirement is resolved, with affirmative current-version acceptance enforced before UGC creation/upload;
 - [ ] 18+ enforcement passes isolated staging and physical-device tests; Play Console minor restriction is configured where required;
 - [ ] Child Safety Standards are legally approved, publicly published and operationally tested (including reporting/contact);
