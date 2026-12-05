@@ -235,6 +235,12 @@ async function onConnectedSideEffects(socket: G88Socket): Promise<void> {
   if (currentSocket() !== socket) return;
 
   notifyConnectListeners();
+  await refreshFriendsBadge(socket);
+  if (currentSocket() !== socket) return;
+  await drainChatOutbox(socket);
+}
+
+async function refreshFriendsBadge(socket: G88Socket): Promise<void> {
   // Heal friends badge after any gap offline.
   try {
     const { store } = await import('@/store');
@@ -245,7 +251,10 @@ async function onConnectedSideEffects(socket: G88Socket): Promise<void> {
     Sentry.captureException(e, { tags: { resource: 'socket.fetch_pending_count' } });
     if (__DEV__) console.warn('[socket] fetchPendingCount on connect failed', e);
   }
-  // Drain chat outbox (dynamic import avoids circular dep).
+}
+
+async function drainChatOutbox(socket: G88Socket): Promise<void> {
+  // Dynamic imports avoid a circular dependency.
   try {
     const { store } = await import('@/store');
     if (currentSocket() !== socket) return;

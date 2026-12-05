@@ -762,18 +762,26 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         if (!live()) return;
         const snapshot = await resolve(userId);
         if (!snapshot || !live()) continue;
-        for (const socket of local) {
-          if (!this.hasUnexpiredCredential(socket.data) || socket.data.sessionEpoch?.version !== snapshot.credentialVersion) {
-            socket.disconnect(true);
-            continue;
-          }
-          deliver(socket.id, snapshot.event);
-        }
+        this.deliverAuthorizedLocationSnapshot(local, snapshot, deliver);
       }
     } catch {
       this.logger.warn('Location delivery authorization failed; dropping payload');
     } finally {
       this.locationDeliveriesInFlight -= 1;
+    }
+  }
+
+  private deliverAuthorizedLocationSnapshot<T>(
+    sockets: readonly { id: string; data: SocketData; disconnect(close?: boolean): unknown }[],
+    snapshot: { event: T; credentialVersion: number },
+    deliver: (socketId: string, event: T) => void,
+  ): void {
+    for (const socket of sockets) {
+      if (!this.hasUnexpiredCredential(socket.data) || socket.data.sessionEpoch?.version !== snapshot.credentialVersion) {
+        socket.disconnect(true);
+        continue;
+      }
+      deliver(socket.id, snapshot.event);
     }
   }
 

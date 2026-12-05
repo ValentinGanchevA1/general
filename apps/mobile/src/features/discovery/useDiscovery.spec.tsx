@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
-import type { Viewport } from '@g88/shared';
+import type { EntityKind, Viewport } from '@g88/shared';
 
 import { useDiscovery } from './useDiscovery';
 
@@ -197,6 +197,24 @@ describe('useDiscovery account isolation', () => {
   });
 
   afterEach(() => { mockViewerId = 'viewer-a'; mockSessionGeneration = 1; mockCommittedGeneration = 1; mockConnected = false; });
+
+  it('preserves the authorized snapshot and request key when only kind ordering changes', async () => {
+    const snapshot = { points: [], viewportHash: 'same-filter', resolution: 8, generatedAt: '2026-12-04T00:00:00Z', diff: null };
+    mockPostJson.mockResolvedValue(snapshot);
+    const { result, rerender, unmount } = renderHook(
+      ({ kinds }: { kinds: EntityKind[] }) => useDiscovery({ viewport: VIEWPORT_A, zoom: 16, debounceMs: 1, kinds }),
+      { initialProps: { kinds: ['user', 'event'] as EntityKind[] } },
+    );
+    try {
+      await waitFor(() => expect(result.current.data?.viewportHash).toBe('same-filter'));
+      mockDispatch.mockClear();
+      rerender({ kinds: ['event', 'user', 'event'] });
+      expect(result.current.data?.viewportHash).toBe('same-filter');
+      expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'discovery/setPoints', payload: [] });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+      expect(mockPostJson).toHaveBeenCalledTimes(1);
+    } finally { unmount(); }
+  });
 
   it('resumes discovery for a committed same-account login without remounting', async () => {
     const snapshot = { points: [], viewportHash: 'old-session', resolution: 8, generatedAt: '2026-12-04T00:00:00Z', diff: null };
