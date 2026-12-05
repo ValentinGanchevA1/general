@@ -108,6 +108,17 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
+      - name: Audit legacy moderation consumers in checked-out source
+        run: |
+          python3 - <<'PY'
+          import json, subprocess
+          pattern = 'MODERATION_DATA_SOURCE|moderation-data-source|QaModerationModule|QA_MODERATION_DATABASE_URL'
+          result = subprocess.run(['git','grep','-n','-I','-E',pattern,'HEAD','--','apps','packages',':(exclude)apps/backend/src/common/moderation-data-source.ts'],capture_output=True,text=True)
+          if result.returncode != 1:
+              print(result.stdout)
+              raise SystemExit('Legacy moderation consumer found or git grep failed')
+          print(json.dumps({'gate':'INF-09C.6-legacy-consumers','checkout':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'legacyConsumers':0,'scope':'apps and packages excluding token declaration','disposition':'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'}))
+          PY
       - name: Independently verify committed migration SHA-256
         run: |
           node apps/backend/scripts/staging-migration-manifest.cjs HEAD > "$RUNNER_TEMP/staging-manifest.json"
