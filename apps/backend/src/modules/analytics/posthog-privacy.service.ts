@@ -214,6 +214,9 @@ export class PostHogPrivacyService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async claimPending(limit: number): Promise<DeletionRow[]> {
+    // TypeORM's PostgreSQL raw UPDATE result is [rows, affectedCount].
+    // A data-modifying CTE with an outer SELECT keeps the atomic claim while
+    // returning the row array expected by the worker.
     return (await this.privileged.analytics()).query<DeletionRow[]>(
       `WITH candidates AS (
          SELECT id
@@ -224,15 +227,17 @@ export class PostHogPrivacyService implements OnModuleInit, OnModuleDestroy {
           ORDER BY created_at ASC
           LIMIT $1
           FOR UPDATE SKIP LOCKED
+       ), claimed AS (
+         UPDATE analytics_external_deletion_requests AS request
+            SET attempts = request.attempts + 1,
+                next_attempt_at = NOW() + ($2::int * INTERVAL '1 millisecond'),
+                updated_at = NOW()
+           FROM candidates
+          WHERE request.id = candidates.id
+         RETURNING request.id, request.kind, request.subject_hash, request.cutoff_at,
+                   request.submission_id, request.attempts
        )
-       UPDATE analytics_external_deletion_requests AS request
-          SET attempts = request.attempts + 1,
-              next_attempt_at = NOW() + ($2::int * INTERVAL '1 millisecond'),
-              updated_at = NOW()
-         FROM candidates
-        WHERE request.id = candidates.id
-       RETURNING request.id, request.kind, request.subject_hash, request.cutoff_at,
-                 request.submission_id, request.attempts`,
+       SELECT * FROM claimed`,
       [boundedLimit(limit), CLAIM_LEASE_MS],
     );
   }

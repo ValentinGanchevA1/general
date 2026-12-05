@@ -145,12 +145,12 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     }
   });
 
-  async function request<T>(method:string,path:string,status:number,token?:string,body?:object):Promise<T>{
+  async function request<T>(method:string,path:string,status:number,token?:string,body?:object,localAddress:'127.0.0.1'|'127.0.0.2'='127.0.0.1'):Promise<T>{
     // Use an explicitly non-pooled local HTTP connection, so test-owned
     // keep-alive sockets cannot keep the Jest child alive after app.close().
     const payload=body?JSON.stringify(body):undefined;
     const response=await new Promise<{status:number;body:string}>((resolve,reject)=>{
-      const req=httpRequest(origin+'/api/v1'+path,{method,agent:false,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{}),...(payload?{'content-length':Buffer.byteLength(payload)}:{})}},res=>{
+      const req=httpRequest(origin+'/api/v1'+path,{method,agent:false,localAddress,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{}),...(payload?{'content-length':Buffer.byteLength(payload)}:{})}},res=>{
         let text='';
         res.setEncoding('utf8');
         res.on('data',(chunk:string)=>{text+=chunk;});
@@ -271,9 +271,11 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
 
 
   it('uses the real moderation pool for admin reports and hide, never runtime fallback', async()=>{
+    // Independent loopback client for the moderation fixture; keep the real
+    // registration throttle and the existing account-flow client's budget.
     const password='QaFixture-'+randomUUID();
-    const a=await request<LoginResponse>('POST','/auth/register',201,undefined,{email:'qa-'+randomUUID()+'@example.invalid',password,displayName:'QA Event Moderator',dateOfBirth:'1990-01-01'});
-    const b=await request<LoginResponse>('POST','/auth/register',201,undefined,{email:'qa-'+randomUUID()+'@example.invalid',password,displayName:'QA Review Author',dateOfBirth:'1990-01-01'});
+    const a=await request<LoginResponse>('POST','/auth/register',201,undefined,{email:'qa-'+randomUUID()+'@example.invalid',password,displayName:'QA Event Moderator',dateOfBirth:'1990-01-01'},'127.0.0.2');
+    const b=await request<LoginResponse>('POST','/auth/register',201,undefined,{email:'qa-'+randomUUID()+'@example.invalid',password,displayName:'QA Review Author',dateOfBirth:'1990-01-01'},'127.0.0.2');
     const at=a.tokens.accessToken,bt=b.tokens.accessToken;
     const event=await request<{id:string}>('POST','/events',201,at,{title:'QA moderation event',startsAt:new Date(Date.now()+3600000).toISOString(),location:{lat:43.2,lng:27.9}});
     const [review]=await db.query<Array<{id:string}>>("INSERT INTO event_reviews(event_id,user_id,rating,tags,comment) VALUES($1,$2,4,ARRAY['welcoming'],'QA') RETURNING id",[event.id,b.user.id]);
@@ -342,7 +344,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       process.env.POSTHOG_PROJECT_ID='123';
       process.env.POSTHOG_APP_HOST='https://posthog.example.invalid';
       await privacy.processPending(50);
-      expect(await worker.query("SELECT status,provider_request_id FROM analytics_external_deletion_requests WHERE kind='retention' AND cutoff_at=$1",[cutoff.toISOString()])).toEqual([{status:'submitted',provider_request_id:providerId}]);
+      expect(await worker.query("SELECT status,provider_request_id,attempts FROM analytics_external_deletion_requests WHERE kind='retention' AND cutoff_at=$1",[cutoff.toISOString()])).toEqual([{status:'submitted',provider_request_id:providerId,attempts:1}]);
       await privacy.processPending(50);
       expect(await worker.query("SELECT status FROM analytics_external_deletion_requests WHERE kind='retention' AND cutoff_at=$1",[cutoff.toISOString()])).toEqual([{status:'completed'}]);
       expect(fake).toHaveBeenCalled();

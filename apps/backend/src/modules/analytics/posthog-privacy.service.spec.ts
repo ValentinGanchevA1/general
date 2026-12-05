@@ -85,6 +85,7 @@ describe('PostHogPrivacyService worker coordination', () => {
     expect(String(claimSql)).toContain('UPDATE analytics_external_deletion_requests AS request');
     expect(String(claimSql)).toContain('attempts = request.attempts + 1');
     expect(String(claimSql)).toContain('RETURNING request.id');
+    expect(String(claimSql)).toMatch(/\)\s+SELECT \* FROM claimed\s*$/);
     expect(claimParams).toEqual([10, 10 * 60 * 1_000]);
   });
 
