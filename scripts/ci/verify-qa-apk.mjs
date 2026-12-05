@@ -26,9 +26,10 @@ export function verifyDebugCertificate(output, expectedDer) {
 }
 
 async function main(apk, aapt, apksigner) {
-  const env = { ...process.env, LC_ALL: 'C' };
-  const run = (file, args) => execFileSync(file, args, { env });
-  const checkedOutSha = run('git', ['rev-parse', 'HEAD']).toString().trim();
+  const env = process.env;
+  const toolEnv = { JAVA_HOME: env.JAVA_HOME, LC_ALL: 'C', PATH: '/usr/bin:/bin' };
+  const run = (file, args) => execFileSync(file, args, { env: toolEnv });
+  const checkedOutSha = run('/usr/bin/git', ['rev-parse', 'HEAD']).toString().trim();
   if (!/^[a-f0-9]{40}$/u.test(checkedOutSha) || checkedOutSha !== env.EXPECTED_SOURCE_SHA) {
     throw new Error('APK build checkout does not match the expected source commit');
   }
@@ -38,21 +39,22 @@ async function main(apk, aapt, apksigner) {
   if (packageLines.length !== 1 || !packageLines[0].startsWith(`package: name='${packageName}' `)) {
     throw new Error(`APK must have the isolated package ${packageName}`);
   }
-  const entries = run('unzip', ['-Z1', apk]).toString().trimEnd().split('\n');
+  const entries = run('/usr/bin/unzip', ['-Z1', apk]).toString().trimEnd().split('\n');
   if (entries.filter(entry => entry === bundleEntry).length !== 1) {
     throw new Error(`Expected exactly one ${bundleEntry}`);
   }
-  const bundle = execFileSync('unzip', ['-p', apk, bundleEntry], { env, maxBuffer: 64 * 1024 * 1024 });
+  const bundle = execFileSync('/usr/bin/unzip', ['-p', apk, bundleEntry], { env: toolEnv, maxBuffer: 64 * 1024 * 1024 });
   if (bundle.length === 0) throw new Error('Embedded JS bundle is empty');
 
-  const abis = [...new Set(entries.map(entry => /^lib\/([^/]+)\/.+\.so$/u.exec(entry)?.[1]).filter(Boolean))].sort();
+  const abis = [...new Set(entries.map(entry => /^lib\/([^/]+)\/.+\.so$/u.exec(entry)?.[1]).filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right, 'en'));
   const architecture = env.CALIBRATION_ARCHITECTURE || 'universal';
   if (architecture === 'arm64-v8a' && (abis.length !== 1 || abis[0] !== architecture)) {
     throw new Error(`Unexpected ABI set for arm64 calibration: ${abis.join(', ')}`);
   }
 
   const certificates = run(apksigner, ['verify', '--verbose', '--print-certs-pem', apk]).toString();
-  const debugCertificate = run('keytool', [
+  const debugCertificate = run(join(env.JAVA_HOME, 'bin', 'keytool'), [
     '-exportcert', '-keystore', 'android/app/debug.keystore', '-storepass', 'android', '-alias', 'androiddebugkey',
   ]);
   const signerSha256 = verifyDebugCertificate(certificates, debugCertificate);
