@@ -282,6 +282,74 @@ async function exerciseDeletion(admin,owner,runtime,connect) {
   }
 }
 
+
+// INF-08: apply reviewed forward candidate only in the existing disposable harness.
+async function verifyInf08Functions(admin, owner, runtime) {
+  assert.equal(process.env.GITHUB_ACTIONS, 'true');
+  assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL, '1');
+  await identity(admin,'nexa_qa');
+  await identity(owner,'nexus_staging_migrator');
+  await identity(runtime,role);
+  const names = ['clear_event_attendee_pulse_share_on_non_going',
+    'enforce_event_review_update','g88_slugify','queue_posthog_subject_deletion',
+    'sync_dm_conversation_members'];
+  async function snapshot() {
+    const { rows: routines } = await owner.query(
+      "SELECT p.oid::text AS oid,p.proname AS name,p.proowner::regrole::text AS owner," +
+      "p.proacl::text AS acl,p.proconfig AS config,p.prosecdef AS definer,p.provolatile AS volatility," +
+      "p.proparallel AS parallel,p.proisstrict AS strict,p.proleakproof AS leakproof,p.prokind AS kind," +
+      "p.procost AS cost,p.prorows AS rows,p.prolang::text AS language," +
+      "pg_get_function_identity_arguments(p.oid) AS args,pg_get_function_result(p.oid) AS result," +
+      "ARRAY(SELECT r.rolname::text FROM pg_roles r WHERE r.rolname IN ('anon','authenticated','service_role','nexus_staging_api_login') AND has_function_privilege(r.oid,p.oid,'EXECUTE') ORDER BY r.rolname) AS api_execute," +
+      "has_function_privilege($2,p.oid,'EXECUTE') AS runtime_execute," +
+      "EXISTS(SELECT 1 FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_execute " +
+      "FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname=ANY($1::text[]) ORDER BY p.proname",
+      [names,role]);
+    const { rows: triggers } = await owner.query(
+      "SELECT t.oid::text AS oid,t.tgfoid::text AS function_oid,t.tgenabled AS enabled,pg_get_triggerdef(t.oid) AS definition " +
+      "FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname=ANY($1::text[]) AND NOT t.tgisinternal ORDER BY t.oid",[names]);
+    assert.deepEqual(routines.map(r=>r.name),names);
+    assert.equal(triggers.length,4);
+    for(const r of routines) {
+      assert.equal(r.owner,'nexus_staging_migrator');
+      assert.equal(r.definer,false);
+      assert.equal(r.public_execute,false);
+      assert.deepEqual(r.api_execute,[]);
+      assert.equal(r.runtime_execute,r.name==='g88_slugify');
+    }
+    return { routines,triggers };
+  }
+  const before=await snapshot();
+  assert.ok(before.routines.every(r=>r.config===null));
+  const patch=readFileSync(join(__dirname,'inf-08-function-hardening.sql'),'utf8');
+  assert.equal((patch.match(/\$\$/g)||[]).length,10);
+  const expected=before.routines.map(r=>({...r,config:['search_path=pg_catalog, pg_temp']}));
+  await transaction(owner,async()=>{
+    await owner.query("SET LOCAL lock_timeout='5s'");
+    await owner.query("SET LOCAL statement_timeout='30s'");
+    await owner.query(patch);
+    const after=await snapshot();
+    assert.deepEqual(after.routines,expected,'Function owner, ACL, OID, attributes or path changed unexpectedly');
+    assert.deepEqual(after.triggers,before.triggers,'Trigger binding changed');
+  },true);
+  // A restricted ordinary caller does not need public or extensions on its
+  // search_path when invoking the explicitly qualified slugify function.
+  await transaction(runtime,async()=>{
+    await runtime.query('SET LOCAL search_path TO pg_catalog, pg_temp');
+    const {rows:[slug]}=await runtime.query("SELECT public.g88_slugify('  QA -- Test! ') AS slug,public.g88_slugify(NULL) AS empty");
+    assert.deepEqual(slug,{slug:'qa-test',empty:''});
+  });
+  const final=await snapshot();
+  assert.deepEqual(final.routines,expected);
+  assert.deepEqual(final.triggers,before.triggers);
+  return {
+    gate:'INF-08',migrationCount:73,functionsPinned:5,triggerBindingsPreserved:4,
+    ownerAclOidAttributesPreserved:true,securityInvokerPreserved:true,apiExecuteDenied:true,
+    slugifyRestrictedCallerPathVerified:true,patchSha256:createHash('sha256').update(patch).digest('hex'),
+    disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'
+  };
+}
+
 async function verifyGate23c(admin,owner,runtime,connect) {
   assert.equal(process.env.GITHUB_ACTIONS,'true');
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL,'1');
@@ -295,6 +363,7 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   await admin.query('GRANT USAGE ON SCHEMA extensions TO nexus_staging_runtime');
   assert.equal((await runtime.query('SHOW search_path')).rows[0].search_path,'pg_catalog, public, extensions');
   await applyManifest(owner);
+  const inf08Evidence=await verifyInf08Functions(admin,owner,runtime);
   // Adapt archived Gate 2.3 provider ACL checks to the canonical fixture:
   // verify extension schema placement and API-role denial, without installing 0078.
   const { rows: extensionSchemas } = await owner.query("SELECT e.extname,n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname IN ('postgis','citext','pgcrypto') ORDER BY e.extname");
@@ -358,6 +427,7 @@ async function verifyGate23c(admin,owner,runtime,connect) {
   const domainChecks=await exerciseDomain(runtime);
   await exerciseAnalytics(owner,runtime);
   await exerciseDeletion(admin,owner,runtime,connect);
+  process.stdout.write(JSON.stringify({...inf08Evidence,existingDomainAndAnalyticsRegressionPassed:true},null,2)+'\n');
   const worlds=await import('../../../packages/shared/src/worlds.ts');
   assert.deepEqual([...worlds.WORLD_IDS],['nexus','noir','profiler','pathfinder','nocturne','diplomat','architect','bazaar','vanguard','sanctuary']);
   assert.equal(worlds.WORLD_DEFINITIONS.nexus.status,'available');
