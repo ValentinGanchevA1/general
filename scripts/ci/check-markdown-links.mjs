@@ -106,6 +106,13 @@ function readInlineEnd(line, cursor) {
   return { end: cursor + Number(valid), valid };
 }
 
+// A malformed destination or title must not hide a later supported link.
+// Resume at the first unconsumed opener inside the failed candidate.
+function recoverAtBracket(line, start, end) {
+  const next = line.indexOf('[', start);
+  return next >= 0 && next < end ? next : end;
+}
+
 function parseLinkToken(line, open, close) {
   const reference = line[close + 1] === ':' && close > open + 1 &&
     open <= 3 && /^ *$/u.test(line.slice(0, open));
@@ -113,9 +120,9 @@ function parseLinkToken(line, open, close) {
   if (!reference && !inline) return { next: close + 1 };
   const target = readTarget(line, skipSpace(line, close + 2), reference);
   const cursor = Math.max(close + 2, target.end);
-  if (target.target === undefined) return { next: cursor };
+  if (target.target === undefined) return { next: recoverAtBracket(line, close + 2, cursor) };
   const end = reference ? { end: cursor, valid: true } : readInlineEnd(line, cursor);
-  if (!end.valid) return { next: end.end };
+  if (!end.valid) return { next: recoverAtBracket(line, close + 2, end.end) };
   return {
     next: end.end,
     token: {

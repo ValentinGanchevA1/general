@@ -141,3 +141,17 @@ test('code spans pair complete equal-length runs and skip unmatched delimiters',
   ]), [{ line: 1, target: '#intro' }, { line: 2, target: '#intro' }, { line: 3, target: '#intro' }]);
   assert.ok(headingIds(['# Repeat', '# Repeat-1', '# Repeat']).has('repeat-2'));
 });
+
+test('malformed targets and titles cannot consume a later supported link', () => {
+  const lines = [
+    '[bad](target "unclosed [valid](#intro)',
+    '[bad](<unclosed [valid](#intro)',
+    '[bad](<text [valid](#intro)> not-a-title [also](#intro)',
+  ];
+  assert.deepEqual(destinations(lines), [
+    { line: 1, target: '#intro' }, { line: 2, target: '#intro' },
+    { line: 3, target: '#intro' }, { line: 3, target: '#intro' },
+  ]);
+  const docs = new Map([['README.md', '# Intro\n[bad](target "unclosed [missing](#absent)']]);
+  assert.equal(checkLinks(new Set(docs.keys()), docs).errors[0].reason, 'missing Markdown heading or explicit anchor');
+});
