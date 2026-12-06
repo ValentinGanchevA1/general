@@ -50,7 +50,7 @@ export function useLiveLocationShare(
   const sharedLng = sharedCoords?.lng;
 
   // Keep the sharer's own controls separate from the receiver's privacy lease.
-  const [ownedSession, setSession] = useState<LocationShareSession | null>(null);
+  const [ownedSession, setOwnedSession] = useState<LocationShareSession | null>(null);
   const ownSession = enabled && ownedSession?.sharerId === myUserId
     && ownedSession.conversationId === conversationId ? ownedSession : null;
   const peerLease = usePeerLocationLease(conversationId, myUserId, enabled && !ownSession, connected, on);
@@ -72,7 +72,7 @@ export function useLiveLocationShare(
   useEffect(() => {
     scopeRef.current = scope;
     ownGeneration.current += 1;
-    setSession(null);
+    setOwnedSession(null);
     setStarting(false);
     setStopping(false);
     lastEmitRef.current = 0;
@@ -95,7 +95,7 @@ export function useLiveLocationShare(
         );
         if (!cancelled && generation === ownGeneration.current && active?.status === 'active'
           && active.conversationId === conversationId && active.sharerId === myUserId) {
-          setSession(active);
+          setOwnedSession(active);
         }
       } catch {
         // non-blocking
@@ -116,14 +116,14 @@ export function useLiveLocationShare(
       emitE2EDeviceProbe('location_started');
       if (e.session.sharerId === myUserId) {
         ownGeneration.current += 1;
-        setSession(e.session);
+        setOwnedSession(e.session);
       }
       dispatch(messageReceived({ ...e.message, location: null }));
     });
     const unsubUpdate = on('location:share:update', (e) => {
       if (e.conversationId !== conversationId) return;
       emitE2EDeviceProbe('location_update');
-      setSession((prev) =>
+      setOwnedSession((prev) =>
         prev && prev.id === e.sessionId
           ? {
               ...prev,
@@ -137,7 +137,7 @@ export function useLiveLocationShare(
       if (e.conversationId !== conversationId) return;
       emitE2EDeviceProbe('location_ended');
       ownGeneration.current += 1;
-      setSession((prev) => (prev && prev.id === e.sessionId ? null : prev));
+      setOwnedSession((prev) => (prev && prev.id === e.sessionId ? null : prev));
     });
     return () => {
       unsubStarted();
@@ -154,14 +154,14 @@ export function useLiveLocationShare(
       const now = Date.now();
       if (now - lastEmitRef.current < MIN_EMIT_MS) return;
       lastEmitRef.current = now;
-      setSession((prev) =>
+      setOwnedSession((prev) =>
         prev && prev.id === s.id
           ? { ...prev, lastLocation: location, lastUpdatedAt: new Date().toISOString() }
           : prev,
       );
       const ok = await locationShareUpdate(s.id, location);
       if (ok) {
-        setSession((prev) =>
+        setOwnedSession((prev) =>
           prev && prev.id === s.id
             ? { ...prev, lastLocation: location, lastUpdatedAt: ok.updatedAt }
             : prev,
@@ -230,7 +230,7 @@ export function useLiveLocationShare(
           appAlert('Could not share location', 'Check your connection and try again.');
           return;
         }
-        setSession(result);
+        setOwnedSession(result);
       } finally {
         if (scopeRef.current === scope) setStarting(false);
       }
@@ -245,18 +245,18 @@ export function useLiveLocationShare(
 
     const snapshot = s;
     const generation = ++ownGeneration.current;
-    setSession(null);
+    setOwnedSession(null);
     setStopping(true);
     try {
       const ok = await locationShareStop(snapshot.id);
       if (scopeRef.current !== scope) return;
       if (!ok && generation === ownGeneration.current) {
-        setSession(snapshot);
+        setOwnedSession(snapshot);
         appAlert('Could not stop sharing', 'Try again in a moment.');
       }
     } catch {
       if (scopeRef.current === scope && generation === ownGeneration.current) {
-        setSession(snapshot);
+        setOwnedSession(snapshot);
         appAlert('Could not stop sharing', 'Try again in a moment.');
       }
     } finally {
