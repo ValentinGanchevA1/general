@@ -59,6 +59,8 @@ Owner recording `SVID_20261206_103629_1.mp4`, duration 4m 15s, SHA-256 `df7cc27d
 | Video capture (~03:32–03:48) | Camera recording and local video preview visible; a second Story entry appears. Full-screen video playback remains to be verified. |
 | Standalone photo StoryViewer (~04:02–04:10) | PASS for this photo: the viewer opens, the captured balcony photo renders full-screen, and the app returns to Pulse. |
 
+Child Safety page on the handset (02:17–02:24): Edge shows `g88-legal.onrender.com/child-safety/` and the page renders the NEXUS Child Safety Standards heading. The recording establishes the public page reached on this device. The saved URL field in Play Console's Child Safety declaration is not shown.
+
 Play Store installation via tester opt-in, Play-delivered update, tester count and the URL saved in the Play declaration require independent evidence. Track outstanding media checks in [#1177](https://github.com/ValentinGanchevA1/general/issues/1177).
 
 ## Gate 8.3.5 — local Linux retest (2026-12-04)
