@@ -234,7 +234,10 @@ describe('manual staging worker attestation (mock clients only)', () => {
     const resolvePostgres = jest.fn((raw: string, settings: Parameters<typeof resolvePostgresConnection>[1]) => {
       const resolved = resolvePostgresConnection(raw, settings);
       const rejectedRaw = role === 'deletion' ? workerEnv.ACCOUNT_DELETION_DATABASE_URL : workerEnv.ACCOUNT_CLEANUP_DATABASE_URL;
-      return raw === rejectedRaw ? { ...resolved, ssl: { rejectUnauthorized: false } } : resolved;
+      if (raw !== rejectedRaw) return resolved;
+      // Deliberately violate the resolver's verified-TLS type to exercise the
+      // runtime fail-closed check. The production resolver remains strictly typed.
+      return { ...resolved, ssl: { rejectUnauthorized: false } } as unknown as ReturnType<typeof resolvePostgresConnection>;
     });
     const report = await attestStagingWorkers(workerEnv, { ...f.dependencies, resolvePostgres });
     expect(resolvePostgres).toHaveBeenCalledTimes(2);
