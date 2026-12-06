@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { normalizeLcov, resolveSource } from './sonar-lcov-preflight.mjs';
+import { normalizeLcov, parseTrackedPaths, resolveSource } from './sonar-lcov-preflight.mjs';
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'nexus-lcov-')));
@@ -75,5 +75,24 @@ test('rejects empty, unterminated and malformed records', (t) => {
     'SF:src/a.ts\nDA:0,1\nend_of_record\n',
     'SF:src/a.ts\nSF:src/b.tsx\nDA:1,0\nend_of_record\n']) {
     assert.throws(() => normalizeLcov(input, c));
+  }
+});
+
+test('parses a NUL-delimited inventory without spawning Git', () => {
+  const paths = ['apps/backend/src/a.ts', 'apps/mobile/src/пример.ts', 'docs/file name.md'];
+  assert.deepEqual([...parseTrackedPaths(Buffer.from(paths.join('\0') + '\0'))], paths);
+});
+
+test('rejects empty, unterminated, duplicate and invalid UTF-8 inventories', () => {
+  for (const input of ['', 'src/a.ts', '\0', 'src/a.ts\0\0', 'src/a.ts\0src/a.ts\0']) {
+    assert.throws(() => parseTrackedPaths(Buffer.from(input)));
+  }
+  assert.throws(() => parseTrackedPaths(Buffer.from([0xff, 0])));
+});
+
+test('rejects unsafe tracked inventory paths', () => {
+  for (const entry of ['/src/a.ts', '../src/a.ts', 'src/../a.ts', './src/a.ts',
+    'src//a.ts', 'C:/src/a.ts', 'src\\a.ts', 'src/']) {
+    assert.throws(() => parseTrackedPaths(Buffer.from(entry + '\0')), /Invalid/u);
   }
 });

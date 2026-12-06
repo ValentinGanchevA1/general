@@ -1,5 +1,4 @@
 import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -66,11 +65,28 @@ export function normalizeLcov(input, context) {
   return { text: output.join('\n'), records, dataLines };
 }
 
+/** Parse the NUL-delimited tracked-file inventory supplied by the CI checkout. */
+export function parseTrackedPaths(bytes) {
+  const manifest = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  if (!manifest || !manifest.endsWith('\0')) {
+    throw new Error('Empty or unterminated tracked-file inventory');
+  }
+  const tracked = new Set();
+  for (const entry of manifest.slice(0, -1).split('\0')) {
+    if (!entry || entry.startsWith('/') || /^[A-Za-z]:/u.test(entry) ||
+        entry.includes('\\') || entry.split('/').some((part) => !part || part === '.' || part === '..')) {
+      throw new Error('Invalid tracked-file inventory path');
+    }
+    if (tracked.has(entry)) throw new Error('Duplicate tracked-file inventory path');
+    tracked.add(entry);
+  }
+  return tracked;
+}
+
 function main() {
-  const root = realpathSync(execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim());
-  const tracked = new Set(execFileSync('git', ['ls-files', '-z'], {
-    cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
-  }).split('\0').filter(Boolean));
+  // Run from the repository root; the workflow supplies the tracked index via stdin.
+  const root = realpathSync(process.cwd());
+  const tracked = parseTrackedPaths(readFileSync(0));
   const results = packages.map((packageDir) => {
     const report = path.join(root, packageDir, 'coverage', 'lcov.info');
     if (realpathSync(report) !== report || !statSync(report).isFile()) {
