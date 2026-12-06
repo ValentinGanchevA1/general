@@ -4,6 +4,7 @@ const {randomBytes}=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const {join}=require('node:path');
 const {verifyInf09c}=require('./qa-inf-09c-privileged.cjs');
+const {verifyFinalC2Acl}=require('./qa-c2-final-acl-overlay.cjs');
 async function verifyGate23d(admin,owner,runtimePassword) {
   assert.equal(process.env.GITHUB_ACTIONS,'true');
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL,'1');
@@ -49,15 +50,9 @@ async function verifyGate23d(admin,owner,runtimePassword) {
       UPDATE(id_verification_status, id_verified_at, verification_level, updated_at) ON public.users TO nexus_qa_moderation;
     GRANT SELECT(id, author_id, caption, media_url, deleted_at), UPDATE(deleted_at) ON public.stories TO nexus_qa_moderation;
 
-    REVOKE SELECT(user_id, status, selfie_url, id_front_url, id_back_url, created_at, reviewed_by,
-      reviewed_at, rejection_reason, face_similarity, selfie_face_count, id_front_face_count,
-      selfie_face_confidence, id_front_face_confidence, rekognition_status, rekognition_error, rekognition_at),
-      UPDATE(status, reviewed_by, reviewed_at, rejection_reason) ON public.user_id_verifications FROM nexus_staging_runtime;
-    -- The public upsert still needs SELECT on its conflict key, reason and status.
-    REVOKE SELECT(id, created_at, reviewed_at),
-      UPDATE(status, reviewed_by, reviewed_at, review_note) ON public.content_abuse_reports FROM nexus_staging_runtime;
-    REVOKE UPDATE(id_verified_at) ON public.users FROM nexus_staging_runtime;
   `);
+  const finalC2=await verifyFinalC2Acl(owner);
+  process.stdout.write(JSON.stringify(finalC2)+'\n');
   const analyticsPassword=randomBytes(32).toString('hex');
   const inf09c=await verifyInf09c(admin,owner,pw,moderationPassword,runtimePassword,analyticsPassword);
   process.stdout.write(JSON.stringify(inf09c)+'\n');

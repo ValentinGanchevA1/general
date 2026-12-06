@@ -20,6 +20,7 @@ on:
       - 'apps/backend/scripts/qa-gate-2-3c-runtime.cjs'
       - 'apps/backend/scripts/qa-gate-2-3c-manifest.json'
       - 'apps/backend/scripts/qa-inf-09b-acl.cjs'
+      - 'apps/backend/scripts/qa-c2-final-acl-overlay*'
       - 'apps/backend/scripts/qa-inf-09c-privileged.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
       - 'apps/backend/scripts/inf-09b-managed-baseline.json'
@@ -152,6 +153,8 @@ jobs:
           assert manifest['manifestSha256'] == digest
           print(json.dumps({'independentManifestVerified':True,'commit':manifest['commit'],'migrationCount':len(entries),'manifestSha256':digest}))
           PY
+      - name: Verify final C2 ACL overlay offline
+        run: node --test apps/backend/scripts/qa-c2-final-acl-overlay.test.cjs
       - name: Verify offline provider evidence cannot authorize remote actions
         run: node --test apps/backend/scripts/gate-2-3e-provider-preflight.test.cjs
       - name: Test staging archive capture guards

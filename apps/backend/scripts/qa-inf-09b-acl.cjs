@@ -221,4 +221,4 @@ if(require.main===module) {
     forward:p.forward,rollback:p.rollback,held:manifest.held,
   },null,2)+'\n');
 }
-module.exports={buildPolicy,verifyInf09b};
+module.exports={buildPolicy,snapshot,assertState,verifyInf09b};

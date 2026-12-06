@@ -188,6 +188,56 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     }
   });
 
+  it('denies all 29 removed C2 runtime privileges using the real runtime login', async () => {
+    const removed = [
+      ['user_id_verifications', 'SELECT', ['user_id', 'status', 'selfie_url', 'id_front_url', 'id_back_url', 'created_at', 'reviewed_by', 'reviewed_at', 'rejection_reason', 'face_similarity', 'selfie_face_count', 'id_front_face_count', 'selfie_face_confidence', 'id_front_face_confidence', 'rekognition_status', 'rekognition_error', 'rekognition_at']],
+      ['user_id_verifications', 'UPDATE', ['status', 'reviewed_by', 'reviewed_at', 'rejection_reason']],
+      ['content_abuse_reports', 'SELECT', ['id', 'created_at', 'reviewed_at']],
+      ['content_abuse_reports', 'UPDATE', ['status', 'reviewed_by', 'reviewed_at', 'review_note']],
+      ['users', 'UPDATE', ['id_verified_at']],
+    ] as const;
+    let checked = 0;
+    for (const [table, privilege, columns] of removed) {
+      for (const column of columns) {
+        const [row] = await db.query<Array<{ allowed: boolean }>>(
+          'SELECT has_column_privilege(current_user,$1,$2,$3) AS allowed',
+          ['public.' + table, column, privilege],
+        );
+        expect(row?.allowed).toBe(false);
+        const sql = privilege === 'SELECT'
+          ? 'SELECT ' + column + ' FROM public.' + table + ' LIMIT 0'
+          : 'UPDATE public.' + table + ' SET ' + column + '=NULL WHERE false';
+        await expect(db.query(sql)).rejects.toMatchObject({code:'42501'});
+        checked++;
+      }
+    }
+    expect(checked).toBe(29);
+  });
+
+  it('retains all 24 public ID and report grants and the user status contract', async () => {
+    const required = [
+      ['user_id_verifications', 'SELECT', ['id']],
+      ['user_id_verifications', 'INSERT', ['user_id', 'selfie_url', 'id_front_url', 'id_back_url', 'status', 'face_similarity', 'selfie_face_count', 'id_front_face_count', 'selfie_face_confidence', 'id_front_face_confidence', 'rekognition_status', 'rekognition_error', 'rekognition_at']],
+      ['content_abuse_reports', 'SELECT', ['reporter_id', 'target_type', 'target_id', 'reason', 'status']],
+      ['content_abuse_reports', 'INSERT', ['reporter_id', 'target_type', 'target_id', 'reason']],
+      ['content_abuse_reports', 'UPDATE', ['reason']],
+      ['users', 'SELECT', ['id_verified_at']],
+      ['users', 'UPDATE', ['id_verification_status']],
+    ] as const;
+    let checked = 0;
+    for (const [table, privilege, columns] of required) {
+      for (const column of columns) {
+        const [row] = await db.query<Array<{ allowed: boolean }>>(
+          'SELECT has_column_privilege(current_user,$1,$2,$3) AS allowed',
+          ['public.' + table, column, privilege],
+        );
+        expect(row?.allowed).toBe(true);
+        checked++;
+      }
+    }
+    expect(checked).toBe(26);
+  });
+
   it('submits and moderates synthetic ID verification over HTTP with the restricted runtime', async () => {
     const path = '/verification/id';
     const account = await request<LoginResponse>('POST', '/auth/register', 201, undefined, {
@@ -455,6 +505,20 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       expect(await moderationDb.query('SELECT status,reviewed_at FROM content_abuse_reports WHERE id=$1',[report!.id]))
         .toEqual([{status:'reviewed',reviewed_at:expect.any(Date)}]);
       await request('POST',decide,409,ct,review);
+      // An already-reviewed report must not be changed by later escalation.
+      const completedTarget = {targetType:'user',targetId:outsider.user.id};
+      await request('POST','/reports',201,bt,{...completedTarget,reason:'harassment'});
+      const completedQueue = await request<AdminContentReportPage>('GET',queue,200,ct);
+      const completed = completedQueue.items.find(item=>item.reporterId===b.user.id && item.targetId===outsider.user.id);
+      expect(completed).toBeDefined();
+      await request('POST',queue+'/'+completed!.id+'/decide',201,ct,review);
+      const completedState = () => moderationDb.query(
+        'SELECT reason,status,reviewed_at FROM content_abuse_reports WHERE id=$1',[completed!.id],
+      );
+      const beforeEscalation = await completedState();
+      expect(beforeEscalation).toEqual([{reason:'harassment',status:'reviewed',reviewed_at:expect.any(Date)}]);
+      await request('POST','/reports',201,bt,{...completedTarget,reason:'child_safety'});
+      expect(await completedState()).toEqual(beforeEscalation);
     });
     // Chat records analytics asynchronously using the real HMAC subject.
     // Wait for that specific event and reuse the canonical subject, not a
