@@ -16,7 +16,8 @@ const newRelations = {
   account_cleanup_outbox: ['user_id','status','attempts','next_attempt_at','lease_token','lease_until','completed_at'],
   user_ugc_terms_acceptances: ['user_id','terms_version','terms_sha256','accepted_at'],
 };
-const sort = a => [...a].sort();
+// Preserve deterministic UTF-16 code-unit ordering of catalog names and ACL keys.
+const sort = a => [...a].sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
 function quote(name) {
   assert.match(name, /^[a-z][a-z0-9_]*$/);
   return '"' + name + '"';
