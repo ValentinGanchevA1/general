@@ -64,9 +64,15 @@ describe('WorldFusionScreen interaction flow', () => {
   it('keeps writes and lens actions disabled after a read failure until an explicit retry succeeds', async () => {
     const store = makeStore('user-a');
     await store.dispatch(hydrateWorldMode('user-a'));
-    storage.getItem.mockRejectedValueOnce(new Error('storage unavailable'));
+    let rejectRead: (error: Error) => void = () => undefined;
+    storage.getItem.mockImplementationOnce(
+      () => new Promise<string | null>((_resolve, reject) => { rejectRead = reject; }),
+    );
     const screen = render(<Provider store={store}><WorldFusionScreen /></Provider>);
-    await waitFor(() => expect(screen.getByTestId('fusion-retry-hydration')).toBeTruthy());
+    expect(store.getState().worldFusion.hydrationRequestId).not.toBeNull();
+    await act(async () => { rejectRead(new Error('storage unavailable')); });
+    expect(store.getState().worldFusion.hydrated).toBe(false);
+    expect(screen.getByTestId('fusion-retry-hydration')).toBeTruthy();
     expect(screen.getByText('Saved Fusion unavailable')).toBeTruthy();
     expect(screen.getByTestId('fusion-apply').props.accessibilityState.disabled).toBe(true);
     expect(screen.getByTestId('fusion-option-bazaar').props.accessibilityState.disabled).toBe(true);
@@ -74,9 +80,21 @@ describe('WorldFusionScreen interaction flow', () => {
     expect(screen.queryByTestId('fusion-open-lens')).toBeNull();
     expect(storage.setItem).not.toHaveBeenCalled();
 
-    storage.getItem.mockResolvedValueOnce(JSON.stringify({ version: 1, discoveryWorld: 'nocturne' }));
+    let finishRead: (value: string) => void = () => undefined;
+    storage.getItem.mockImplementationOnce(
+      () => new Promise<string | null>((resolve) => { finishRead = resolve; }),
+    );
     fireEvent.press(screen.getByTestId('fusion-retry-hydration'));
-    await waitFor(() => expect(screen.getByText('Saved: Nexus + Nocturne')).toBeTruthy());
+    expect(store.getState().worldFusion.hydrationRequestId).not.toBeNull();
+    expect(screen.queryByTestId('fusion-retry-hydration')).toBeNull();
+    expect(screen.getByTestId('fusion-apply').props.accessibilityState.disabled).toBe(true);
+    await act(async () => {
+      finishRead(JSON.stringify({ version: 1, discoveryWorld: 'nocturne' }));
+    });
+    expect(store.getState().worldFusion).toMatchObject({
+      hydrated: true, discoveryWorld: 'nocturne', error: null,
+    });
+    expect(screen.getByText('Saved: Nexus + Nocturne')).toBeTruthy();
     expect(screen.queryByTestId('fusion-retry-hydration')).toBeNull();
     expect(screen.queryByTestId('fusion-error')).toBeNull();
     expect(screen.getByTestId('fusion-remove').props.accessibilityState.disabled).toBe(false);
