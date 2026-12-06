@@ -1,5 +1,11 @@
 # NEXUS-STAGING fresh database bootstrap — review gate
 
+## Current reconciliation — 2026-12-06
+
+The historical empty-schema observations are superseded by the managed 71-file ledger in INF-09B. Do not execute a fresh bootstrap on that target.
+
+See [STG-05 blocker tracker](NEXUS_STG_05_BLOCKER_TRACKER.md) and [INF-09C.6](NEXUS_INF_09C6_MODERATION_FALLBACK_REMOVAL.md) / [INF-09C.7](NEXUS_INF_09C7_LINKED_WAVE_CONCURRENCY.md). STG-05 BLOCKED / production NO-GO.
+
 Status: evidence only / NO-GO for live staging deployment. No production data restore.
 
 ## Reconciliation — 2026-12-04 (no authorization)

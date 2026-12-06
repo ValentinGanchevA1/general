@@ -9,6 +9,7 @@
 //
 // usage: node test-geofence-push.cjs <real-fcm-token>
 const { io } = require('../apps/mobile/node_modules/socket.io-client');
+const { safeStatus } = require('./qa-safe-log.cjs');
 
 const BASE = 'https://g88-api.onrender.com';
 const API = `${BASE}/api/v1`;
@@ -55,28 +56,28 @@ function heartbeat(token) {
   console.log('1. login A + B');
   const a = await login(A);
   const b = await login(B);
-  console.log(`   A=${a.userId.slice(0,8)} B=${b.userId.slice(0,8)}`);
+  console.log('   Both test accounts authenticated.');
 
   console.log('2. register real FCM token under A');
   const reg = await post('/notifications/device-token', { token: FCM_TOKEN, platform: 'android' }, a.token);
-  console.log('   device-token →', reg.status);
+  console.log('   device-token status:', safeStatus(reg.status));
 
   console.log('3. A heartbeat @ Varna');
-  const hbA = await heartbeat(a.token);
-  console.log('   A cell r8 =', hbA.cellId);
+  await heartbeat(a.token);
+  console.log('   A heartbeat acknowledged.');
 
   console.log('4. A creates geofence (radius 1)');
   const gf = await post('/geofences', { label: 'test-area', radiusRings: 1 }, a.token);
-  console.log('   geofence →', gf.status, gf.body?.centerH3R7 ?? gf.body);
+  console.log('   geofence status:', safeStatus(gf.status));
 
   console.log('5. B heartbeat @ same Varna spot');
-  const hbB = await heartbeat(b.token);
-  console.log('   B cell r8 =', hbB.cellId);
+  await heartbeat(b.token);
+  console.log('   B heartbeat acknowledged.');
 
   console.log('6. B posts an alert (should push to A → emulator)');
   const alert = await post('/alerts', { category: 'food', body: 'Geofence push test ' + new Date().toISOString().slice(11,19) }, b.token);
-  console.log('   alert →', alert.status, alert.body?.id ?? alert.body);
+  console.log('   alert status:', safeStatus(alert.status));
 
   console.log('\nDone. Watch the emulator notification tray.');
   process.exit(0);
-})().catch((e) => { console.error('FAILED:', e.message); process.exit(1); });
+})().catch(() => { console.error('Geofence push check failed.'); process.exit(1); });

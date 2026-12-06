@@ -1,7 +1,12 @@
+import { PresencePrivacyNotifier } from '../auth/presence-privacy-notifier';
+import { DeletionChallengeService } from './deletion-challenge.service';
+import { recentAuthenticationTime } from '../auth/recent-auth';
+import { SessionRevocationNotifier } from '../auth/session-revocation-notifier';
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -38,6 +43,7 @@ import {
 import { PresenceService } from '../presence/presence.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { BlocksService } from '../blocks/blocks.service';
+import { AccountDeletionWorker, deleteAccountTransaction } from './account-deletion-worker';
 
 interface UserRow {
   id: string;
@@ -143,6 +149,12 @@ function toIsoOrNow(value: string | Date | null | undefined): string {
 
 const MAX_PHOTOS = 6;
 
+type AccountDeletionCredentials = {
+  id: string;
+  password_hash: string | null;
+  auth_version: number;
+};
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -151,9 +163,13 @@ export class UsersService {
     private readonly messaging: MessagingService,
     private readonly s3: S3Service,
     private readonly blocks: BlocksService,
+    @Optional() private readonly deletionWorker?: AccountDeletionWorker,
+    @Optional() private readonly deletionChallenge?: DeletionChallengeService,
+    @Optional() private readonly sessionRevocations?: SessionRevocationNotifier,
+    @Optional() private readonly presencePrivacy?: PresencePrivacyNotifier,
   ) {}
 
-  async deleteAccount(userId: string, confirm: string, password?: string): Promise<void> {
+  async deleteAccount(userId: string, confirm: string, password?: string, authenticatedAt?: number, challengeId?: string, deletionCode?: string): Promise<void> {
     if (confirm !== 'DELETE') {
       throw new BadRequestException({
         code: 'account.confirm_required',
@@ -161,56 +177,27 @@ export class UsersService {
       });
     }
 
-    const rows = await this.db.query<{ id: string; password_hash: string | null; auth_version: number }[]>(
+    const rows = await this.db.query<AccountDeletionCredentials[]>(
       `SELECT id, password_hash, auth_version FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
       [userId],
     );
     const user = rows[0];
     if (!user) throw new NotFoundException({ code: 'account.not_found', message: 'Account not found' });
 
-    if (user.password_hash) {
-      const ok = password ? await bcrypt.compare(password, user.password_hash) : false;
-      if (!ok) {
-        throw new UnauthorizedException({
-          code: 'account.password_mismatch',
-          message: 'Password is incorrect.',
-        });
+    await this.assertAccountDeletionCredentials(userId, user, password, authenticatedAt, challengeId, deletionCode);
+
+    if (this.deletionWorker) {
+      await this.deletionWorker.delete(userId, user);
+    } else {
+      // Compatibility for isolated test modules. Full UsersModule always supplies the worker.
+      if (process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true') {
+        throw new Error('Restricted account deletion worker unavailable');
       }
+      await deleteAccountTransaction(this.db, userId, user);
     }
 
-    const runner = this.db.createQueryRunner();
-    await runner.connect();
-    await runner.startTransaction();
-    try {
-      // Password reset takes the same user-row lock before changing credentials.
-      // Compare the verified snapshot under lock, not a second unlocked lookup.
-      const locked = await runner.manager.query<Array<{ password_hash: string | null; auth_version: number }>>(
-        `SELECT password_hash, auth_version FROM users
-         WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
-        [userId],
-      );
-      const current = locked[0];
-      if (!current) {
-        throw new NotFoundException({ code: 'account.not_found', message: 'Account not found' });
-      }
-      if (current.auth_version !== user.auth_version || current.password_hash !== user.password_hash) {
-        throw new UnauthorizedException({
-          code: 'account.credentials_changed',
-          message: 'Account credentials changed. Please authenticate again before deleting your account.',
-        });
-      }
-      await runner.query(`DELETE FROM conversations WHERE $1 = ANY(participant_ids)`, [userId]);
-      await runner.query(`DELETE FROM users WHERE id = $1`, [userId]);
-      await runner.commitTransaction();
-    } catch (err) {
-      await runner.rollbackTransaction();
-      throw err;
-    } finally {
-      await runner.release();
-    }
-
-    // Do not remove media or external presence before the database commit.
-    // Cleanup remains best-effort until the durable deletion outbox is implemented.
+    // The deletion transaction commits the durable cleanup job before these best-effort calls.
+    this.sessionRevocations?.notify(userId);
     try {
       await this.presence.markOffline(userId);
     } catch {
@@ -221,6 +208,35 @@ export class UsersService {
     } catch {
       /* durable cleanup/retry is a separate release gate */
     }
+  }
+
+  private async assertAccountDeletionCredentials(
+    userId: string,
+    account: AccountDeletionCredentials,
+    password?: string,
+    authenticatedAt?: number,
+    challengeId?: string,
+    deletionCode?: string,
+  ): Promise<void> {
+    if (account.password_hash) {
+      if (password && await bcrypt.compare(password, account.password_hash)) return;
+      throw new UnauthorizedException({
+        code: 'account.password_mismatch',
+        message: 'Password is incorrect.',
+      });
+    }
+
+    if (recentAuthenticationTime(authenticatedAt) !== undefined) return;
+
+    if (challengeId && deletionCode && this.deletionChallenge &&
+        await this.deletionChallenge.consume(userId, account.auth_version, challengeId, deletionCode)) {
+      return;
+    }
+
+    throw new UnauthorizedException({
+      code: 'account.recent_auth_required',
+      message: 'Authenticate again before deleting your account.',
+    });
   }
 
   async findById(id: string): Promise<AuthenticatedUser | null> {
@@ -267,7 +283,7 @@ export class UsersService {
     if (viewerId && viewerId !== userId && await this.blocks.isBlocked(viewerId, userId)) {
       throw new NotFoundException({ code: 'users.not_found', message: 'User not found' });
     }
-    const rows = await this.db.query<PublicUserRow[]>(
+    const readPublicRows = () => this.db.query<PublicUserRow[]>(
       `SELECT id, display_name,
               COALESCE(
                 avatar_url,
@@ -285,9 +301,18 @@ export class UsersService {
               COALESCE(show_nationality, true) AS show_nationality
          FROM users
         WHERE id = $1 AND deleted_at IS NULL AND visibility = 'public'
+          AND ($2::uuid IS NULL OR EXISTS (
+            SELECT 1 FROM users viewer WHERE viewer.id = $2 AND viewer.deleted_at IS NULL
+          ))
+          AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = $2 AND b.blocked_id = users.id)
+                OR (b.blocker_id = users.id AND b.blocked_id = $2)
+          )
         LIMIT 1`,
-      [userId],
+      [userId, viewerId ?? null],
     );
+    const rows = await readPublicRows();
     if (!rows[0]) throw new NotFoundException({ code: 'users.not_found', message: 'User not found' });
     const r = rows[0];
     const onlineSet = await this.presence.whichAreOnline([r.id]);
@@ -327,6 +352,14 @@ export class UsersService {
       this.signMediaUrl(r.avatar_url, r.id),
       this.signMediaUrl(r.cover_url, r.id),
     ]);
+
+    // Do not return stale personal fields or signed media after a committed
+    // profile/visibility/block change during asynchronous enrichment.
+    // A changed projection is retriable via a fresh request, never a stale grant.
+    const [current] = await readPublicRows();
+    if (!current || JSON.stringify(current) !== JSON.stringify(r)) {
+      throw new NotFoundException({ code: 'users.not_found', message: 'User not found' });
+    }
 
     return {
       id: r.id,
@@ -644,10 +677,13 @@ export class UsersService {
         ? 'date_of_birth'
         : `$${dateOfBirthParameterIndex}::date`;
       const ageGate = req.visibility === 'public'
-        ? ` AND ${effectiveDob} <= (CURRENT_DATE - INTERVAL '18 years')::date RETURNING id`
+        ? ` AND ${effectiveDob} <= (CURRENT_DATE - INTERVAL '18 years')::date`
         : '';
+      const returnsId = req.visibility === 'public' || req.friendsSeeOnlineStatus !== undefined;
+      const updateSql = `UPDATE users SET ${setClauses.join(', ')}, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL${ageGate}`;
+      // SELECT around RETURNING yields rows consistently, unlike the driver-specific UPDATE tuple.
       const updated = await this.db.query<Array<{ id: string }>>(
-        `UPDATE users SET ${setClauses.join(', ')}, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL${ageGate}`,
+        returnsId ? `WITH updated AS (${updateSql} RETURNING id) SELECT id FROM updated` : updateSql,
         params,
       );
       if (req.visibility === 'public' && updated.length === 0) {
@@ -655,6 +691,9 @@ export class UsersService {
           code: 'profile.age_required',
           message: 'You must be at least 18 years old to enable public visibility.',
         });
+      }
+      if (req.friendsSeeOnlineStatus !== undefined && updated.some(row => row.id === userId)) {
+        this.presencePrivacy?.notify(userId);
       }
     }
     return this.getProfile(userId);

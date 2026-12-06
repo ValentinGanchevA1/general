@@ -1,120 +1,240 @@
 import { Logger, OnModuleDestroy } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { OnGatewayConnection, OnGatewayInit, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
+import { Namespace, Socket } from 'socket.io';
 import { DataSource } from 'typeorm';
-import {
-  OnGatewayConnection,
-  OnGatewayInit,
-  WebSocketGateway,
-  WebSocketServer,
-} from '@nestjs/websockets';
-import { Server, Socket } from 'socket.io';
 import type { VerificationUpdatedEvent } from '@g88/shared';
 import { corsOrigins } from '../../../common/cors-origins';
-import { assertCurrentAccessTokenEpoch } from '../../auth/access-token-epoch';
-import { boundSocketSessionEpoch, currentSocketSessionIndexes, parseSocketSessionEpoch } from '../../../realtime/socket-session-epoch';
-import { SocketEpochSweep } from '../../auth/socket-epoch-sweep';
+import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../../auth/access-token-epoch';
+import { SessionRevocationNotifier } from '../../auth/session-revocation-notifier';
 import { isAdminUserId } from '../admin.guard';
+import { shouldUseSocketIoRedisAdapter } from '../../../realtime/socket-io-redis.config';
 
-/**
- * Admin-only realtime for the ID verification queue.
- * Namespace `/admin` — clients (apps/admin useVerificationSocket) listen for
- * `verification:updated`.
- */
+interface AdminData {
+  subject: string;
+  version: number;
+  expiresAt: number;
+}
+interface AdminEvents {
+  'verification:updated': (update: VerificationUpdatedEvent) => void;
+}
+interface AdminInterServerEvents {
+  'auth:session-changed': (subject: string) => void;
+  'admin:verification-update': (update: VerificationUpdatedEvent) => void;
+}
+type AdminNamespace = Namespace<Record<string, never>, AdminEvents, AdminInterServerEvents, AdminData>;
+type AdminSocket = Socket<Record<string, never>, AdminEvents, AdminInterServerEvents, AdminData>;
+
 @WebSocketGateway({
   namespace: '/admin',
-  cors: {
-    origin: corsOrigins(),
-    credentials: true,
-  },
+  cors: { origin: corsOrigins(), credentials: true },
 })
 export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection, OnModuleDestroy {
   @WebSocketServer()
-  server!: Server;
+  server!: AdminNamespace;
 
   private readonly logger = new Logger(IdVerificationGateway.name);
-  private sessionSweep: SocketEpochSweep | null = null;
+  private timer?: ReturnType<typeof setInterval>;
+  private watchdog?: ReturnType<typeof setTimeout>;
+  private unsubscribe?: () => void;
+  private running = false;
+  private stopped = false;
+  private deliveriesInFlight = 0;
 
   constructor(
     private readonly jwt: JwtService,
     @InjectDataSource() private readonly db: DataSource,
+    private readonly revocations: SessionRevocationNotifier,
   ) {}
 
   afterInit(): void {
-    this.logger.log('Admin WS ready');
-    this.getSessionSweep().start();
+    if (this.timer) return;
+    this.stopped = false;
+    this.server.use((client, next) => {
+      void this.authorizeHandshake(client).then(
+        () => next(),
+        () => next(new Error('Unauthorized')),
+      );
+    });
+    this.server.on('auth:session-changed', this.onRemoteRevocation);
+    this.server.on('admin:verification-update', this.onRemoteUpdate);
+    this.unsubscribe = this.revocations.subscribe(subject => {
+      this.onRemoteRevocation(subject);
+      try {
+        if (shouldUseSocketIoRedisAdapter()) this.server.serverSideEmit('auth:session-changed', subject);
+      } catch {
+        this.logger.warn('Admin revocation hint unavailable; using DB sweep');
+      }
+    });
+    this.timer = setInterval(() => { void this.sweepSessions(); }, 10_000);
+    this.timer.unref?.();
   }
 
-  onModuleDestroy(): void {
-    this.sessionSweep?.stop();
-    this.sessionSweep = null;
-  }
-
-  async sweepAdminSessions(): Promise<void> {
-    if (this.server) await this.getSessionSweep().run();
-  }
-
-  private getSessionSweep(): SocketEpochSweep {
-    this.sessionSweep ??= new SocketEpochSweep(this.server.local.in('admins'), this.db,
-      () => this.logger.error('Admin credential sweep unavailable'), isAdminUserId);
-    return this.sessionSweep;
-  }
-
-  async handleConnection(client: Socket): Promise<void> {
-    const token: unknown = client.handshake.auth?.['token'];
-    if (typeof token !== 'string' || !token) {
-      this.rejectConnection(client, 'missing token');
+  private readonly onRemoteRevocation = (subject: string): void => {
+    if (typeof subject !== 'string' || this.stopped) return;
+    // A hint cannot authorize a session. Recheck all local admin recipients.
+    if (this.running) {
+      this.server.local.disconnectSockets(true);
       return;
     }
+    void this.sweepSessions();
+  };
 
+  onModuleDestroy(): void {
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
+    if (this.watchdog) clearTimeout(this.watchdog);
+    this.timer = undefined;
+    this.watchdog = undefined;
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    this.server?.off('auth:session-changed', this.onRemoteRevocation);
+    this.server?.off('admin:verification-update', this.onRemoteUpdate);
+  }
+
+  async authorizeHandshake(client: AdminSocket): Promise<void> {
+    const token: unknown = client.handshake.auth?.['token'];
+    if (typeof token !== 'string' || !token || !process.env.JWT_SECRET) throw new Error('Unauthorized');
+    const payload = this.jwt.verify<Record<string, unknown>>(token, {
+      secret: process.env.JWT_SECRET,
+    });
+    const epoch = parseAccessTokenEpoch(payload);
+    const expiresAt = payload.exp;
+    if (!isAdminUserId(epoch.subject) || typeof expiresAt !== 'number'
+      || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() / 1000) throw new Error('Unauthorized');
+    await assertCurrentAccessTokenEpoch(this.db, epoch);
+    const data: AdminData = { ...epoch, expiresAt };
+    if (this.stopped || !this.isEligible(data)) throw new Error('Unauthorized');
+    client.data = data;
+  }
+
+  private isEligible(data: AdminData): boolean {
+    return isAdminUserId(data.subject)
+      && Number.isInteger(data.version) && data.version >= 0
+      && Number.isSafeInteger(data.expiresAt) && data.expiresAt > Date.now() / 1000;
+  }
+
+  async handleConnection(client: AdminSocket): Promise<void> {
+    const data = client.data;
+    if (this.stopped || !this.isEligible(data)) {
+      client.disconnect(true);
+      return;
+    }
     try {
-      const payload: unknown = this.jwt.verify(token, {
-        secret: process.env.JWT_SECRET!,
-      });
-      const epoch = parseSocketSessionEpoch(payload);
-      if (!isAdminUserId(epoch.subject)) {
-        this.rejectConnection(client, 'non-admin subject');
-        return;
-      }
-
-      await assertCurrentAccessTokenEpoch(this.db, epoch);
-      if (!client.connected) return;
-      await client.join('admins');
-      await assertCurrentAccessTokenEpoch(this.db, epoch);
-      if (!client.connected) return;
-      if (!isAdminUserId(epoch.subject) || epoch.expiresAt <= Math.floor(Date.now() / 1000)) {
+      await assertCurrentAccessTokenEpoch(this.db, data);
+      if (this.stopped || !client.connected || client.data !== data || !this.isEligible(data)) {
         client.disconnect(true);
         return;
       }
-      client.data.sessionEpoch = epoch;
+      await client.join('admins');
+      if (this.stopped || !client.connected || client.data !== data || !this.isEligible(data)) {
+        client.disconnect(true);
+      }
     } catch {
-      this.rejectConnection(client, 'invalid token');
+      client.disconnect(true);
+    }
+  }
+
+  async sweepSessions(): Promise<void> {
+    if (!this.server || this.stopped) return;
+    if (this.running) {
+      this.server.local.disconnectSockets(true);
+      return;
+    }
+    this.running = true;
+    const watchdog = setTimeout(() => {
+      this.server.local.disconnectSockets(true);
+    }, 2_000);
+    this.watchdog = watchdog;
+    watchdog.unref?.();
+    try {
+      const sockets = await this.server.local.fetchSockets();
+      const eligible = sockets.filter(socket => {
+        if (this.isEligible(socket.data)) return true;
+        socket.disconnect(true);
+        return false;
+      });
+      if (!eligible.length) return;
+      const ids = [...new Set(eligible.map(socket => socket.data.subject))];
+      const rows = await this.db.query<Array<{ id: string; auth_version: number }>>(
+        'SELECT id, auth_version FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
+        [ids],
+      );
+      const versions = new Map(rows.map(row => [row.id, row.auth_version]));
+      for (const socket of eligible) {
+        if (!this.isEligible(socket.data) || versions.get(socket.data.subject) !== socket.data.version) {
+          socket.disconnect(true);
+        }
+      }
+    } catch {
+      this.logger.warn('Admin session verification failed; disconnecting local sockets');
+      this.server.local.disconnectSockets(true);
+    } finally {
+      clearTimeout(watchdog);
+      this.watchdog = undefined;
+      this.running = false;
+    }
+  }
+
+  private readonly onRemoteUpdate = (update: VerificationUpdatedEvent): void => {
+    void this.deliverLocalUpdate(update);
+  };
+
+  private async deliverLocalUpdate(update: VerificationUpdatedEvent): Promise<void> {
+    if (!this.server || this.stopped) return;
+    if (this.deliveriesInFlight >= 8) {
+      // Fail closed on overload; reconnect forces the client to reload the queue.
+      this.server.local.disconnectSockets(true);
+      return;
+    }
+    this.deliveriesInFlight += 1;
+    let timedOut = false;
+    const watchdog = setTimeout(() => {
+      timedOut = true;
+      if (!this.stopped) this.server.local.disconnectSockets(true);
+    }, 2_000);
+    watchdog.unref?.();
+    try {
+      const eligible = [...this.server.sockets.values()].filter(socket => {
+        if (!socket.rooms.has('admins')) return false;
+        if (this.isEligible(socket.data)) return true;
+        socket.disconnect(true);
+        return false;
+      });
+      if (!eligible.length) return;
+      const ids = [...new Set(eligible.map(socket => socket.data.subject))];
+      const rows = await this.db.query<Array<{ id: string; auth_version: number }>>(
+        'SELECT id, auth_version FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
+        [ids],
+      );
+      if (timedOut || this.stopped) return;
+      const versions = new Map(rows.map(row => [row.id, row.auth_version]));
+      for (const socket of eligible) {
+        if (!socket.connected || !socket.rooms.has('admins')) continue;
+        if (!this.isEligible(socket.data) || versions.get(socket.data.subject) !== socket.data.version) {
+          socket.disconnect(true);
+          continue;
+        }
+        // Direct local socket emission, not a Redis-backed room broadcast.
+        socket.emit('verification:updated', update);
+      }
+    } catch {
+      this.logger.warn('Admin event authorization failed; dropping update');
+      if (!this.stopped) this.server.local.disconnectSockets(true);
+    } finally {
+      clearTimeout(watchdog);
+      this.deliveriesInFlight -= 1;
     }
   }
 
   emitVerificationUpdate(update: VerificationUpdatedEvent): void {
-    void this.deliverVerificationUpdate(update);
-  }
-
-  /** Best effort after persistence; never broadcast to the unvalidated room. */
-  async deliverVerificationUpdate(update: VerificationUpdatedEvent): Promise<void> {
-    if (!this.server) return;
+    if (!this.server || this.stopped) return;
+    void this.deliverLocalUpdate(update);
     try {
-      const sockets = await this.server.in('admins').fetchSockets();
-      const candidates = sockets.map(socket => boundSocketSessionEpoch(socket.data, isAdminUserId));
-      const allowed = await currentSocketSessionIndexes(this.db, candidates);
-      for (const [index, socket] of sockets.entries()) {
-        if (allowed.has(index) && boundSocketSessionEpoch(socket.data, isAdminUserId)) {
-          this.server.to(socket.id).emit('verification:updated', update);
-        }
-      }
+      if (shouldUseSocketIoRedisAdapter()) this.server.serverSideEmit('admin:verification-update', update);
     } catch {
-      this.logger.error('Admin verification delivery authorization unavailable');
+      this.logger.warn('Admin event fanout unavailable');
     }
-  }
-
-  private rejectConnection(client: Socket, reason: string): void {
-    this.logger.warn(`Rejected admin WS connection: ${reason}`);
-    client.disconnect(true);
   }
 }

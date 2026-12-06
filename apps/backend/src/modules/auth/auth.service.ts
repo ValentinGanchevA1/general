@@ -1,3 +1,4 @@
+import { recentAuthenticationTime } from './recent-auth';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 
 import {
@@ -155,6 +156,7 @@ export class AuthService {
     if (!clientId) throw new Error('GOOGLE_CLIENT_ID not configured');
 
     let googleId: string;
+    let authenticatedAt: number | undefined;
     let email: string;
     let name: string | undefined;
     let picture: string | undefined;
@@ -166,6 +168,7 @@ export class AuthService {
         throw new Error('missing claims or unverified email');
       }
       googleId = p.sub;
+      authenticatedAt = recentAuthenticationTime((p as { auth_time?: unknown }).auth_time);
       email = p.email;
       name = p.name ?? undefined;
       picture = p.picture ?? undefined;
@@ -217,7 +220,7 @@ export class AuthService {
       user = inserted;
     }
 
-    const tokens = await this.issueTokens(user);
+    const tokens = await this.issueTokens(user, undefined, authenticatedAt);
     return { user: this.toPublic(user), tokens };
   }
 
@@ -257,6 +260,7 @@ export class AuthService {
   private async issueTokens(
     user: Pick<UserRow, 'id' | 'email' | 'auth_version'>,
     family?: string,
+    authenticatedAt?: number,
   ): Promise<AuthTokens> {
     const rawRefreshToken = randomBytes(32).toString('hex');
     const tokenHash = sha256(rawRefreshToken);
@@ -275,7 +279,7 @@ export class AuthService {
       throw new UnauthorizedException({ code: 'auth.session_changed', message: 'Your account credentials changed. Please sign in again.' });
     }
 
-    const payload: JwtPayload = { sub: user.id, email: user.email, auth_version: user.auth_version };
+    const payload: JwtPayload = { sub: user.id, email: user.email, auth_version: user.auth_version, ...(authenticatedAt === undefined ? {} : { auth_time: authenticatedAt }) };
     const accessToken = this.jwt.sign(payload);
     const decoded = this.jwt.decode(accessToken) as { exp: number };
 

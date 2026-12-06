@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { randomInt } from 'node:crypto';
@@ -10,9 +10,10 @@ import { S3Service } from '../../common/s3.service';
  * Runs every 15 min. For multi-instance prod, prefer Bull or pg_cron.
  */
 @Injectable()
-export class StoriesCleanupService implements OnModuleInit {
+export class StoriesCleanupService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(StoriesCleanupService.name);
   private timer: ReturnType<typeof setInterval> | null = null;
+  private startupTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     @InjectDataSource() private readonly db: DataSource,
@@ -23,10 +24,21 @@ export class StoriesCleanupService implements OnModuleInit {
     // Stagger first sweep across instances (crypto RNG — not security-sensitive,
     // but avoids Sonar pseudorandom warning on Math.random).
     const delay = 30_000 + randomInt(0, 30_000);
-    setTimeout(() => {
+    if (this.startupTimer !== null || this.timer !== null) return;
+    this.startupTimer = setTimeout(() => {
+      this.startupTimer = null;
       void this.sweep();
       this.timer = setInterval(() => void this.sweep(), 15 * 60_000);
+      this.timer.unref();
     }, delay);
+    this.startupTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.startupTimer !== null) clearTimeout(this.startupTimer);
+    if (this.timer !== null) clearInterval(this.timer);
+    this.startupTimer = null;
+    this.timer = null;
   }
 
   async sweep(): Promise<void> {
