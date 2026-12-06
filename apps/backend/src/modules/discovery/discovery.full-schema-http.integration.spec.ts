@@ -1,10 +1,12 @@
 /**
  * Opt-in, localhost-only, full-migration Discovery HTTP benchmark.
- * Needs a FRESH disposable PostGIS database whose 68 migrations were run
+ * Needs a FRESH disposable PostGIS database whose 74 migrations were run
  * before Jest, and a dedicated ephemeral Redis DB 15 on loopback.
  * This is not the full AppModule nor a mobile-network performance gate.
  */
 import { randomUUID } from 'node:crypto';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { AddressInfo } from 'node:net';
 import { Test } from '@nestjs/testing';
@@ -32,20 +34,21 @@ import { DiscoveryController } from './discovery.controller';
 import { DiscoveryService } from './discovery.service';
 import { PlaceMapDiscoveryService } from './place-map-discovery.service';
 
-const dbUrl = process.env.DATABASE_URL;
+const dbUrl = process.env.DISCOVERY_FULL_HTTP_DATABASE_URL;
 const redisUrl = process.env.DISCOVERY_FULL_HTTP_REDIS_URL;
 function safeUrl(raw: string | undefined, scheme: string, suffix: string): boolean {
   try {
     const url = new URL(raw ?? '');
     return url.protocol === scheme
       && ['localhost', '127.0.0.1', '::1'].includes(url.hostname)
-      && url.pathname.endsWith(suffix);
+      && url.pathname === suffix && url.search === '' && url.hash === '';
   } catch { return false; }
 }
 const enabled = process.env.DISCOVERY_FULL_SCHEMA_ACK_DISPOSABLE === 'YES'
   && process.env.DISCOVERY_FULL_HTTP_ACK_DISPOSABLE === 'YES'
-  && safeUrl(dbUrl, 'postgresql:', '_bench')
+  && safeUrl(dbUrl, 'postgresql:', '/nexa_discovery_bench')
   && safeUrl(redisUrl, 'redis:', '/15');
+if (process.env.DISCOVERY_FULL_HTTP_ACK_DISPOSABLE === 'YES' && !enabled) throw new Error('Invalid disposable Discovery fixture configuration');
 const suite = enabled ? describe : describe.skip;
 const STAGES = [
   { entities: 10_000, users: 4_000, events: 3_000, listings: 3_000 },
@@ -115,10 +118,10 @@ suite('NEXA full migrated PostGIS + JWT login + real Friends + Redis/HTTP', () =
       'SELECT COUNT(*)::text AS n FROM users',
     );
     expect(startCount?.n).toBe('0');
-    const [migrations] = await db.query<Array<{ n: string }>>(
-      'SELECT COUNT(*)::text AS n FROM schema_migrations',
-    );
-    expect(Number(migrations?.n)).toBeGreaterThanOrEqual(68);
+    const expectedMigrations = readdirSync(join(__dirname, '../../..', 'migrations')).filter(name => name.endsWith('.sql')).sort();
+    const migrations = await db.query<Array<{ filename: string }>>('SELECT filename FROM public.schema_migrations ORDER BY filename');
+    expect(expectedMigrations).toHaveLength(74);
+    expect(migrations.map(row => row.filename)).toEqual(expectedMigrations);
 
     const password = 'NexaSyntheticOnly-' + randomUUID();
     const passwordHash = await bcrypt.hash(password, 12);
@@ -154,7 +157,7 @@ suite('NEXA full migrated PostGIS + JWT login + real Friends + Redis/HTTP', () =
         location_h3_r6, location_h3_r7, location_h3_r8,
         location_h3_r9, location_h3_r10
       )
-      SELECT md5('nexa-full-user-' || n::text)::uuid,
+      SELECT ('10000000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
              'nexa-bench-' || n::text || '@invalid.example', $1,
              'Synthetic', 'phone', 'public',
              ST_SetSRID(ST_MakePoint(p.lng, p.lat), 4326)::geography,
@@ -291,7 +294,7 @@ suite('NEXA full migrated PostGIS + JWT login + real Friends + Redis/HTTP', () =
             location_h3_r6,location_h3_r7,location_h3_r8,
             location_h3_r9,location_h3_r10
           )
-          SELECT md5('nexa-full-user-' || n::text)::uuid,
+          SELECT ('10000000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
                  'nexa-bench-' || n::text || '@invalid.example',$1,
                  'Synthetic','phone','public',
                  ST_SetSRID(ST_MakePoint(p.lng,p.lat),4326)::geography,
@@ -308,8 +311,8 @@ suite('NEXA full migrated PostGIS + JWT login + real Friends + Redis/HTTP', () =
             location_h3_r4,location_h3_r5,location_h3_r6,
             location_h3_r7,location_h3_r8,location_h3_r9,location_h3_r10
           )
-          SELECT md5('nexa-full-event-' || n::text)::uuid,
-                 md5('nexa-full-user-' || (1 + ((n - 1) % $3::integer))::text)::uuid,
+          SELECT ('20000000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+                 ('10000000-0000-4000-8000-' || lpad((1 + ((n - 1) % $3::integer))::text,12,'0'))::uuid,
                  'Synthetic event ' || n,
                  NOW() + interval '7 days',
                  CASE WHEN n%37=0 THEN 'private' ELSE 'public' END,
@@ -328,8 +331,8 @@ suite('NEXA full migrated PostGIS + JWT login + real Friends + Redis/HTTP', () =
             location_h3_r4,location_h3_r5,location_h3_r6,
             location_h3_r7,location_h3_r8,location_h3_r9,location_h3_r10
           )
-          SELECT md5('nexa-full-listing-' || n::text)::uuid,
-                 md5('nexa-full-user-' || (1 + ((n - 1) % $3::integer))::text)::uuid,
+          SELECT ('30000000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+                 ('10000000-0000-4000-8000-' || lpad((1 + ((n - 1) % $3::integer))::text,12,'0'))::uuid,
                  'Synthetic listing ' || n,1000+n,'EUR','general',
                  'active','sell','for_sale',NOW()+interval '14 days',
                  CASE WHEN n%41=0 THEN 'private' ELSE 'public' END,

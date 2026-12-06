@@ -11,7 +11,7 @@ jobs:
   disposable-roles:
     if: github.ref == 'refs/heads/qa/c2-6b-compatibility-20261206'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     services:
       postgres:
         image: postgis/postgis:17-3.7
@@ -126,6 +126,19 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
         run: node apps/admin/e2e/verification-socket.e2e.mjs
+
+      - name: Full-schema Discovery HTTP on fresh disposable PostGIS and Redis
+        env:
+          DISCOVERY_FULL_SCHEMA_ACK_DISPOSABLE: 'YES'
+          DISCOVERY_FULL_HTTP_ACK_DISPOSABLE: 'YES'
+          DISCOVERY_FULL_HTTP_DATABASE_URL: postgresql://nexa_qa:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_discovery_bench
+          DISCOVERY_FULL_HTTP_REDIS_URL: redis://127.0.0.1:6379/15
+        run: |
+          set -o pipefail
+          node apps/backend/scripts/qa-discovery-full-http-bootstrap.cjs
+          pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/discovery/discovery.full-schema-http.integration.spec.ts 2>&1 | tee "$RUNNER_TEMP/discovery-full-http.log"
+          grep -F 'Tests:       1 passed, 1 total' "$RUNNER_TEMP/discovery-full-http.log"
+          test "$(grep -c 'DISCOVERY_FULL_SCHEMA_MIXED_HTTP_PROFILE {' "$RUNNER_TEMP/discovery-full-http.log")" -eq 3
 
   security-coverage:
     if: github.ref == 'refs/heads/qa/c2-6b-compatibility-20261206'
