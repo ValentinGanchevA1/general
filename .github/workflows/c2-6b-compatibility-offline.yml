@@ -1,0 +1,37 @@
+name: C2.6-B compatibility candidate (offline)
+on:
+  push:
+    branches: [qa/c2-6b-compatibility-20261206]
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    if: github.ref == 'refs/heads/qa/c2-6b-compatibility-20261206'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact revision and immutable migration check
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git diff --exit-code 793b0bf91240297c38947f2c50495711b38d2efc HEAD -- apps/backend/migrations/
+          test "$(git ls-files 'apps/backend/migrations/*.sql' | wc -l)" -eq 74
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @g88/shared build
+      - run: pnpm --filter @g88/backend typecheck
+      - run: pnpm --filter @g88/mobile typecheck
+      - name: Terms bootstrap regression
+        run: pnpm --filter @g88/backend exec jest --ci --runInBand --runTestsByPath src/modules/auth/ugc-terms.controller.spec.ts src/modules/auth/ugc-terms-acceptance.service.spec.ts src/modules/auth/ugc-terms-acceptance.guard.spec.ts
+      - name: Mobile session regression
+        run: pnpm --filter @g88/mobile exec jest --ci --runInBand --runTestsByPath src/api/client.spec.ts src/api/tokenStore.spec.ts

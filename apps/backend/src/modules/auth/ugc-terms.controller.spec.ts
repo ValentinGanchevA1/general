@@ -1,4 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
+import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { JwtAuthGuard } from './jwt-auth.guard';
 import { AcceptUgcTermsDto } from './dto';
 import { UgcTermsController } from './ugc-terms.controller';
 import type { UgcTermsAcceptanceService } from './ugc-terms-acceptance.service';
@@ -12,6 +14,12 @@ describe('UGC Terms bootstrap contract', () => {
   });
   it.each([{ ...valid, accepted: false }, { ...valid, accepted: 'true' }, { ...valid, termsSha256: 'bad' }, { ...valid, termsVersion: ' ' }, { ...valid, userId: 'other' }])('rejects invalid consent payload %j', async body => {
     await expect(transform(body)).rejects.toMatchObject({ status: 400 });
+  });
+  it('preserves both existing client routes with the same guarded handlers', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, UgcTermsController)).toBe('auth');
+    expect(Reflect.getMetadata(PATH_METADATA, UgcTermsController.prototype.status)).toEqual(['terms-acceptance', 'ugc-terms']);
+    expect(Reflect.getMetadata(PATH_METADATA, UgcTermsController.prototype.accept)).toEqual(['terms-acceptance', 'ugc-terms/accept']);
+    expect(Reflect.getMetadata(GUARDS_METADATA, UgcTermsController)).toContain(JwtAuthGuard);
   });
   it('uses the authenticated subject for status and acceptance', async () => {
     const status = jest.fn().mockResolvedValue({ accepted: false });

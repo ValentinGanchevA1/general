@@ -20,7 +20,10 @@ interface Harness {
   api: AxiosInstance;
   authEvents: { on: (e: 'logout', fn: (reason: string) => void) => () => void };
   clear: jest.Mock;
-  getSessionGeneration: jest.Mock<number, []>;
+  refreshSocketSession: () => Promise<string>;
+  changeSession: () => void;
+  rotate: jest.Mock;
+  refreshCalls: () => number;
 }
 
 const NEW_TOKENS: AuthTokens = {
@@ -31,15 +34,25 @@ const NEW_TOKENS: AuthTokens = {
 
 function freshClient(refresh: RefreshSpec): Harness {
   jest.resetModules();
+  let generation = 0;
+  let calls = 0;
   const clear = jest.fn().mockResolvedValue(undefined);
-  const getSessionGeneration = jest.fn<number, []>().mockReturnValue(0);
+  const rotate = jest.fn(async (expected: number) => expected === generation);
   jest.doMock('./tokenStore', () => ({
     tokenStore: {
-      getSessionGeneration,
       getAccessToken: jest.fn().mockResolvedValue('expired-access'),
       getRefreshToken: jest.fn().mockResolvedValue('stored-refresh'),
       set: jest.fn().mockResolvedValue(undefined),
       clear,
+      getGeneration: () => generation,
+      getSessionGeneration: () => generation,
+      rotateIfCurrent: rotate,
+      clearIfCurrent: async (expected: number) => {
+        if (expected !== generation) return false;
+        generation += 1;
+        await clear();
+        return generation === expected + 1;
+      },
     },
   }));
   jest.doMock('@/config', () => ({ Config: { API_BASE_URL: 'http://test.local' } }));
@@ -62,6 +75,7 @@ function freshClient(refresh: RefreshSpec): Harness {
   let mainCalls = 0;
   const adapter = async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
     if (config.url?.includes('/auth/refresh')) {
+      calls += 1;
       if (refresh.kind === 'timeout') {
         return Promise.reject(new axios.AxiosError('timeout of 10000ms exceeded', 'ECONNABORTED', config));
       }
@@ -78,16 +92,16 @@ function freshClient(refresh: RefreshSpec): Harness {
   // refreshOnce uses the bare `axios.post`, which inherits the default adapter.
   axios.defaults.adapter = adapter;
 
-  return { api, authEvents: mod.authEvents, clear, getSessionGeneration };
+  return { api, authEvents: mod.authEvents, clear, refreshSocketSession: mod.refreshSocketSession, changeSession: () => { generation += 1; }, rotate, refreshCalls: () => calls };
 }
 
 describe('client refresh interceptor — session-drop-on-boot', () => {
   afterEach(() => jest.clearAllMocks());
 
   it('cancels a device-token write tied to an earlier session before transport', async () => {
-    const { api, getSessionGeneration } = freshClient({ kind: 'status', status: 200, data: NEW_TOKENS });
+    const { api, changeSession } = freshClient({ kind: 'status', status: 200, data: NEW_TOKENS });
     const adapter = jest.fn();
-    getSessionGeneration.mockReturnValue(1);
+    changeSession();
     const config = { sessionGeneration: 0, adapter };
 
     await expect(api.post('/notifications/device-token', {}, config)).rejects.toThrow();
@@ -201,5 +215,35 @@ describe('discovery HTTP error normalization', () => {
       retryable: true,
     });
     expect(clear).not.toHaveBeenCalled();
+  });
+});
+
+describe('socket refresh session generation', () => {
+  it('shares concurrent socket refresh calls', async () => {
+    const h = freshClient({ kind: 'status', status: 200, data: NEW_TOKENS });
+    await expect(Promise.all([h.refreshSocketSession(), h.refreshSocketSession()])).resolves.toEqual(['refreshed', 'refreshed']);
+    expect(h.refreshCalls()).toBe(1);
+    expect(h.rotate).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a successful refresh response after session replacement', async () => {
+    const h = freshClient({ kind: 'status', status: 200, data: NEW_TOKENS });
+    const pending = h.refreshSocketSession();
+    await Promise.resolve();
+    h.changeSession();
+    await expect(pending).resolves.toBe('unavailable');
+    expect(h.clear).not.toHaveBeenCalled();
+  });
+
+  it('does not clear replacement credentials after an old refresh rejection', async () => {
+    const h = freshClient({ kind: 'status', status: 401 });
+    const onLogout = jest.fn();
+    h.authEvents.on('logout', onLogout);
+    const pending = h.refreshSocketSession();
+    await Promise.resolve();
+    h.changeSession();
+    await expect(pending).resolves.toBe('unavailable');
+    expect(h.clear).not.toHaveBeenCalled();
+    expect(onLogout).not.toHaveBeenCalled();
   });
 });

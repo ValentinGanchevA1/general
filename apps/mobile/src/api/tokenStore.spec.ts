@@ -120,3 +120,51 @@ describe('tokenStore (encrypted)', () => {
     expect(Keychain.setGenericPassword).not.toHaveBeenCalled();
   });
 });
+
+describe('tokenStore session isolation', () => {
+  const replacement: AuthTokens = { ...TOKENS, accessToken: 'acc-2', refreshToken: 'ref-2' };
+
+  it('rejects stale rotation and stale clearing after a new login', async () => {
+    const { tokenStore, Keychain } = await freshModules();
+    await tokenStore.set(TOKENS);
+    const previous = tokenStore.getGeneration();
+    await tokenStore.set(replacement);
+    Keychain.setGenericPassword.mockClear();
+    Keychain.resetGenericPassword.mockClear();
+    await expect(tokenStore.rotateIfCurrent(previous, TOKENS)).resolves.toBe(false);
+    await expect(tokenStore.clearIfCurrent(previous)).resolves.toBe(false);
+    expect(Keychain.setGenericPassword).not.toHaveBeenCalled();
+    expect(Keychain.resetGenericPassword).not.toHaveBeenCalled();
+    expect(await tokenStore.getAccessToken()).toBe('acc-2');
+  });
+
+  it('serializes an in-flight rotation before logout and replacement login', async () => {
+    const { tokenStore, Keychain } = await freshModules();
+    await tokenStore.set(TOKENS);
+    const previous = tokenStore.getGeneration();
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const entered = new Promise<void>(resolve => { started = resolve; });
+    Keychain.setGenericPassword.mockImplementationOnce(async () => {
+      started();
+      await gate;
+      return true;
+    });
+    const rotation = tokenStore.rotateIfCurrent(previous, TOKENS);
+    await entered;
+    Keychain.resetGenericPassword.mockClear();
+    const clearing = tokenStore.clear();
+    const login = tokenStore.set(replacement);
+    expect(Keychain.resetGenericPassword).not.toHaveBeenCalled();
+    release();
+    await expect(rotation).resolves.toBe(false);
+    await Promise.all([clearing, login]);
+    expect(await tokenStore.getAccessToken()).toBe('acc-2');
+    expect(Keychain.resetGenericPassword).toHaveBeenCalledTimes(1);
+    expect(Keychain.setGenericPassword).toHaveBeenLastCalledWith(
+      'g88', JSON.stringify({ accessToken: 'acc-2', refreshToken: 'ref-2' }),
+      { service: 'g88.auth.tokens' },
+    );
+  });
+});

@@ -76,9 +76,12 @@ export const api: AxiosInstance = axios.create({
 });
 
 api.interceptors.request.use(async (cfg: AuthRequestConfig) => {
-  const generation = cfg.sessionGeneration ?? tokenStore.getSessionGeneration();
+  const generation = cfg.sessionGeneration ?? cfg._requestGeneration ?? tokenStore.getSessionGeneration();
+  if (generation !== tokenStore.getSessionGeneration()) {
+    throw new axios.CanceledError('Authentication session changed');
+  }
   const token = await tokenStore.getAccessToken();
-  if (cfg.sessionGeneration !== undefined && (!token || generation !== tokenStore.getSessionGeneration())) {
+  if (generation !== tokenStore.getSessionGeneration() || (cfg.sessionGeneration !== undefined && !token)) {
     throw new axios.CanceledError('Authentication session changed');
   }
   cfg._requestGeneration = generation;
@@ -95,6 +98,9 @@ api.interceptors.response.use(
   },
   async (err) => {
     const original = err.config as AuthRequestConfig | undefined;
+    if (original?._requestGeneration !== undefined && original._requestGeneration !== tokenStore.getSessionGeneration()) {
+      throw new ApiClientError({ statusCode: 0, code: 'session_changed', message: 'Session changed.' });
+    }
     if (
       err.response?.status === 401 &&
       original &&
@@ -118,8 +124,7 @@ api.interceptors.response.use(
       if (outcome.authFailed) {
         // Refresh token is genuinely invalid → end the session.
         // Await clear so any listener reading tokens after the event sees null.
-        await tokenStore.clear();
-        authEvents.emit('logout', 'refresh_failed');
+        if (await tokenStore.clearIfCurrent(generation)) authEvents.emit('logout', 'refresh_failed');
         const normalized = normalizeError(err);
         reportDiscoveryApiFailure(original.url, normalized);
         return Promise.reject(toClientError(normalized));
@@ -146,6 +151,7 @@ function toClientError(api: ApiError): ApiClientError {
 }
 
 async function refreshOnce(generation: number): Promise<RefreshOutcome> {
+  if (generation !== tokenStore.getSessionGeneration()) return { ok: false, authFailed: false };
   if (refreshInFlight?.generation === generation) return refreshInFlight.promise;
   const promise = (async (): Promise<RefreshOutcome> => {
     try {
@@ -158,19 +164,32 @@ async function refreshOnce(generation: number): Promise<RefreshOutcome> {
         { refreshToken },
         { timeout: 10_000 },
       );
-      await tokenStore.set(res.data, generation);
+      if (!await tokenStore.rotateIfCurrent(generation, res.data)) return { ok: false, authFailed: false };
       return { ok: true, tokens: res.data };
     } catch (e) {
       // 401/403 → the refresh token is genuinely invalid (log out). Anything else
       // (timeout, network, 5xx cold-start) is transient → keep the tokens.
       const status = axios.isAxiosError(e) ? e.response?.status : undefined;
       return { ok: false, authFailed: status === 401 || status === 403 };
-    } finally {
-      if (refreshInFlight?.generation === generation) refreshInFlight = null;
     }
   })();
   refreshInFlight = { generation, promise };
+  void promise.then(() => {
+    if (refreshInFlight?.promise === promise) refreshInFlight = null;
+  });
   return promise;
+}
+
+/** Share the HTTP refresh coordinator; socket hookup is a separate integration step. */
+export async function refreshSocketSession(): Promise<'refreshed' | 'revoked' | 'unavailable'> {
+  const generation = tokenStore.getSessionGeneration();
+  const outcome = await refreshOnce(generation);
+  if (generation !== tokenStore.getSessionGeneration()) return 'unavailable';
+  if (outcome.ok) return 'refreshed';
+  if (!outcome.authFailed) return 'unavailable';
+  if (!await tokenStore.clearIfCurrent(generation)) return 'unavailable';
+  authEvents.emit('logout', 'refresh_failed');
+  return 'revoked';
 }
 
 function isAuthEndpoint(url?: string): boolean {

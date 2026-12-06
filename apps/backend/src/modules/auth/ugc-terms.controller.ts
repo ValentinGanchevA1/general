@@ -6,18 +6,18 @@ import { JwtAuthGuard } from './jwt-auth.guard';
 import { AcceptUgcTermsDto } from './dto';
 import { UgcTermsAcceptanceService } from './ugc-terms-acceptance.service';
 
-@Controller('auth/ugc-terms')
+@Controller('auth')
 @UseGuards(JwtAuthGuard)
 export class UgcTermsController {
   constructor(private readonly terms: UgcTermsAcceptanceService) {}
 
-  @Get()
+  @Get(['terms-acceptance', 'ugc-terms'])
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   status(@CurrentUser('id') userId: string): Promise<UgcTermsAcceptanceStatus> {
     return this.terms.status(userId);
   }
 
-  @Post('accept')
+  @Post(['terms-acceptance', 'ugc-terms/accept'])
   @HttpCode(200)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   accept(

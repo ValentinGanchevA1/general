@@ -33,12 +33,19 @@ let cache: StoredTokens | null | undefined;
 // Coalesces the concurrent first reads that fire at startup into one native
 // load (single-flight). Cleared once the load settles.
 let loadPromise: Promise<StoredTokens | null> | null = null;
-// Sign-in and clear invalidate outstanding work. Refresh preserves the session.
-let sessionGeneration = 0;
+let generation = 0;
 const sessionListeners = new Set<() => void>();
 
 function notifySessionChanged(): void {
   for (const listener of sessionListeners) listener();
+}
+
+let writes: Promise<void> = Promise.resolve();
+
+function enqueueWrite(work: () => Promise<void>): Promise<void> {
+  const pending = writes.then(work);
+  writes = pending.catch(() => undefined);
+  return pending;
 }
 
 async function persist(tokens: StoredTokens): Promise<void> {
@@ -52,7 +59,9 @@ async function migrateLegacy(): Promise<StoredTokens | null> {
     const refresh = await AsyncStorage.getItem(LEGACY.refresh);
     if (access && refresh) {
       const tokens: StoredTokens = { accessToken: access, refreshToken: refresh };
-      await persist(tokens);
+      await enqueueWrite(async () => {
+        if (cache === undefined) await persist(tokens);
+      });
       try {
         await AsyncStorage.multiRemove([LEGACY.access, LEGACY.refresh]);
       } catch {
@@ -98,36 +107,57 @@ async function load(): Promise<StoredTokens | null> {
 }
 
 export const tokenStore = {
-  getSessionGeneration(): number {
-    return sessionGeneration;
-  },
-  subscribeSessionGeneration(listener: () => void): () => void {
-    sessionListeners.add(listener);
-    return () => { sessionListeners.delete(listener); };
-  },
   async getAccessToken(): Promise<string | null> {
     return (await load())?.accessToken ?? null;
   },
   async getRefreshToken(): Promise<string | null> {
     return (await load())?.refreshToken ?? null;
   },
+  getSessionGeneration(): number {
+    return generation;
+  },
+  subscribeSessionGeneration(listener: () => void): () => void {
+    sessionListeners.add(listener);
+    return () => { sessionListeners.delete(listener); };
+  },
   async set(tokens: AuthTokens, refreshGeneration?: number): Promise<void> {
-    if (refreshGeneration === undefined) sessionGeneration += 1;
-    else if (refreshGeneration !== sessionGeneration) return;
+    if (refreshGeneration !== undefined) {
+      await tokenStore.rotateIfCurrent(refreshGeneration, tokens);
+      return;
+    }
     const stored: StoredTokens = {
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
     };
+    generation += 1;
     cache = stored;
-    if (refreshGeneration === undefined) notifySessionChanged();
-    await persist(stored);
+    const pending = enqueueWrite(() => persist(stored));
+    notifySessionChanged();
+    await pending;
+  },
+  getGeneration(): number {
+    return generation;
+  },
+  async rotateIfCurrent(expected: number, tokens: AuthTokens): Promise<boolean> {
+    if (generation !== expected) return false;
+    const stored = { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+    cache = stored;
+    await enqueueWrite(() => persist(stored));
+    return generation === expected;
+  },
+  async clearIfCurrent(expected: number): Promise<boolean> {
+    if (generation !== expected) return false;
+    await tokenStore.clear();
+    return generation === expected + 1;
   },
   async clear(): Promise<void> {
-    sessionGeneration += 1;
+    generation += 1;
     cache = null;
+    const pending = enqueueWrite(async () => {
+      await Keychain.resetGenericPassword({ service: SERVICE });
+      await AsyncStorage.multiRemove([LEGACY.access, LEGACY.refresh]).catch(() => {});
+    });
     notifySessionChanged();
-    await Keychain.resetGenericPassword({ service: SERVICE });
-    // Drop any legacy plaintext leftovers too (no-op once migrated).
-    await AsyncStorage.multiRemove([LEGACY.access, LEGACY.refresh]).catch(() => {});
+    await pending;
   },
 };
