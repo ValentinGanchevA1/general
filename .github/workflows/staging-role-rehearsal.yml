@@ -155,6 +155,10 @@ jobs:
           node --experimental-strip-types apps/backend/scripts/staging-runtime-attestation.cjs --reviewed-staging-only > "$RUNNER_TEMP/staging-attestation-refusal.json" || status=$?
           test "$status" = 2
           node -e "const r=require(process.env.RUNNER_TEMP+'/staging-attestation-refusal.json'); if(r.disposition!=='BLOCKED_MANUAL_STAGING_REVIEW_REQUIRED')process.exit(1)"
+          status=0
+          node --experimental-strip-types apps/backend/scripts/staging-runtime-attestation.cjs --reviewed-staging-workers-only > "$RUNNER_TEMP/staging-attestation-refusal.json" || status=$?
+          test "$status" = 2
+          node -e "const r=require(process.env.RUNNER_TEMP+'/staging-attestation-refusal.json'); if(r.disposition!=='BLOCKED_MANUAL_STAGING_REVIEW_REQUIRED')process.exit(1)"
       - name: Rehearse real driver TLS on isolated loopback fixtures
         env:
           NEXUS_DISPOSABLE_TLS_REHEARSAL: '1'

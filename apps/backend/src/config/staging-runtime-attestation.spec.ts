@@ -1,3 +1,4 @@
+import { attestStagingWorkers } from './staging-runtime-attestation-workers';
 import { attestStagingRuntime, type ProbeDependencies } from './staging-runtime-attestation';
 import { resolvePostgresConnection } from './postgres-ssl';
 
@@ -177,5 +178,78 @@ describe('manual staging runtime attestation (mock clients only)', () => {
     expect((await attestStagingRuntime(env, f.dependencies)).disposition).toBe('BLOCKED_PENDING_ATTESTATION');
     expect(f.db.end).toHaveBeenCalledTimes(1);
     expect(f.dependencies.redis).not.toHaveBeenCalled();
+  });
+});
+
+describe('manual staging worker attestation (mock clients only)', () => {
+  const workerEnv = {
+    ...env, ACCOUNT_DELETION_REQUIRE_WORKER: 'true', ACCOUNT_CLEANUP_ENABLED: 'true',
+    ACCOUNT_DELETION_DATABASE_URL: `postgresql://nexus_staging_deletion_worker:DELETE_TEST@${host}:5432/postgres?sslmode=verify-full`,
+    ACCOUNT_CLEANUP_DATABASE_URL: `postgresql://nexus_staging_cleanup_worker:CLEANUP_TEST@${host}:5432/postgres?sslmode=verify-full`,
+  };
+  function workerFixture() {
+    const deletion = fixture({ ok: true });
+    const cleanup = fixture({ ok: true });
+    const database = jest.fn().mockReturnValueOnce(deletion.db).mockReturnValueOnce(cleanup.db);
+    return { deletion, cleanup, dependencies: { resolvePostgres: resolvePostgresConnection, database } };
+  }
+  it('uses separate read-only catalog sessions and never invokes worker routines', async () => {
+    const f = workerFixture();
+    const report = await attestStagingWorkers(workerEnv, f.dependencies);
+    expect(report.disposition).toBe('PROBE_CHECKS_PASS_REVIEW_REQUIRED');
+    expect(f.dependencies.database).toHaveBeenCalledTimes(2);
+    for (const client of [f.deletion.db, f.cleanup.db]) {
+      expect(client.query.mock.calls.map(([sql]) => sql)).toEqual([
+        'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY',
+        expect.stringContaining('pg_stat_ssl'), 'ROLLBACK',
+      ]);
+      expect(client.end).toHaveBeenCalledTimes(1);
+    }
+    expect(f.deletion.db.query.mock.calls[1][0]).toContain("to_regprocedure('public.delete_account_atomic(uuid,text,integer)')");
+    expect(f.cleanup.db.query.mock.calls[1][0]).toContain("to_regprocedure('public.claim_account_cleanup()')");
+    expect(JSON.stringify(report)).not.toMatch(/DELETE_TEST|CLEANUP_TEST|DB_SECRET|supabase\.co/);
+  });
+  it.each([
+    { ACCOUNT_DELETION_DATABASE_URL: undefined },
+    { ACCOUNT_CLEANUP_DATABASE_URL: undefined },
+    { ACCOUNT_DELETION_REQUIRE_WORKER: 'false' },
+    { ACCOUNT_CLEANUP_ENABLED: 'false' },
+    { RENDER_SERVICE_ID: 'production' },
+    { NODE_TLS_REJECT_UNAUTHORIZED: '0' },
+    { ACCOUNT_DELETION_DATABASE_URL: workerEnv.ACCOUNT_DELETION_DATABASE_URL.replace(host, 'db.hmtwlkplyjbskljntdkl.supabase.co') },
+    { ACCOUNT_CLEANUP_DATABASE_URL: workerEnv.ACCOUNT_CLEANUP_DATABASE_URL.replace('CLEANUP_TEST', 'DELETE_TEST') },
+    { ACCOUNT_CLEANUP_DATABASE_URL: workerEnv.ACCOUNT_CLEANUP_DATABASE_URL.replace('CLEANUP_TEST', '%44ELETE_TEST') },
+    { ACCOUNT_DELETION_DATABASE_URL: workerEnv.ACCOUNT_DELETION_DATABASE_URL.replace('DELETE_TEST', 'DB_SECRET') },
+    { ACCOUNT_DELETION_DATABASE_URL: workerEnv.ACCOUNT_DELETION_DATABASE_URL.replace('nexus_staging_deletion_worker', 'postgres') },
+    { ACCOUNT_CLEANUP_DATABASE_URL: workerEnv.ACCOUNT_CLEANUP_DATABASE_URL.replace('verify-full', 'disable') },
+    { ACCOUNT_CLEANUP_DATABASE_URL: workerEnv.ACCOUNT_CLEANUP_DATABASE_URL + '&sslmode=require' },
+    { ACCOUNT_CLEANUP_DATABASE_URL: workerEnv.ACCOUNT_CLEANUP_DATABASE_URL.replace(':5432', ':6543') },
+  ])('blocks unsafe worker configuration before connecting: %#', async override => {
+    const f = workerFixture();
+    expect((await attestStagingWorkers({ ...workerEnv, ...override }, f.dependencies)).disposition).toBe('BLOCKED_PENDING_ATTESTATION');
+    expect(f.dependencies.database).not.toHaveBeenCalled();
+  });
+  it('blocks on unverified client TLS without querying or opening cleanup', async () => {
+    const f = workerFixture();
+    f.deletion.db.verifiedTls.mockReturnValueOnce(false);
+    expect((await attestStagingWorkers(workerEnv, f.dependencies)).disposition).toBe('BLOCKED_PENDING_ATTESTATION');
+    expect(f.deletion.db.query).not.toHaveBeenCalled();
+    expect(f.deletion.db.end).toHaveBeenCalledTimes(1);
+    expect(f.dependencies.database).toHaveBeenCalledTimes(1);
+  });
+  it('blocks on false metadata and rolls back', async () => {
+    const f = workerFixture();
+    f.deletion.db.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ ok: false }] });
+    expect((await attestStagingWorkers(workerEnv, f.dependencies)).disposition).toBe('BLOCKED_PENDING_ATTESTATION');
+    expect(f.deletion.db.query).toHaveBeenLastCalledWith('ROLLBACK');
+    expect(f.dependencies.database).toHaveBeenCalledTimes(1);
+  });
+  it('redacts worker errors and never reports success after cleanup failure', async () => {
+    const f = workerFixture();
+    f.cleanup.db.connect.mockRejectedValueOnce(new Error(workerEnv.ACCOUNT_CLEANUP_DATABASE_URL));
+    const report = await attestStagingWorkers(workerEnv, f.dependencies);
+    expect(report.disposition).toBe('BLOCKED_PENDING_ATTESTATION');
+    expect(f.cleanup.db.end).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(report)).not.toContain('CLEANUP_TEST');
   });
 });
