@@ -34,3 +34,7 @@ The existing loopback TLS workflow now invokes the worker orchestrator using the
 
 
 The shared worker predicates additionally check the fixed capability search_path and the restricted deletion owner identity/attributes/membership/schema CREATE. Disposable drift tests include these checks. This is not a function-body comparison or a full owner ACL audit. No managed execution is authorized.
+
+## C2.5-B.6 — verified disposable results (2026-12-06)
+
+Tested source `590a69a7ad85f01228a4704045fb972ea31c6809`: [exact-head rehearsal log](https://github.com/ValentinGanchevA1/general/actions/runs/47677799699/job/146171527666) confirms 24/24 worker cases and 33/33 combined real TLS cases, zero skipped/failed. Scope includes synthetic restricted sessions, exact catalog SQL, 18 ACL drift mutations, two positive controls, wrong identity, stalled handshake, untrusted CA and hostname mismatch. This is disposable probe acceptance only, not managed or actual runtime pool attestation. See [C2.5 detailed acceptance evidence](NEXUS_C2_5_READ_ONLY_ATTESTATION.md#10-c25-b6--final-disposable-worker-acceptance-2026-12-06). The guarded CLI remains unauthorized for managed execution, and STG-05 remains NO-GO. Documentation-only successor commits require separate exact-head CI verification.
