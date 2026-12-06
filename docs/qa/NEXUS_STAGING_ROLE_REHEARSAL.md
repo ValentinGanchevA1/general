@@ -20,3 +20,7 @@ The updated experiment creates ephemeral random fixture credentials inside the C
 
 ### Negative authentication and escalation gates
 The disposable test now rejects a randomly generated incorrect runtime password (SQLSTATE 28P01), checks both independent login identities have no administrator membership or replication privilege, rejects SET SESSION AUTHORIZATION to the administrator, and verifies RESET ROLE preserves each login identity. The administrative client also uses fixed explicit loopback parameters. This tests password enforcement and escalation denial only in the temporary PostgreSQL fixture; no real Supabase login or pooler behavior is certified.
+
+## Current scope (C2, 2026-12-06)
+
+Earlier sections describe historical phases. The latest exact-head rehearsal adds actual restricted HTTP/socket integration, 74-migration recovery, function-only deletion ACL and real-driver TLS fixtures; it is no longer a SET ROLE-only or SQL-only experiment. See [current evidence](NEXUS_ATOMIC_ACCOUNT_DELETION_CAPABILITY.md#c2-evidence-reconciliation--2026-12-06). Provider compatibility remains unverified.

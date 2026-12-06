@@ -45,3 +45,7 @@ These examples affect future objects of that specific role only. They are NOT su
 
 ### Input-boundary remediation
 The security index reads manifest JSON only from stdin and rejects CLI arguments. SQL bytes come only from regular SQL entries enumerated in the fixed migrations directory; manifest filenames are map keys, not paths. Missing, extra, malformed or symlinked migration entries are rejected. This addresses Sonar path injection without suppressing the finding; rerun analysis to confirm.
+
+## Current C2 status (2026-12-06)
+
+Earlier empty-schema and suspended-service observations are historical, not current facts. The 74-file disposable manifest and atomic deletion ACL passed on head 861a3b51. See [current evidence](NEXUS_ATOMIC_ACCOUNT_DELETION_CAPABILITY.md#c2-evidence-reconciliation--2026-12-06). Actual managed database routing, Redis/TLS, provider ACL, Data API, backup and worker activation remain unverified. Follow [C2.5](../ops/NEXUS_C2_5_READ_ONLY_ATTESTATION.md); remote change approval remains separate.

@@ -19,6 +19,8 @@ on:
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
       - 'apps/backend/scripts/qa-staging-outbox-upgrade.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
+      - 'apps/backend/scripts/qa-account-cleanup-recovery.cjs'
+      - 'apps/backend/scripts/qa-account-deletion-evidence*.cjs'
       - 'apps/backend/scripts/qa-socket-sigterm.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-acl-expansion.cjs'
       - 'apps/backend/scripts/staging-migration-manifest.cjs'
@@ -159,6 +161,8 @@ jobs:
         run: bash apps/backend/scripts/qa-staging-runtime-tls.sh
       - name: Verify UGC Terms service contract
         run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/ugc-terms-acceptance.service.spec.ts src/modules/auth/ugc-terms-acceptance.guard.spec.ts src/modules/auth/ugc-terms.controller.spec.ts
+      - name: Verify deletion evidence disposition fails closed
+        run: node --test apps/backend/scripts/qa-account-deletion-evidence.test.cjs
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
         env:
           NEXUS_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}

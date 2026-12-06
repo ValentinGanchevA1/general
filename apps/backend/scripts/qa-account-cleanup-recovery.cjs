@@ -38,7 +38,7 @@ async function verifyAccountCleanup(admin, owner, runtime) {
       assert.equal(await finish(first,{user_id:live.id,lease_token:token},true),false);
       assert.equal(await finish(first,{user_id:live.id,lease_token:token},false),false);
       assert.equal((await owner.query('SELECT id FROM public.users WHERE id=$1',[live.id])).rowCount,1);
-      process.stdout.write('Live-account cleanup claim and finish denied\\n');
+      process.stdout.write('Live-account cleanup claim and finish denied\n');
     } finally {
       await owner.query('DELETE FROM public.account_cleanup_outbox WHERE user_id=$1',[live.id]);
       await owner.query('DELETE FROM public.users WHERE id=$1',[live.id]);
@@ -78,7 +78,9 @@ async function verifyAccountCleanup(admin, owner, runtime) {
     assert.equal(await claim(second),undefined);
     assert.equal((await second.query('SELECT public.reap_account_cleanup() AS n')).rows[0].n,1);
     assert.deepEqual((await owner.query('SELECT status,attempts FROM public.account_cleanup_outbox WHERE user_id=$1',[exhausted])).rows,[{status:'failed',attempts:8}]);
-    process.stdout.write(JSON.stringify({applicationOutboxRecovery:true,exclusiveClaims:true,staleTokenDenied:true,retryDelay:true,exhaustedCrashReaped:true,enqueueRollbackAndDedup:true,cleanupRoleDirectAccessDenied:true})+'\n');
+    const evidence={applicationOutboxRecovery:true,exclusiveClaims:true,staleTokenDenied:true,retryDelay:true,exhaustedCrashReaped:true,enqueueRollbackAndDedup:true,cleanupRoleDirectAccessDenied:true,liveAccountClaimAndFinishDenied:true};
+    process.stdout.write(JSON.stringify(evidence)+'\n');
+    return evidence;
   } finally { await first.end(); await second.end(); }
 }
 module.exports={verifyAccountCleanup};

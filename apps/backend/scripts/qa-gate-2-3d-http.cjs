@@ -35,6 +35,7 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await admin.query('GRANT EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) TO nexus_staging_deletion_worker');
   const {Client}=require('pg');
   const probe=new Client({host:'127.0.0.1',port:5432,database:'nexa_qa_bootstrap',user:'nexus_staging_deletion_worker',password:pw});
+  let capabilityEvidence;
   try {
     await probe.connect();
     for(const statement of [
@@ -64,7 +65,8 @@ async function verifyGate23d(admin,owner,runtimePassword) {
       assert.equal((await owner.query('SELECT id FROM public.users WHERE id=$1',[fixture.id])).rowCount,1);
       assert.equal((await owner.query('SELECT user_id FROM public.account_cleanup_outbox WHERE user_id=$1',[fixture.id])).rowCount,0);
     } finally { await owner.query('DELETE FROM public.users WHERE id=$1',[fixture.id]); }
-    process.stdout.write(JSON.stringify({atomicDeletionCapabilityAcl:true,directWorkerOperationsDenied:10,credentialMismatchPreservedAccount:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\\n');
+    capabilityEvidence={atomicDeletionCapabilityAcl:true,directWorkerOperationsDenied:10,credentialMismatchPreservedAccount:true,restrictedNoLoginOwnerVerified:true,unactivatedCapabilityDenied:true};
+    process.stdout.write(JSON.stringify({...capabilityEvidence,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
   } finally { await probe.end(); }
   // Disposable-only fault injection after enqueue and all user-delete cascades.
   await owner.query(`CREATE FUNCTION public.qa_reject_account_delete() RETURNS trigger
@@ -121,6 +123,8 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   const committed=await owner.query("SELECT count(*)::int AS n FROM public.account_cleanup_outbox WHERE status='queued'");
   assert.equal(committed.rows[0].n,2,'Each successful HTTP deletion should persist one cleanup job');
   await owner.query('DROP TRIGGER qa_reject_account_delete ON public.users; DROP FUNCTION public.qa_reject_account_delete()');
-  process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true})+'\n');
+  const evidence={...capabilityEvidence,gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true};
+  process.stdout.write(JSON.stringify(evidence)+'\n');
+  return evidence;
 }
 module.exports={verifyGate23d};

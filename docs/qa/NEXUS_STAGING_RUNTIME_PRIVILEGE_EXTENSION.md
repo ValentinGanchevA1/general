@@ -46,7 +46,7 @@ S=SELECT, I=INSERT, U=UPDATE, D=DELETE. SELECT supports RETURNING, predicates, c
 
 U 628 contains dynamically assembled profile UPDATE; V 227 and 327 and I 175/297 use existing users UPDATE. No new location or verification feature authorization is implied. Other service paths can require additional rights. Earlier device-token denial is verified before widening the candidate and is no longer a final-state restriction.
 
-## Important blocker: account deletion
+## Historical blocker: account deletion (superseded for disposable worker only)
 
 U 160–196 checks confirmation and password when present, then deletes storage objects before opening a database transaction; that transaction performs DELETE on conversations and users. Those two DELETE privileges are deliberately withheld in the current candidate. Therefore the proposed role is **not ready to run the existing account deletion endpoint**. Do not deploy it or disable account deletion as a workaround. Resolve the design with explicit review: either justify narrowly scoped deletion privileges for the service and test authorization, rollback, cascades and media cleanup, or use an independently restricted deletion workflow with authenticated authorization and auditable recovery. Review existing side-effect ordering and shared/group conversation behavior separately; do not infer production behavior from this fixture.
 
@@ -61,3 +61,7 @@ The previous #1204 tests run unchanged before these grants. Then two synthetic p
 - Two-account NestJS endpoint authorization and real cross-account negative tests, rather than only common-role SQL privileges; inspect discovery view owner semantics.
 - Supabase-compatible isolated provider rehearsal, TLS/pooler and extension namespace compatibility; dedicated Redis, recovery evidence and operator Data API confirmation.
 - Separate approval for real staging role/ACL changes and subsequent bootstrap. Production unchanged.
+
+## Current disposition
+
+The historical direct-runtime DELETE restriction remains intentional. The separate function-only deletion capability and durable cleanup protocol passed the exact-head disposable rehearsal documented in [atomic deletion capability evidence](NEXUS_ATOMIC_ACCOUNT_DELETION_CAPABILITY.md#c2-evidence-reconciliation--2026-12-06). The 38-relation candidate is not the final 63-relation/column ACL model. No managed worker attestation, remote grants, complete runtime sign-off or STG-05 approval.

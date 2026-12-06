@@ -168,8 +168,8 @@ async function verifyExtendedPlans(runtime) {
 }
 
 async function verifyBoundary(runtime) {
-  // These are deliberate blockers, not a declaration that all backend endpoints
-  // work. Account deletion currently needs two of the denied table privileges.
+  // The common role must never directly delete accounts or conversations.
+  // Dedicated capability evidence is evaluated later by the parent rehearsal.
   for (const statement of [
     'DELETE FROM public.users WHERE false',
     'DELETE FROM public.conversations WHERE false',
@@ -197,9 +197,11 @@ async function verifyRuntimeExtension(owner, runtime) {
     additionalRelations: 19, widenedExistingRelations: 2,
     candidateRelationTotal: 38, socialProfileNotificationSqlRollback: true,
     extendedSqlPlans: 4, extendedDeniedOperations: 7,
-    accountDeletionPermissionConflict: 'OPEN',
+    directRuntimeDeletionDenied: true,
+    deletionCapabilityEvidence: 'PENDING_LATER_REHEARSAL',
     disposition: 'EXTENDED_CANDIDATE_ONLY_NOT_RUNTIME_PRIVILEGE_SIGNOFF',
   }, null, 2) + '\n');
+  return { directRuntimeDeletionDenied: true };
 }
 
 module.exports = { verifyRuntimeExtension };

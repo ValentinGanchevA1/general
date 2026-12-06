@@ -16,6 +16,7 @@ const { verifyAccountCleanup } = require('./qa-account-cleanup-recovery.cjs');
 const { verifyMigrationBytes, verifyGate23c } = require('./qa-gate-2-3c-runtime.cjs');
 const { verifyRuntimeAclExpansion } = require('./qa-staging-runtime-acl-expansion.cjs');
 const { verifyGate23d } = require('./qa-gate-2-3d-http.cjs');
+const { reconcileDeletionEvidence } = require('./qa-account-deletion-evidence.cjs');
 
 // The only credentials created here are ephemeral random hex fixture passwords.
 // The fixed role names and restricted alphabet keep DDL literal inputs safe.
@@ -229,9 +230,10 @@ async function verifyIndependentLogins(admin) {
       await admin.query('RESET ROLE');
     }
     await verifyRuntimeMatrix(migrator, runtime);
-    await verifyRuntimeExtension(migrator, runtime);
+    const runtimeEvidence = await verifyRuntimeExtension(migrator, runtime);
     await rehearseDeletionQueue(admin, migrator, runtime);
     // Exercise baseline ACL candidates before Gate 2.3C replaces them with its narrower manifest.
+    const evidence = new Map();
     for (const [label, verify] of [
       ['runtime ACL expansion', () => verifyRuntimeAclExpansion(migrator, runtime)],
       ['Gate 2.3C restricted SQL', () => verifyGate23c(admin, migrator, runtime, fixtureConnection)],
@@ -239,7 +241,7 @@ async function verifyIndependentLogins(admin) {
       ['Gate 2.3D restricted HTTP and Socket.IO', () => verifyGate23d(admin, migrator, runtimePassword)],
     ]) {
       try {
-        await verify();
+        evidence.set(label, await verify());
       } catch (error) {
         const code = error?.code;
         const safeCode = code === 'ERR_ASSERTION' || (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code));
@@ -254,6 +256,10 @@ async function verifyIndependentLogins(admin) {
     } finally {
       await admin.query('RESET ROLE');
     }
+    const deletionEvidence = reconcileDeletionEvidence(runtimeEvidence,
+      evidence.get('Application cleanup recovery'),
+      evidence.get('Gate 2.3D restricted HTTP and Socket.IO'));
+    process.stdout.write(JSON.stringify(deletionEvidence) + '\n');
     return count;
   } finally {
     await runtime.end().catch(() => undefined);
