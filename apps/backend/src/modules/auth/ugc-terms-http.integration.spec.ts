@@ -31,7 +31,7 @@ describe('UGC authorization over actual loopback HTTP (isolated service fixtures
   const issue = jest.fn().mockResolvedValue({ fixture: true });
   const remove = jest.fn().mockResolvedValue(undefined);
   const query = jest.fn(async (sql: string, args: unknown[]) => {
-    if (sql.includes('auth_version')) return [subject, other].includes(String(args[0])) && args[1] === 2 ? [{ id: args[0] }] : [];
+    if (sql.includes('auth_version')) return (args[0] === subject || args[0] === other) && args[1] === 2 ? [{ id: args[0] }] : [];
     if (sql.includes('AS eligible')) return [{ eligible: true }];
     const key = String(args[0]) + ':' + String(args[1]);
     if (sql.startsWith('SELECT terms_sha256')) return accepted.has(key) ? [accepted.get(key)] : [];
