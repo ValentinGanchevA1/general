@@ -75,6 +75,36 @@ CREATE TABLE public.schema_migrations (filename text PRIMARY KEY);
 ALTER TABLE public.schema_migrations OWNER TO nexus_staging_migrator;
 REVOKE ALL ON public.schema_migrations FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+-- Synthetic worker fixture only: no real account deletion routines or application rows.
+CREATE ROLE nexus_staging_deletion_worker LOGIN PASSWORD 'tls_fixture_deletion_password';
+CREATE ROLE nexus_staging_cleanup_worker LOGIN PASSWORD 'tls_fixture_cleanup_password';
+CREATE ROLE nexus_account_deletion_owner NOLOGIN;
+CREATE ROLE tls_fixture_membership NOLOGIN;
+CREATE TABLE public.worker_probe_fixture (marker text);
+INSERT INTO public.worker_probe_fixture VALUES ('nexus-disposable-worker-probe-v1');
+CREATE SEQUENCE public.worker_probe_sequence;
+CREATE FUNCTION public.delete_account_atomic(uuid,text,integer) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $;
+CREATE FUNCTION public.claim_account_cleanup() RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $;
+CREATE FUNCTION public.finish_account_cleanup(uuid,uuid,boolean) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $;
+CREATE FUNCTION public.reap_account_cleanup() RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
+BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $;
+CREATE FUNCTION public.worker_probe_unrelated() RETURNS boolean LANGUAGE sql AS 'SELECT false';
+ALTER FUNCTION public.delete_account_atomic(uuid,text,integer) OWNER TO nexus_account_deletion_owner;
+-- PostGIS may have PUBLIC grants in public. The positive fixture models a
+-- restricted catalog, not the actual provider grants or migration DDL.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
+REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO nexus_staging_deletion_worker,nexus_staging_cleanup_worker;
+GRANT EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) TO nexus_staging_deletion_worker;
+GRANT EXECUTE ON FUNCTION public.claim_account_cleanup(),public.finish_account_cleanup(uuid,uuid,boolean),public.reap_account_cleanup() TO nexus_staging_cleanup_worker;
 SQL
 }
 

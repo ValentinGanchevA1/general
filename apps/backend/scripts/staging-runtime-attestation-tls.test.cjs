@@ -5,6 +5,8 @@ const { readFileSync } = require('node:fs');
 const net = require('node:net');
 const { setTimeout: delay } = require('node:timers/promises');
 const { test } = require('node:test');
+const { Client } = require('pg');
+const { attestStagingWorkers } = require('../src/config/staging-runtime-attestation-workers.ts');
 const { createDatabaseProbe, createRedisProbe } = require('./staging-runtime-attestation-drivers.cjs');
 const { resolvePostgresConnection } = require('../src/config/postgres-ssl.ts');
 const { attestStagingRuntime } = require('../src/config/staging-runtime-attestation.ts');
@@ -63,6 +65,7 @@ async function tunnel(target) {
   });
   return {
     port: server.address().port,
+    assertUnused() { assert.equal(accepted, 0, 'unexpected TCP connection'); },
     async assertClosed() {
       assert.ok(accepted > 0, 'expected a real TCP connection');
       const until = Date.now() + 3000;
@@ -96,7 +99,7 @@ async function pair(t, pgTarget, redisTarget) {
 }
 
 function sanitized(report) {
-  assert.doesNotMatch(JSON.stringify(report), /fixture_db_password|fixture_redis_password|fixture_only|localhost|supabase\.co|upstash\.io|BEGIN CERTIFICATE/i);
+  assert.doesNotMatch(JSON.stringify(report), /tls_fixture_\w+_password|fixture_only|localhost|supabase\.co|upstash\.io|BEGIN CERTIFICATE/i);
 }
 
 // The injected factories redirect only within this test. Production CLI and its
@@ -189,5 +192,170 @@ if (mode === 'trusted') {
       await client.end();
     }
     await pg.assertClosed();
+  });
+}
+
+
+// Worker probe integration: only the injected test factory redirects to loopback.
+// The guarded CLI still rejects CI, and its allowlist is not changed.
+const deletionRole = 'nexus_staging_deletion_worker';
+const cleanupRole = 'nexus_staging_cleanup_worker';
+const workerEnv = {
+  ...env,
+  DATABASE_URL: env.DATABASE_URL.replace('fixture_only', 'tls_fixture_db_password'),
+  ACCOUNT_DELETION_REQUIRE_WORKER: 'true',
+  ACCOUNT_CLEANUP_ENABLED: 'true',
+  ACCOUNT_DELETION_DATABASE_URL: 'postgresql://nexus_staging_deletion_worker:tls_fixture_deletion_password@db.dvpgvchvackudnjyosag.supabase.co/postgres',
+  ACCOUNT_CLEANUP_DATABASE_URL: 'postgresql://nexus_staging_cleanup_worker:tls_fixture_cleanup_password@db.dvpgvchvackudnjyosag.supabase.co/postgres',
+};
+
+function localWorkerSettings(role, password, p) {
+  return resolvePostgresConnection(
+    'postgresql://' + role + ':' + password + '@localhost:' + p + '/postgres?sslmode=verify-full',
+    { NODE_ENV: 'production', DATABASE_SSL_CA_PEM: ca },
+  );
+}
+
+async function workerPair(t, firstTarget = pgPort, secondTarget = pgPort, wrongIdentity = false) {
+  const deletion = await tunnel(firstTarget);
+  t.after(() => deletion.close());
+  const cleanup = await tunnel(secondTarget);
+  t.after(() => cleanup.close());
+  const queries = { deletion: [], cleanup: [] };
+  const report = await attestStagingWorkers(workerEnv, {
+    resolvePostgres: resolvePostgresConnection,
+    database(settings) {
+      const url = new URL(settings.url);
+      assert.equal(url.hostname, env.NEXUS_ATTEST_DB_HOST);
+      assert.equal(settings.ssl.rejectUnauthorized, true);
+      const role = decodeURIComponent(url.username);
+      assert.ok([deletionRole, cleanupRole].includes(role));
+      const first = role === deletionRole;
+      const sessionRole = first && wrongIdentity ? 'nexus_staging_api_login' : role;
+      const password = first && wrongIdentity ? 'tls_fixture_db_password' : decodeURIComponent(url.password);
+      const client = createDatabaseProbe(localWorkerSettings(sessionRole, password, first ? deletion.port : cleanup.port));
+      const calls = first ? queries.deletion : queries.cleanup;
+      return { ...client, query(sql) { calls.push(sql); return client.query(sql); } };
+    },
+  });
+  sanitized(report);
+  return { report, deletion, cleanup, queries };
+}
+
+function assertReadOnlyQueries(calls) {
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0], 'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  assert.match(calls[1], /^SELECT current_database\(\)/);
+  assert.match(calls[1], /pg_stat_ssl/);
+  assert.equal(calls[2], 'ROLLBACK');
+}
+
+// Fixed synthetic admin identity, verified TLS, loopback only, and fixture
+// sentinel before any mutation. The shell created this disposable container.
+// No provider configuration is read, and mutations are reverted in finally.
+async function withFixtureMutation(change, undo, action) {
+  const settings = localWorkerSettings('tls_fixture_admin', 'tls_fixture_admin_password', pgPort);
+  const admin = new Client({
+    connectionString: settings.url, ssl: settings.ssl,
+    connectionTimeoutMillis: 5000, query_timeout: 5000, statement_timeout: 5000,
+  });
+  let changed = false;
+  try {
+    await admin.connect();
+    const marker = await admin.query("SELECT marker FROM public.worker_probe_fixture WHERE session_user='tls_fixture_admin' AND current_database()='postgres'");
+    assert.deepEqual(marker.rows, [{ marker: 'nexus-disposable-worker-probe-v1' }]);
+    await admin.query(change);
+    changed = true;
+    await action();
+  } finally {
+    try { if (changed) await admin.query(undo); }
+    finally { await admin.end(); }
+  }
+}
+
+async function assertWorkerSuccess(t) {
+  const f = await workerPair(t);
+  assert.equal(f.report.disposition, 'PROBE_CHECKS_PASS_REVIEW_REQUIRED', JSON.stringify(f.report));
+  for (const result of [f.report.deletion, f.report.cleanup]) {
+    assert.deepEqual(result, { clientTlsVerified: true, metadataVerified: true, rollbackCompleted: true, connectionClosed: true });
+  }
+  assertReadOnlyQueries(f.queries.deletion);
+  assertReadOnlyQueries(f.queries.cleanup);
+  await f.deletion.assertClosed();
+  await f.cleanup.assertClosed();
+}
+
+async function assertAclDenied(t, worker) {
+  const f = await workerPair(t);
+  assert.equal(f.report.disposition, 'BLOCKED_PENDING_ATTESTATION', JSON.stringify(f.report));
+  const result = f.report[worker];
+  assert.deepEqual(result, { clientTlsVerified: true, metadataVerified: false, rollbackCompleted: true, connectionClosed: true });
+  assertReadOnlyQueries(f.queries.deletion);
+  await f.deletion.assertClosed();
+  if (worker === 'deletion') {
+    assert.equal(f.queries.cleanup.length, 0);
+    f.cleanup.assertUnused();
+  } else {
+    assert.equal(f.report.deletion.metadataVerified, true);
+    assertReadOnlyQueries(f.queries.cleanup);
+    await f.cleanup.assertClosed();
+  }
+}
+
+if (mode === 'trusted') {
+  test('worker probe: real restricted roles, catalog ACL, verified TLS, rollback and TCP closure', assertWorkerSuccess);
+  const mutations = [
+    ['table SELECT', 'GRANT SELECT ON public.worker_probe_fixture TO nexus_staging_deletion_worker', 'REVOKE SELECT ON public.worker_probe_fixture FROM nexus_staging_deletion_worker', 'deletion'],
+    ['column SELECT', 'GRANT SELECT(marker) ON public.worker_probe_fixture TO nexus_staging_deletion_worker', 'REVOKE SELECT(marker) ON public.worker_probe_fixture FROM nexus_staging_deletion_worker', 'deletion'],
+    ['sequence USAGE', 'GRANT USAGE ON SEQUENCE public.worker_probe_sequence TO nexus_staging_deletion_worker', 'REVOKE USAGE ON SEQUENCE public.worker_probe_sequence FROM nexus_staging_deletion_worker', 'deletion'],
+    ['schema CREATE', 'GRANT CREATE ON SCHEMA public TO nexus_staging_deletion_worker', 'REVOKE CREATE ON SCHEMA public FROM nexus_staging_deletion_worker', 'deletion'],
+    ['outgoing role membership', 'GRANT tls_fixture_membership TO nexus_staging_deletion_worker', 'REVOKE tls_fixture_membership FROM nexus_staging_deletion_worker', 'deletion'],
+    ['incoming role membership', 'GRANT nexus_staging_deletion_worker TO tls_fixture_membership', 'REVOKE nexus_staging_deletion_worker FROM tls_fixture_membership', 'deletion'],
+    ['BYPASSRLS', 'ALTER ROLE nexus_staging_deletion_worker BYPASSRLS', 'ALTER ROLE nexus_staging_deletion_worker NOBYPASSRLS', 'deletion'],
+    ['unrelated PUBLIC routine grant', 'GRANT EXECUTE ON FUNCTION public.worker_probe_unrelated() TO PUBLIC', 'REVOKE EXECUTE ON FUNCTION public.worker_probe_unrelated() FROM PUBLIC', 'deletion'],
+    ['missing deletion EXECUTE', 'REVOKE EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) FROM nexus_staging_deletion_worker', 'GRANT EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) TO nexus_staging_deletion_worker', 'deletion'],
+    ['missing routine', 'ALTER FUNCTION public.delete_account_atomic(uuid,text,integer) RENAME TO worker_probe_missing', 'ALTER FUNCTION public.worker_probe_missing(uuid,text,integer) RENAME TO delete_account_atomic', 'deletion'],
+    ['non-definer routine', 'ALTER FUNCTION public.delete_account_atomic(uuid,text,integer) SECURITY INVOKER', 'ALTER FUNCTION public.delete_account_atomic(uuid,text,integer) SECURITY DEFINER', 'deletion'],
+    ['cleanup cross-capability EXECUTE', 'GRANT EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) TO nexus_staging_cleanup_worker', 'REVOKE EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) FROM nexus_staging_cleanup_worker', 'cleanup'],
+    ['missing cleanup EXECUTE', 'REVOKE EXECUTE ON FUNCTION public.reap_account_cleanup() FROM nexus_staging_cleanup_worker', 'GRANT EXECUTE ON FUNCTION public.reap_account_cleanup() TO nexus_staging_cleanup_worker', 'cleanup'],
+  ];
+  for (const [label, change, undo, worker] of mutations) {
+    test('worker probe blocks real ACL drift: ' + label, async t => {
+      await withFixtureMutation(change, undo, () => assertAclDenied(t, worker));
+    });
+  }
+  test('worker probe blocks unexpected authenticated identity', async t => {
+    const f = await workerPair(t, pgPort, pgPort, true);
+    assert.equal(f.report.disposition, 'BLOCKED_PENDING_ATTESTATION');
+    assert.equal(f.report.deletion.clientTlsVerified, true);
+    assert.equal(f.report.deletion.metadataVerified, false);
+    assert.equal(f.report.deletion.rollbackCompleted, true);
+    assertReadOnlyQueries(f.queries.deletion);
+    await f.deletion.assertClosed();
+    f.cleanup.assertUnused();
+  });
+  test('worker probe blocks a stalled cleanup TLS handshake after verified deletion', async t => {
+    // A dedicated stalled tunnel is supplied as the cleanup upstream.
+    const stalled = await tunnel(undefined);
+    t.after(() => stalled.close());
+    const f = await workerPair(t, pgPort, stalled.port);
+    assert.equal(f.report.disposition, 'BLOCKED_PENDING_ATTESTATION');
+    assert.equal(f.report.deletion.metadataVerified, true);
+    assert.equal(f.report.cleanup.clientTlsVerified, false);
+    assert.equal(f.queries.cleanup.length, 0);
+    await f.deletion.assertClosed();
+    await f.cleanup.assertClosed();
+    await stalled.assertClosed();
+  });
+  test('worker probe: positive control after all reverted ACL mutations', assertWorkerSuccess);
+} else {
+  test('worker probe rejects real ' + mode + ' PostgreSQL certificate before catalog access', async t => {
+    const f = await workerPair(t);
+    assert.equal(f.report.disposition, 'BLOCKED_PENDING_ATTESTATION');
+    assert.equal(f.report.deletion.clientTlsVerified, false);
+    assert.equal(f.report.deletion.metadataVerified, false);
+    assert.equal(f.queries.deletion.length, 0);
+    await f.deletion.assertClosed();
+    f.cleanup.assertUnused();
   });
 }
