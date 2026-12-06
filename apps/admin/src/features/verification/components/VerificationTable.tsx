@@ -1,14 +1,20 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type {
-  AdminVerificationDetailDto,
   PendingVerificationSummary,
 } from '@g88/shared';
 import { usePendingVerifications } from '../hooks/usePendingVerifications';
 import { adminApi } from '../api';
 import { pendingVerificationsPrefix } from '../query-keys';
 import { VerificationDetailModal } from './VerificationDetailModal';
+import {
+  cancelVerificationDetail,
+  createDetailRequestGate,
+  loadVerificationDetail,
+  reviewOnKeyDown,
+  type DetailSelection,
+} from './verificationDetailActions';
 import { ClipboardCopy, Inbox, Loader2 } from 'lucide-react';
 
 function relativeWait(iso: string): string {
@@ -30,27 +36,34 @@ function shortId(id: string): string {
 
 export function VerificationTable() {
   const [selectedVerification, setSelectedVerification] =
-    useState<AdminVerificationDetailDto | null>(null);
+    useState<DetailSelection | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [loadingUserId, setLoadingUserId] = useState<string | null>(null);
+  const [requestGate] = useState(createDetailRequestGate);
 
   const queryClient = useQueryClient();
   const { data, isLoading, isError, isFetching } = usePendingVerifications();
   const rows: PendingVerificationSummary[] = data?.items ?? [];
   const total = data?.total ?? 0;
 
-  const openDetail = async (summary: PendingVerificationSummary) => {
-    setLoadingUserId(summary.userId);
-    try {
-      const detail = await adminApi.getDetail(summary.userId);
-      setSelectedVerification(detail);
-      setModalOpen(true);
-    } catch {
-      toast.error('Failed to load verification details');
-    } finally {
-      setLoadingUserId(null);
+  const detailState = { setLoadingUserId, setSelectedVerification, setModalOpen };
+  const cancelDetail = () => cancelVerificationDetail(requestGate, detailState);
+  const queueUnavailable = isLoading || isError || rows.length === 0;
+
+  // Cleanup invalidates pending completions without writing to unmounted state.
+  useLayoutEffect(() => () => requestGate.invalidate(), [requestGate]);
+  useLayoutEffect(() => {
+    if (queueUnavailable) {
+      cancelVerificationDetail(requestGate, { setLoadingUserId, setSelectedVerification, setModalOpen });
     }
-  };
+  }, [queueUnavailable, requestGate]);
+
+  const openDetail = (summary: PendingVerificationSummary) =>
+    loadVerificationDetail(summary, requestGate, {
+      ...detailState,
+      getDetail: (userId) => adminApi.getDetail(userId),
+      onError: () => toast.error('Failed to load verification details'),
+    });
 
   const copyId = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
@@ -101,6 +114,11 @@ export function VerificationTable() {
             Showing {rows.length}
             {total > rows.length ? ` of ${total}` : ''} · oldest first
           </span>
+          {loadingUserId !== null && (
+            <button type="button" className="underline" onClick={cancelDetail}>
+              Cancel loading verification
+            </button>
+          )}
           {isFetching && !isLoading && (
             <span className="flex items-center gap-1">
               <Loader2 className="w-3 h-3 animate-spin" />
@@ -126,13 +144,8 @@ export function VerificationTable() {
                   <tr
                     key={summary.id}
                     className="border-b last:border-0 cursor-pointer hover:bg-muted/50 transition-colors"
-                    onClick={() => openDetail(summary)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        openDetail(summary);
-                      }
-                    }}
+                    onClick={() => void openDetail(summary)}
+                    onKeyDown={(e) => reviewOnKeyDown(e, () => void openDetail(summary))}
                     tabIndex={0}
                     role="button"
                     aria-label={`Review verification for ${summary.userId}`}
@@ -146,7 +159,7 @@ export function VerificationTable() {
                           type="button"
                           className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
                           title="Copy full user id"
-                          onClick={(e) => copyId(e, summary.userId)}
+                          onClick={(e) => void copyId(e, summary.userId)}
                         >
                           <ClipboardCopy className="w-3.5 h-3.5" />
                         </button>
@@ -167,7 +180,7 @@ export function VerificationTable() {
                         className="text-sm font-medium text-cyan-700 hover:text-cyan-900 hover:underline disabled:opacity-50"
                         onClick={(e) => {
                           e.stopPropagation();
-                          openDetail(summary);
+                          void openDetail(summary);
                         }}
                       >
                         {busy ? 'Loading…' : 'Review'}
@@ -181,16 +194,21 @@ export function VerificationTable() {
         </div>
       </div>
 
-      <VerificationDetailModal
-        verification={selectedVerification}
-        open={modalOpen}
-        onOpenChange={setModalOpen}
-        onDecisionMade={() =>
-          queryClient.invalidateQueries({
-            queryKey: [...pendingVerificationsPrefix],
-          })
-        }
-      />
+      {modalOpen && selectedVerification && (
+        <VerificationDetailModal
+          key={selectedVerification.request}
+          verification={selectedVerification.detail}
+          open={modalOpen}
+          onOpenChange={(open) => {
+            if (!open) cancelVerificationDetail(requestGate, detailState, selectedVerification.request);
+          }}
+          onDecisionMade={() =>
+            queryClient.invalidateQueries({
+              queryKey: [...pendingVerificationsPrefix],
+            })
+          }
+        />
+      )}
     </>
   );
 }

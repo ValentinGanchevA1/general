@@ -80,3 +80,7 @@ jobs:
         run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/chat/dm-conversation-membership.integration.spec.ts
       - name: Mobile map and pin interaction regression
         run: pnpm --filter @g88/mobile exec jest --ci --verbose --runInBand --runTestsByPath src/features/map/pinInteraction.machine.spec.ts src/components/map/__tests__/mapFilterRowTop.contract.test.ts
+      - name: Admin typecheck and production bundle compilation (offline)
+        run: pnpm --filter @g88/admin typecheck && pnpm --filter @g88/admin build
+      - name: Admin verification detail request and decision fencing
+        run: node --experimental-strip-types --test scripts/ci/admin-verification-detail.test.mjs
