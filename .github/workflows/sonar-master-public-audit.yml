@@ -97,7 +97,7 @@ jobs:
           out('RELIABILITY_LOW',[d for d in details if ('RELIABILITY','LOW') in d['impacts']])
           pathlib.Path('sonar-master-issues.json').write_text(json.dumps({'project':project,'branch':'master','total':first,'issues':details},indent=2))
           optional('ANALYSIS_AFTER','/api/project_analyses/search',{'project':project,'branch':'master','ps':1})
-          for pr in ('1251','1250','1247','1248'):
+          for pr in ('1243',):
               optional('PR_'+pr,'/api/issues/search',{'componentKeys':project,'pullRequest':pr,'issueStatuses':'OPEN,CONFIRMED','ps':100})
           optional('MASTER_FILTERED_ALL','/api/issues/search',{'componentKeys':project,'branch':'master','issueStatuses':'OPEN,CONFIRMED','impactSoftwareQualities':'SECURITY,RELIABILITY','impactSeverities':'BLOCKER,HIGH,MEDIUM','ps':100,'s':'FILE_LINE'})
           optional('MASTER_FINAL','/api/project_analyses/search',{'project':project,'branch':'master','ps':1})
