@@ -152,6 +152,14 @@ def restore_links(root, links):
             raise ValueError("context link resolves to non-data file")
 
 
+def inventory_kind(member, name):
+    if member.isdir():
+        return "directories"
+    if member.issym():
+        return "symlinks"
+    return "json" if name.endswith(".json") else "declarations"
+
+
 def restore(root, source):
     root = root.resolve(strict=True)
     for name in ROOTS:
@@ -168,12 +176,7 @@ def restore(root, source):
             if name in seen or len(seen) >= MAX_MEMBERS or total > MAX_BYTES:
                 raise ValueError("duplicate or oversized context")
             seen.add(name)
-            if member.isdir():
-                kinds["directories"] += 1
-            elif member.issym():
-                kinds["symlinks"] += 1
-            else:
-                kinds["json" if name.endswith(".json") else "declarations"] += 1
+            kinds[inventory_kind(member, name)] += 1
             destination = checked_path(root, name)
             if member.issym():
                 links.append((name, member.linkname))
@@ -216,10 +219,12 @@ def compare_configs(before, after, before_root, after_root):
 
 
 def compare_from_descriptors():
-    with open(3, "r", encoding="utf-8", closefd=False) as before:
-        with open(4, "r", encoding="utf-8", closefd=False) as after:
-            compare_configs(json.load(before), json.load(after),
-                            os.environ["BEFORE_ROOT"], os.environ["AFTER_ROOT"])
+    with (
+        open(3, "r", encoding="utf-8", closefd=False) as before,
+        open(4, "r", encoding="utf-8", closefd=False) as after,
+    ):
+        compare_configs(json.load(before), json.load(after),
+                        os.environ["BEFORE_ROOT"], os.environ["AFTER_ROOT"])
 
 
 def main():

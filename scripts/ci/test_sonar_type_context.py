@@ -1,12 +1,16 @@
 """Disposable fixtures for the data-only context boundary."""
 import contextlib
 import io
+import json
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from sonar_type_context import compare_configs, pack, record, restore, safe_name, safe_target
+from sonar_type_context import (
+    compare_configs, compare_from_descriptors, pack, record, restore, safe_name, safe_target,
+)
 
 
 def fixture(root):
@@ -45,8 +49,18 @@ class ContextTests(unittest.TestCase):
             output = io.BytesIO()
             pack(root, output)
             output.seek(0)
-            with contextlib.redirect_stdout(io.StringIO()):
+            inventory_output = io.StringIO()
+            with contextlib.redirect_stdout(inventory_output):
                 restore(dest, output)
+            inventory = json.loads(inventory_output.getvalue().splitlines()[-1])
+            self.assertEqual(inventory["context_inventory"], {
+                "directories": 7, "symlinks": 2, "json": 1, "declarations": 2,
+            })
+            self.assertEqual(inventory["bytes"], (
+                (package / "index.d.ts").stat().st_size
+                + (package / "package.json").stat().st_size
+                + (root / "packages/shared/dist/index.d.ts").stat().st_size
+            ))
             self.assertTrue((dest / "apps/mobile/node_modules/example/index.d.ts").is_file())
             self.assertFalse((dest / "node_modules/example/index.js").exists())
             self.assertFalse((dest / "node_modules/.bin").exists())
@@ -128,6 +142,24 @@ class ContextTests(unittest.TestCase):
         for after in ({}, {"exclude": "/second/dist"}, {"exclude": [1]}):
             with self.subTest(after=after), self.assertRaises(ValueError):
                 compare_configs(before, after, "/first", "/second")
+
+
+    def test_descriptor_comparison_preserves_fail_closed_contract(self):
+        before = {"exclude": ["/first/dist"], "files": ["./a.ts"]}
+        after = {"exclude": ["/second/dist"], "files": ["./a.ts"]}
+        with patch.dict("os.environ", {"BEFORE_ROOT": "/first", "AFTER_ROOT": "/second"}):
+            with patch("builtins.open", side_effect=[
+                io.StringIO(json.dumps(before)), io.StringIO(json.dumps(after)),
+            ]) as opened:
+                compare_from_descriptors()
+            self.assertEqual([call.args for call in opened.call_args_list], [(3, "r"), (4, "r")])
+            self.assertTrue(all(call.kwargs == {"encoding": "utf-8", "closefd": False}
+                                for call in opened.call_args_list))
+            after["files"] = ["./b.ts"]
+            with patch("builtins.open", side_effect=[
+                io.StringIO(json.dumps(before)), io.StringIO(json.dumps(after)),
+            ]), self.assertRaises(ValueError):
+                compare_from_descriptors()
 
 
 if __name__ == "__main__":
