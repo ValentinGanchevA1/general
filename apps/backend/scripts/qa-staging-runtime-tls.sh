@@ -125,6 +125,54 @@ run_tests() {
       apps/backend/scripts/staging-runtime-attestation-tls.test.cjs
 }
 
+run_worker_pool_tests() {
+  # Only in the already-created loopback container, after the read-only probe
+  # fixtures. Replace the deliberately non-executable stubs with harmless
+  # audit-only routines. No account data or provider calls are involved.
+  docker exec -i "$pg" psql -X -v ON_ERROR_STOP=1 -U tls_fixture_admin -d postgres >/dev/null <<'SQL'
+DROP FUNCTION public.delete_account_atomic(uuid,text,integer);
+DROP FUNCTION public.claim_account_cleanup();
+DROP FUNCTION public.finish_account_cleanup(uuid,uuid,boolean);
+DROP FUNCTION public.reap_account_cleanup();
+CREATE TABLE public.worker_pool_audit (ordinal bigint GENERATED ALWAYS AS IDENTITY, operation text NOT NULL, pid integer NOT NULL);
+GRANT INSERT ON public.worker_pool_audit TO nexus_account_deletion_owner;
+GRANT USAGE ON SEQUENCE public.worker_pool_audit_ordinal_seq TO nexus_account_deletion_owner;
+CREATE FUNCTION public.delete_account_atomic(uuid,text,integer) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,extensions,pg_temp AS $pool$
+BEGIN
+  PERFORM pg_sleep(0.15);
+  INSERT INTO public.worker_pool_audit(operation,pid) VALUES ('delete',pg_backend_pid());
+  RETURN 'deleted';
+END; $pool$;
+CREATE FUNCTION public.claim_account_cleanup() RETURNS TABLE(user_id uuid,lease_token uuid)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $pool$
+BEGIN
+  INSERT INTO public.worker_pool_audit(operation,pid) VALUES ('claim',pg_backend_pid());
+  RETURN QUERY SELECT '00000000-0000-4000-8000-000000000001'::uuid,'00000000-0000-4000-8000-000000000002'::uuid;
+END; $pool$;
+CREATE FUNCTION public.finish_account_cleanup(uuid,uuid,boolean) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $pool$
+BEGIN
+  INSERT INTO public.worker_pool_audit(operation,pid) VALUES ('finish',pg_backend_pid());
+  RETURN true;
+END; $pool$;
+CREATE FUNCTION public.reap_account_cleanup() RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $pool$
+BEGIN
+  INSERT INTO public.worker_pool_audit(operation,pid) VALUES ('reap',pg_backend_pid());
+  RETURN 0;
+END; $pool$;
+ALTER FUNCTION public.delete_account_atomic(uuid,text,integer) OWNER TO nexus_account_deletion_owner;
+REVOKE EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer),public.claim_account_cleanup(),public.finish_account_cleanup(uuid,uuid,boolean),public.reap_account_cleanup() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) TO nexus_staging_deletion_worker;
+GRANT EXECUTE ON FUNCTION public.claim_account_cleanup(),public.finish_account_cleanup(uuid,uuid,boolean),public.reap_account_cleanup() TO nexus_staging_cleanup_worker;
+SQL
+  env -i PATH="$PATH" HOME="$HOME" GITHUB_ACTIONS=true NEXUS_DISPOSABLE_WORKER_POOL_REHEARSAL=1 \
+    NEXUS_TLS_TEST_CA="$certs/ca.crt" NEXUS_TLS_PG_PORT="$(port_of "$pg" 5432/tcp)" \
+    NODE_OPTIONS=--dns-result-order=ipv4first \
+    pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/users/worker-runtime-pool.integration.spec.ts
+}
+
 make_leaf localhost
 openssl verify -CAfile "$certs/ca.crt" -verify_hostname localhost "$certs/server.crt" >/dev/null
 if openssl verify -CAfile "$certs/other.crt" "$certs/server.crt" >/dev/null 2>&1; then
@@ -133,6 +181,7 @@ fi
 start_services localhost
 run_tests trusted "$certs/ca.crt"
 run_tests untrusted "$certs/other.crt"
+run_worker_pool_tests
 docker rm -f "$pg" "$redis" >/dev/null
 make_leaf wrong.invalid
 openssl verify -CAfile "$certs/ca.crt" -verify_hostname wrong.invalid "$certs/server.crt" >/dev/null
