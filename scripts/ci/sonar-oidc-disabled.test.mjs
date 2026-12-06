@@ -17,7 +17,7 @@ function splitWorkflow(input) {
     '  pull_request:',
   ], 'unexpected trigger section');
   assert.deepEqual(sections[1].match(/^  [a-z][a-z0-9_-]*:$/gm), [
-    '  analysis-preflight:', '  sonarqube-scanner:',
+    '  analysis-preflight:', '  analysis-preparation:', '  sonarqube-scanner:',
   ], 'unexpected job section');
   return { preflight: parts[0], scanner: parts[1] };
 }
@@ -25,7 +25,7 @@ function splitWorkflow(input) {
 function assertDormant(input) {
   const { preflight, scanner } = splitWorkflow(input);
   assert.deepEqual(scanner.match(/^    if:.*$/gm), [gate], 'scanner interlock must remain literal false');
-  assert.match(scanner, /^    needs: analysis-preflight$/m);
+  assert.match(scanner, /^    needs: \[analysis-preflight, analysis-preparation\]$/m);
   assert.match(input, /^permissions:\n  contents: read\n\njobs:/m, 'global permissions must remain read-only');
   assert.doesNotMatch(preflight, /id-token:|SonarSource\/sonarqube-|SONAR_TOKEN:/, 'preflight must not authenticate');
   assert.deepEqual(input.match(/^\s+id-token:.*$/gm), ['      id-token: write']);
@@ -75,7 +75,7 @@ test('coverage handoff is same-run exact-head with digest verification', () => {
   const { preflight, scanner } = splitWorkflow(workflow);
   assert.equal(preflight.split(reportName).length - 1, 2);
   assert.equal(scanner.split(reportName).length - 1, 1);
-  assert.equal((workflow.match(/digest-mismatch: error/g) || []).length, 2);
+  assert.equal((workflow.match(/digest-mismatch: error/g) || []).length, 3);
   assert.doesNotMatch(workflow, /^\s+(run-id|github-token|artifact-ids|pattern):/m);
   assert.ok(preflight.includes('cmp apps/backend/coverage/lcov.sonar.info'));
   assert.ok(preflight.includes('cmp apps/mobile/coverage/lcov.sonar.info'));
@@ -93,11 +93,11 @@ test('scanner keeps root scope and exact existing CPD policy without narrowing a
   assert.match(scanner, /-Dsonar\.qualitygate\.wait=true/);
 });
 
-test('both checkouts use exact PR head with full history and no persisted credentials', () => {
+test('all checkouts use exact PR head with full history and no persisted credentials', () => {
   const ref = 'ref: ' + '$' + '{{ github.event.pull_request.head.sha }}';
-  assert.equal(workflow.split(ref).length - 1, 2);
-  assert.equal((workflow.match(/fetch-depth: 0/g) || []).length, 2);
-  assert.equal((workflow.match(/persist-credentials: false/g) || []).length, 2);
+  assert.equal(workflow.split(ref).length - 1, 3);
+  assert.equal((workflow.match(/fetch-depth: 0/g) || []).length, 3);
+  assert.equal((workflow.match(/persist-credentials: false/g) || []).length, 3);
 });
 
 test('guard rejects unexpected trigger and job keys, including underscore names', () => {
@@ -113,4 +113,47 @@ test('configuration enumeration separates all tracked paths from selected config
   assert.match(preflight, /case "\$config" in\n\s+tsconfig\*\.json\|\*\/tsconfig\*\.json\)\n[\s\S]+?\n\s+\*\)\n\s+printf 'Unexpected TypeScript configuration path: %q\\n' "\$config" >&2\n\s+exit 1\n\s+;;\n\s+esac\n\s+done < "\$RUNNER_TEMP\/nexus-sonar-tsconfigs"/u);
   assert.ok(preflight.includes('test "$count" -ge 6'));
   assert.ok(preflight.includes('node scripts/ci/sonar-lcov-preflight.mjs < "$RUNNER_TEMP/nexus-sonar-tracked-files"'));
+});
+
+
+test('preparation is credential-free and scanner cannot install or compile dependencies', () => {
+  const { preflight, scanner } = splitWorkflow(workflow);
+  const preparation = preflight.split('\n  analysis-preparation:\n')[1];
+  assert.ok(preparation.includes('pnpm install --frozen-lockfile --ignore-scripts'));
+  assert.ok(preparation.includes('pnpm --filter @g88/shared exec tsc -b'));
+  assert.ok(preparation.includes('Data-only TypeScript configuration parity: $count'));
+  assert.doesNotMatch(scanner, /pnpm|setup-node|tsc -b|npm install|cache:/);
+  assert.ok(scanner.includes('sonar_type_context.py restore < "$context"'));
+});
+
+test('scanner requires same-head data context, digest and strict archive restore', () => {
+  const { preflight, scanner } = splitWorkflow(workflow);
+  const contextName = 'nexus-sonar-context-' + '$' + '{{ github.event.pull_request.head.sha }}';
+  assert.equal(preflight.split(contextName).length - 1, 1);
+  assert.equal(scanner.split(contextName).length - 1, 1);
+  assert.ok(scanner.includes('EXPECTED_CONTEXT_SHA256: ' + '$' + '{{ needs.analysis-preparation.outputs.context-sha256 }}'));
+  assert.ok(scanner.includes('/usr/bin/sha256sum --check --strict'));
+  assert.ok(scanner.indexOf('sha256sum --check --strict') < scanner.indexOf('sonar_type_context.py restore'));
+  assert.ok(scanner.indexOf('sonar_type_context.py restore') < scanner.indexOf('id: sonar-auth'));
+});
+
+test('scanner refuses a pre-existing tool cache and pins the verified download', () => {
+  const { scanner } = splitWorkflow(workflow);
+  assert.ok(scanner.includes('test ! -e "$RUNNER_TOOL_CACHE/sonar-scanner-cli" && test ! -L "$RUNNER_TOOL_CACHE/sonar-scanner-cli"'));
+  assert.ok(scanner.indexOf('Reject pre-existing scanner tool cache') < scanner.indexOf('id: sonar-auth'));
+  assert.ok(scanner.includes("scannerVersion: '8.5.0.16571'"));
+  assert.ok(scanner.includes('scannerBinariesUrl: https://binaries.sonarsource.com/Distribution/sonar-scanner-cli'));
+  assert.ok(scanner.includes("skipSignatureVerification: 'false'"));
+});
+
+test('scanner fails closed on returned organization and project before scan', () => {
+  const { scanner } = splitWorkflow(workflow);
+  assert.ok(scanner.includes('RETURNED_ORGANIZATION: ' + '$' + '{{ steps.sonar-auth.outputs.organization }}'));
+  assert.ok(scanner.includes('RETURNED_PROJECT: ' + '$' + '{{ steps.sonar-auth.outputs.project-key }}'));
+  assert.ok(scanner.includes('test "$RETURNED_ORGANIZATION" = valentingancheva1'));
+  assert.ok(scanner.includes('test "$RETURNED_PROJECT" = ValentinGanchevA1_general'));
+  assert.ok(scanner.indexOf('id: sonar-auth') < scanner.indexOf('Verify returned Sonar project binding'));
+  assert.ok(scanner.indexOf('Verify returned Sonar project binding') < scanner.indexOf('SonarSource/sonarqube-scan-action@'));
+  assert.ok(scanner.includes('-Dsonar.organization=valentingancheva1'));
+  assert.ok(scanner.includes('-Dsonar.projectKey=ValentinGanchevA1_general'));
 });

@@ -122,11 +122,79 @@ jobs:
           cmp apps/backend/coverage/lcov.sonar.info "$RUNNER_TEMP/nexus-sonar-roundtrip/backend/coverage/lcov.sonar.info"
           cmp apps/mobile/coverage/lcov.sonar.info "$RUNNER_TEMP/nexus-sonar-roundtrip/mobile/coverage/lcov.sonar.info"
 
+
+  analysis-preparation:
+    name: Credential-free Sonar analysis preparation
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'ci/sonar-vii-analysis-preflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      context-sha256: ${{ steps.context-digest.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Confirm exact preparation revision
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: test "$(/usr/bin/git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - name: Install locked analysis dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Compile shared TypeScript declarations
+        run: pnpm --filter @g88/shared exec tsc -b
+      - name: Test data-only context boundary
+        run: /usr/bin/python3 -I -B -m unittest discover -s scripts/ci -p 'test_sonar_type_context.py' -v
+      - name: Prepare and verify data-only TypeScript context
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I -B scripts/ci/sonar_type_context.py pack > "$RUNNER_TEMP/nexus-sonar-context.tar.gz"
+          roundtrip="$(mktemp -d "$RUNNER_TEMP/nexus-sonar-context.XXXXXXXX")"
+          /usr/bin/git archive HEAD | /usr/bin/tar -xf - -C "$roundtrip"
+          (
+            cd "$roundtrip"
+            /usr/bin/python3 -I -B "$GITHUB_WORKSPACE/scripts/ci/sonar_type_context.py" restore < "$RUNNER_TEMP/nexus-sonar-context.tar.gz"
+          )
+          /usr/bin/git ls-files --cached -z -- ':(glob)**/tsconfig*.json' > "$RUNNER_TEMP/nexus-sonar-context-configs"
+          count=0
+          while IFS= read -r -d '' config; do
+            node "$GITHUB_WORKSPACE/node_modules/typescript/bin/tsc" --showConfig -p "$config" > "$RUNNER_TEMP/context-before.json"
+            (
+              cd "$roundtrip"
+              node "$GITHUB_WORKSPACE/node_modules/typescript/bin/tsc" --showConfig -p "$config"
+            ) > "$RUNNER_TEMP/context-after.json"
+            cmp "$RUNNER_TEMP/context-before.json" "$RUNNER_TEMP/context-after.json"
+            count=$((count + 1))
+          done < "$RUNNER_TEMP/nexus-sonar-context-configs"
+          test "$count" -ge 6
+          echo "Data-only TypeScript configuration parity: $count"
+      - name: Record context digest
+        id: context-digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(/usr/bin/sha256sum "$RUNNER_TEMP/nexus-sonar-context.tar.gz")"
+          printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+      - name: Retain exact-head data-only analysis context
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: nexus-sonar-context-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/nexus-sonar-context.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
   sonarqube-scanner:
     name: SonarCloud OIDC Scanner (disabled)
     # Hard interlock. No input, repository variable, event or preflight result can enable this job.
     if: ${{ false }}
-    needs: analysis-preflight
+    needs: [analysis-preflight, analysis-preparation]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -142,15 +210,23 @@ jobs:
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: test "$(/usr/bin/git rev-parse HEAD)" = "$EXPECTED_HEAD"
-      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - name: Download exact-head data-only analysis context
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          node-version-file: '.nvmrc'
-          cache: pnpm
-      - name: Install locked analysis dependencies without lifecycle scripts
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Compile shared TypeScript declarations
-        run: pnpm --filter @g88/shared exec tsc -b
+          name: nexus-sonar-context-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/nexus-sonar-context
+          digest-mismatch: error
+      - name: Verify and restore data-only analysis context
+        shell: bash
+        env:
+          EXPECTED_CONTEXT_SHA256: ${{ needs.analysis-preparation.outputs.context-sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_CONTEXT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          context="$RUNNER_TEMP/nexus-sonar-context/nexus-sonar-context.tar.gz"
+          test -f "$context" && test ! -L "$context" && test -s "$context"
+          printf '%s  %s\n' "$EXPECTED_CONTEXT_SHA256" "$context" | /usr/bin/sha256sum --check --strict
+          /usr/bin/python3 -I -B scripts/ci/sonar_type_context.py restore < "$context"
       - name: Download exact-head LCOV evidence
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -167,6 +243,12 @@ jobs:
             mkdir -p "apps/$package/coverage"
             cp -- "$source" "apps/$package/coverage/lcov.sonar.info"
           done
+      - name: Reject pre-existing scanner tool cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$RUNNER_TOOL_CACHE" && test -d "$RUNNER_TOOL_CACHE"
+          test ! -e "$RUNNER_TOOL_CACHE/sonar-scanner-cli" && test ! -L "$RUNNER_TOOL_CACHE/sonar-scanner-cli"
       - name: Exchange GitHub OIDC token for project-scoped SonarCloud token
         id: sonar-auth
         uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad
@@ -174,15 +256,26 @@ jobs:
           sonar-region: eu
           project-key: ValentinGanchevA1_general
           export-env: 'false'
+      - name: Verify returned Sonar project binding
+        shell: bash
+        env:
+          RETURNED_ORGANIZATION: ${{ steps.sonar-auth.outputs.organization }}
+          RETURNED_PROJECT: ${{ steps.sonar-auth.outputs.project-key }}
+        run: |
+          set -euo pipefail
+          test "$RETURNED_ORGANIZATION" = valentingancheva1
+          test "$RETURNED_PROJECT" = ValentinGanchevA1_general
       - name: SonarCloud scan
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
         with:
           projectBaseDir: .
+          scannerVersion: '8.5.0.16571'
+          scannerBinariesUrl: https://binaries.sonarsource.com/Distribution/sonar-scanner-cli
           skipSignatureVerification: 'false'
           args: >
-            -Dsonar.organization=${{ steps.sonar-auth.outputs.organization }}
+            -Dsonar.organization=valentingancheva1
             -Dsonar.projectKey=ValentinGanchevA1_general
             -Dsonar.sourceEncoding=UTF-8
             -Dsonar.cpd.exclusions=tools/figma/nexa-library/code.js,tools/figma/nexa-library/plugin.template.js

@@ -1,0 +1,104 @@
+"""Disposable fixtures for the data-only context boundary."""
+import contextlib
+import io
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+from sonar_type_context import pack, record, restore, safe_name, safe_target
+
+
+def fixture(root):
+    (root / "packages/shared").mkdir(parents=True)
+    (root / "apps/mobile").mkdir(parents=True)
+
+
+def archive_bytes(entries):
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w:gz") as archive:
+        for member in entries:
+            archive.addfile(member)
+    output.seek(0)
+    return output
+
+
+class ContextTests(unittest.TestCase):
+    def test_roundtrip_keeps_data_and_internal_links_only(self):
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            root, dest = Path(first), Path(second)
+            fixture(root)
+            fixture(dest)
+            package = root / "node_modules/.pnpm/example/node_modules/example"
+            package.mkdir(parents=True)
+            (package / "index.d.ts").write_text("export declare const x: number;")
+            (package / "package.json").write_text('{"types":"index.d.ts"}')
+            (package / "index.js").write_text("throw new Error('never execute');")
+            (root / "node_modules/.bin").mkdir()
+            (root / "node_modules/.bin/tool").write_text("not copied")
+            (root / "node_modules/example").symlink_to(".pnpm/example/node_modules/example")
+            (root / "apps/mobile/node_modules").mkdir()
+            (root / "apps/mobile/node_modules/example").symlink_to("../../../node_modules/example")
+            (root / "packages/shared/dist").mkdir()
+            (root / "packages/shared/dist/index.d.ts").write_text("export {};")
+            (root / "packages/shared/dist/index.js").write_text("not copied")
+            output = io.BytesIO()
+            pack(root, output)
+            output.seek(0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                restore(dest, output)
+            self.assertTrue((dest / "apps/mobile/node_modules/example/index.d.ts").is_file())
+            self.assertFalse((dest / "node_modules/example/index.js").exists())
+            self.assertFalse((dest / "node_modules/.bin").exists())
+            self.assertFalse((dest / "packages/shared/dist/index.js").exists())
+
+    def test_rejects_path_traversal_and_noncontext_roots(self):
+        for name in ("../escape", "/etc/passwd", "node_modules/../x",
+                     ".github/workflows/x.yml", "node_modules/.bin/run",
+                     "node_modules/a\\b", "node_modules/a\nb"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                safe_name(name)
+
+    def test_rejects_link_escape(self):
+        for target in ("/etc/passwd", "../../escape", "../.git", "../apps/mobile/src"):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                safe_target("node_modules/link", target)
+
+    def test_rejects_hardlinks_executable_payload_and_root_links(self):
+        entries = (
+            record("node_modules/x", tarfile.LNKTYPE, target="node_modules/y"),
+            record("node_modules/x.js", tarfile.REGTYPE),
+            record("node_modules", tarfile.SYMTYPE, target="packages/shared"),
+        )
+        for member in entries:
+            with self.subTest(member=member.name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                fixture(root)
+                source = archive_bytes([member])
+                with self.assertRaises(ValueError):
+                    restore(root, source)
+
+    def test_rejects_duplicate_member(self):
+        entry = record("node_modules", tarfile.DIRTYPE)
+        source = archive_bytes([entry, entry])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture(root)
+            with self.assertRaises(ValueError):
+                restore(root, source)
+
+    def test_rejects_existing_context_and_missing_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture(root)
+            source = archive_bytes([])
+            with self.assertRaises(ValueError):
+                restore(root, source)
+            (root / "node_modules").mkdir()
+            source = archive_bytes([])
+            with self.assertRaises(ValueError):
+                restore(root, source)
+
+
+if __name__ == "__main__":
+    unittest.main()
