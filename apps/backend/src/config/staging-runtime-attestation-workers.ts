@@ -29,6 +29,34 @@ function target(raw: string | undefined, host: string, role: Role): Target | nul
   } catch { return null; }
 }
 
+/** Recognize the managed staging service or its pinned database, even if a flag is missing. */
+export function requiresStagingWorkerIsolation(env: Environment): boolean {
+  if (env.RENDER_SERVICE_ID === SERVICE) return true;
+  try {
+    const url = new URL(env.DATABASE_URL ?? '');
+    return url.hostname === `db.${PROJECT}.supabase.co` ||
+      decodeURIComponent(url.username).endsWith(`.${PROJECT}`) ||
+      decodeURIComponent(url.username) === API;
+  } catch { return false; }
+}
+
+/** Runtime uses the same pinned target parser as the manual probe; no network access. */
+export function assertStagingWorkerConfiguration(env: Environment): void {
+  if (!requiresStagingWorkerIsolation(env)) return;
+  let host: string;
+  try { host = new URL(env.DATABASE_URL ?? '').hostname; }
+  catch { throw new Error('Restricted staging worker configuration unavailable'); }
+  const api = target(env.DATABASE_URL, host, API);
+  const deletion = target(env.ACCOUNT_DELETION_DATABASE_URL, host, DELETION);
+  const cleanup = target(env.ACCOUNT_CLEANUP_DATABASE_URL, host, CLEANUP);
+  if (env.RENDER_SERVICE_ID !== SERVICE || env.NODE_TLS_REJECT_UNAUTHORIZED === '0' ||
+      env.ACCOUNT_DELETION_REQUIRE_WORKER !== 'true' || env.ACCOUNT_CLEANUP_ENABLED !== 'true' ||
+      !api || !deletion || !cleanup || api.protocol !== deletion.protocol || api.protocol !== cleanup.protocol ||
+      new Set([api.password, deletion.password, cleanup.password]).size !== 3) {
+    throw new Error('Restricted staging worker configuration unavailable');
+  }
+}
+
 function workerEvidence() {
   return { clientTlsVerified: false, metadataVerified: false, rollbackCompleted: false, connectionClosed: false };
 }
@@ -40,11 +68,11 @@ const routines = {
 
 // Only fixed role and routine names from this module are interpolated, never environment values.
 // Catalog checks are intentionally conservative; unrelated executable public routines block review.
-function metadata(role: WorkerRole): string {
+export function workerMetadataSql(role: WorkerRole, readOnly = true): string {
   const expected = routines[role].map(name => `to_regprocedure('public.${name}')`).join(', ');
   return `SELECT current_database()='postgres'
     AND session_user='${role}' AND current_user='${role}'
-    AND current_setting('transaction_read_only')='on'
+    ${readOnly ? "AND current_setting('transaction_read_only')='on'" : ''}
     AND COALESCE((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),false)
     AND COALESCE((SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls OR rolreplication)
       AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)
@@ -85,7 +113,7 @@ async function inspect(client: ReturnType<ProbeDependencies['database']>, role: 
     if (!result.clientTlsVerified) return;
     await deadline(() => client.query(BEGIN));
     began = true;
-    const { rows } = await deadline(() => client.query(metadata(role)));
+    const { rows } = await deadline(() => client.query(workerMetadataSql(role)));
     result.metadataVerified = rows.length === 1 && rows[0]?.ok === true;
   } catch {
     // Errors can contain credentials. Never include them in evidence.

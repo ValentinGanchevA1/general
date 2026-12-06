@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableExcep
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { resolvePostgresConnection } from '../../config/postgres-ssl';
+import { assertStagingWorkerConfiguration, requiresStagingWorkerIsolation, workerMetadataSql } from '../../config/staging-runtime-attestation-workers';
 
 type CredentialSnapshot = { password_hash: string | null; auth_version: number };
 const ROLE = 'nexus_staging_deletion_worker';
@@ -64,10 +65,10 @@ export function validateDeletionTarget(runtimeRaw: string, workerRaw: string, ex
     if (!['postgres:', 'postgresql:'].includes(worker.protocol) ||
         worker.protocol !== runtime.protocol || worker.hostname !== runtime.hostname ||
         (worker.port || '5432') !== (runtime.port || '5432') || worker.pathname !== runtime.pathname ||
-        worker.hash || runtime.hash || !worker.password || worker.password === runtime.password ||
+        worker.hash || runtime.hash || !worker.password || decodeURIComponent(worker.password) === decodeURIComponent(runtime.password) ||
         user !== expectedRole + suffix || user === runtimeUser ||
         (pooler && !/^[a-z0-9]{20}$/.test(suffix.slice(1))) ||
-        [...worker.searchParams.keys()].some(key => key !== 'sslmode')) throw unavailable();
+        [...worker.searchParams.keys()].some(key => key !== 'sslmode') || worker.searchParams.getAll('sslmode').length > 1) throw unavailable();
     return expectedRole;
   } catch { throw unavailable(); }
 }
@@ -84,6 +85,7 @@ export class AccountDeletionWorker implements OnModuleDestroy {
   constructor(@InjectDataSource() private readonly runtime: DataSource) {}
 
   async delete(userId: string, snapshot: CredentialSnapshot): Promise<void> {
+    try { assertStagingWorkerConfiguration(process.env); } catch { throw unavailable(); }
     const raw = process.env.ACCOUNT_DELETION_DATABASE_URL?.trim();
     if (!raw) {
       if (process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true') throw unavailable();
@@ -134,6 +136,10 @@ export class AccountDeletionWorker implements OnModuleDestroy {
         WHERE p.oid=to_regprocedure('public.delete_account_atomic(uuid,text,integer)')
       `);
       if (!capability?.ok) throw unavailable();
+      if (requiresStagingWorkerIsolation(process.env)) {
+        const [metadata] = await db.query<Array<{ ok: boolean }>>(workerMetadataSql(ROLE, false));
+        if (metadata?.ok !== true) throw unavailable();
+      }
       return db;
     } catch (error) {
       if (db.isInitialized) await db.destroy();

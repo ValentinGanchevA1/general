@@ -6,6 +6,8 @@ import { getDataSourceToken } from '@nestjs/typeorm';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 
 import { UsersService } from './users.service';
+import { AccountDeletionWorker, validateDeletionTarget } from './account-deletion-worker';
+import { assertStagingWorkerConfiguration, workerMetadataSql } from '../../config/staging-runtime-attestation-workers';
 import { PresenceService } from '../presence/presence.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { BlocksService } from '../blocks/blocks.service';
@@ -843,3 +845,57 @@ describe('UsersService — private S3 media delivery', () => {
   });
 });
 
+
+describe('managed staging worker runtime isolation', () => {
+  const host = 'db.dvpgvchvackudnjyosag.supabase.co';
+  const env = {
+    RENDER_SERVICE_ID: 'srv-dc3ccde8bjmc73f9jieg',
+    DATABASE_URL: `postgresql://nexus_staging_api_login:API_TEST@${host}/postgres`,
+    ACCOUNT_DELETION_DATABASE_URL: `postgresql://nexus_staging_deletion_worker:DELETE_TEST@${host}/postgres`,
+    ACCOUNT_CLEANUP_DATABASE_URL: `postgresql://nexus_staging_cleanup_worker:CLEANUP_TEST@${host}/postgres`,
+    ACCOUNT_DELETION_REQUIRE_WORKER: 'true',
+    ACCOUNT_CLEANUP_ENABLED: 'true',
+  };
+  it('accepts distinct pinned staging worker configuration without network access', () => {
+    expect(() => assertStagingWorkerConfiguration(env)).not.toThrow();
+  });
+  it.each([
+    { ACCOUNT_DELETION_REQUIRE_WORKER: undefined },
+    { ACCOUNT_CLEANUP_ENABLED: 'false' },
+    { ACCOUNT_CLEANUP_DATABASE_URL: undefined },
+    { ACCOUNT_CLEANUP_DATABASE_URL: env.ACCOUNT_CLEANUP_DATABASE_URL.replace('CLEANUP_TEST', '%44ELETE_TEST') },
+    { NODE_TLS_REJECT_UNAUTHORIZED: '0' },
+    { RENDER_SERVICE_ID: undefined },
+    { ACCOUNT_DELETION_DATABASE_URL: env.ACCOUNT_DELETION_DATABASE_URL + '?sslmode=require&sslmode=disable' },
+  ])('rejects unsafe staging runtime settings: %#', override => {
+    expect(() => assertStagingWorkerConfiguration({ ...env, ...override })).toThrow('Restricted staging worker configuration unavailable');
+  });
+  it('does not use the legacy deletion transaction when protected staging configuration is missing', async () => {
+    const previous = jest.replaceProperty(process, 'env', {
+      ...process.env, ...env, ACCOUNT_DELETION_DATABASE_URL: undefined, ACCOUNT_DELETION_REQUIRE_WORKER: undefined,
+    });
+    const createQueryRunner = jest.fn();
+    try {
+      const worker = new AccountDeletionWorker({ createQueryRunner } as unknown as DataSource);
+      await expect(worker.delete(USER, { password_hash: null, auth_version: 1 })).rejects.toMatchObject({ status: 503 });
+      expect(createQueryRunner).not.toHaveBeenCalled();
+    } finally { previous.restore(); }
+  });
+  it('rejects encoded password reuse in the generic runtime target validator', () => {
+    expect(() => validateDeletionTarget(
+      'postgresql://api:TEST@localhost/db',
+      'postgresql://nexus_staging_deletion_worker:%54EST@localhost/db',
+    )).toThrow();
+  });
+  it('uses the same restrictive catalog predicates in runtime and read-only review', () => {
+    for (const role of ['nexus_staging_deletion_worker', 'nexus_staging_cleanup_worker'] as const) {
+      const runtime = workerMetadataSql(role, false);
+      expect(runtime).toContain('pg_stat_ssl');
+      expect(runtime).toContain('has_any_column_privilege');
+      expect(runtime).toContain('has_sequence_privilege');
+      expect(runtime).toContain('has_function_privilege');
+      expect(runtime).not.toContain('transaction_read_only');
+      expect(workerMetadataSql(role)).toContain('transaction_read_only');
+    }
+  });
+});

@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { resolvePostgresConnection } from '../../config/postgres-ssl';
+import { assertStagingWorkerConfiguration, requiresStagingWorkerIsolation, workerMetadataSql } from '../../config/staging-runtime-attestation-workers';
 import { S3Service } from '../../common/s3.service';
 import { PresenceService } from '../presence/presence.service';
 import { AccountCleanupProcessor } from './account-cleanup-processor';
@@ -18,6 +19,7 @@ export class AccountCleanupRunner implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     if (process.env.ACCOUNT_CLEANUP_ENABLED !== 'true') return;
+    assertStagingWorkerConfiguration(process.env);
     const raw = process.env.ACCOUNT_CLEANUP_DATABASE_URL ?? '';
     validateDeletionTarget(process.env.DATABASE_URL ?? '', raw, ROLE);
     const db = new DataSource({ type: 'postgres', ...resolvePostgresConnection(raw, process.env),
@@ -29,6 +31,10 @@ export class AccountCleanupRunner implements OnModuleInit, OnModuleDestroy {
         AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid)
         AS ok FROM pg_roles WHERE rolname=current_user`, [ROLE]);
       if (!row?.ok) throw new Error('Invalid cleanup role');
+      if (requiresStagingWorkerIsolation(process.env)) {
+        const [metadata] = await db.query<Array<{ ok: boolean }>>(workerMetadataSql(ROLE, false));
+        if (metadata?.ok !== true) throw new Error('Invalid cleanup capability ACL');
+      }
     } catch {
       if (db.isInitialized) await db.destroy();
       throw new Error('Restricted cleanup connection unavailable');
