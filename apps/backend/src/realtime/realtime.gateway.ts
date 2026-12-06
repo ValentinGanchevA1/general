@@ -732,6 +732,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
+  private hasMatchingLocationCredential(data: SocketData, credentialVersion: number): boolean {
+    return this.hasUnexpiredCredential(data) && data.credentialVersion === credentialVersion;
+  }
+
   private async deliverLocalLocationSnapshot<T>(
     conversationId: string,
     knownRecipients: string[] | undefined,
@@ -754,7 +758,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         const snapshot = await resolve(userId);
         if (!snapshot || !live()) continue;
         for (const socket of local) {
-          if (!this.hasUnexpiredCredential(socket.data) || socket.data.credentialVersion !== snapshot.credentialVersion) {
+          if (!this.hasMatchingLocationCredential(socket.data, snapshot.credentialVersion)) {
             socket.disconnect(true);
             continue;
           }
