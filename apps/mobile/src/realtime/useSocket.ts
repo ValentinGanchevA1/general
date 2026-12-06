@@ -245,6 +245,10 @@ async function onConnectedSideEffects(socket: G88Socket): Promise<void> {
     Sentry.captureException(e, { tags: { resource: 'socket.fetch_pending_count' } });
     if (__DEV__) console.warn('[socket] fetchPendingCount on connect failed', e);
   }
+  await drainConnectedOutbox(socket);
+}
+
+async function drainConnectedOutbox(socket: G88Socket): Promise<void> {
   // Drain chat outbox (dynamic import avoids circular dep).
   try {
     const { store } = await import('@/store');
