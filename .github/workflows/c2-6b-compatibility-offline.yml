@@ -70,3 +70,5 @@ jobs:
         run: pnpm --filter @g88/mobile exec jest --ci --runInBand --runTestsByPath src/features/auth/termsAcceptanceSlice.spec.ts src/navigation/AppNavigator.spec.tsx
       - name: Dating verification and event persistence security regressions
         run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/dating/dating.service.spec.ts src/modules/verification/verification.service.spec.ts src/modules/events/events.service.spec.ts
+      - name: Actual loopback HTTP UGC authorization
+        run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/auth/ugc-terms-http.integration.spec.ts
