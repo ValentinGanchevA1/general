@@ -142,6 +142,44 @@ suite('C2.5-D actual TypeORM worker pools on disposable TLS PostgreSQL', () => {
     } finally { process.env.ACCOUNT_DELETION_DATABASE_URL = raw; }
   });
 
+  it('deletion refuses isolation-mode drift on a bound pool and resumes only in the original mode', async () => {
+    await deletion.delete(USER, snapshot);
+    const before = await events();
+    jest.mocked(staging.requiresStagingWorkerIsolation).mockReturnValue(false);
+    try {
+      await expect(deletion.delete(USER, snapshot)).rejects.toMatchObject({ status: 503 });
+      expect(await events()).toEqual(before);
+    } finally {
+      jest.mocked(staging.requiresStagingWorkerIsolation).mockReturnValue(true);
+    }
+    await deletion.delete(USER, snapshot);
+    const after = await events();
+    expect(after.map(x => x.operation)).toEqual(['delete', 'delete']);
+    expect(after[1]?.pid).toBe(before[0]?.pid);
+  });
+
+  it('failed worker initialization retains its binding and never falls back to the API runtime', async () => {
+    const raw = process.env.ACCOUNT_DELETION_DATABASE_URL;
+    const required = process.env.ACCOUNT_DELETION_REQUIRE_WORKER;
+    if (!raw || required !== 'true') throw new Error('Missing fixture worker configuration');
+    await admin.query('GRANT SELECT ON public.worker_probe_fixture TO nexus_staging_deletion_worker');
+    try {
+      await expect(deletion.delete(USER, snapshot)).rejects.toMatchObject({ status: 503 });
+      expect(await events()).toEqual([]);
+      delete process.env.ACCOUNT_DELETION_DATABASE_URL;
+      process.env.ACCOUNT_DELETION_REQUIRE_WORKER = 'false';
+      await expect(deletion.delete(USER, snapshot)).rejects.toMatchObject({ status: 503 });
+      expect(apiFallback).not.toHaveBeenCalled();
+      expect(await events()).toEqual([]);
+    } finally {
+      process.env.ACCOUNT_DELETION_DATABASE_URL = raw;
+      process.env.ACCOUNT_DELETION_REQUIRE_WORKER = required;
+      await admin.query('REVOKE SELECT ON public.worker_probe_fixture FROM nexus_staging_deletion_worker');
+    }
+    await deletion.delete(USER, snapshot);
+    expect((await events()).map(x => x.operation)).toEqual(['delete']);
+  });
+
   it('cleanup reuses a physical connection, remains single-flight and blocks post-init ACL drift', async () => {
     await cleanup.onModuleInit();
     expect(await Promise.all([cleanup.runOnce(), cleanup.runOnce()])).toEqual([true, true]);
