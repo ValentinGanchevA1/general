@@ -1,6 +1,6 @@
 # STG-05C — Staging recovery readiness (2026-12-06)
 
-Status: PENDING / STG-05 BLOCKED / PRODUCTION NO-GO. DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION.
+Status: C.1 LOCAL PREPARATION PASS (operator evidence); actual backup/restore PENDING / STG-05 BLOCKED / PRODUCTION NO-GO. DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION.
 
 Source: NEXUS-STAGING project dvpgvchvackudnjyosag, PostgreSQL 17.12, 71 applied migration filenames; reviewed Git head 05cb2366660172528ec8d58753b7a2fa752cc97e has 74 SQL files and 21/21 successful workflows. No backup or restore is attested by those workflows. No production data may be copied. The historical [November restore preflight](NEXUS_G88_STAGING_RESTORE_PREFLIGHT_2026-11-11.md) concerned a different source (G88, 85 names); its inventory and production-source procedure do not apply here.
 
@@ -14,7 +14,7 @@ Source: NEXUS-STAGING project dvpgvchvackudnjyosag, PostgreSQL 17.12, 71 applied
 
 Official references: https://supabase.com/docs/guides/platform/backups and https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore.
 
-## Acceptance (all pending)
+## Recovery acceptance (all remaining items pending)
 
 - [ ] Verified backup metadata and scope; storage/role recovery caveats reviewed.
 - [ ] Isolated restore target identity and data handling approved.
@@ -35,3 +35,38 @@ CI at 675296ace2b14874fc73e018c5cb05d38a75979c: 21/21 workflows successful, incl
 Use a trusted WSL/Linux terminal and Docker. Check Docker daemon availability, PostgreSQL 17 compatible client tooling, encryption tooling, free disk space and a private backup directory outside the repository. Verify the pinned checkout and migration manifest. Review the current Supabase logical backup guide for managed-schema exclusions. Do not reuse the production credentials or the screenshots as credential sources.
 
 Before export, independently verify staging project identity, verified TLS, selected backup account privileges, and whether staging contains non-synthetic data. Obtain explicit backup-handling approval. Before restoring, verify a fresh local PostgreSQL 17/PostGIS target with no published port, no production credentials, and no outbound provider side effects; use an isolated container/network. A plain PostGIS restore is not automatically equivalent to a Supabase restore; stop on missing managed roles/extensions/schemas and document scope. Preserve role ownership/ACL evidence separately, never silently drop ACL/ownership to obtain a passing restore. Encrypt dumps before retention, keep encryption keys separately, record a checksum of the encrypted artifact, and never upload the artifact to GitHub. Compare the restored 71 exact filenames and scoped metadata before running any forward rehearsal. Keep all managed changes held.
+
+## STG-05C.1 — Local recovery preparation: operator PASS (2026-12-06)
+
+Evidence supplied by the operator from Windows 10 / Ubuntu WSL2 / Docker Desktop, not independently executed or inspected by the reviewer. Run ID `20261206T133620Z-87204814`.
+
+| Check | Observed result |
+| --- | --- |
+| Local container | `nexus-stg05c-20261206T133620Z-87204814` |
+| Dedicated volume | `nexus-stg05c-20261206T133620Z-87204814-data` |
+| Local database | `nexus_stg05c_restore` |
+| Image digest | `postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6` |
+| PostGIS | 3.5.2, installed |
+| Client tooling | pg_dump / pg_restore 17.5 |
+| Network / ports / listener | none / 0 / TCP disabled |
+| Empty application target | public.users and public.schema_migrations absent |
+| Identity check | PASS; LOCAL PREFLIGHT PASS |
+| Synthetic encryption / decryption / SHA-256 | PASS / PASS / PASS |
+
+The first initialization preflight failed closed; a subsequent read-only check on the existing container passed. The precise root cause was not independently established. The operator supplied the final `evidence/preflight.txt` and `evidence/encryption-test.txt` output. Encryption tested synthetic text only; no real dump, export or restore. Local evidence remains outside the repository. No passwords, keys, raw logs or backup files retained here.
+
+**C.1 PASS is preparation only.** Managed source is documented as PostgreSQL 17.12; local clients report 17.5. Before any approved backup/restore, review a current compatible patched PostgreSQL 17 image and verify actual extension versions, managed schemas, roles, ownership and ACL compatibility. Image digest identifies the pulled image, not independent supply-chain trust approval.
+
+| Recovery step | Status |
+| --- | --- |
+| C.1 Local preparation | PASS (operator evidence) |
+| C.2 Managed identity / TLS / backup-role and data-handling attestation | NEXT / OPEN |
+| C.3 Encrypted staging-only export | HOLD — separate approval required |
+| C.4 Isolated actual restore | HOLD |
+| C.5 Verify exact historical 71-name ledger | HOLD — refresh source evidence first |
+| C.6 Forward rehearsal against restored baseline | HOLD |
+| C.7 Measured recovery / operator sign-off | HOLD |
+
+Latest tested candidate `147d786e4dc0d7f80704d46b89eb2553911a967f`: 21/21 workflows successful, SonarCloud QG PASS, 32 successful and 4 skipped checks. [Disposable rehearsal](https://github.com/ValentinGanchevA1/general/actions/runs/47646622236). This is separate CI evidence, not a managed backup or recovery point. See the [blocker tracker](NEXUS_STG_05_BLOCKER_TRACKER.md) for separate local API acceptance evidence and outstanding gates.
+
+Disposition: LOCAL_PREPARATION_ONLY / DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION. No managed connection, backup export or actual restore reported. STG-05 remains BLOCKED; PR #1243 remains DRAFT/HOLD.
