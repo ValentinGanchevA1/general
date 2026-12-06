@@ -57,6 +57,9 @@ on:
       - 'apps/backend/scripts/migrate.js'
       - 'apps/backend/migrations/**'
       - 'apps/backend/scripts/validate-security-lcov*'
+      - 'apps/backend/src/config/staging-runtime-attestation*'
+      - 'apps/backend/src/config/postgres-ssl*'
+      - 'apps/backend/scripts/staging-runtime-attestation.cjs'
       - 'apps/backend/jest.config.js'
       - 'pnpm-lock.yaml'
       - 'packages/shared/**'
@@ -138,6 +141,13 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build shared contracts
         run: pnpm --filter @g88/shared build
+      - name: Verify runtime attestation with mocked dependencies only
+        run: |
+          pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/config/staging-runtime-attestation.spec.ts src/config/postgres-ssl.spec.ts
+          status=0
+          node --experimental-strip-types apps/backend/scripts/staging-runtime-attestation.cjs --reviewed-staging-only > "$RUNNER_TEMP/staging-attestation-refusal.json" || status=$?
+          test "$status" = 2
+          node -e "const r=require(process.env.RUNNER_TEMP+'/staging-attestation-refusal.json'); if(r.disposition!=='BLOCKED_MANUAL_STAGING_REVIEW_REQUIRED')process.exit(1)"
       - name: Verify UGC Terms service contract
         run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/ugc-terms-acceptance.service.spec.ts src/modules/auth/ugc-terms-acceptance.guard.spec.ts src/modules/auth/ugc-terms.controller.spec.ts
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
