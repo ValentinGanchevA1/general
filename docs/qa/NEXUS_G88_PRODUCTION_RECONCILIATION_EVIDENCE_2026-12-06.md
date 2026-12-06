@@ -41,3 +41,11 @@ The validator pins SHA-256 fingerprints of all 72 master migration files and six
 - R08: separate owner approval for exact execution SHA, recovery point, lock window, rollback and deployment. Until then **PRODUCTION NO-GO / STG-05 BLOCKED**.
 
 Related: [November reconciliation](./NEXUS_MIGRATION_RECONCILIATION_15_NAMES_2026-11-10.md), [historical runbook](./NEXUS_PRODUCTION_MIGRATION_DRIFT_READONLY_REHEARSAL_2026-11-10.md), [historical source manifest](./NEXUS_G88_15_SQL_SOURCE_CANDIDATES_2026-11-11.json).
+
+## PROD-R05 synthetic rehearsal candidate
+
+Prior exact-head `bbffc79ff62831341fe2021dd9d8b53ca79c2313` passed 8/8 workflows and SonarCloud (zero new issues/hotspots); Backend job [146156873617](https://github.com/ValentinGanchevA1/general/actions/runs/47673188882/job/146156873617) confirms 8/8 offline SHA-256 regression tests. The SHA-1 alert is resolved/outdated.
+
+The new dedicated PR-only PG17 job uses a loopback service, run-specific disposable identity, empty public catalog preflight and no provider credentials. It constructs a **synthetic subset**, not a recovered schema: all 85 historical filenames, 14 recorded timestamps and synthetic timestamps for the other 71; three synthetic users (adult, unknown DOB, underage), one version-only consent, representative legacy relations, constraints, indexes and no-op marker triggers. No historical SQL replay or 0079 execution. Real runner receives only the exact two read queries and must reject 14 unknown names; before/after normalized catalog, ledger, users and legacy consent snapshots must match. Whole fixture transaction rolls back and public catalog must be empty afterwards. The actual source SHA-256 inventory remains enforced. Fresh CI required.
+
+Not a full production schema equivalence test: marker triggers do not implement business logic; representative constraints/indexes are not exact complete ACL, extension, RLS or application contracts. No PostGIS-specific behavior tested, no real backup or provider connection. Production identity, verified recovery, full postconditions and separately approved forward-only plan remain open. No execution authorization.
