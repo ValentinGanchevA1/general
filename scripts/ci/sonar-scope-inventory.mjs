@@ -27,10 +27,10 @@ export function languageOf(path) {
 export function roleOf(path, language, mode) {
   if (mode === '120000' || mode === '160000') return 'REVIEW';
   if (language === 'other') return 'OTHER';
-  if (/^apps\/backend\/migrations\//u.test(path)) return 'MAIN';
+  if (path.startsWith('apps/backend/migrations/')) return 'MAIN';
   if (/^(?:\.semgrep\/tests\/|web\/e2e\/|apps\/mobile\/jest\/)/u.test(path)) return 'TEST';
   if (/(?:^|\/)(?:__tests__|__mocks__|tests|test)(?:\/|$)/u.test(path) ||
-      /\.(?:test|spec|e2e)\.[^.\/]+$/u.test(path) ||
+      /\.(?:test|spec|e2e)\.[^./]+$/u.test(path) ||
       /(?:^|\/)test_[^/]+\.py$/u.test(path) ||
       /(?:^|\/)test\.[cm]?js$/u.test(path)) return 'TEST';
   if (/(?:^|\/)(?:fixtures?|testdata)(?:\/|$)/u.test(path) ||
@@ -55,7 +55,10 @@ export function inventory(entries) {
     if (path.startsWith('apps/backend/migrations/')) row.push(sha);
     result.push(row);
   }
-  return result.sort((a,b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+  return result.sort((a, b) => {
+    if (a[0] === b[0]) return 0;
+    return a[0] < b[0] ? -1 : 1;
+  });
 }
 
 export function validateInventory(actual, expected) {

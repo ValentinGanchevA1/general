@@ -30,12 +30,16 @@ test('ambiguous tooling, fixtures and special Git entries remain visible for rev
   assert.equal(inventory([entry('link.ts','120000')])[0][3], 'REVIEW');
   assert.equal(inventory([entry('module','160000')])[0][3], 'REVIEW');
   assert.equal(rows('README.md')[0][3], 'OTHER');
+  assert.equal(rows('apps/backend/migrations/archive.test.ts')[0][3], 'MAIN');
+  assert.equal(rows('apps/backend/migrations-extra/archive.test.ts')[0][3], 'TEST');
+  assert.equal(rows('a.test.dir/file.ts')[0][3], 'MAIN');
 });
 test('snapshot is deterministic and partitions every tracked path exactly once', () => {
   const actual = rows('z.ts','a.test.ts','README.md','scripts/test-socket.mjs');
   assert.deepEqual(actual, rows('README.md','scripts/test-socket.mjs','z.ts','a.test.ts'));
   assert.deepEqual(summarize(actual).counts, {MAIN:1,TEST:1,REVIEW:1,OTHER:1});
   validateInventory(actual, actual);
+  assert.deepEqual(rows('z.ts', 'A.ts', 'a.ts', 'é.ts').map(row => row[0]), ['A.ts', 'a.ts', 'z.ts', 'é.ts']);
 });
 test('rejects omission, unexpected paths, role drift and overlapping assignments', () => {
   const actual = rows('a.ts','b.test.ts');
