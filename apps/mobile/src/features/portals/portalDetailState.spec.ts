@@ -129,6 +129,16 @@ describe('Portal RSVP failure presentation', () => {
     expect(ended.message).not.toContain('database');
   });
 
+  it.each([undefined, null, 123, 'EVENT.FULL'])('uses neutral conflict copy for missing or untrusted codes: %p', (code) => {
+    const result = resolvePortalRsvpFailure({ statusCode: 409, code, message: 'private server detail' });
+    expect(result).toEqual({
+      message: 'Event availability has changed. Refresh before responding.',
+      accessLost: false,
+      requiresRefresh: true,
+      statusCode: 409,
+    });
+  });
+
   it('uses a neutral message for unrecognized conflicts', () => {
     expect(resolvePortalRsvpFailure({ statusCode: 409, code: 'unknown' }).message)
       .toBe('Event availability has changed. Refresh before responding.');

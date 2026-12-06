@@ -33,7 +33,7 @@ import {
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { EmptyState } from '@/components/EmptyState';
 import { useAppTheme, type ThemeColors } from '@/theme';
-import { EVENT_LIMITS, RSVP_STATUSES, type PollResult, type RsvpStatus } from '@g88/shared';
+import { EVENT_LIMITS, RSVP_STATUSES, type EventDetail, type PollResult, type RsvpStatus } from '@g88/shared';
 import type { EventsStackParamList } from '@/navigation/stacks';
 import { useAppSelector } from '@/hooks/redux';
 import {
@@ -79,11 +79,31 @@ export function EventDetailScreen(): React.JSX.Element {
     eventId={eventId} myId={myId} portalEntry={portalEntry} />;
 }
 
-function EventDetailContent({ eventId, myId, portalEntry }: {
+type EventDetailProps = Readonly<{
   eventId: string;
   myId: string | undefined;
   portalEntry: boolean;
-}): React.JSX.Element {
+}>;
+type EventPresentationProps = Readonly<{ colors: ThemeColors; styles: Styles }>;
+type EventLoad = ReturnType<typeof useEvent>;
+type PortalState = ReturnType<typeof resolvePortalDetailState> | null;
+type DetailNavigation = NativeStackNavigationProp<EventsStackParamList>;
+
+function applyPortalMutationFailure(
+  error: unknown,
+  onAccessLost: (statusCode: number) => void,
+  onRecoverableFailure: (failure: ReturnType<typeof resolvePortalRsvpFailure>) => void,
+): void {
+  const failure = resolvePortalRsvpFailure(error);
+  if (failure.accessLost) {
+    // Hide cached event metadata immediately when mutation authorization is lost.
+    onAccessLost(failure.statusCode ?? 404);
+    return;
+  }
+  onRecoverableFailure(failure);
+}
+
+function EventDetailContent({ eventId, myId, portalEntry }: EventDetailProps): React.JSX.Element {
   const { colors, styles } = useEventDetailTheme();
   const navigation = useNavigation<NativeStackNavigationProp<EventsStackParamList>>();
   const { event, polls, questions, loading, error, refresh, refreshPolls, refreshQuestions } = useEvent(eventId);
@@ -146,18 +166,13 @@ function EventDetailContent({ eventId, myId, portalEntry }: {
       else refresh();
     } catch (err) {
       if (portalEntry) {
-        const failure = resolvePortalRsvpFailure(err);
-        if (failure.accessLost) {
-          // Immediately hide cached event metadata when mutation authorization
-          // says the viewer no longer has access, not just on the next GET.
-          setPortalAccessFailureCode(failure.statusCode ?? 404);
-        } else {
+        applyPortalMutationFailure(err, setPortalAccessFailureCode, (failure) => {
           setRsvpError(failure.message);
           if (failure.requiresRefresh) {
             setPortalAsOf(Date.now());
             refresh();
           }
-        }
+        });
       }
     } finally {
       setRsvpBusy(false);
@@ -174,12 +189,10 @@ function EventDetailContent({ eventId, myId, portalEntry }: {
       setPulseShared(true);
     } catch (err) {
       if (portalEntry) {
-        const failure = resolvePortalRsvpFailure(err);
-        if (failure.accessLost) setPortalAccessFailureCode(failure.statusCode ?? 404);
-        else {
+        applyPortalMutationFailure(err, setPortalAccessFailureCode, () => {
           setPulseShareError('Could not confirm sharing to Pulse. Check your connection and refresh.');
           refresh();
-        }
+        });
       } else setPulseShareError(extractMessage(err, 'Could not share this RSVP to Pulse.'));
     } finally {
       setPulseShareBusy(false);
@@ -189,38 +202,15 @@ function EventDetailContent({ eventId, myId, portalEntry }: {
   // Portal access must fail closed. If a detail refresh denies access or
   // cannot revalidate it, never keep rendering previously cached event data.
   if (!event || (portalEntry && (loading || error != null || portalAccessFailureCode != null))) {
-    const unavailable = resolvePortalLoadPresentation(
-      portalAccessFailureCode == null ? error : { statusCode: portalAccessFailureCode },
-    );
-    return (
-      <View style={styles.container}>
-        <ScreenHeader title={portalEntry ? 'Portal' : 'Event'} />
-        <View style={[styles.container, styles.center]}>
-          {portalAccessFailureCode == null && (loading || (portalEntry && !event && error == null))
-            ? <ActivityIndicator color={colors.primary} /> : portalEntry ? (
-            <EmptyState
-              variant="plain"
-              icon="shield-alert-outline"
-              title={unavailable.title}
-              body={unavailable.body}
-              {...(unavailable.canRetry
-                ? { actionLabel: resolveNexaRetryActionLabel('event'), onAction: refreshPortal }
-                : {})}
-            />
-          ) : error != null ? (
-            <EmptyState variant="plain" icon="alert-circle-outline" title="Couldn't load event" body="Check your connection and try again." actionLabel={resolveNexaRetryActionLabel('event')} onAction={refresh} />
-          ) : (
-            <EmptyState variant="plain" icon="calendar-remove" title="Event not found" body="This event may have been removed or the link is invalid." />
-          )}
-        </View>
-      </View>
-    );
+    return <EventDetailUnavailable
+      colors={colors} styles={styles} event={event} error={error} loading={loading}
+      portalEntry={portalEntry} portalAccessFailureCode={portalAccessFailureCode}
+      refresh={refresh} refreshPortal={refreshPortal}
+    />;
   }
 
   const portalState = portalEntry ? resolvePortalDetailState(event, portalAsOf) : null;
   const isHost = event.hostId === myId;
-  const full = event.capacity != null && event.attendeeCount >= event.capacity;
-
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
@@ -230,6 +220,84 @@ function EventDetailContent({ eventId, myId, portalEntry }: {
       refreshControl={<RefreshControl refreshing={loading} onRefresh={portalEntry ? refreshPortal : refresh} tintColor={colors.primary} colors={[colors.primary]} progressBackgroundColor={colors.surfaceRaised} />}
     >
       <ScreenHeader title={portalEntry ? 'Portal' : 'Event'} />
+      <EventOverview colors={colors} styles={styles} event={event} portalState={portalState} navigation={navigation} />
+      <EventRsvpSection
+        colors={colors} styles={styles} event={event} portalState={portalState}
+        portalEntry={portalEntry} portalAsOf={portalAsOf} loading={loading} error={error}
+        rsvpBusy={rsvpBusy} rsvpError={rsvpError} onRsvp={onRsvp}
+      />
+      <EventPulseShareSection
+        colors={colors} styles={styles} event={event} portalEntry={portalEntry}
+        portalAsOf={portalAsOf} pulseShareBusy={pulseShareBusy} pulseShared={pulseShared}
+        pulseShareError={pulseShareError} onShareToPulse={onShareToPulse}
+      />
+      <EventAttendeesSection colors={colors} styles={styles} event={event} navigation={navigation} />
+
+      <EventReviewsSection key={eventId} event={event} isHost={isHost} onEnded={refresh} />
+
+      <PollsSection polls={polls} isHost={isHost} eventId={eventId} onChanged={refreshPolls} />
+      <QuestionsSection eventId={eventId} questions={questions} onChanged={refreshQuestions} />
+    </ScrollView>
+  );
+}
+
+type EventUnavailableProps = EventPresentationProps & Readonly<{
+  event: EventLoad['event'];
+  error: EventLoad['error'];
+  loading: boolean;
+  portalEntry: boolean;
+  portalAccessFailureCode: number | null;
+  refresh: () => void;
+  refreshPortal: () => void;
+}>;
+
+function renderEventLoadBody({
+  colors, event, error, loading, portalEntry, portalAccessFailureCode, refresh, refreshPortal,
+}: EventUnavailableProps): React.JSX.Element {
+  if (portalAccessFailureCode == null && (loading || (portalEntry && !event && error == null))) {
+    return <ActivityIndicator color={colors.primary} />;
+  }
+  if (portalEntry) {
+    const unavailable = resolvePortalLoadPresentation(
+      portalAccessFailureCode == null ? error : { statusCode: portalAccessFailureCode },
+    );
+    return <EmptyState
+      variant="plain"
+      icon="shield-alert-outline"
+      title={unavailable.title}
+      body={unavailable.body}
+      {...(unavailable.canRetry
+        ? { actionLabel: resolveNexaRetryActionLabel('event'), onAction: refreshPortal }
+        : {})}
+    />;
+  }
+  if (error != null) {
+    return <EmptyState variant="plain" icon="alert-circle-outline" title="Couldn't load event" body="Check your connection and try again." actionLabel={resolveNexaRetryActionLabel('event')} onAction={refresh} />;
+  }
+  return <EmptyState variant="plain" icon="calendar-remove" title="Event not found" body="This event may have been removed or the link is invalid." />;
+}
+
+function EventDetailUnavailable(props: EventUnavailableProps): React.JSX.Element {
+  const { styles, portalEntry } = props;
+  return (
+    <View style={styles.container}>
+      <ScreenHeader title={portalEntry ? 'Portal' : 'Event'} />
+      <View style={[styles.container, styles.center]}>
+        {renderEventLoadBody(props)}
+      </View>
+    </View>
+  );
+}
+
+type EventOverviewProps = EventPresentationProps & Readonly<{
+  event: EventDetail;
+  portalState: PortalState;
+  navigation: DetailNavigation;
+}>;
+
+function EventOverview({ colors, styles, event, portalState, navigation }: EventOverviewProps): React.JSX.Element {
+  return (
+    <>
       {event.coverUrl ? <Image source={{ uri: event.coverUrl }} style={styles.cover} /> : (
         <View style={[styles.cover, styles.coverPlaceholder]}><Icon name="calendar-star" size={40} color={colors.primary} /></View>
       )}
@@ -243,7 +311,28 @@ function EventDetailContent({ eventId, myId, portalEntry }: {
         <Icon name="account" size={16} color={colors.textMuted} /><Text style={styles.metaSubtle}>Hosted by {event.hostDisplayName}</Text><Icon name="chevron-right" size={18} color={colors.textFaint} />
       </TouchableOpacity>
       {event.description ? <Text style={styles.description}>{event.description}</Text> : null}
+    </>
+  );
+}
 
+type EventRsvpProps = EventPresentationProps & Readonly<{
+  event: EventDetail;
+  portalState: PortalState;
+  portalEntry: boolean;
+  portalAsOf: number;
+  loading: boolean;
+  error: EventLoad['error'];
+  rsvpBusy: boolean;
+  rsvpError: string | null;
+  onRsvp: (status: RsvpStatus) => Promise<void>;
+}>;
+
+function EventRsvpSection({
+  colors, styles, event, portalState, portalEntry, portalAsOf, loading, error, rsvpBusy, rsvpError, onRsvp,
+}: EventRsvpProps): React.JSX.Element {
+  const full = event.capacity != null && event.attendeeCount >= event.capacity;
+  return (
+    <>
       <Text style={styles.sectionTitle}>Your RSVP</Text>
       <View style={styles.rsvpRow}>
         {RSVP_STATUSES.map((status) => {
@@ -278,41 +367,72 @@ function EventDetailContent({ eventId, myId, portalEntry }: {
       {full && event.myRsvp !== 'going' && portalState?.status !== 'ended'
         ? <Text style={styles.fullNote}>This event is at capacity.</Text>
         : null}
+    </>
+  );
+}
 
-      {(portalEntry ? canSharePortalJoin(event, portalAsOf) : event.visibility === 'public' && event.myRsvp === 'going') ? (
-        <View style={styles.pulseShareCard}>
-          <View style={styles.pulseShareHeader}>
-            <Icon name="pulse" size={20} color={colors.primary} />
-            <Text style={styles.pulseShareTitle}>Share to Pulse</Text>
-          </View>
-          <Text style={styles.pulseShareBody}>
-            Post “You joined {event.title}” to nearby Pulse. RSVP alone never publishes this.
-          </Text>
-          <TouchableOpacity
-            style={[
-              styles.pulseShareBtn,
-              (pulseShareBusy || pulseShared) && styles.pulseShareBtnDisabled,
-            ]}
-            disabled={pulseShareBusy || pulseShared}
-            onPress={() => void onShareToPulse()}
-            accessibilityRole="button"
-            accessibilityLabel={pulseShared ? 'Shared to Pulse' : 'Share event RSVP to Pulse'}
-            accessibilityState={{ disabled: pulseShareBusy || pulseShared }}
-          >
-            {pulseShareBusy ? (
-              <ActivityIndicator size="small" color={colors.onPrimary} />
-            ) : (
-              <>
-                <Icon name={pulseShared ? 'check' : 'broadcast'} size={17} color={colors.onPrimary} />
-                <Text style={styles.pulseShareBtnText}>{pulseShared ? 'Shared to Pulse' : 'Share to Pulse'}</Text>
-              </>
-            )}
-          </TouchableOpacity>
-          {pulseShareError ? <Text style={styles.pulseShareError}>{pulseShareError}</Text> : null}
-        </View>
-      ) : null}
+type EventPulseShareProps = EventPresentationProps & Readonly<{
+  event: EventDetail;
+  portalEntry: boolean;
+  portalAsOf: number;
+  pulseShareBusy: boolean;
+  pulseShared: boolean;
+  pulseShareError: string | null;
+  onShareToPulse: () => Promise<void>;
+}>;
 
-      {event.attendees.length > 0 ? <>
+function EventPulseShareSection({
+  colors, styles, event, portalEntry, portalAsOf, pulseShareBusy, pulseShared, pulseShareError, onShareToPulse,
+}: EventPulseShareProps): React.JSX.Element | null {
+  const visible = portalEntry
+    ? canSharePortalJoin(event, portalAsOf)
+    : event.visibility === 'public' && event.myRsvp === 'going';
+  if (!visible) return null;
+  const shareIcon = pulseShared ? 'check' : 'broadcast';
+  const shareLabel = pulseShared ? 'Shared to Pulse' : 'Share to Pulse';
+  return (
+    <View style={styles.pulseShareCard}>
+      <View style={styles.pulseShareHeader}>
+        <Icon name="pulse" size={20} color={colors.primary} />
+        <Text style={styles.pulseShareTitle}>Share to Pulse</Text>
+      </View>
+      <Text style={styles.pulseShareBody}>
+        Post “You joined {event.title}” to nearby Pulse. RSVP alone never publishes this.
+      </Text>
+      <TouchableOpacity
+        style={[
+          styles.pulseShareBtn,
+          (pulseShareBusy || pulseShared) && styles.pulseShareBtnDisabled,
+        ]}
+        disabled={pulseShareBusy || pulseShared}
+        onPress={() => void onShareToPulse()}
+        accessibilityRole="button"
+        accessibilityLabel={pulseShared ? 'Shared to Pulse' : 'Share event RSVP to Pulse'}
+        accessibilityState={{ disabled: pulseShareBusy || pulseShared }}
+      >
+        {pulseShareBusy ? (
+          <ActivityIndicator size="small" color={colors.onPrimary} />
+        ) : (
+          <>
+            <Icon name={shareIcon} size={17} color={colors.onPrimary} />
+            <Text style={styles.pulseShareBtnText}>{shareLabel}</Text>
+          </>
+        )}
+      </TouchableOpacity>
+      {pulseShareError ? <Text style={styles.pulseShareError}>{pulseShareError}</Text> : null}
+    </View>
+  );
+}
+
+type EventAttendeesProps = EventPresentationProps & Readonly<{
+  event: EventDetail;
+  navigation: DetailNavigation;
+}>;
+
+function EventAttendeesSection({ colors, styles, event, navigation }: EventAttendeesProps): React.JSX.Element | null {
+  if (event.attendees.length === 0) return null;
+  return (
+    <>
         <Text style={styles.sectionTitle}>Going ({event.attendeeCount})</Text>
         {event.attendees.map((a) => (
           <TouchableOpacity key={a.userId} style={styles.attendeeRow} activeOpacity={0.7} onPress={() => openRootScreen(navigation, 'UserProfile', { userId: a.userId })}>
@@ -322,13 +442,7 @@ function EventDetailContent({ eventId, myId, portalEntry }: {
             <Text style={styles.attendeeName}>{a.displayName}</Text><Icon name="chevron-right" size={20} color={colors.textFaint} style={{ marginLeft: 'auto' }} />
           </TouchableOpacity>
         ))}
-      </> : null}
-
-      <EventReviewsSection key={eventId} event={event} isHost={isHost} onEnded={refresh} />
-
-      <PollsSection polls={polls} isHost={isHost} eventId={eventId} onChanged={refreshPolls} />
-      <QuestionsSection eventId={eventId} questions={questions} onChanged={refreshQuestions} />
-    </ScrollView>
+    </>
   );
 }
 
