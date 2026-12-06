@@ -1,0 +1,669 @@
+{
+  "schemaVersion": 1,
+  "disposition": "BLOCKED_RECONCILIATION_REVIEW_REQUIRED",
+  "observedOn": "2026-12-06",
+  "source": {
+    "database": "G88",
+    "projectRef": "hmtwlkplyjbskljntdkl",
+    "readOnly": true,
+    "renderTargetBindingVerified": false,
+    "trackerHasSqlChecksums": false,
+    "ledgerNamesEvidence": "Read-only catalog comparison 2026-12-06; 85-name set reconstructed from verified 71 matching names plus 14 recorded extras; equals unchanged owner fixture. Only extra timestamps preserved.",
+    "deployedMaster": "866b15ea736e6472f620be82ec02c174ad745e8a",
+    "deployId": "dep-dcan2q5g1s2s73bml560",
+    "historicalSourceManifest": "docs/qa/NEXUS_G88_15_SQL_SOURCE_CANDIDATES_2026-11-11.json",
+    "historicalSourceManifestBlob": "3aa9f15181fd8fb57ad7db4fa7c66aa4d63da870"
+  },
+  "counts": {
+    "ledger": 85,
+    "master": 72,
+    "matching": 71,
+    "ledgerOnly": 14,
+    "missing": 1
+  },
+  "ledgerFilenames": [
+    "0001_initial.sql",
+    "0002_profile_fields.sql",
+    "0003_refresh_tokens.sql",
+    "0004_oauth.sql",
+    "0005_h3_not_null_backfill.sql",
+    "0006_user_goals.sql",
+    "0007_alerts.sql",
+    "0008_geofences.sql",
+    "0009_apple_oauth.sql",
+    "0010_gamification.sql",
+    "0011_challenges.sql",
+    "0012_profile_expansion.sql",
+    "0013_phone_unique.sql",
+    "0014_stripe_subscription.sql",
+    "0015_achievements.sql",
+    "0016_drop_vip_tier.sql",
+    "0017_message_requests.sql",
+    "0018_gifts.sql",
+    "0019_drop_apple_oauth.sql",
+    "0020_id_verification.sql",
+    "0021_discovery_verified_badge.sql",
+    "0022_events.sql",
+    "0023_slugify.sql",
+    "0024_trading.sql",
+    "0025_notification_prefs.sql",
+    "0026_blocks.sql",
+    "0027_id_verification_review.sql",
+    "0028_id_verification_rekognition.sql",
+    "0029_stories.sql",
+    "0030_chat_location_share.sql",
+    "0031_profile_origin.sql",
+    "0032_friends.sql",
+    "0033_friends_see_online_status.sql",
+    "0034_id_verification_pending_unique_and_reviewer.sql",
+    "0035_conversation_reads.sql",
+    "0036_listing_mode.sql",
+    "0036_trade_offer_counter.sql",
+    "0037_conversation_kind_members.sql",
+    "0037_profile_cover.sql",
+    "0038_conversation_kind_members.sql",
+    "0038_user_strikes.sql",
+    "0039_user_strikes.sql",
+    "0040_trade_offer_counter.sql",
+    "0041_listing_seller_meta.sql",
+    "0042_event_host_meta.sql",
+    "0043_friend_suggestion_dismissals.sql",
+    "0044_listing_expires_bump.sql",
+    "0045_profile_identity.sql",
+    "0046_dating_preferences.sql",
+    "0047_dating_likes.sql",
+    "0048_email_phone_verified_at.sql",
+    "0049_personal_activity_notifications.sql",
+    "0050_product_analytics.sql",
+    "0051_event_reviews.sql",
+    "0051_password_reset.sql",
+    "0052_event_reviews.sql",
+    "0053_profile_occupation.sql",
+    "0054_posthog_deletion_queue.sql",
+    "0054_social_link_provider_identity.sql",
+    "0055_pulse_check_ins.sql",
+    "0056_event_join_pulse_share.sql",
+    "0057_pulse_place_trends.sql",
+    "0058_pulse_place_identity.sql",
+    "0059_nexa_places_catalog.sql",
+    "0060_nexa_place_saves.sql",
+    "0061_nexa_place_check_ins.sql",
+    "0062_posthog_deletion_queue.sql",
+    "0063_marketplace_kind.sql",
+    "0064_password_reset_rate_limits.sql",
+    "0065_notification_frequency_caps.sql",
+    "0066_dm_conversation_membership_sync.sql",
+    "0067_group_conversation_legacy_participant_isolation.sql",
+    "0068_group_conversation_creation_key.sql",
+    "0069_realtime_room_revocation_outbox.sql",
+    "0070_content_abuse_reports.sql",
+    "0071_coarsen_story_geography.sql",
+    "0072_extend_content_report_targets.sql",
+    "0072_personal_labels.sql",
+    "0072_ugc_terms_acceptance.sql",
+    "0073_event_question_moderation.sql",
+    "0073_extend_content_report_targets.sql",
+    "0074_event_question_moderation.sql",
+    "0075_dating_match_conversation_lookup.sql",
+    "0076_child_safety_report_reason.sql",
+    "0077_adult_only_rc1_visibility.sql"
+  ],
+  "masterMigrations": [
+    {
+      "filename": "0001_initial.sql",
+      "gitBlob": "3b5abf7240c8065fb79f60962f4b7b32a76375a3"
+    },
+    {
+      "filename": "0002_profile_fields.sql",
+      "gitBlob": "b4ce6240fda4bfd65434153c42bea1404b870c60"
+    },
+    {
+      "filename": "0003_refresh_tokens.sql",
+      "gitBlob": "99798212baa5800b93ae546a56a00583de8cebcd"
+    },
+    {
+      "filename": "0004_oauth.sql",
+      "gitBlob": "be2d95d037242d4c0b1e745722e22b528b6f66e6"
+    },
+    {
+      "filename": "0005_h3_not_null_backfill.sql",
+      "gitBlob": "a77249d1ccee402db6a52330c2a43bdddb47ce57"
+    },
+    {
+      "filename": "0006_user_goals.sql",
+      "gitBlob": "ea1b7ec39f4bcb1c7a432acacda1cfd65c65a2b4"
+    },
+    {
+      "filename": "0007_alerts.sql",
+      "gitBlob": "7aa8f4e57ac7f20eb6235a5a2d3474c6f1596978"
+    },
+    {
+      "filename": "0008_geofences.sql",
+      "gitBlob": "24456d6a7d4fcdefd24f7f6ddf7ed0c54f50c21c"
+    },
+    {
+      "filename": "0009_apple_oauth.sql",
+      "gitBlob": "b42d208f77bc629bdd988f95639251574b14ba1c"
+    },
+    {
+      "filename": "0010_gamification.sql",
+      "gitBlob": "c43a00e8640b3bde50b6b3eedfda93b6e5312f61"
+    },
+    {
+      "filename": "0011_challenges.sql",
+      "gitBlob": "d8dfb58c513427fb56aefb127d6c2f21659dd7c5"
+    },
+    {
+      "filename": "0012_profile_expansion.sql",
+      "gitBlob": "b98fa461232119f1facafa99efea326fa2a9311d"
+    },
+    {
+      "filename": "0013_phone_unique.sql",
+      "gitBlob": "704032629d92de780fb6e189bbd9892564071d4a"
+    },
+    {
+      "filename": "0014_stripe_subscription.sql",
+      "gitBlob": "2b9f9412a756e7e2c043ca685722168643976175"
+    },
+    {
+      "filename": "0015_achievements.sql",
+      "gitBlob": "139bd1e7f559a7354adec0db837b563a7ba42977"
+    },
+    {
+      "filename": "0016_drop_vip_tier.sql",
+      "gitBlob": "6f210ed6d04ebacedeb2a530710a19f19c252fd7"
+    },
+    {
+      "filename": "0017_message_requests.sql",
+      "gitBlob": "727cb596332c305da92b86bddb9aa3bc0f8a8734"
+    },
+    {
+      "filename": "0018_gifts.sql",
+      "gitBlob": "0a8e986d758fa04f7cfcb5efbeda00fc3daab4aa"
+    },
+    {
+      "filename": "0019_drop_apple_oauth.sql",
+      "gitBlob": "4839502f0ca6c8145b176f4d920f89c694bced94"
+    },
+    {
+      "filename": "0020_id_verification.sql",
+      "gitBlob": "8f768a885c27f630fdb128a7a0ba8898804e38c3"
+    },
+    {
+      "filename": "0021_discovery_verified_badge.sql",
+      "gitBlob": "1214a646b26973a0d0eb75e73c48228e2e8a937b"
+    },
+    {
+      "filename": "0022_events.sql",
+      "gitBlob": "4a1ebb946fbca648a7a9d6206afb862b3b232cfe"
+    },
+    {
+      "filename": "0023_slugify.sql",
+      "gitBlob": "3e05baf6bf71b3eb185bf3734ce707fb437a2cc0"
+    },
+    {
+      "filename": "0024_trading.sql",
+      "gitBlob": "1dafe19e2db7dc40ff731f9f2f321d99a816b5f7"
+    },
+    {
+      "filename": "0025_notification_prefs.sql",
+      "gitBlob": "02048998e59b62d7422cae4b73b1012783941442"
+    },
+    {
+      "filename": "0026_blocks.sql",
+      "gitBlob": "d29c9028c555f7b38a0cfd490524926bb92d62c3"
+    },
+    {
+      "filename": "0027_id_verification_review.sql",
+      "gitBlob": "85052abad1e1abebc247baa51773edfeb028d890"
+    },
+    {
+      "filename": "0028_id_verification_rekognition.sql",
+      "gitBlob": "41b654a32daca0890b284722736a6f641f8a8e2c"
+    },
+    {
+      "filename": "0029_stories.sql",
+      "gitBlob": "9fd42755e19d8d5848160ee23829dbf6263fa947"
+    },
+    {
+      "filename": "0030_chat_location_share.sql",
+      "gitBlob": "c81452e3dc0ef65e6dd2833b4e1c888c02577ccf"
+    },
+    {
+      "filename": "0031_profile_origin.sql",
+      "gitBlob": "a1c209e649caf06dfa6159a662c71bf09ba4cfa7"
+    },
+    {
+      "filename": "0032_friends.sql",
+      "gitBlob": "85cde6f76b5b72699052f7253fadeab67f845ad6"
+    },
+    {
+      "filename": "0033_friends_see_online_status.sql",
+      "gitBlob": "1072238cb77b408146df55380632bfa9d3658793"
+    },
+    {
+      "filename": "0034_id_verification_pending_unique_and_reviewer.sql",
+      "gitBlob": "0645fd6e7641fd4727f71c40302558481d90e2da"
+    },
+    {
+      "filename": "0035_conversation_reads.sql",
+      "gitBlob": "bf3b1b028778f3b54e24a5a1ba824395e4f011ee"
+    },
+    {
+      "filename": "0036_listing_mode.sql",
+      "gitBlob": "120dabece7af38ce93d3c366bd4cf8292dc31319"
+    },
+    {
+      "filename": "0037_profile_cover.sql",
+      "gitBlob": "7007e434223e8f1ddd7b7870e507bada9e9fe72f"
+    },
+    {
+      "filename": "0038_conversation_kind_members.sql",
+      "gitBlob": "d6b3cd1836a5aac1eba8f5df10de651b49c37df9"
+    },
+    {
+      "filename": "0039_user_strikes.sql",
+      "gitBlob": "ee066f41158e2c380a2bcbb15a7b82f9a8b8f8ec"
+    },
+    {
+      "filename": "0040_trade_offer_counter.sql",
+      "gitBlob": "1c03d5498cc5dc26d3f1aeb4129d5ed25f8bae66"
+    },
+    {
+      "filename": "0041_listing_seller_meta.sql",
+      "gitBlob": "5410c27ef7c38240a6bba8a8bd760e9dfbea2511"
+    },
+    {
+      "filename": "0042_event_host_meta.sql",
+      "gitBlob": "bdba2b50a86d3d3f5fe121612df9c438812ae38d"
+    },
+    {
+      "filename": "0043_friend_suggestion_dismissals.sql",
+      "gitBlob": "e5833c28e3331064c4b66a249837ddcf6828e4e1"
+    },
+    {
+      "filename": "0044_listing_expires_bump.sql",
+      "gitBlob": "d94d04d45ffd1b21ed3edfec8266ba023916d475"
+    },
+    {
+      "filename": "0045_profile_identity.sql",
+      "gitBlob": "c7600be8cf4d2b7b8264c7bb6ac332be01d1c8d8"
+    },
+    {
+      "filename": "0046_dating_preferences.sql",
+      "gitBlob": "769afccc1c1a7cd3fec440fce5a85bf66ef34cc5"
+    },
+    {
+      "filename": "0047_dating_likes.sql",
+      "gitBlob": "02e2c140b95387b85961046b57bcd3e466505b6b"
+    },
+    {
+      "filename": "0048_email_phone_verified_at.sql",
+      "gitBlob": "7a36601cfd1f8cc476475f87fbd326874ad5175b"
+    },
+    {
+      "filename": "0049_personal_activity_notifications.sql",
+      "gitBlob": "fc1444167ec78fce3c6dbf5d4fb6a8f4470c2b1a"
+    },
+    {
+      "filename": "0050_product_analytics.sql",
+      "gitBlob": "5ebc4859d33a03ca11fa1c63bf9ce9797bac86f5"
+    },
+    {
+      "filename": "0051_password_reset.sql",
+      "gitBlob": "49821845675e240a7b4704d423dc956cbd1999cf"
+    },
+    {
+      "filename": "0052_event_reviews.sql",
+      "gitBlob": "07b61d5cf19421381354fda51c5c9450f6fe89da"
+    },
+    {
+      "filename": "0053_profile_occupation.sql",
+      "gitBlob": "99b1b669895ac7811f7f9fb468eeefa4218291b1"
+    },
+    {
+      "filename": "0054_social_link_provider_identity.sql",
+      "gitBlob": "42c7c84e79ddfe991ebbc7d260c29951c75ea5bd"
+    },
+    {
+      "filename": "0055_pulse_check_ins.sql",
+      "gitBlob": "f0881715e85329e2e5184638e2a65b8e12eaa260"
+    },
+    {
+      "filename": "0056_event_join_pulse_share.sql",
+      "gitBlob": "c78e9a31135705834cf28a8742000795a12aac25"
+    },
+    {
+      "filename": "0057_pulse_place_trends.sql",
+      "gitBlob": "63768d91cc90c1a2d72f34649beff84ae6a8c833"
+    },
+    {
+      "filename": "0058_pulse_place_identity.sql",
+      "gitBlob": "4c43145b1afc5501a2006f6ba5d0588fda87f307"
+    },
+    {
+      "filename": "0059_nexa_places_catalog.sql",
+      "gitBlob": "183f7723b4ee82a07e3112a70a8da3905e6e288f"
+    },
+    {
+      "filename": "0060_nexa_place_saves.sql",
+      "gitBlob": "eb830aca1b99a34a1b7634b2a304ff2a776eda59"
+    },
+    {
+      "filename": "0061_nexa_place_check_ins.sql",
+      "gitBlob": "f85d55dfa1e42b1ad739cfd15e84b2e4e959faf9"
+    },
+    {
+      "filename": "0062_posthog_deletion_queue.sql",
+      "gitBlob": "f094ca033680ec799b099741e5bf2be409398ee4"
+    },
+    {
+      "filename": "0063_marketplace_kind.sql",
+      "gitBlob": "72550a062a7b2479b6627e43d6420cdd4fb4766f"
+    },
+    {
+      "filename": "0064_password_reset_rate_limits.sql",
+      "gitBlob": "548b1091b86fb4bbd2d45ece079c02f4bb3cafe2"
+    },
+    {
+      "filename": "0065_notification_frequency_caps.sql",
+      "gitBlob": "d9bf9b6e01054404e8b9fc3e701ac077e7654b98"
+    },
+    {
+      "filename": "0066_dm_conversation_membership_sync.sql",
+      "gitBlob": "dab8268a650ff954ef2442c203e63b39683dace0"
+    },
+    {
+      "filename": "0067_group_conversation_legacy_participant_isolation.sql",
+      "gitBlob": "54c78aa4f7ba6acc419fc7738ef893e618700812"
+    },
+    {
+      "filename": "0068_group_conversation_creation_key.sql",
+      "gitBlob": "42c49102ea6ccbdbef167cbf5d7740e555740d04"
+    },
+    {
+      "filename": "0070_content_abuse_reports.sql",
+      "gitBlob": "0731fed0b919f432311313751609fdd58d299dc8"
+    },
+    {
+      "filename": "0071_coarsen_story_geography.sql",
+      "gitBlob": "2f50f75633cce4cd8dc295a369db576ffc0708e5"
+    },
+    {
+      "filename": "0076_child_safety_report_reason.sql",
+      "gitBlob": "e6618f99d54e5f15e5af7f63f112448c3a7a2b5d"
+    },
+    {
+      "filename": "0079_user_ugc_terms_acceptances.sql",
+      "gitBlob": "1145b9490b1bfa7b6f80d64996ca977c57f16601"
+    }
+  ],
+  "ledgerOnly": [
+    {
+      "filename": "0036_trade_offer_counter.sql",
+      "status": "candidate-historical-commit",
+      "sourceCommit": "a3f8c2dd471a4ab7ef5aad4df75fce0658453174",
+      "sourceGitBlob": "f016812a9306f30ffbcbf375ed63ff9901c3cbc8",
+      "successor": "0040_trade_offer_counter.sql",
+      "notes": "SQL excluding comments matches current successor",
+      "appliedAt": "2026-09-08T19:05:31.453712+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "trade_offers present; full column/constraint comparison outstanding"
+      }
+    },
+    {
+      "filename": "0037_conversation_kind_members.sql",
+      "status": "candidate-historical-commit",
+      "sourceCommit": "a3f8c2dd471a4ab7ef5aad4df75fce0658453174",
+      "sourceGitBlob": "8aa9db519ff753c178e7541f8f9403138f90b47b",
+      "successor": "0038_conversation_kind_members.sql",
+      "notes": "SQL excluding comments matches current successor",
+      "appliedAt": "2026-09-08T19:05:31.587529+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "conversation_members present; full membership semantics outstanding"
+      }
+    },
+    {
+      "filename": "0038_user_strikes.sql",
+      "status": "candidate-historical-commit",
+      "sourceCommit": "a3f8c2dd471a4ab7ef5aad4df75fce0658453174",
+      "sourceGitBlob": "e7d31f1a1bcea463d5730983add20de8d3c5b0f1",
+      "successor": "0039_user_strikes.sql",
+      "notes": "SQL excluding comments matches current successor",
+      "appliedAt": "2026-09-08T19:05:32.011952+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "user_strikes and user_strikes_user_created_idx present; full contract outstanding"
+      }
+    },
+    {
+      "filename": "0051_event_reviews.sql",
+      "status": "candidate-historical-commit",
+      "sourceCommit": "1ccacd9ea9d887c6ac698fffdc4be42bfb919b23",
+      "sourceGitBlob": "0f17246ac3db1a20e1687e91f066be2a5c1e3f9d",
+      "successor": "0052_event_reviews.sql",
+      "notes": "Early PR #818 commit contains original 0051; later 0052 was rewritten repeat-safe after partial rollout; SQL is NOT byte-identical.",
+      "appliedAt": "2026-10-26T18:25:39.964503+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "event_reviews/event_review_reports and enabled event_review_write trigger observed; historical CREATE statements differ from current repeat-safe successor"
+      }
+    },
+    {
+      "filename": "0054_posthog_deletion_queue.sql",
+      "status": "candidate-historical-commit",
+      "sourceCommit": "bfae85de887eab8917e8db0eeaf780e3e448791b",
+      "sourceGitBlob": "f094ca033680ec799b099741e5bf2be409398ee4",
+      "successor": "0062_posthog_deletion_queue.sql",
+      "notes": "Recovered from pre-force-push PR #829 GitHub Actions run 40443005780 (2026-10-27); byte-identical Git blob to current 0062_posthog_deletion_queue.sql. This does not verify executed SQL in G88.",
+      "appliedAt": "2026-10-27T03:14:41.039304+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "analytics_external_deletion_requests, due/submitted/active indexes and enabled analytics_subjects_queue_posthog_delete trigger observed; function body and full ACL not validated"
+      }
+    },
+    {
+      "filename": "0069_realtime_room_revocation_outbox.sql",
+      "status": "candidate-draft-branch",
+      "sourceCommit": "bd61c685264266057d5d8f6034a2dedf0afdcd9b",
+      "sourceGitBlob": "e5310d067721a3a46dd9ffb25f8d74a8f1f36793",
+      "successor": null,
+      "notes": "Draft PR #1060, do not merge/apply without membership proof",
+      "appliedAt": "2026-11-06T09:06:19.478663+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "realtime_room_revocations, primary key, conversation/user FKs, attempts CHECK and pending partial index observed; live worker activation and ACL unknown"
+      }
+    },
+    {
+      "filename": "0072_extend_content_report_targets.sql",
+      "status": "candidate-historical-commit",
+      "sourceCommit": "fb79c8feaa59062a9d4fd3bc786219344ce293d9",
+      "sourceGitBlob": "b6cd7ba8fb740f65fa3a84ef42ff31205baa11a2",
+      "successor": "0073_extend_content_report_targets.sql",
+      "notes": "Same exact Git blob as successor in Draft #1066",
+      "appliedAt": "2026-11-07T17:02:09.443726+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "target_type CHECK includes event_question; same candidate blob as 0073"
+      }
+    },
+    {
+      "filename": "0072_personal_labels.sql",
+      "status": "candidate-draft-branch",
+      "sourceCommit": "b15a49ab938a42c4b35961007deb53d459c1407a",
+      "sourceGitBlob": "dd08626c763b3b2b519a998938623e5423d5c522",
+      "successor": null,
+      "notes": "Draft PR #1074",
+      "appliedAt": "2026-11-08T02:35:28.838706+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "personal_labels, user_personal_labels, personal_label_proposals and catalog indexes present; seed content and full ACL not verified"
+      }
+    },
+    {
+      "filename": "0072_ugc_terms_acceptance.sql",
+      "status": "candidate-draft-branch",
+      "sourceCommit": "cb5b5fd1bbe1b2e3a2b0e21ac0bf3603ecb9896f",
+      "sourceGitBlob": "818af7aef1afb495dc496e85a38219977a99d422",
+      "successor": null,
+      "notes": "Draft PR #1067; legal acceptance approval separate",
+      "appliedAt": "2026-11-07T16:47:19.261582+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "legacy user_terms_acceptances exists with version/channel, no content hash; RLS disabled; anon/authenticated checked access absent, service_role access present"
+      }
+    },
+    {
+      "filename": "0073_event_question_moderation.sql",
+      "status": "candidate-historical-commit",
+      "sourceCommit": "fb79c8feaa59062a9d4fd3bc786219344ce293d9",
+      "sourceGitBlob": "92d66c3abe6b73a7ce779869d839d8c6e6752661",
+      "successor": "0074_event_question_moderation.sql",
+      "notes": "Same exact Git blob as successor in Draft #1066",
+      "appliedAt": "2026-11-07T17:02:09.599954+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "event_questions.deleted_at and visible partial index observed; same candidate blob as 0074"
+      }
+    },
+    {
+      "filename": "0073_extend_content_report_targets.sql",
+      "status": "candidate-draft-branch",
+      "sourceCommit": "d3b13a89ba68c536fd6d1c7266426632f7b5503f",
+      "sourceGitBlob": "b6cd7ba8fb740f65fa3a84ef42ff31205baa11a2",
+      "successor": null,
+      "notes": "Draft PR #1066",
+      "appliedAt": "2026-11-07T17:17:15.754453+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "target_type CHECK includes event_question; same candidate blob as 0072"
+      }
+    },
+    {
+      "filename": "0074_event_question_moderation.sql",
+      "status": "candidate-draft-branch",
+      "sourceCommit": "d3b13a89ba68c536fd6d1c7266426632f7b5503f",
+      "sourceGitBlob": "92d66c3abe6b73a7ce779869d839d8c6e6752661",
+      "successor": null,
+      "notes": "Draft PR #1066",
+      "appliedAt": "2026-11-07T17:17:15.893573+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "event_questions.deleted_at and visible partial index observed; same candidate blob as 0073"
+      }
+    },
+    {
+      "filename": "0075_dating_match_conversation_lookup.sql",
+      "status": "candidate-draft-branch",
+      "sourceCommit": "d3b13a89ba68c536fd6d1c7266426632f7b5503f",
+      "sourceGitBlob": "9a2a4ce98d858724bf2be3014249824301a930c2",
+      "successor": null,
+      "notes": "Draft PR #1066, Dating OFF for RC1",
+      "appliedAt": "2026-11-08T06:56:36.794158+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "dating_matches_conversation_id_idx observed with conversation_id IS NOT NULL; Dating activation not attested"
+      }
+    },
+    {
+      "filename": "0077_adult_only_rc1_visibility.sql",
+      "status": "candidate-draft-branch",
+      "sourceCommit": "d3b13a89ba68c536fd6d1c7266426632f7b5503f",
+      "sourceGitBlob": "17653579249598c4783212d0bdbc63dae8698be5",
+      "successor": null,
+      "notes": "Draft PR #1066; preserve privacy postconditions",
+      "appliedAt": "2026-11-08T08:54:18.018611+00:00",
+      "sourceVerification": "exact-github-candidate-blob-retrieved",
+      "executedBytesVerified": false,
+      "postcondition": {
+        "status": "partial",
+        "observation": "aggregate missing-DOB non-private, declared-underage non-private and ineligible-Dating counts all zero at observation; visibility DEFAULT public persists"
+      }
+    }
+  ],
+  "missing": [
+    {
+      "filename": "0079_user_ugc_terms_acceptances.sql",
+      "gitBlob": "1145b9490b1bfa7b6f80d64996ca977c57f16601",
+      "relation": "public.user_ugc_terms_acceptances",
+      "ledgerRecorded": false,
+      "relationPresent": false,
+      "legacyRelation": "public.user_terms_acceptances",
+      "legacyRelationPresent": true,
+      "legacyHasContentHash": false,
+      "consentBackfillAuthorized": false
+    }
+  ],
+  "restoredHistoricalSource": {
+    "filename": "0076_child_safety_report_reason.sql",
+    "gitBlob": "e6618f99d54e5f15e5af7f63f112448c3a7a2b5d",
+    "ledgerRecorded": true,
+    "executedBytesVerified": false
+  },
+  "privacy": {
+    "visibilityDefault": "public",
+    "missingDobNotPrivate": 0,
+    "underageNotPrivate": 0,
+    "ineligibleDating": 0
+  },
+  "recovery": {
+    "backupVerified": false,
+    "restoreVerified": false,
+    "executionAuthorized": false
+  },
+  "protectedFiles": [
+    {
+      "path": "apps/backend/scripts/migrate.js",
+      "gitBlob": "482d75b321f3e9fff068dc50e6c40057204a31eb"
+    },
+    {
+      "path": "apps/backend/scripts/migration-history-guard.js",
+      "gitBlob": "ac93a9a23008876ec87b8a644392a4a5dddbb4ff"
+    },
+    {
+      "path": "apps/backend/scripts/preview-db-guard.js",
+      "gitBlob": "42516a8aa8f8ce805ec9a978ad59f37fe5bd7679"
+    },
+    {
+      "path": "apps/backend/scripts/migration-reconciliation-report.cjs",
+      "gitBlob": "dc1fb218cb889712a65296ff45292b1855a5d4bc"
+    },
+    {
+      "path": "apps/backend/scripts/fixtures/migration-history-owner-20261110.txt",
+      "gitBlob": "969ba58b54cd640d326e5f631b6d7d20fb415231"
+    },
+    {
+      "path": "docs/qa/NEXUS_G88_15_SQL_SOURCE_CANDIDATES_2026-11-11.json",
+      "gitBlob": "3aa9f15181fd8fb57ad7db4fa7c66aa4d63da870"
+    }
+  ]
+}
