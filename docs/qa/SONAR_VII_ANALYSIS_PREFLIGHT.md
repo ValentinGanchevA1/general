@@ -1,0 +1,43 @@
+# SonarCloud CI preflight (Phase VII)
+
+Validation-only candidate; not a scanner or a migration of the analysis method.
+
+- Baseline: `866b15ea736e6472f620be82ec02c174ad745e8a`.
+- Existing Automatic Analysis, Quality Gate, ruleset and CPD configuration remain unchanged.
+- The workflow is restricted to this same-repository draft branch and checks out the exact PR head.
+- All tracked tsconfig*.json files are resolved using the installed frozen pnpm workspace. The workflow captures the NUL-delimited Git index with the Linux runner's absolute Git executable and reuses it for LCOV validation. The validator reads the inventory through stdin from the repository root and does not spawn OS processes.
+- Backend and mobile Jest collect production TypeScript coverage with explicit test and declaration exclusions. Backend database tests use only the disposable local PostgreSQL service, as in existing CI.
+- LCOV verification requires nonempty reports, tracked regular source files under the expected package, complete records, and line coverage entries. Original reports remain untouched; normalized reports use repository-relative paths. Only normalized LCOV reports are retained as a short-lived GitHub Actions artifact.
+- No Sonar authentication, scanner submission, release signing, publishing, remote database operations or deployment. The prepared scanner job has a literal false job condition and cannot run in this draft.
+
+## Acceptance
+
+Inspect the exact-head preflight run and validator regression results (including malformed tracked-file inventories), resolved configuration count, Jest results, and normalized LCOV record counts. This is not a full LCOV grammar validator, a source coverage completeness proof, or a SonarScanner analysis. Check actual scanner import after a separately authorized migration. Python runtime and source encoding diagnostics remain separate. Do not merge this draft without separate approval and a reviewed cutover plan.
+
+## SONAR-MIG-PR-02 — dormant scanner and scope contract
+
+The existing preflight remains credential-free. It uploads normalized LCOV, downloads the same-run exact-head artifact with digest mismatch treated as an error, and compares both files byte-for-byte. The scanner job depends on the preflight but its literal false condition takes precedence: no runner or OIDC exchange is requested for that job. Static contract tests reject removed or variable-based interlocks, global OIDC permissions, mutable action references, repository secrets, widened triggers, changed CPD policy and incorrect LCOV handoff. These tests are repository-specific text assertions, not a general YAML parser or a proof against arbitrary workflow modifications.
+
+The candidate uses official immutable references:
+- SonarSource/sonarqube-auth-action @ b372e2c2930aadfcc4f4399446da1e12772709ad (GitHub verified commit).
+- SonarSource/sonarqube-scan-action @ 70bad232163b09d998ea0707ee80c0ec80798c16 (v8.5.1 tag resolved to this commit; GitHub reports unsigned; provenance review remains a cutover prerequisite).
+- actions/download-artifact @ 9000827ccba6bdab643e8b6fd33ac0654aef8333 (v8.0.2; GitHub verified commit; digest-mismatch error).
+
+The scanner would use EU SonarCloud, the existing project key, root checkout, frozen dependencies without lifecycle scripts, and shared TypeScript compilation. OIDC permission is job-scoped, not step-scoped: all steps in an enabled scanner job would have that permission. The token exchange is immediately before scanning, with export-env false and only the scanner step receiving the short-lived token. No stored repository token is needed. Only the two normalized LCOV reports are restored from the same workflow run. No new source, test or coverage exclusions are introduced; the current two Figma CPD-only exclusions are copied verbatim to scanner arguments. Existing automatic-analysis properties remain untouched. Scanner signature verification stays enabled. The scanner requests the existing quality gate result without changing its definition.
+
+## Cutover prerequisites (separate approval required)
+
+1. Verify this exact candidate revision: preflight and all contract tests PASS, scanner SKIPPED, all eight required GitHub checks PASS, unchanged protected master. Review remaining Sonar issues and verify unresolved review threads; do not dismiss findings.
+2. Record current Sonar project settings, analysis method, Quality Gate, Quality Profiles, New Code Definition, global/project analysis inclusions/exclusions, language/test classification, and current master revision. Compare automatic vs CI effective scope before enabling anything. No project key change or quality-gate weakening. Python runtime and source encoding diagnostics remain open; the proposed UTF-8 argument does not resolve invalid source bytes by itself.
+3. Review the pinned scanner action provenance and runner/dependency trust boundary, including the job-wide OIDC grant and whether the no-lifecycle-script install resolves all scanner dependencies. Confirm organization-level secretless eligibility and impact on other linked projects. Activation must be a separate authorized operation.
+4. Only after explicit authorization: enable secretless for the intended organization/project as supported, disable Automatic Analysis, and replace the literal false guard in a reviewed commit with a restrictive same-repository, approved-branch/event condition. Update the dormant guard tests to enforce the newly authorized condition. Do not add master push or fork execution until separately approved. Run CI-based analysis only after confirming Automatic Analysis is off.
+5. Verify the exact submitted revision, project key, branch/PR decoration, LCOV import logs (both reports and no unresolved SF paths), TypeScript/encoding/Python warnings, effective source and test scope, Quality Gate, and required check name/provider (SonarCloud Code Analysis, integration 12526). Missing checks are not PASS. A green preflight is not proof of scanner import. Obtain separate merge authorization.
+
+## Rollback (only if an authorized cutover later fails)
+
+- Stop/cancel in-flight scanner runs if necessary; restore the literal false interlock with a reviewed forward commit and restore the dormant contract tests. Confirm no scanner jobs can execute and no token is exported. Do not force-push or bypass branch protection.
+- After CI scanning is disabled, restore the previous Automatic Analysis setting and verify a new analysis on the intended revision. Do not enable both analysis methods simultaneously.
+- Restore organization secretless settings only if this migration changed them and an impact review confirms no other linked project relies on them; obtain approval first. No exposed or long-lived token is to be reintroduced.
+- Recheck project configuration, master SHA, all required checks and provider IDs, and external deploy isolation. If a required check is missing or Quality Gate fails, keep merge blocked. Report rollback evidence and residual issues before proceeding.
+
+Current state: dormant preparation only. OIDC activation, analysis method switch, scanner execution, merge, production operations and deployments are outside this approval.
