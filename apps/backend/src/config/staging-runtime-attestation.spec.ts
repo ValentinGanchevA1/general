@@ -205,8 +205,8 @@ describe('manual staging worker attestation (mock clients only)', () => {
       ]);
       expect(client.end).toHaveBeenCalledTimes(1);
     }
-    expect(f.deletion.db.query.mock.calls[1][0]).toContain("to_regprocedure('public.delete_account_atomic(uuid,text,integer)')");
-    expect(f.cleanup.db.query.mock.calls[1][0]).toContain("to_regprocedure('public.claim_account_cleanup()')");
+    expect(f.deletion.db.query).toHaveBeenNthCalledWith(2, expect.stringContaining("to_regprocedure('public.delete_account_atomic(uuid,text,integer)')"));
+    expect(f.cleanup.db.query).toHaveBeenNthCalledWith(2, expect.stringContaining("to_regprocedure('public.claim_account_cleanup()')"));
     expect(JSON.stringify(report)).not.toMatch(/DELETE_TEST|CLEANUP_TEST|DB_SECRET|supabase\.co/);
   });
   it.each([
