@@ -1,0 +1,270 @@
+name: Credential-free Android AAB rehearsal
+
+# PR-only real Gradle bundleRelease; isolated QA application and disposable key.
+# No production credentials, release environment, deployment or store upload.
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/android-aab-qa-rehearsal.yml'
+      - '.github/workflows/android-apk.yml'
+      - '.github/workflows/android-release.yml'
+      - 'scripts/ci/VerifyAabSigner.java'
+      - 'scripts/ci/verify-qa-aab.py'
+      - 'scripts/ci/check-play-release-workflow.test.mjs'
+      - 'apps/mobile/**'
+      - 'packages/shared/**'
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    name: Build and verify disposable QA AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/mobile
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_sha256: ${{ steps.verify.outputs.sha256 }}
+      metadata_sha256: ${{ steps.verify.outputs.metadata_sha256 }}
+      signer_sha256: ${{ steps.key.outputs.signer_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: .
+
+      - name: Ensure Hermes hermesc is executable
+        working-directory: .
+        run: |
+          # liberate every ELF hermesc under node_modules (pnpm may ship
+          # multiple platform folders; Gradle picks one at build time).
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libz3-4
+          CANDIDATES=$(find node_modules -type f -name "hermesc" 2>/dev/null || true)
+          if [ -z "$CANDIDATES" ]; then
+            echo "::error::No hermesc binary found under node_modules вЂ” run pnpm install"
+            exit 1
+          fi
+          ELF_COUNT=0
+          while IFS= read -r candidate; do
+            [ -z "$candidate" ] && continue
+            if file "$candidate" | grep -q "ELF"; then
+              chmod +x "$candidate"
+              ELF_COUNT=$((ELF_COUNT + 1))
+              "$candidate" -version || {
+                echo "::error::$candidate is not runnable"
+                exit 1
+              }
+            fi
+          done <<< "$CANDIDATES"
+          if [ "$ELF_COUNT" -eq 0 ]; then
+            echo "::error::No ELF hermesc found on this runner"
+            exit 1
+          fi
+          echo "hermesc ready ($ELF_COUNT ELF binary/ies)"
+
+      - name: Configure isolated QA placeholders
+        run: |
+          set -euo pipefail
+          test ! -f android/app/upload.keystore
+          test ! -f .env
+          cat > android/local.properties <<'PROPERTIES'
+          GOOGLE_MAPS_API_KEY_DEBUG=qa-ci-placeholder
+          GOOGLE_MAPS_API_KEY_RELEASE=qa-ci-placeholder
+          PROPERTIES
+          cat > android/app/google-services.json <<'JSON'
+          {
+            "project_info": { "project_number": "100000000000", "project_id": "nexus-android-ci" },
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:100000000000:android:qa00000000000000",
+                "android_client_info": { "package_name": "com.g88.qa" }
+              },
+              "api_key": [{ "current_key": "qa-ci-placeholder" }]
+            }],
+            "configuration_version": "1"
+          }
+          JSON
+
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-credential-free-qa-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-credential-free-qa-
+
+      - name: Generate disposable QA signing certificate
+        id: key
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SOURCE_SHA" ]]
+          test ! -f android/app/upload.keystore
+          # The existing QA Gradle configuration always uses debug signing.
+          # Replace only the runner-local debug keystore with a fresh random key.
+          # The public Android debug password/alias are required by that config.
+          rm android/app/debug.keystore
+          keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 2 -dname 'CN=NEXUS Disposable AAB QA' -storetype JKS \
+            -keystore android/app/debug.keystore -storepass android -keypass android
+          pin="$(keytool -exportcert -alias androiddebugkey -keystore android/app/debug.keystore -storepass android | sha256sum | cut -d ' ' -f 1)"
+          [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$pin" != fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c ]]
+          echo "signer_sha256=$pin" >> "$GITHUB_OUTPUT"
+          echo "Disposable certificate SHA-256: $pin"
+
+      - name: Build real release-mode QA AAB
+        env:
+          API_HOST: android-ci.invalid
+          NEXUS_WORLDS_QA: "1"
+          GOOGLE_WEB_CLIENT_ID: ""
+          SENTRY_DSN: ""
+          NEXA_MAPTILER_API_KEY: ""
+          NEXA_MAP_RENDERER: legacy
+        run: |
+          set -euo pipefail
+          cd android
+          ATTEMPTS=5
+          for i in $(seq 1 "$ATTEMPTS"); do
+            if ./gradlew bundleRelease --no-daemon --init-script ci-init.gradle \
+              -PversionCodeOverride=${{ github.run_number }} -PnexusWorldsQaApplicationId=true; then
+              exit 0
+            fi
+            if [ "$i" -eq "$ATTEMPTS" ]; then
+              echo "::error::QA bundleRelease failed"
+              exit 1
+            fi
+            sleep "$((i * 45))"
+          done
+
+      - name: Verify actual AAB signer and structure
+        id: verify
+        env:
+          EXPECTED_UPLOAD_CERT_SHA256: ${{ steps.key.outputs.signer_sha256 }}
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          AAB=android/app/build/outputs/bundle/release/app-release.aab
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SOURCE_SHA" ]]
+          test -f "$AAB"
+          java ../../scripts/ci/VerifyAabSigner.java "$AAB"
+          if EXPECTED_UPLOAD_CERT_SHA256="$(printf '%064d' 0)" java ../../scripts/ci/VerifyAabSigner.java "$AAB"; then
+            echo "::error::Wrong signer pin accepted"
+            exit 1
+          fi
+          TOOL="$RUNNER_TEMP/nexus-bundletool-1.18.2.jar"
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --silent --show-error \
+            https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar --output "$TOOL"
+          printf '%s  %s\n' 378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584 "$TOOL" | sha256sum --check --strict
+          java -jar "$TOOL" validate --bundle="$AAB"
+          java -jar "$TOOL" dump manifest --bundle="$AAB" --module=base > "$RUNNER_TEMP/nexus-qa-manifest.xml"
+          python3 ../../scripts/ci/verify-qa-aab.py "$AAB" "$RUNNER_TEMP/nexus-qa-manifest.xml"
+          METADATA="$(dirname "$AAB")/qa-aab-metadata.json"
+          printf 'sha256=%s\n' "$(sha256sum "$AAB" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          printf 'metadata_sha256=%s\n' "$(sha256sum "$METADATA" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Remove disposable signing material
+        if: always()
+        run: |
+          rm -f android/app/debug.keystore android/local.properties android/app/google-services.json
+          git restore --source=HEAD -- android/app/debug.keystore
+
+      - name: Upload verified QA AAB and provenance
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nexus-credential-free-qa-aab
+          path: |
+            apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
+            apps/mobile/android/app/build/outputs/bundle/release/qa-aab-metadata.json
+          if-no-files-found: error
+          retention-days: 5
+
+      - name: Upload unrelated inert decoy
+        run: printf '%s\n' 'NEXUS QA AAB decoy' > handoff-decoy.aab
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nexus-qa-aab-decoy
+          path: apps/mobile/handoff-decoy.aab
+          if-no-files-found: error
+          retention-days: 1
+
+  verify:
+    name: Reverify real AAB across runners
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Validate artifact handoff metadata
+        env:
+          EXPECTED_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.artifact_sha256 }}
+          EXPECTED_METADATA_SHA256: ${{ needs.build.outputs.metadata_sha256 }}
+          EXPECTED_UPLOAD_CERT_SHA256: ${{ needs.build.outputs.signer_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXPECTED_METADATA_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXPECTED_UPLOAD_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test ! -e release-artifact && test ! -L release-artifact
+
+      - name: Download exact QA AAB artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: release-artifact
+
+      - name: Verify received AAB and metadata
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.artifact_sha256 }}
+          EXPECTED_METADATA_SHA256: ${{ needs.build.outputs.metadata_sha256 }}
+          EXPECTED_UPLOAD_CERT_SHA256: ${{ needs.build.outputs.signer_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SOURCE_SHA" ]]
+          for file in app-release.aab qa-aab-metadata.json; do
+            test -f "release-artifact/$file" && test ! -L "release-artifact/$file"
+          done
+          printf '%s  %s\n' "$EXPECTED_SHA256" release-artifact/app-release.aab | sha256sum --check --strict
+          printf '%s  %s\n' "$EXPECTED_METADATA_SHA256" release-artifact/qa-aab-metadata.json | sha256sum --check --strict
+          java scripts/ci/VerifyAabSigner.java release-artifact/app-release.aab
+          python3 scripts/ci/verify-qa-aab.py --handoff release-artifact/app-release.aab release-artifact/qa-aab-metadata.json
