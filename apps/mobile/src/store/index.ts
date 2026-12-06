@@ -6,6 +6,7 @@ import reportsReducer from '@/features/reports/reportsSlice';
 import { configureStore } from '@reduxjs/toolkit';
 import authReducer from '@/features/auth/authSlice';
 import ageEligibilityReducer from '@/features/auth/ageEligibilitySlice';
+import termsAcceptanceReducer from '@/features/auth/termsAcceptanceSlice';
 import passwordResetReducer from '@/features/auth/passwordResetSlice';
 import profileReducer from '@/features/profile/profileSlice';
 import chatReducer, { outboxHydrated } from '@/features/chat/chatSlice';
@@ -34,6 +35,7 @@ export const store = configureStore({
   reducer: {
     auth: authReducer,
     ageEligibility: ageEligibilityReducer,
+    termsAcceptance: termsAcceptanceReducer,
     worldModes: worldModesReducer,
     worldFusion: worldFusionReducer,
     eventReviews: eventReviewsReducer,

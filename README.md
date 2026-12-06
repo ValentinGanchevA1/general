@@ -10,7 +10,7 @@ People appear at approximate locations on the discovery map. The backend stores 
 
 The local preview opens with sample activity around Varna. You can pan, zoom, and switch between events and listings without an account. Sign in against a running backend to use live discovery and your own conversations.
 
-From a fresh checkout, use a current Node.js 22.x release and pnpm 11.1.3. Run these commands from the repository root.
+From a fresh checkout, use Node.js 22.13 or later (see the root `engines` declaration) and the repository-pinned pnpm 11.1.3. Run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -34,6 +34,18 @@ pnpm --filter @g88/backend dev
 
 Keep the backend running. Open [the health endpoint](http://127.0.0.1:3001/health) and look for `"status":"ok"` to confirm that the API process is responding. REST routes use `/api/v1` and Socket.IO uses the `/realtime` namespace.
 
+## Run Android locally
+
+Install the Android SDK and platform-tools, configure your JDK, and make sure `adb` is on your `PATH`. Start an Android emulator or connect a phone with USB debugging enabled and accept the debugging prompt. Run `adb devices` and confirm your target is listed as `device`.
+
+Once the backend health check passes, leave the backend running. Open a separate terminal at the repository root and run the Android command below.
+
+```sh
+pnpm --filter @g88/mobile android
+```
+
+With `API_HOST` unset, the emulator uses `http://10.0.2.2:3001/api/v1` for the local REST API. For a USB-connected phone, set `API_HOST=localhost` in `apps/mobile/.env` and run `adb reverse tcp:3001 tcp:3001`. For a phone on Wi-Fi, set `API_HOST` to your computer's reachable LAN IP. See the [mobile environment example](apps/mobile/.env.example) for details.
+
 ## Repository layout
 
 | Workspace | Purpose | Local entry point |
@@ -48,6 +60,8 @@ For local mobile development, the Android emulator reaches the backend at `10.0.
 
 ## Project references
 
+For current release evidence, use the [live status](docs/STATUS_CURRENT.md), [Play release gate](docs/qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md) and [staging isolation gate](docs/staging-v8-isolation.md). The historical [status log](STATUS.md) is not deployment guidance. A local demo or passing build is not production sign-off.
+
 - [Product](PRODUCT.md) and [navigation](docs/IA_NAVIGATION.md) explain the intended experience.
 - [Architecture](ARCHITECTURE.md) and [specification](SPECIFICATION.md) describe the system and feature contracts.
 - [Engineering status](docs/STATUS_CURRENT.md), [roadmap](ROADMAP.md), and [Android release readiness](docs/RELEASE_READINESS_V1.md) track implementation and release checks.
@@ -55,6 +69,6 @@ For local mobile development, the Android emulator reaches the backend at `10.0.
 
 ## Privacy and license
 
-[Public privacy policy](https://g88-legal.onrender.com/privacy) · [Copyright and proprietary software notice](NOTICE.md)
+[Public privacy policy](https://g88-legal.onrender.com/privacy) · [Terms of Service](https://g88-legal.onrender.com/terms/) · [Copyright and proprietary software notice](NOTICE.md)
 
 Copyright © 2026 Valentin Ganchev. All rights reserved. Third-party components retain their respective licenses.

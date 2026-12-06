@@ -1,5 +1,6 @@
 # NEXUS — current status
 
+> **Release/status reconciliation (2026-12-04):** [master baseline](https://github.com/ValentinGanchevA1/general/commit/1138d4286a62f42612d69f2905a5d4577a319b29). This update distinguishes merged code, reported QA evidence and operational acceptance; it does not authorize deployment.
 > **Targeted source audit (2026-12-02):** [b42b39a](https://github.com/ValentinGanchevA1/general/commit/b42b39a1003d42e116c01946e129a12a1d831533). Reviewed browser navigation and map dependencies, Android legal URL wiring and deletion-pipeline status. For staging database evidence and pending runtime checks, see the [bootstrap review](qa/NEXUS_STAGING_FRESH_BOOTSTRAP_GATE.md).
 > **Earlier implementation snapshot:** 2026-11-24  
 > **Earlier snapshot baseline:** `master` at `38687e9815f6c0ba97e809d837e2d02e6cf432d7` (includes docs/play child-safety draft #1076 and prior group-chat work). Merged code is not evidence of deployed backend state or physical-device sign-off.  
@@ -57,7 +58,7 @@ This snapshot intentionally does not restate every historical feature/PR. `packa
 | DOB picker and city autocomplete | #822, #824, #826 | Device date bounds, keyboard and manual fallback |
 | Realtime chat (DM) | #810, #812 | Two-client unread/preview/read-receipt smoke |
 | Direct person pin to sheet | #814 | Selection/dismiss/return-to-map device smoke |
-| Radiant Orbit v6 splash | #827 | Updated physical-device motion/accessibility evidence under #669 |
+| Radiant Orbit v6 splash | #827 | Historical launch calibration matrix #669; current device evidence required |
 
 Event reviews are merged, including the repeat-safe migration recovery in #823.  
 Do not describe #816 as unimplemented because its device QA issue remains open.
@@ -66,10 +67,7 @@ Do not describe #816 as unimplemented because its device QA issue remains open.
 
 ### Next candidate scope
 
-RC3 remains frozen at `040f0ace62438ba0f047171fa60e6ba355ed19ca`.  
-It does not certify login, profile, reviews, splash, or **group chat** changes.  
-Before superseding it, select an exact commit after intended PRs pass review/CI, record the APK/build run and SHA-256, confirm backend/schema compatibility (including group membership tables), then run #580/#669 plus feature-specific checks (include group create → message → leave/kick). Capture #616 screenshots from that approved candidate. No new candidate is declared or frozen by this document.  
-See `docs/EVENT_REVIEWS.md` for review-specific checks.
+RC3 at `040f0ace62438ba0f047171fa60e6ba355ed19ca` is a historical frozen candidate, not the current Play baseline. [Merged #1242](https://github.com/ValentinGanchevA1/general/pull/1242) records Alpha release 2, version 1.0.1 (13), matching AAB evidence and partial Huawei Nova 11 smoke (adult login, map, Photos and Storyline thumbnails). Standalone StoryViewer #1177 and backend parity/reviewer readiness #1077 remain open. This reported evidence is not a full release sign-off. Before selecting a new candidate, record exact commit, artifact/run and SHA-256, confirm backend/schema compatibility, and repeat the applicable historical #580/#669 matrices on the current candidate and complete feature-specific checks. Capture #616 screenshots from the approved candidate. See `docs/EVENT_REVIEWS.md` for review-specific checks.
 
 ---
 
@@ -128,14 +126,23 @@ Do not treat an old PR-scoped preview as authoritative production evidence.
 
 | Gate | State | Why it remains open |
 |---|---|---|
-| **#592 — dedicated NEXUS Terms of Service** | 🔴 open (P1) | [Mobile configuration](../apps/mobile/src/constants/app.ts) uses distinct `/terms/` and `/privacy/` paths. Record approval and verify the hosted content, expected version and SHA-256 through the [production gate](../apps/mobile/scripts/check-production-legal-urls.mjs). See the [publication guide](legal-review/NEXUS_TERMS_PUBLICATION_GUIDE.md). |
-| **#580 — physical Android release audit** | 🟡 external/device | Requires RC installation and focused QA on a real Android device, including Friends/429, privacy, accessibility, visual/interaction checks, and **group chat** smoke. |
-| **#669 — launch calibration** | 🟡 external/device | Requires physical-device recordings + telemetry before changing launch timing constants. |
+| **#592 — dedicated NEXUS Terms of Service** | 🔴 open (P1) | [Mobile configuration](../apps/mobile/src/constants/app.ts) uses distinct `/terms/` and `/privacy/` paths. [Issue #592](https://github.com/ValentinGanchevA1/general/issues/592) records owner approval and hosted Terms v1.0 hash verification; external counsel sign-off was waived by the owner, not performed. [#1188](https://github.com/ValentinGanchevA1/general/pull/1188) is merged; mandatory enforcement remains opt-in via `NEXUS_REQUIRE_UGC_TERMS`. Verify migration 0079, runtime configuration, signed-device acceptance/reacceptance, REST/Socket.IO UGC denial and accessible reporting/blocking/deletion before enabling. See the [publication guide](legal-review/NEXUS_TERMS_PUBLICATION_GUIDE.md). |
+| **Physical Android release audit (historical #580)** | 🟡 external/device | #580 closed as not_planned on 2026-11-25; no current device sign-off. Requires RC installation and focused QA on a real Android device, including Friends/429, privacy, accessibility, visual/interaction checks, and **group chat** smoke. |
+| **Launch calibration (historical #669)** | 🟡 external/device | #669 closed as not_planned on 2026-11-25; no current calibration pass. Requires physical-device recordings + telemetry before changing launch timing constants. |
 | **#616 — Play Store visual set** | 🟡 sequenced | Final screenshots follow physical-device sign-off; live UI evidence must come from an approved audited RC/device capture. |
 | **MapLibre production activation** | 🟡 operational + device | Code/CI gates are merged; live policy proof + real-provider canary/device evidence remain before default activation. |
 | **Public web release** | 🟡 product/ops | Hosting/browser/provider/deployed-E2E decisions remain explicit release gates. |
 
 Closed/internal testing may continue where its own policy allows, but production sign-off must not bypass the legal and physical-device gates above.
+
+---
+
+## 5a. Staging and build/security evidence — 2026-12-04
+
+- **Corepack Gate 8.3.5:** source integrity fix [#1234](https://github.com/ValentinGanchevA1/general/pull/1234) and evidence [#1235](https://github.com/ValentinGanchevA1/general/pull/1235) merged. Independent registry/tarball and frozen-install checks passed; the clean Linux local retest is reported in merged #1242. No lockfile change.
+- **STG-04J-C2 OPEN / STG-05 NO-GO:** [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) and [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) remain open drafts. Disposable test results do not prove managed staging database identity, effective runtime grants, provider isolation or connected device acceptance. Follow the staging bootstrap gate before remote migration or enforcement activation.
+- **Supply chain / coverage:** [#1240](https://github.com/ValentinGanchevA1/general/pull/1240) is closed without merge (verified 2026-12-04); independently reviewed dependency metadata, strict verification/locking and clean build acceptance are outstanding. [#1241](https://github.com/ValentinGanchevA1/general/pull/1241) is closed without merge (verified 2026-12-04); generated LCOV evidence does not establish SonarCloud import or explain the issue-count discrepancy. No analysis-method cutover authorized.
+- **Production: NO-GO.** No new deployment or release approval follows from these records.
 
 ---
 
@@ -163,8 +170,8 @@ Conversation refresh diagnostics (#805) use the same privacy principle: fixed cl
 
 ## 7. Current priorities
 
-1. **Physical-device release QA** — complete #580 and #669 without changing launch constants from subjective feel alone; include group create/send/leave/kick.
-2. **Legal production gate (#592)** — complete legal review, production publication checks and device acceptance QA before enabling mandatory UGC Terms acceptance.
+1. **Physical-device release QA** — repeat applicable historical #580/#669 test matrices on the current candidate and record fresh evidence, without changing launch constants from subjective feel alone; include group create/send/leave/kick.
+2. **Legal production gate (#592)** — owner approval and hosted SHA-256 are recorded; reconcile migration 0079 with staging, verify runtime configuration, and complete signed-device acceptance QA before enabling mandatory UGC Terms acceptance.
 3. **Controlled MapLibre rollout evidence** — complete live remote-policy proof, manual provider canaries and physical-device validation before any production opt-in.
 4. **Play Store visuals** — finish #616 only after the approved device baseline has no open P0/P1 release blocker.
 5. **Web production topology** — confirm the final hostname, edge routing and MapTiler configuration and run deployed HTTPS validation against the final topology.

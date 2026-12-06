@@ -135,7 +135,7 @@ function BuyerOffer({listingId, disabled, myOffer, askingCents, currency, onChan
 	const [reofferOpen, setReofferOpen] = useState(false);
 	const submit = useCallback(async () => {
 		let offerCents: number | undefined;
-		if (amount.trim()) { const parsed = parseFloat(amount); if (Number.isNaN(parsed) || parsed < 0) { appAlert('Invalid price', 'Please enter a valid offer price, or leave it blank to offer at the asking price.'); return; } offerCents = Math.round(parsed * 100); }
+		if (amount.trim()) { const parsed = Number.parseFloat(amount); if (Number.isNaN(parsed) || parsed < 0) { appAlert('Invalid price', 'Please enter a valid offer price, or leave it blank to offer at the asking price.'); return; } offerCents = Math.round(parsed * 100); }
 		setBusy(true);
 		try { await makeOffer(listingId, {...(offerCents != null ? {offerCents} : {}), ...(message.trim() ? {message: message.trim()} : {})}); setAmount(''); setMessage(''); onChanged(); }
 		catch (e) { appAlert('Could not send offer', extractMessage(e, 'Try again.')); } finally { setBusy(false); }
@@ -181,7 +181,7 @@ function SellerControls({listingId, status, offers, currency, onChanged}: {listi
 	const [bumping, setBumping] = useState(false);
 	const respond = useCallback(async (offerId: string, decision: 'accepted' | 'declined') => { try { await respondToOffer(offerId, decision); onChanged(); } catch (e) { appAlert('Could not respond', extractMessage(e, 'Try again.')); } }, [onChanged]);
 	const submitCounter = useCallback(async (offerId: string) => {
-		const parsed = parseFloat(counterAmount); if (Number.isNaN(parsed) || parsed < 0) { appAlert('Invalid price', 'Enter a valid counter amount.'); return; }
+		const parsed = Number.parseFloat(counterAmount); if (Number.isNaN(parsed) || parsed < 0) { appAlert('Invalid price', 'Enter a valid counter amount.'); return; }
 		setCounterBusy(true); try { await counterOffer(offerId, {offerCents: Math.round(parsed * 100), ...(counterMsg.trim() ? {message: counterMsg.trim()} : {})}); setCounterFor(null); setCounterAmount(''); setCounterMsg(''); onChanged(); } catch (e) { appAlert('Could not counter', extractMessage(e, 'Try again.')); } finally { setCounterBusy(false); }
 	}, [counterAmount, counterMsg, onChanged]);
 	const setStatus = useCallback(async (next: 'sold' | 'withdrawn') => { try { await updateListingStatus(listingId, next); onChanged(); } catch (e) { appAlert('Could not update', extractMessage(e, 'Try again.')); } }, [listingId, onChanged]);

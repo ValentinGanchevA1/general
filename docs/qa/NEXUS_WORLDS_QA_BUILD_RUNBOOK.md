@@ -3,7 +3,11 @@
 ## Purpose
 Provide an isolated, short-retention APK artifact for physical testing of the Worlds onboarding experience. The QA gate is compile-time environment-only and must not be set in production release workflows.
 
-## Current environment gate (read-only verification, 2026-11-22)
+## Current gate — 2026-12-04
+
+**STG-05 NO-GO.** Dedicated staging resources now exist; [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) reports 71 staging ledger records, not an empty schema. Live runtime DB/Redis identity and effective grants remain unverified. Master has 72 migration SQL files; the 70-file result below is historical. [#1198](https://github.com/ValentinGanchevA1/general/pull/1198) reports missing dedicated MapTiler QA secret at Android preflight; [workflow source](../../.github/workflows/android-worlds-qa.yml) maps it from `NEXA_MAPTILER_API_KEY_QA`. Keep QA provider credentials isolated and do not dispatch connected QA without verified target/credentials and explicit approval. See [bootstrap gate](NEXUS_STAGING_FRESH_BOOTSTRAP_GATE.md).
+
+## Historical environment gate (read-only verification, 2026-11-22)
 - Supabase production project `G88`: ref `hmtwlkplyjbskljntdkl`, PostgreSQL 17.6; `public.schema_migrations` has 85 rows / 85 distinct filenames and the public schema has 66 base tables.
 - Supabase project `NEXUS-STAGING`: ref `dvpgvchvackudnjyosag`, PostgreSQL 17.12, ACTIVE_HEALTHY; public schema currently has 0 base tables and no `public.schema_migrations`.
 - Render workspace `g88`: `g88-api` is on `master`, auto-deploy is off, URL is the production `g88-api.onrender.com`; no staging API service or Render Postgres instance was listed.
@@ -15,8 +19,8 @@ Provide an isolated, short-retention APK artifact for physical testing of the Wo
 - The QA preflight includes `apps/backend/scripts/qa-empty-db-bootstrap.cjs`.
 - It refuses remote database targets and only connects to the named localhost disposable CI database `nexa_qa_bootstrap`.
 - It invokes the repository's actual `migrate.js` runner against an ephemeral PostgreSQL 17 + PostGIS container, then verifies the migration tracker matches every current `apps/backend/migrations/*.sql` filename and checks core schema objects/extensions.
-- This validates a clean bootstrap from the current repository baseline only. It does not copy Production data, restore the 85-name Production tracker, prove Production schema parity, or authorize changing Supabase staging.
-- Production G88 currently has 85 applied migration names while this checkout has 70 SQL files. The 15-name historical provenance audit remains separate; do not stamp or replay those names just to create a fresh staging database.
+- This validates a clean bootstrap from the historical 70-file repository baseline only. It does not copy Production data, restore the 85-name Production tracker, prove Production schema parity, or authorize changing Supabase staging.
+- At the historical review, Production G88 had 85 applied migration names while that checkout had 70 SQL files. The 15-name historical provenance audit remains separate; do not stamp or replay those names just to create a fresh staging database.
 - The next safe staging design is a clean, isolated baseline using a dedicated migration/owner credential and a separate restricted runtime credential, followed by API auth/registration and map/discovery smoke tests. No real-user data is needed for first-run Worlds QA.
 
 ## Guardrails
@@ -36,7 +40,7 @@ Provide an isolated, short-retention APK artifact for physical testing of the Wo
 - A read-only verification transaction confirmed an exact filename match (70 applied / 70 source files), required core objects (`users`, `events`, `listings`, `conversations`, `messages`, `device_tokens`, `v_discoverable_entity`) and extensions (PostGIS, citext, pgcrypto).
 - The bootstrap script refuses any database URL except the named localhost disposable target `nexa_qa_bootstrap`; dedicated tests reject Supabase/Render hosts, wrong DB/user/port and non-PostgreSQL protocols.
 - The same run passed Mobile Jest (**138 suites / 733 tests**), lint, typecheck, MapLibre/legal gates and offline DB/provenance checks (**26 subtests, 0 failures**).
-- This is evidence that the **current 70-file source-controlled baseline can build a fresh PostgreSQL 17 schema**. It does not prove Production equivalence, apply the 15 historical Production tracker names, populate the actual `NEXUS-STAGING` project, verify the Render runtime credentials, or certify API-level auth/discovery. No Production or Supabase staging state was mutated by the CI job.
+- This is evidence that the **historical 70-file source-controlled baseline could build a fresh PostgreSQL 17 schema**. It does not prove Production equivalence, apply the 15 historical Production tracker names, populate the actual `NEXUS-STAGING` project, verify the Render runtime credentials, or certify API-level auth/discovery. No Production or Supabase staging state was mutated by the CI job.
 
 ## Required GitHub Actions configuration
 Configure these on the repository before running the workflow:
@@ -57,7 +61,7 @@ Optional:
 
 ## Run — only after all infrastructure gates pass
 1. Confirm a reachable staging API service whose runtime `DATABASE_URL` targets the isolated project ref `dvpgvchvackudnjyosag`, and whose Redis/integrations are isolated. A separate staging Redis must be provisioned; never point QA at `g88-redis`.
-2. Confirm the staging database has the approved schema/migration baseline. The currently observed project is empty; do not run the app against it yet.
+2. Confirm the staging database has the approved schema/migration baseline. The historical empty-project observation is superseded; re-attest the current ledger and runtime before running connected QA.
 3. Confirm non-production Firebase, Maps and MapTiler credentials are configured as the QA secrets above.
 4. Add repository Actions variable `NEXUS_WORLDS_QA_API_HOST` with the verified staging API hostname.
 5. Push a change to one of the workflow's watched paths on the dedicated QA branch; the push trigger then runs the QA APK build. After the workflow is on the default branch, it can also be launched manually and a host supplied as input.

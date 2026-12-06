@@ -350,6 +350,8 @@ export interface ClientToServerEvents {
 // Optional: socket data attached after auth handshake
 export interface SocketData {
   userId: string;
+  /** Server-owned credential snapshot, assigned only after verified admission. */
+  sessionEpoch?: { subject: string; version: number; expiresAt: number };
   /** Set when the gateway joins the socket to user/cell-scoped rooms. */
   rooms: Set<string>;
   /** True after first successful presence:update this connection (friend online fan-out). */

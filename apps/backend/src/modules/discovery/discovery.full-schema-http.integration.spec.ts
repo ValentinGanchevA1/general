@@ -24,6 +24,7 @@ import { AuthController } from '../auth/auth.controller';
 import { AdultEligibilityService } from '../auth/adult-eligibility.service';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { PasswordResetService } from '../auth/password-reset.service';
+import { UgcTermsAcceptanceService } from '../auth/ugc-terms-acceptance.service';
 import { FriendsService } from '../friends/friends.service';
 import { FriendsNotifyService } from '../friends/friends-notify.service';
 import { BlocksService } from '../blocks/blocks.service';
@@ -65,6 +66,11 @@ const pointIds = (response: DiscoveryResponse): string[] =>
 function percentile(values: number[], fraction: number): number {
   const ordered = [...values].sort((a, b) => a - b);
   return Number((ordered[Math.max(0, Math.ceil(ordered.length * fraction) - 1)] ?? 0).toFixed(2));
+}
+
+// Keep deterministic fixture IDs compatible with the JWT strategy's UUID validation.
+function fixtureUserId(indexSql: string): string {
+  return `overlay(overlay(md5('nexa-full-user-' || ${indexSql}::text) placing '4' from 13 for 1) placing '8' from 17 for 1)::uuid`;
 }
 
 suite('NEXA full migrated PostGIS + JWT login + real Friends + Redis/HTTP', () => {
@@ -154,7 +160,7 @@ suite('NEXA full migrated PostGIS + JWT login + real Friends + Redis/HTTP', () =
         location_h3_r6, location_h3_r7, location_h3_r8,
         location_h3_r9, location_h3_r10
       )
-      SELECT md5('nexa-full-user-' || n::text)::uuid,
+      SELECT ${fixtureUserId('n')},
              'nexa-bench-' || n::text || '@invalid.example', $1,
              'Synthetic', 'phone', 'public',
              ST_SetSRID(ST_MakePoint(p.lng, p.lat), 4326)::geography,
@@ -218,6 +224,7 @@ suite('NEXA full migrated PostGIS + JWT login + real Friends + Redis/HTTP', () =
           inject: [getDataSourceToken(), PresenceService],
         },
         { provide: PasswordResetService, useValue: {} },
+        { provide: UgcTermsAcceptanceService, useValue: {} },
         { provide: PlaceMapDiscoveryService, useValue: {} },
       ],
     }).compile();
@@ -291,7 +298,7 @@ suite('NEXA full migrated PostGIS + JWT login + real Friends + Redis/HTTP', () =
             location_h3_r6,location_h3_r7,location_h3_r8,
             location_h3_r9,location_h3_r10
           )
-          SELECT md5('nexa-full-user-' || n::text)::uuid,
+          SELECT ${fixtureUserId('n')},
                  'nexa-bench-' || n::text || '@invalid.example',$1,
                  'Synthetic','phone','public',
                  ST_SetSRID(ST_MakePoint(p.lng,p.lat),4326)::geography,
@@ -309,7 +316,7 @@ suite('NEXA full migrated PostGIS + JWT login + real Friends + Redis/HTTP', () =
             location_h3_r7,location_h3_r8,location_h3_r9,location_h3_r10
           )
           SELECT md5('nexa-full-event-' || n::text)::uuid,
-                 md5('nexa-full-user-' || (1 + ((n - 1) % $3::integer))::text)::uuid,
+                 ${fixtureUserId('(1 + ((n - 1) % $3::integer))')},
                  'Synthetic event ' || n,
                  NOW() + interval '7 days',
                  CASE WHEN n%37=0 THEN 'private' ELSE 'public' END,
@@ -329,7 +336,7 @@ suite('NEXA full migrated PostGIS + JWT login + real Friends + Redis/HTTP', () =
             location_h3_r7,location_h3_r8,location_h3_r9,location_h3_r10
           )
           SELECT md5('nexa-full-listing-' || n::text)::uuid,
-                 md5('nexa-full-user-' || (1 + ((n - 1) % $3::integer))::text)::uuid,
+                 ${fixtureUserId('(1 + ((n - 1) % $3::integer))')},
                  'Synthetic listing ' || n,1000+n,'EUR','general',
                  'active','sell','for_sale',NOW()+interval '14 days',
                  CASE WHEN n%41=0 THEN 'private' ELSE 'public' END,

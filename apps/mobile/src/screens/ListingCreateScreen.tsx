@@ -148,8 +148,8 @@ export function ListingCreateScreen(): React.JSX.Element {
 
   const venue = pin ?? coords ?? FALLBACK;
   const priceCents = useMemo(() => {
-    const n = parseFloat(price);
-    return Number.isNaN(n) ? NaN : Math.round(n * 100);
+    const n = Number.parseFloat(price);
+    return Number.isNaN(n) ? Number.NaN : Math.round(n * 100);
   }, [price]);
   const canSubmit = title.trim().length > 0
     && !Number.isNaN(priceCents)

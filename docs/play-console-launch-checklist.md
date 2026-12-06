@@ -1,11 +1,11 @@
 # NEXUS — Play Console closed-testing and production checklist
 
-> **Scope:** owner-side Google Play Console steps for shipping **NEXUS** while preserving the existing Android package `com.g88` for compatibility.
-> Core build/release automation is in place, but physical-device QA and the dedicated Terms requirement in #592 remain release gates.
-> Background + rationale: `DEPLOY.md` → "Mobile release". Paste-ready store copy:
-> `docs/play-store-listing.md` and `docs/play-release-notes.md`.
+> **Current readiness snapshot (2026-12-04):** [NEXUS Google Play release gate](qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md). Production is **NO-GO**. Exact owner-approved Terms v1.0 hosted bytes are verified. PR #1188 is merged. Staging migration 0079 and runtime parity remain open.
+>
+> **Scope:** owner-side Google Play Console steps for shipping **NEXUS** while preserving Android package `com.g88`.
+> Background: `DEPLOY.md` → "Mobile release". Store copy: `docs/play-store-listing.md` and `docs/play-release-notes.md`.
 
-Work top to bottom. Do not treat a successful CI build as device or production sign-off.
+**Evidence checkpoint (4 Dec 2026):** [Closed testing – Alpha release 2](https://play.google.com/console/u/0/developers/7979767954237794759/app/4973636174477114914/tracks/4700188876323504579/releases/2/details) serves version code 13 (1.0.1). Play's maximum uploaded code was 13. The original Play AAB matched [Actions build #13](https://github.com/ValentinGanchevA1/general/actions/runs/45887520833) by SHA-256. The Play-signed universal APK passed sign-in, map, Photos and Storyline thumbnail smoke checks when sideloaded on Huawei Nova 11. Standalone StoryViewer, Play Store delivery, and final release sign-off remain open.
 
 ---
 
@@ -16,8 +16,8 @@ Work top to bottom. Do not treat a successful CI build as device or production s
 - [ ] `docs/play-store-listing.md` (NEXUS name, short/full description, Data Safety notes).
 - [ ] `docs/play-release-notes.md` (tester-facing release notes).
 - [ ] Privacy policy URL: `https://g88-legal.onrender.com/privacy` — verify it loads and visibly says **NEXUS**.
-- [ ] Issue #592 — dedicated NEXUS Terms of Service. Closed testing may continue while reviewed, but production is **NO-GO** until a real `/terms` document is live and the app no longer routes Terms to Privacy.
-- [ ] Issue #580 — physical-device NEXUS release audit.
+- [ ] Issue #592 — follow the no-automatic-publication procedure in `docs/legal-review/NEXUS_TERMS_PUBLICATION_GUIDE.md` for future revisions. Owner-approved Terms v1.0 is already published; external counsel sign-off was waived, not performed. Verify current runtime hash/version, migration 0079 and signed-device enforcement. Public HTTP reachability is separate from content and runtime acceptance.
+- [ ] Physical-device NEXUS release audit on current candidate (historical #580 closed as not_planned, not passed).
 - [ ] Tester email addresses (Google Group or explicit list).
 
 ---
@@ -101,19 +101,19 @@ A grey/blank map on Play-installed builds is a release blocker until this restri
   - Complete the Play Console precise-location justification when offered. Google's November 2026 declaration precedes **27 January 2027** enforcement; do not wait for the mandatory deadline.
   - Re-check the final merged/signed AAB manifest and runtime permissions; source manifest alone is insufficient.
 - [ ] **Data Safety precision:** NEXUS's public ~120m H3 cell is still below Google's **3 km²** threshold for *precise* location. Mark precise-location collection based on off-device processing and optional live DM persistence, not solely on how coarsened pins look.
-- [ ] **UGC Terms acceptance:** #592 requires versioned Terms acceptance before posting/uploading; showing a Terms hyperlink without an actual acceptance state is insufficient.
+- [ ] **UGC Terms acceptance:** #1188 merged version/hash-bound explicit acceptance and server-side write checks. Deployed runtime configuration and signed-device enforcement are not certified. The limited-use option must preserve report, block and account deletion while the API rejects content creation/upload/message sending. Keep enforcement disabled until the approved Terms hash, Privacy/Data Safety update, migration and staging/device QA are complete.
 
 ### 6A. 18+ enforcement and Child Safety Standards
 
 - [ ] Verify the exact signed release AAB and deployed API enforce adult eligibility for email registration, Google OAuth, existing/legacy accounts, refresh/session restore, protected REST routes and Socket.IO. Keep production `NEXUS_REQUIRE_ADULT_AGE` OFF until separately isolated staging and physical-device cases pass.
 - [ ] Test an under-18 synthetic account, DOB-null legacy account, OAuth DOB-null account, account switch, network/database failure, deep link, push, and active Socket.IO session. No protected Social access is allowed until the server confirms eligibility.
 - [ ] Keep Dating disabled end-to-end for RC1: mobile UI, profile preference writes, REST likes/pass, Dating discovery and Dating realtime events. Track #1173; do not turn on either Dating approval setting for RC1.
-- [ ] For a Social-category app, prepare publicly accessible CSAE/CSAM standards regardless of the selected target age. The final standards must be legally reviewed and published; the present Child Safety document and PR #1140 are review candidates only.
-- [ ] Verify the complete in-app report/feedback and block mechanisms on the exact signed AAB and deployed API; run synthetic report → admin queue → authorized moderation action → audit trail tests. Do not claim CSAM operational handling solely from source files.
+- [ ] For a Social-category app, prepare publicly accessible CSAE/CSAM standards regardless of target age. The current repository page is source text only; confirm the exact version is legally reviewed, published at an anonymous HTTPS URL, and names NEXUS before entering it in Play Console.
+- [ ] Verify the complete in-app report/feedback and block mechanisms on the exact signed AAB and deployed API; run synthetic report → admin queue → authorized moderation action → audit trail tests. The Terms gate must leave these safety/account routes usable without consent. Do not claim CSAM operational handling solely from source files.
 - [ ] Confirm the named Child Safety point of contact, exact Play developer-account mailbox, monitored access and successful test delivery. Do not publish an address until the owner confirms it and delivery is verified.
 - [ ] Record operational coverage, backup responder, lawful escalation route and evidence-retention/deletion process with counsel. Do not promise a 24/7 or fixed response SLA without staffed capacity.
-- [ ] Product owner reviews the release candidate first; a qualified legal reviewer then approves the exact final Terms, Privacy and Child Safety text/version/effective date before public publication and Play submission.
-- [ ] **Publication warning:** Render `g88-legal` auto-deploys `master` and publishes `docs/legal`. Merging a final Terms/Child Safety page publishes it automatically. Keep legal candidate pages in review until the approval record is complete.
+- [ ] Record the product owner's exact policy approvals and any qualified legal review or explicit waiver separately for Terms, Privacy and Child Safety. The recorded Terms v1.0 waiver does not establish approval of other policies or future revisions.
+- [ ] **Publication warning:** Render `g88-legal` serves `docs/legal`; auto-deploy was reported OFF in #1235. Recheck the live setting before any publication. Do not treat merging a legal candidate as publication authorization; use a separate reviewed publication operation.
 - [ ] Verify anonymous HTTPS 200 + final page content, version/date, NEXUS branding, policy links and mobile layout after approved publication.
 
 Policy references:
@@ -127,7 +127,7 @@ Policy references:
 
 Closed testing may proceed while Terms are under review, but production must remain **NO-GO** until all items below pass:
 
-- [ ] #592 is resolved with legal-reviewed Terms content for the actual NEXUS feature set.
+- [ ] #592 is resolved with the approved Terms content and actual runtime enforcement for the NEXUS feature set; external counsel review of v1.0 was waived, not performed.
 - [ ] Dedicated public Terms URL is live (preferred compatibility path: `https://g88-legal.onrender.com/terms`).
 - [ ] Terms page title/header/footer visibly use **NEXUS**.
 - [ ] `TERMS_OF_SERVICE_URL` resolves to `/terms`, not `/privacy`.
@@ -142,7 +142,7 @@ Do not ship production with a control labeled **Terms of Service** that opens Pr
 - [ ] Copy the closed-testing opt-in URL from the configured track.
 - [ ] Install from Play on a real Android device.
 - [ ] Confirm Maps renders with the Play app-signing certificate.
-- [ ] Run the exact release candidate through issue #580.
+- [ ] Run the exact release candidate through applicable historical #580 tests and record new device evidence.
 - [ ] Smoke-test sign-in, map discovery, entity sheets, Connections, Marketplace and account settings.
 - [ ] Record device/Android version and the exact release versionCode used for sign-off.
 
@@ -176,7 +176,7 @@ If Play/API publishing is enabled later:
 
 Production is **GO** only when all of the following are true:
 
-- [ ] exact release candidate passes #580 on a physical Android device;
+- [ ] exact release candidate passes applicable historical #580 tests on a physical Android device with fresh evidence;
 - [ ] #592 dedicated Terms requirement is resolved, with affirmative current-version acceptance enforced before UGC creation/upload;
 - [ ] 18+ enforcement passes isolated staging and physical-device tests; Play Console minor restriction is configured where required;
 - [ ] Child Safety Standards are legally approved, publicly published and operationally tested (including reporting/contact);
