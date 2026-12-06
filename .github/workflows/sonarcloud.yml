@@ -170,7 +170,10 @@ jobs:
               cd "$roundtrip"
               node "$GITHUB_WORKSPACE/node_modules/typescript/bin/tsc" --showConfig -p "$config"
             ) > "$RUNNER_TEMP/context-after.json"
-            cmp "$RUNNER_TEMP/context-before.json" "$RUNNER_TEMP/context-after.json"
+            printf 'Compare TypeScript configuration: %q\n' "$config"
+            BEFORE_ROOT="$GITHUB_WORKSPACE" AFTER_ROOT="$roundtrip" \
+              /usr/bin/python3 -I -B scripts/ci/sonar_type_context.py compare \
+              3< "$RUNNER_TEMP/context-before.json" 4< "$RUNNER_TEMP/context-after.json"
             count=$((count + 1))
           done < "$RUNNER_TEMP/nexus-sonar-context-configs"
           test "$count" -ge 6
@@ -189,6 +192,24 @@ jobs:
           path: ${{ runner.temp }}/nexus-sonar-context.tar.gz
           if-no-files-found: error
           retention-days: 3
+
+      - name: Download same-run data-only context for handoff test
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: nexus-sonar-context-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/nexus-sonar-context-roundtrip
+          digest-mismatch: error
+      - name: Verify context artifact round-trip
+        shell: bash
+        env:
+          EXPECTED_CONTEXT_SHA256: ${{ steps.context-digest.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_CONTEXT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          context="$RUNNER_TEMP/nexus-sonar-context-roundtrip/nexus-sonar-context.tar.gz"
+          test -f "$context" && test ! -L "$context" && test -s "$context"
+          printf '%s  %s\n' "$EXPECTED_CONTEXT_SHA256" "$context" | /usr/bin/sha256sum --check --strict
+          cmp "$RUNNER_TEMP/nexus-sonar-context.tar.gz" "$context"
 
   sonarqube-scanner:
     name: SonarCloud OIDC Scanner (disabled)

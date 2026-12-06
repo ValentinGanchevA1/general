@@ -75,7 +75,7 @@ test('coverage handoff is same-run exact-head with digest verification', () => {
   const { preflight, scanner } = splitWorkflow(workflow);
   assert.equal(preflight.split(reportName).length - 1, 2);
   assert.equal(scanner.split(reportName).length - 1, 1);
-  assert.equal((workflow.match(/digest-mismatch: error/g) || []).length, 3);
+  assert.equal((workflow.match(/digest-mismatch: error/g) || []).length, 4);
   assert.doesNotMatch(workflow, /^\s+(run-id|github-token|artifact-ids|pattern):/m);
   assert.ok(preflight.includes('cmp apps/backend/coverage/lcov.sonar.info'));
   assert.ok(preflight.includes('cmp apps/mobile/coverage/lcov.sonar.info'));
@@ -129,7 +129,7 @@ test('preparation is credential-free and scanner cannot install or compile depen
 test('scanner requires same-head data context, digest and strict archive restore', () => {
   const { preflight, scanner } = splitWorkflow(workflow);
   const contextName = 'nexus-sonar-context-' + '$' + '{{ github.event.pull_request.head.sha }}';
-  assert.equal(preflight.split(contextName).length - 1, 1);
+  assert.equal(preflight.split(contextName).length - 1, 2);
   assert.equal(scanner.split(contextName).length - 1, 1);
   assert.ok(scanner.includes('EXPECTED_CONTEXT_SHA256: ' + '$' + '{{ needs.analysis-preparation.outputs.context-sha256 }}'));
   assert.ok(scanner.includes('/usr/bin/sha256sum --check --strict'));
@@ -156,4 +156,14 @@ test('scanner fails closed on returned organization and project before scan', ()
   assert.ok(scanner.indexOf('Verify returned Sonar project binding') < scanner.indexOf('SonarSource/sonarqube-scan-action@'));
   assert.ok(scanner.includes('-Dsonar.organization=valentingancheva1'));
   assert.ok(scanner.includes('-Dsonar.projectKey=ValentinGanchevA1_general'));
+});
+
+
+test('preparation verifies relocated configs and downloads its own context artifact', () => {
+  const { preflight } = splitWorkflow(workflow);
+  assert.ok(preflight.includes('BEFORE_ROOT="$GITHUB_WORKSPACE" AFTER_ROOT="$roundtrip"'));
+  assert.ok(preflight.includes('sonar_type_context.py compare'));
+  assert.ok(preflight.includes('3< "$RUNNER_TEMP/context-before.json" 4< "$RUNNER_TEMP/context-after.json"'));
+  assert.ok(preflight.includes('Download same-run data-only context for handoff test'));
+  assert.ok(preflight.includes('cmp "$RUNNER_TEMP/nexus-sonar-context.tar.gz" "$context"'));
 });

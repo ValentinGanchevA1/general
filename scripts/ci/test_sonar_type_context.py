@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sonar_type_context import pack, record, restore, safe_name, safe_target
+from sonar_type_context import compare_configs, pack, record, restore, safe_name, safe_target
 
 
 def fixture(root):
@@ -98,6 +98,36 @@ class ContextTests(unittest.TestCase):
             source = archive_bytes([])
             with self.assertRaises(ValueError):
                 restore(root, source)
+
+
+    def test_compare_normalizes_only_checkout_local_absolute_excludes(self):
+        before = {"compilerOptions": {"outDir": "./dist"}, "files": ["./a.ts"],
+                  "exclude": ["/first/apps/backend/dist", "src/**/*.spec.ts"]}
+        after = {"compilerOptions": {"outDir": "./dist"}, "files": ["./a.ts"],
+                 "exclude": ["/second/apps/backend/dist", "src/**/*.spec.ts"]}
+        compare_configs(before, after, "/first", "/second")
+
+    def test_compare_rejects_real_differences_in_files_options_and_excludes(self):
+        before = {"compilerOptions": {"strict": True}, "files": ["./a.ts", "./b.ts"],
+                  "exclude": ["/first/dist"]}
+        baseline = {"compilerOptions": {"strict": True}, "files": ["./a.ts", "./b.ts"],
+                    "exclude": ["/second/dist"]}
+        changes = (
+            {"files": ["./b.ts", "./a.ts"]}, {"files": ["./a.ts"]},
+            {"compilerOptions": {"strict": False}}, {"compilerOptions": {"strict": 1}},
+            {"exclude": ["/second/other"]}, {"exclude": ["./dist"]},
+            {"exclude": ["/second-other/dist"]}, {"exclude": []},
+        )
+        for change in changes:
+            after = {**baseline, **change}
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                compare_configs(before, after, "/first", "/second")
+
+    def test_compare_rejects_missing_field_and_invalid_exclude(self):
+        before = {"exclude": ["/first/dist"]}
+        for after in ({}, {"exclude": "/second/dist"}, {"exclude": [1]}):
+            with self.subTest(after=after), self.assertRaises(ValueError):
+                compare_configs(before, after, "/first", "/second")
 
 
 if __name__ == "__main__":

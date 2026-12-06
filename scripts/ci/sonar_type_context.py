@@ -1,8 +1,10 @@
 """Data-only TypeScript context handoff; no dependency code is executed."""
+import json
 import os
 import posixpath
 import sys
 import tarfile
+from collections import Counter
 from pathlib import Path, PurePosixPath
 
 WORKSPACES = ("apps/admin", "apps/backend", "apps/mobile", "packages/shared", "web")
@@ -156,6 +158,7 @@ def restore(root, source):
         if checked_path(root, name).exists():
             raise ValueError("context restore requires a clean checkout")
     seen = set()
+    kinds = Counter()
     links = []
     total = 0
     with tarfile.open(fileobj=source, mode="r|gz") as archive:
@@ -165,6 +168,12 @@ def restore(root, source):
             if name in seen or len(seen) >= MAX_MEMBERS or total > MAX_BYTES:
                 raise ValueError("duplicate or oversized context")
             seen.add(name)
+            if member.isdir():
+                kinds["directories"] += 1
+            elif member.issym():
+                kinds["symlinks"] += 1
+            else:
+                kinds["json" if name.endswith(".json") else "declarations"] += 1
             destination = checked_path(root, name)
             if member.issym():
                 links.append((name, member.linkname))
@@ -174,11 +183,51 @@ def restore(root, source):
         raise ValueError("required context roots missing")
     restore_links(root, links)
     print(f"Restored data-only context: {len(seen)} members, {total} bytes")
+    print(json.dumps({"context_inventory": dict(kinds), "bytes": total}, sort_keys=True))
+
+
+def normalize_config(config, root):
+    """Normalize only checkout-local absolute exclude paths, retaining array order."""
+    if not isinstance(config, dict) or not root.startswith("/") or root == "/":
+        raise ValueError("invalid TypeScript config comparison input")
+    prefix = root.rstrip("/") + "/"
+    result = dict(config)
+    if "exclude" in result:
+        excludes = result["exclude"]
+        if not isinstance(excludes, list) or not all(isinstance(item, str) for item in excludes):
+            raise ValueError("invalid TypeScript exclude list")
+        result["exclude"] = [
+            {"checkoutRelative": item[len(prefix):]} if item.startswith(prefix) else item
+            for item in excludes
+        ]
+    return result
+
+
+def compare_configs(before, after, before_root, after_root):
+    left = normalize_config(before, before_root)
+    right = normalize_config(after, after_root)
+    differing = [
+        key for key in sorted(left.keys() | right.keys())
+        if key not in left or key not in right
+        or json.dumps(left[key], sort_keys=True) != json.dumps(right[key], sort_keys=True)
+    ]
+    if differing:
+        raise ValueError("TypeScript configuration mismatch in fields: " + json.dumps(differing))
+
+
+def compare_from_descriptors():
+    with open(3, "r", encoding="utf-8", closefd=False) as before:
+        with open(4, "r", encoding="utf-8", closefd=False) as after:
+            compare_configs(json.load(before), json.load(after),
+                            os.environ["BEFORE_ROOT"], os.environ["AFTER_ROOT"])
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in {"pack", "restore"}:
-        raise SystemExit("usage: sonar_type_context.py pack|restore")
+    if len(sys.argv) != 2 or sys.argv[1] not in {"pack", "restore", "compare"}:
+        raise SystemExit("usage: sonar_type_context.py pack|restore|compare")
+    if sys.argv[1] == "compare":
+        compare_from_descriptors()
+        return
     root = Path.cwd()
     if sys.argv[1] == "pack":
         pack(root, sys.stdout.buffer)
