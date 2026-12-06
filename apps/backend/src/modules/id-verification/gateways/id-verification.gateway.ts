@@ -7,12 +7,12 @@ import { DataSource } from 'typeorm';
 import type { VerificationUpdatedEvent } from '@g88/shared';
 import { corsOrigins } from '../../../common/cors-origins';
 import { assertCurrentAccessTokenEpoch } from '../../auth/access-token-epoch';
-import { parseSocketSessionEpoch, type SocketSessionEpoch } from '../../../realtime/socket-session-epoch';
+import { boundSocketSessionEpoch, currentSocketSessionIndexes, parseSocketSessionEpoch, type SocketSessionEpoch } from '../../../realtime/socket-session-epoch';
 import { SessionRevocationNotifier } from '../../auth/session-revocation-notifier';
 import { isAdminUserId } from '../admin.guard';
 import { shouldUseSocketIoRedisAdapter } from '../../../realtime/socket-io-redis.config';
 
-type AdminData = SocketSessionEpoch;
+type AdminData = { userId: string; sessionEpoch: SocketSessionEpoch };
 interface AdminEvents {
   'verification:updated': (update: VerificationUpdatedEvent) => void;
 }
@@ -99,31 +99,36 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
     const epoch = parseSocketSessionEpoch(payload);
     if (!isAdminUserId(epoch.subject)) throw new Error('Unauthorized');
     await assertCurrentAccessTokenEpoch(this.db, epoch);
-    const data: AdminData = epoch;
+    const data: AdminData = { userId: epoch.subject, sessionEpoch: epoch };
     if (this.stopped || !this.isEligible(data)) throw new Error('Unauthorized');
     client.data = data;
   }
 
   private isEligible(data: AdminData): boolean {
-    return isAdminUserId(data.subject)
-      && Number.isInteger(data.version) && data.version >= 0
-      && Number.isSafeInteger(data.expiresAt) && data.expiresAt > Date.now() / 1000;
+    return boundSocketSessionEpoch(data, isAdminUserId) !== undefined;
+  }
+
+  private sameEpoch(data: AdminData, previous: SocketSessionEpoch | undefined): boolean {
+    const current = boundSocketSessionEpoch(data, isAdminUserId);
+    return !!previous && !!current && current.subject === previous.subject
+      && current.version === previous.version && current.expiresAt === previous.expiresAt;
   }
 
   async handleConnection(client: AdminSocket): Promise<void> {
-    const data = client.data;
-    if (this.stopped || !this.isEligible(data)) {
+    const epoch = boundSocketSessionEpoch(client.data, isAdminUserId);
+    if (this.stopped || !epoch) {
       client.disconnect(true);
       return;
     }
     try {
-      await assertCurrentAccessTokenEpoch(this.db, data);
-      if (this.stopped || !client.connected || client.data !== data || !this.isEligible(data)) {
+      await assertCurrentAccessTokenEpoch(this.db, epoch);
+      if (this.stopped || !client.connected || !this.sameEpoch(client.data, epoch)) {
         client.disconnect(true);
         return;
       }
       await client.join('admins');
-      if (this.stopped || !client.connected || client.data !== data || !this.isEligible(data)) {
+      await assertCurrentAccessTokenEpoch(this.db, epoch);
+      if (this.stopped || !client.connected || !this.sameEpoch(client.data, epoch)) {
         client.disconnect(true);
       }
     } catch {
@@ -154,15 +159,11 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
         return false;
       });
       if (!eligible.length) return;
-      const ids = [...new Set(eligible.map(socket => socket.data.subject))];
-      const rows = await this.db.query<Array<{ id: string; auth_version: number }>>(
-        'SELECT id, auth_version FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
-        [ids],
-      );
+      const epochs = eligible.map(socket => boundSocketSessionEpoch(socket.data, isAdminUserId));
+      const allowed = await currentSocketSessionIndexes(this.db, epochs);
       if (timedOut || this.stopped || this.watchdog !== watchdog) return;
-      const versions = new Map(rows.map(row => [row.id, row.auth_version]));
-      for (const socket of eligible) {
-        if (!this.isEligible(socket.data) || versions.get(socket.data.subject) !== socket.data.version) {
+      for (const [index, socket] of eligible.entries()) {
+        if (!allowed.has(index) || !this.sameEpoch(socket.data, epochs[index])) {
           socket.disconnect(true);
         }
       }
@@ -204,16 +205,12 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
         return false;
       });
       if (!eligible.length) return;
-      const ids = [...new Set(eligible.map(socket => socket.data.subject))];
-      const rows = await this.db.query<Array<{ id: string; auth_version: number }>>(
-        'SELECT id, auth_version FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
-        [ids],
-      );
+      const epochs = eligible.map(socket => boundSocketSessionEpoch(socket.data, isAdminUserId));
+      const allowed = await currentSocketSessionIndexes(this.db, epochs);
       if (timedOut || this.stopped) return;
-      const versions = new Map(rows.map(row => [row.id, row.auth_version]));
-      for (const socket of eligible) {
+      for (const [index, socket] of eligible.entries()) {
         if (!socket.connected || !socket.rooms.has('admins')) continue;
-        if (!this.isEligible(socket.data) || versions.get(socket.data.subject) !== socket.data.version) {
+        if (!allowed.has(index) || !this.sameEpoch(socket.data, epochs[index])) {
           socket.disconnect(true);
           continue;
         }

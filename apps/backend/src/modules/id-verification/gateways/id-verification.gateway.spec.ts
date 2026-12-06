@@ -75,6 +75,24 @@ describe('IdVerificationGateway admin session security', () => {
     expect(raw.disconnect).toHaveBeenCalledWith(true);
   });
 
+  it('rejects a credential revoked during room admission', async () => {
+    const { raw, socket } = client();
+    await gateway.authorizeHandshake(socket);
+    raw.join.mockImplementationOnce(async () => { query.mockResolvedValueOnce([]); });
+    await gateway.handleConnection(socket);
+    expect(raw.join).toHaveBeenCalledWith('admins');
+    expect(raw.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('rejects mismatched canonical metadata and legacy unbound metadata', async () => {
+    const { raw, socket } = client();
+    await gateway.authorizeHandshake(socket);
+    socket.data.userId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    await gateway.handleConnection(socket);
+    expect(raw.join).not.toHaveBeenCalled();
+    expect(raw.disconnect).toHaveBeenCalledWith(true);
+  });
+
   it('rejects admin allowlist removal during admission verification', async () => {
     const {raw, socket} = client();
     await gateway.authorizeHandshake(socket);
@@ -96,6 +114,8 @@ describe('IdVerificationGateway admin session security', () => {
       return [{id: subject, auth_version: 2}];
     });
     gateway.emitVerificationUpdate({id: 'verification-1', userId: subject, status: 'pending'});
+    await Promise.resolve();
+    await Promise.resolve();
     await Promise.resolve();
     expect(raw.emit).not.toHaveBeenCalled();
     expect(raw.disconnect).toHaveBeenCalledWith(true);
@@ -158,6 +178,8 @@ describe('IdVerificationGateway admin session security', () => {
     query.mockReturnValue(new Promise(res => { resolve = res; }));
     const sweep = gateway.sweepSessions();
     await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
     jest.advanceTimersByTime(2000);
     expect(disconnectSockets).toHaveBeenCalledWith(true);
     resolve([]);
@@ -181,10 +203,28 @@ describe('IdVerificationGateway admin session security', () => {
     const update = { id: 'verification-1', userId: subject, status: 'pending' } as const;
     gateway.emitVerificationUpdate(update);
     await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(old.raw.disconnect).toHaveBeenCalledWith(true);
     expect(old.raw.emit).not.toHaveBeenCalled();
     expect(fresh.raw.emit).toHaveBeenCalledWith('verification:updated', update);
     expect(to).not.toHaveBeenCalled();
+  });
+
+  it('drops a recipient whose server-owned epoch changes during delivery lookup', async () => {
+    const { raw, socket } = client();
+    await gateway.authorizeHandshake(socket);
+    server([socket]);
+    query.mockImplementationOnce(async () => {
+      socket.data.sessionEpoch = { ...socket.data.sessionEpoch, version: 3 };
+      return [{ id: subject, auth_version: 2 }];
+    });
+    gateway.emitVerificationUpdate({ id: 'verification-1', userId: subject, status: 'pending' });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(raw.emit).not.toHaveBeenCalled();
+    expect(raw.disconnect).toHaveBeenCalledWith(true);
   });
 
   it('drops updates when recipient database validation fails', async () => {
@@ -194,6 +234,8 @@ describe('IdVerificationGateway admin session security', () => {
     query.mockRejectedValue(new Error('offline'));
     gateway.emitVerificationUpdate({ id: 'verification-1', userId: subject, status: 'pending' });
     await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(raw.emit).not.toHaveBeenCalled();
     expect(disconnectSockets).toHaveBeenCalledWith(true);
   });
@@ -202,10 +244,12 @@ describe('IdVerificationGateway admin session security', () => {
     const expired = client(), outside = client();
     await gateway.authorizeHandshake(expired.socket);
     await gateway.authorizeHandshake(outside.socket);
-    expired.socket.data.expiresAt = 1;
+    expired.socket.data.sessionEpoch.expiresAt = 1;
     outside.raw.rooms.clear();
     server([expired.socket, outside.socket]);
     gateway.emitVerificationUpdate({ id: 'verification-1', userId: subject, status: 'pending' });
+    await Promise.resolve();
+    await Promise.resolve();
     await Promise.resolve();
     expect(expired.raw.disconnect).toHaveBeenCalledWith(true);
     expect(expired.raw.emit).not.toHaveBeenCalled();
@@ -224,6 +268,8 @@ describe('IdVerificationGateway admin session security', () => {
     expect(disconnectSockets).toHaveBeenCalledWith(true);
     resolve([{id: subject, auth_version: 2}]);
     await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(raw.emit).not.toHaveBeenCalled();
   });
 
@@ -241,6 +287,8 @@ describe('IdVerificationGateway admin session security', () => {
     raw.connected = false;
     for (const resolve of pending) resolve([{ id: subject, auth_version: 2 }]);
     await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
     expect(raw.emit).not.toHaveBeenCalled();
   });
 
@@ -255,6 +303,8 @@ describe('IdVerificationGateway admin session security', () => {
       const update = { id: 'verification-1', userId: subject, status: 'pending' } as const;
       expect(() => gateway.emitVerificationUpdate(update)).not.toThrow();
       await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
       expect(fanout).toHaveBeenCalledWith('admin:verification-update', update);
       expect(raw.emit).toHaveBeenCalledWith('verification:updated', update);
     } finally {
@@ -272,6 +322,8 @@ describe('IdVerificationGateway admin session security', () => {
     gateway.emitVerificationUpdate({ id: 'verification-1', userId: subject, status: 'pending' });
     gateway.onModuleDestroy();
     resolve([{id: subject, auth_version: 2}]);
+    await Promise.resolve();
+    await Promise.resolve();
     await Promise.resolve();
     expect(raw.emit).not.toHaveBeenCalled();
   });

@@ -56,22 +56,40 @@ function unavailable(): ServiceUnavailableException {
   return new ServiceUnavailableException({ code: 'account.deletion_unavailable', message: 'Account deletion is temporarily unavailable.' });
 }
 
+function hasMatchingDatabaseEndpoint(runtime: URL, worker: URL): boolean {
+  return ['postgres:', 'postgresql:'].includes(worker.protocol) &&
+    worker.protocol === runtime.protocol &&
+    worker.hostname === runtime.hostname &&
+    (worker.port || '5432') === (runtime.port || '5432') &&
+    worker.pathname === runtime.pathname &&
+    !worker.hash && !runtime.hash;
+}
+
+function hasDistinctWorkerIdentity(runtime: URL, worker: URL, expectedRole: string): boolean {
+  const user = decodeURIComponent(worker.username);
+  const runtimeUser = decodeURIComponent(runtime.username);
+  const pooler = worker.hostname.endsWith('.pooler.supabase.com');
+  const suffix = pooler ? '.' + runtimeUser.split('.').at(-1) : '';
+  return Boolean(worker.password) &&
+    decodeURIComponent(worker.password) !== decodeURIComponent(runtime.password) &&
+    user === expectedRole + suffix &&
+    user !== runtimeUser &&
+    (!pooler || /^[a-z0-9]{20}$/.test(suffix.slice(1)));
+}
+
+function hasAllowedWorkerOptions(worker: URL): boolean {
+  return [...worker.searchParams.keys()].every(key => key === 'sslmode') &&
+    worker.searchParams.getAll('sslmode').length <= 1;
+}
+
 /** Only an explicitly configured distinct, same-target connection is accepted. */
 export function validateDeletionTarget(runtimeRaw: string, workerRaw: string, expectedRole = ROLE): string {
   try {
     const runtime = new URL(runtimeRaw);
     const worker = new URL(workerRaw);
-    const user = decodeURIComponent(worker.username);
-    const runtimeUser = decodeURIComponent(runtime.username);
-    const pooler = worker.hostname.endsWith('.pooler.supabase.com');
-    const suffix = pooler ? '.' + runtimeUser.split('.').at(-1) : '';
-    if (!['postgres:', 'postgresql:'].includes(worker.protocol) ||
-        worker.protocol !== runtime.protocol || worker.hostname !== runtime.hostname ||
-        (worker.port || '5432') !== (runtime.port || '5432') || worker.pathname !== runtime.pathname ||
-        worker.hash || runtime.hash || !worker.password || decodeURIComponent(worker.password) === decodeURIComponent(runtime.password) ||
-        user !== expectedRole + suffix || user === runtimeUser ||
-        (pooler && !/^[a-z0-9]{20}$/.test(suffix.slice(1))) ||
-        [...worker.searchParams.keys()].some(key => key !== 'sslmode') || worker.searchParams.getAll('sslmode').length > 1) throw unavailable();
+    if (!hasMatchingDatabaseEndpoint(runtime, worker) ||
+        !hasDistinctWorkerIdentity(runtime, worker, expectedRole) ||
+        !hasAllowedWorkerOptions(worker)) throw unavailable();
     return expectedRole;
   } catch { throw unavailable(); }
 }
