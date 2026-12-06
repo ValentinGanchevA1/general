@@ -1,6 +1,6 @@
 # NEXUS staging runtime attestation (manual, review only)
 
-NO-GO for remote migration, deployment or connected QA. This probe does not run at application startup or in CI. CI executes mock tests and a refused invocation only.
+NO-GO for remote migration, deployment or connected QA. This probe does not run at application startup or in CI. CI executes mock tests, a refused invocation and separate disposable loopback TLS driver fixtures; never the managed runtime CLI.
 
 ## Preconditions
 - Obtain separate authorization to run from the actual staging runtime with its existing environment. Do not copy connection strings or credentials into a chat, command-line argument, GitHub or production environment.
@@ -20,3 +20,6 @@ The service ID must match the pinned staging Render service. Both targets must p
 
 ## Evidence and limits
 Only fixed boolean fields and a disposition are printed, never hosts, role names, credentials, URLs, certificate contents or raw exceptions. False means not established (including an unattempted check). PROBE_CHECKS_PASS_REVIEW_REQUIRED is not authorization. Report the exact source SHA and runtime deploy identity separately. New connections prove only their own observations, not the existing application pool, full ACLs, Data API configuration, Redis instance identity, credentials or Socket.IO delivery. The host allowlist is an operator-reviewed reference, not independent provider evidence. The expected runtime role intentionally cannot read migration tracker rows; use the separate owner read-only inventory and exact migration manifest. Existing account deletion permission conflict and all other STG-05 gates remain open. No production changes.
+
+## Disposable driver TLS rehearsal
+The role rehearsal workflow starts separate disposable PostGIS PostgreSQL 17 and Redis 7 containers using the service images already present on the runner. Ports bind only to 127.0.0.1. Ephemeral CA and server certificates are generated locally, destroyed with the containers and never uploaded. The test reuses the CLI driver factories, exercises real PostgreSQL catalog metadata and rollback, Redis PING, wrong trust roots, wrong hostnames, stalled handshake and observed TCP closure. The orchestrator is injected with loopback-only factories in tests; the manual CLI target allowlist is unchanged. The fixture uses synthetic roles/passwords only and a clean child environment. This is driver-level evidence, not actual managed runtime attestation or provider isolation.

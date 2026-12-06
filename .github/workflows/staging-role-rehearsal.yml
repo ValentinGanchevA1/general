@@ -60,6 +60,9 @@ on:
       - 'apps/backend/src/config/staging-runtime-attestation*'
       - 'apps/backend/src/config/postgres-ssl*'
       - 'apps/backend/scripts/staging-runtime-attestation.cjs'
+      - 'apps/backend/scripts/staging-runtime-attestation-drivers.cjs'
+      - 'apps/backend/scripts/staging-runtime-attestation-tls.test.cjs'
+      - 'apps/backend/scripts/qa-staging-runtime-tls.sh'
       - 'apps/backend/jest.config.js'
       - 'pnpm-lock.yaml'
       - 'packages/shared/**'
@@ -148,6 +151,10 @@ jobs:
           node --experimental-strip-types apps/backend/scripts/staging-runtime-attestation.cjs --reviewed-staging-only > "$RUNNER_TEMP/staging-attestation-refusal.json" || status=$?
           test "$status" = 2
           node -e "const r=require(process.env.RUNNER_TEMP+'/staging-attestation-refusal.json'); if(r.disposition!=='BLOCKED_MANUAL_STAGING_REVIEW_REQUIRED')process.exit(1)"
+      - name: Rehearse real driver TLS on isolated loopback fixtures
+        env:
+          NEXUS_DISPOSABLE_TLS_REHEARSAL: '1'
+        run: bash apps/backend/scripts/qa-staging-runtime-tls.sh
       - name: Verify UGC Terms service contract
         run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/ugc-terms-acceptance.service.spec.ts src/modules/auth/ugc-terms-acceptance.guard.spec.ts src/modules/auth/ugc-terms.controller.spec.ts
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
