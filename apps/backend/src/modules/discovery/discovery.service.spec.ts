@@ -601,6 +601,32 @@ describe('DiscoveryService', () => {
       }
     });
 
+    it('keeps private activity and friendship out of SQL top-K bindings before hydration', async () => {
+      process.env.DISCOVERY_SQL_TOPK = '1';
+      delete process.env.DISCOVERY_THIN_SQL_TOPK;
+      const permitted = '00000000-0000-4000-8000-000000000011';
+      const denied = '00000000-0000-4000-8000-000000000012';
+      listFriendIds.mockResolvedValue([permitted, denied]);
+      listWhoAllowFriendsOnline.mockResolvedValue(new Set([permitted]));
+      whichAreOnline.mockResolvedValue(new Set([permitted, denied]));
+      lastSeenMap.mockResolvedValue(new Map([
+        [permitted, '2026-09-19T12:00:00.000Z'],
+        [denied, 'not-a-date'],
+      ]));
+
+      const response = await call({ rankBy: 'relevance' });
+
+      expect(response.points).toEqual([]);
+      expect(query).toHaveBeenCalledTimes(1);
+      const [sql, params] = query.mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain('WITH candidates AS MATERIALIZED');
+      expect(params.slice(6, 9)).toEqual([[], [], '{}']);
+      expect(listFriendIds).not.toHaveBeenCalled();
+      expect(listWhoAllowFriendsOnline).not.toHaveBeenCalled();
+      expect(whichAreOnline).not.toHaveBeenCalled();
+      expect(lastSeenMap).not.toHaveBeenCalled();
+    });
+
     it('keeps mutual dating eligibility on the existing filtered relevance path', async () => {
       const previous = process.env.DISCOVERY_SQL_TOPK;
       process.env.DISCOVERY_SQL_TOPK = '1';
