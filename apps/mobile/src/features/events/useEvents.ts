@@ -156,17 +156,21 @@ export function useEvent(eventId: string): UseEventResult {
     })();
   }, [eventId, refreshPolls, refreshQuestions]);
 
+  // Invalidate the current request generations, not the values captured at
+  // effect setup. These refs are counters, not React-managed node refs.
+  const invalidateRequests = useCallback(() => {
+    mounted.current = false;
+    authorized.current = false;
+    ++detailRequest.current;
+    ++pollRequest.current;
+    ++questionRequest.current;
+  }, []);
+
   useEffect(() => {
     mounted.current = true;
     refresh();
-    return () => {
-      mounted.current = false;
-      authorized.current = false;
-      ++detailRequest.current;
-      ++pollRequest.current;
-      ++questionRequest.current;
-    };
-  }, [refresh]);
+    return invalidateRequests;
+  }, [refresh, invalidateRequests]);
 
   // Live deltas: join the event room and fold poll/Q&A broadcasts into local
   // state so every viewer sees votes, new questions, and upvotes without a
