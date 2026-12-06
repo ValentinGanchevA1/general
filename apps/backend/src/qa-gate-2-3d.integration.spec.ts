@@ -364,7 +364,10 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(group).toBeDefined();
     await db.query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,'owner'),($1,$3,'admin'),($1,$4,'member')",[group!.id,a.user.id,b.user.id,outsider.user.id]);
     await db.query("UPDATE users SET display_name='QA Rollback Fault' WHERE id=$1",[a.user.id]);
-    await request('DELETE','/users/me',500,at,{confirm:'DELETE',password});
+    const rollbackFailure = await request<{ message: string; statusCode: number }>(
+      'DELETE','/users/me',500,at,{confirm:'DELETE',password});
+    expect(rollbackFailure).toMatchObject({statusCode:500,message:'Internal Server Error'});
+    expect(JSON.stringify(rollbackFailure)).not.toContain('QA injected deletion failure');
     expect(mediaCleanup).not.toHaveBeenCalled();
     expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toEqual([{id:a.user.id}]);
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);

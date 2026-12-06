@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, NotFoundException, OnModuleDestroy, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type QueryRunner } from 'typeorm';
 import { withVerifiedWorkerSession } from './worker-pool-session';
@@ -106,16 +106,25 @@ export class AccountDeletionWorker implements OnModuleDestroy {
       });
     }
     let result: { outcome: string } | undefined;
+    let operationStarted = false;
     try {
       const worker = await this.connection;
       const rows = await withVerifiedWorkerSession(worker, async runner => {
         this.assertBoundConfiguration(raw, strict);
         await this.verify(runner, expected, strict);
         this.assertBoundConfiguration(raw, strict);
-      }, runner => runner.query('SELECT public.delete_account_atomic($1,$2,$3) AS outcome',
-        [userId, snapshot.password_hash, snapshot.auth_version]) as Promise<Array<{ outcome: string }>>);
+      }, runner => {
+        operationStarted = true;
+        return runner.query('SELECT public.delete_account_atomic($1,$2,$3) AS outcome',
+          [userId, snapshot.password_hash, snapshot.auth_version]) as Promise<Array<{ outcome: string }>>;
+      });
       [result] = rows;
-    } catch { throw unavailable(); }
+    } catch {
+      // Preserve the established HTTP failure contract without exposing driver
+      // errors or retrying an operation that might already have committed.
+      if (operationStarted) throw new InternalServerErrorException();
+      throw unavailable();
+    }
     if (result?.outcome === 'deleted') return;
     if (result?.outcome === 'not_found') throw new NotFoundException({ code: 'account.not_found', message: 'Account not found' });
     if (result?.outcome === 'credentials_changed') {
