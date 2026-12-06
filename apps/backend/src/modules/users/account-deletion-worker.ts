@@ -6,6 +6,8 @@ import { resolvePostgresConnection } from '../../config/postgres-ssl';
 import { assertStagingWorkerConfiguration, requiresStagingWorkerIsolation, workerMetadataSql } from '../../config/staging-runtime-attestation-workers';
 
 type CredentialSnapshot = { password_hash: string | null; auth_version: number };
+type WorkerConfiguration = Readonly<{ raw: string; strict: boolean }>;
+type DeletionResult = { outcome: string };
 const ROLE = 'nexus_staging_deletion_worker';
 
 /** One DB transaction; external cleanup belongs after the commit. */
@@ -82,7 +84,7 @@ export function validateDeletionTarget(runtimeRaw: string, workerRaw: string, ex
 @Injectable()
 export class AccountDeletionWorker implements OnModuleDestroy {
   private connection?: Promise<DataSource>;
-  private boundConfiguration?: { raw: string; strict: boolean };
+  private boundConfiguration?: WorkerConfiguration;
   private stopping = false;
 
   constructor(@InjectDataSource() private readonly runtime: DataSource) {}
@@ -97,34 +99,56 @@ export class AccountDeletionWorker implements OnModuleDestroy {
     }
     const expected = validateDeletionTarget(process.env.DATABASE_URL ?? '', raw);
     const strict = requiresStagingWorkerIsolation(process.env);
-    if (this.boundConfiguration && (this.boundConfiguration.raw !== raw || this.boundConfiguration.strict !== strict)) throw unavailable();
+    const configuration = { raw, strict };
+    const connection = this.getOrCreateConnection(configuration, expected);
+    const result = await this.executeDeletion(connection, configuration, expected, userId, snapshot);
+    this.assertDeletionOutcome(result);
+  }
+
+  private getOrCreateConnection(configuration: WorkerConfiguration, expected: string): Promise<DataSource> {
+    const { raw, strict } = configuration;
+    if (this.boundConfiguration && (this.boundConfiguration.raw !== raw || this.boundConfiguration.strict !== strict)) {
+      throw unavailable();
+    }
     if (!this.connection) {
-      this.boundConfiguration = { raw, strict };
+      // Keep the binding even after failed initialization: never fall back to
+      // the general runtime after an explicit worker has been selected.
+      this.boundConfiguration = configuration;
       this.connection = this.connect(raw, expected, strict).catch(() => {
         this.connection = undefined;
         throw unavailable();
       });
     }
-    let result: { outcome: string } | undefined;
+    return this.connection;
+  }
+
+  private async executeDeletion(
+    connection: Promise<DataSource>, configuration: WorkerConfiguration, expected: string,
+    userId: string, snapshot: CredentialSnapshot,
+  ): Promise<DeletionResult | undefined> {
+    const { raw, strict } = configuration;
     let operationStarted = false;
     try {
-      const worker = await this.connection;
-      const rows = await withVerifiedWorkerSession(worker, async runner => {
+      const worker = await connection;
+      const [result] = await withVerifiedWorkerSession(worker, async runner => {
         this.assertBoundConfiguration(raw, strict);
         await this.verify(runner, expected, strict);
         this.assertBoundConfiguration(raw, strict);
       }, runner => {
         operationStarted = true;
         return runner.query('SELECT public.delete_account_atomic($1,$2,$3) AS outcome',
-          [userId, snapshot.password_hash, snapshot.auth_version]) as Promise<Array<{ outcome: string }>>;
+          [userId, snapshot.password_hash, snapshot.auth_version]) as Promise<DeletionResult[]>;
       });
-      [result] = rows;
+      return result;
     } catch {
       // Preserve the established HTTP failure contract without exposing driver
       // errors or retrying an operation that might already have committed.
       if (operationStarted) throw new InternalServerErrorException();
       throw unavailable();
     }
+  }
+
+  private assertDeletionOutcome(result: DeletionResult | undefined): void {
     if (result?.outcome === 'deleted') return;
     if (result?.outcome === 'not_found') throw new NotFoundException({ code: 'account.not_found', message: 'Account not found' });
     if (result?.outcome === 'credentials_changed') {
