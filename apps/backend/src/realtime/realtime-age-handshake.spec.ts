@@ -25,18 +25,20 @@ describe('RealtimeGateway — age checked before joining rooms', () => {
   });
 
   const jwt = {
-    verify: jest.fn(() => ({ sub: 'user-1', email: 'test@example.test' })),
+    verify: jest.fn(() => ({ sub: '11111111-1111-4111-8111-111111111111', email: 'test@example.test', exp: Math.floor(Date.now() / 1000) + 3600 })),
   };
   const eligibility = {
     assertEligible: jest.fn<Promise<void>, [string]>(),
   };
   const logger = { log: jest.fn() };
+  const query = jest.fn();
 
   function gateway(): RealtimeGateway {
     // Isolate handleConnection without constructing unrelated chat/event services.
     return Object.assign(Object.create(RealtimeGateway.prototype) as RealtimeGateway, {
       jwt: jwt as unknown as JwtService,
       adultEligibility: eligibility,
+      sessionDb: { query },
       logger,
     });
   }
@@ -44,8 +46,9 @@ describe('RealtimeGateway — age checked before joining rooms', () => {
   function socket() {
     return {
       id: 'sid-1',
+      connected: true,
       handshake: { auth: { token: 'valid-token' } },
-      data: { userId: '', rooms: new Set<string>() },
+      data: { userId: '', rooms: new Set<string>(), sessionEpoch: undefined as unknown },
       disconnect: jest.fn(),
       join: jest.fn(),
     };
@@ -53,9 +56,10 @@ describe('RealtimeGateway — age checked before joining rooms', () => {
 
   beforeEach(() => {
     process.env[key] = 'true';
-    jwt.verify.mockReset().mockReturnValue({ sub: 'user-1', email: 'test@example.test' });
+    jwt.verify.mockReset().mockReturnValue({ sub: '11111111-1111-4111-8111-111111111111', email: 'test@example.test', exp: Math.floor(Date.now() / 1000) + 3600 });
     eligibility.assertEligible.mockReset().mockResolvedValue(undefined);
     logger.log.mockClear();
+    query.mockReset().mockResolvedValue([{ id: '11111111-1111-4111-8111-111111111111' }]);
   });
 
   afterAll(() => {
@@ -69,7 +73,7 @@ describe('RealtimeGateway — age checked before joining rooms', () => {
     await gateway().handleConnection(client as never);
     expect(client.disconnect).toHaveBeenCalledWith(true);
     expect(client.join).not.toHaveBeenCalled();
-    expect(eligibility.assertEligible).toHaveBeenCalledWith('user-1');
+    expect(eligibility.assertEligible).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111');
   });
 
   it('does not join a room if the age database is unavailable', async () => {
@@ -83,9 +87,10 @@ describe('RealtimeGateway — age checked before joining rooms', () => {
   it('joins the authenticated user room only after eligibility succeeds', async () => {
     const client = socket();
     await gateway().handleConnection(client as never);
-    expect(eligibility.assertEligible).toHaveBeenCalledWith('user-1');
-    expect(client.join).toHaveBeenCalledWith('user:user-1');
+    expect(eligibility.assertEligible).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111');
+    expect(client.join).toHaveBeenCalledWith('user:11111111-1111-4111-8111-111111111111');
     expect(client.disconnect).not.toHaveBeenCalled();
+    expect(client.data.sessionEpoch).toMatchObject({ subject: '11111111-1111-4111-8111-111111111111', version: 0 });
   });
 
   it('keeps prior behavior when the adult flag is disabled', async () => {
@@ -93,7 +98,26 @@ describe('RealtimeGateway — age checked before joining rooms', () => {
     const client = socket();
     await gateway().handleConnection(client as never);
     expect(eligibility.assertEligible).not.toHaveBeenCalled();
-    expect(client.join).toHaveBeenCalledWith('user:user-1');
+    expect(client.join).toHaveBeenCalledWith('user:11111111-1111-4111-8111-111111111111');
+  });
+
+  it('rejects stale epoch even when the adult flag is disabled', async () => {
+    delete process.env[key];
+    query.mockResolvedValueOnce([]);
+    const client = socket();
+    await gateway().handleConnection(client as never);
+    expect(client.join).not.toHaveBeenCalled();
+    expect(client.disconnect).toHaveBeenCalledWith(true);
+    expect(eligibility.assertEligible).not.toHaveBeenCalled();
+  });
+
+  it('disconnects if the epoch changes while the room join is pending', async () => {
+    const client = socket();
+    query.mockResolvedValueOnce([{ id: '11111111-1111-4111-8111-111111111111' }]).mockResolvedValueOnce([]);
+    await gateway().handleConnection(client as never);
+    expect(client.join).toHaveBeenCalledTimes(1);
+    expect(client.data.sessionEpoch).toBeUndefined();
+    expect(client.disconnect).toHaveBeenCalledWith(true);
   });
 
   it('disconnects invalid JWTs before accessing age eligibility', async () => {

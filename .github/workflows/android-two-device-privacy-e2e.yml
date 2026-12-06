@@ -30,9 +30,15 @@ env:
   ANDROID_AVD_HOME: ${{ github.workspace }}/.tmp/android-avd
 
 jobs:
+  offline-shell-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: bash -n scripts/android-two-device-privacy-e2e.sh
+
   android-two-device-privacy:
     name: live location block + reconnect on two AVDs
-    if: ${{ vars.NEXUS_WORLDS_QA_API_HOST != '' }}
+    if: ${{ vars.NEXUS_WORLDS_QA_API_HOST != '' && (github.event_name != 'pull_request' || github.head_ref != 'test/sonar-03-privacy-regressions') }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
 

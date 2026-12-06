@@ -70,6 +70,50 @@ describe('World Fusion Redux preference lifecycle', () => {
     expect(storage.setItem).not.toHaveBeenCalled();
   });
 
+  it('blocks writes after a failed read and recovers the saved preference on retry', async () => {
+    const store = makeStore();
+    storage.getItem.mockRejectedValueOnce(new Error('storage unavailable'));
+    await store.dispatch(hydrateWorldFusion('account-a'));
+    expect(store.getState().worldFusion).toMatchObject({
+      ownerId: 'account-a', hydrated: false, hydrationRequestId: null,
+      discoveryWorld: null, error: 'Could not load your Fusion preference. Try again.',
+    });
+    for (const discoveryWorld of ['bazaar', null] as const) {
+      const result = await store.dispatch(saveWorldFusion({ userId: 'account-a', discoveryWorld }));
+      expect(result.meta.requestStatus).toBe('rejected');
+    }
+    expect(storage.setItem).not.toHaveBeenCalled();
+    storage.getItem.mockResolvedValueOnce(JSON.stringify({ version: 1, discoveryWorld: 'nocturne' }));
+    await store.dispatch(hydrateWorldFusion('account-a'));
+    expect(store.getState().worldFusion).toMatchObject({
+      ownerId: 'account-a', hydrated: true, discoveryWorld: 'nocturne', error: null,
+    });
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('deduplicates hydration retries and ignores a late rejected retry after switching accounts', async () => {
+    const store = makeStore();
+    storage.getItem.mockRejectedValueOnce(new Error('initial failure'));
+    await store.dispatch(hydrateWorldFusion('account-a'));
+    let rejectRetry: (error: Error) => void = () => undefined;
+    storage.getItem.mockImplementationOnce(
+      () => new Promise<string | null>((_resolve, reject) => { rejectRetry = reject; }),
+    );
+    const retry = store.dispatch(hydrateWorldFusion('account-a'));
+    const duplicate = await store.dispatch(hydrateWorldFusion('account-a'));
+    expect(duplicate.meta.requestStatus).toBe('rejected');
+    expect(storage.getItem).toHaveBeenCalledTimes(2);
+    store.dispatch(clearWorldFusion());
+    storage.getItem.mockResolvedValueOnce(JSON.stringify({ version: 1, discoveryWorld: 'pathfinder' }));
+    await store.dispatch(hydrateWorldFusion('account-b'));
+    rejectRetry(new Error('late failure'));
+    await retry;
+    expect(store.getState().worldFusion).toMatchObject({
+      ownerId: 'account-b', hydrated: true, discoveryWorld: 'pathfinder', error: null,
+    });
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
   it('prevents two overlapping saves and retains the first confirmed preference', async () => {
     const store = makeStore();
     await store.dispatch(hydrateWorldFusion('account-a'));

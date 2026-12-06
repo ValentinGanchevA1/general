@@ -275,7 +275,7 @@ export class AuthService {
       throw new UnauthorizedException({ code: 'auth.session_changed', message: 'Your account credentials changed. Please sign in again.' });
     }
 
-    const payload: JwtPayload = { sub: user.id, email: user.email };
+    const payload: JwtPayload = { sub: user.id, email: user.email, auth_version: user.auth_version };
     const accessToken = this.jwt.sign(payload);
     const decoded = this.jwt.decode(accessToken) as { exp: number };
 

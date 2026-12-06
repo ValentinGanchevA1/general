@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { getDataSourceToken } from '@nestjs/typeorm';
@@ -48,7 +49,11 @@ describe('DiscoveryService', () => {
   let redisGet: jest.Mock;
   let redisSet: jest.Mock;
 
+  const originalEnv = process.env;
+  afterEach(() => { process.env = originalEnv; });
+
   beforeEach(async () => {
+    process.env = { ...originalEnv, NEXUS_DATING_ENABLED: 'true', NEXUS_DATING_RC1_APPROVED: 'true' };
     (h3ResolutionForZoom as jest.Mock).mockReturnValue(8);
     (isEntityZoom as jest.Mock).mockReturnValue(true);
     (cellsForViewport as jest.Mock).mockReturnValue(['c1']);
@@ -80,6 +85,12 @@ describe('DiscoveryService', () => {
     service.nearby({ viewport: VIEWPORT, zoom: 16, requesterId: 'me', ...over });
 
   describe('guards', () => {
+    it('rejects Dating discovery while disabled before any database access', async () => {
+      delete process.env.NEXUS_DATING_ENABLED;
+      delete process.env.NEXUS_DATING_RC1_APPROVED;
+      await expect(call({ datingOnly: true })).rejects.toBeInstanceOf(NotFoundException);
+      expect(query).not.toHaveBeenCalled();
+    });
     it('returns empty (no DB hit) when the viewport produces no cells', async () => {
       (cellsForViewport as jest.Mock).mockReturnValue([]);
       const res = await call();
@@ -474,6 +485,29 @@ describe('DiscoveryService', () => {
         if (previous === undefined) delete process.env.DISCOVERY_SQL_TOPK;
         else process.env.DISCOVERY_SQL_TOPK = previous;
       }
+    });
+
+    it('only binds finite last-seen timestamps for permissioned friends in SQL top-K', async () => {
+      process.env.DISCOVERY_SQL_TOPK = '1';
+      delete process.env.DISCOVERY_THIN_SQL_TOPK;
+      const valid = '00000000-0000-4000-8000-000000000011';
+      const missing = '00000000-0000-4000-8000-000000000012';
+      const invalid = '00000000-0000-4000-8000-000000000013';
+      const denied = '00000000-0000-4000-8000-000000000014';
+      const timestamp = '2026-09-19T12:00:00.000Z';
+      listFriendIds.mockResolvedValue([valid, missing, invalid, denied]);
+      listWhoAllowFriendsOnline.mockResolvedValue(new Set([valid, missing, invalid]));
+      whichAreOnline.mockResolvedValue(new Set([valid, denied]));
+      lastSeenMap.mockResolvedValue(new Map([
+        [valid, timestamp], [invalid, 'not-a-date'], [denied, timestamp],
+      ]));
+      await call({ rankBy: 'relevance' });
+      expect(lastSeenMap).toHaveBeenCalledWith([valid, missing, invalid]);
+      expect(whichAreOnline).toHaveBeenCalledWith([valid, missing, invalid]);
+      const [sql, params] = query.mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain('WITH candidates AS MATERIALIZED');
+      expect(params[7]).toEqual([valid]);
+      expect(params[8]).toBe(JSON.stringify({ [valid]: Date.parse(timestamp) }));
     });
 
     it('keeps mutual dating eligibility on the existing filtered relevance path', async () => {

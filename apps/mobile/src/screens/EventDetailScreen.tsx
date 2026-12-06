@@ -25,6 +25,7 @@ import { PORTAL_EVENT_PREVIEW_ENABLED } from '@/features/portals/portalPreview';
 import { PortalEntryBanner } from '@/features/portals/PortalEntryBanner';
 import {
   canSubmitPortalRsvp,
+  canSharePortalJoin,
   resolvePortalDetailState,
   resolvePortalLoadPresentation,
   resolvePortalRsvpFailure,
@@ -68,12 +69,23 @@ function useEventDetailTheme(): { colors: ThemeColors; styles: Styles } {
 }
 
 export function EventDetailScreen(): React.JSX.Element {
-  const { colors, styles } = useEventDetailTheme();
   const route = useRoute<R>();
-  const navigation = useNavigation<NativeStackNavigationProp<EventsStackParamList>>();
   const { eventId } = route.params;
   const portalEntry = PORTAL_EVENT_PREVIEW_ENABLED && route.params.entry === 'portal';
   const myId = useAppSelector((s) => s.auth.user?.id);
+  // A reused route must not inherit details, mutation errors, or consent
+  // from a previous event or authenticated account.
+  return <EventDetailContent key={JSON.stringify([eventId, myId, portalEntry])}
+    eventId={eventId} myId={myId} portalEntry={portalEntry} />;
+}
+
+function EventDetailContent({ eventId, myId, portalEntry }: {
+  eventId: string;
+  myId: string | undefined;
+  portalEntry: boolean;
+}): React.JSX.Element {
+  const { colors, styles } = useEventDetailTheme();
+  const navigation = useNavigation<NativeStackNavigationProp<EventsStackParamList>>();
   const { event, polls, questions, loading, error, refresh, refreshPolls, refreshQuestions } = useEvent(eventId);
   const [portalAsOf, setPortalAsOf] = useState(Date.now);
   const [rsvpBusy, setRsvpBusy] = useState(false);
@@ -121,7 +133,7 @@ export function EventDetailScreen(): React.JSX.Element {
 
   const onRsvp = useCallback(async (status: RsvpStatus) => {
     if (rsvpBusy) return;
-    if (portalEntry && (loading || event == null || error != null || !canSubmitPortalRsvp(event, status, Date.now()))) {
+    if (portalEntry && (loading || event == null || error != null || portalAccessFailureCode != null || !canSubmitPortalRsvp(event, status, Date.now()))) {
       setRsvpError('RSVP unavailable. Refresh to check the latest event details.');
       return;
     }
@@ -150,11 +162,11 @@ export function EventDetailScreen(): React.JSX.Element {
     } finally {
       setRsvpBusy(false);
     }
-  }, [rsvpBusy, portalEntry, loading, event, error, eventId, refresh, refreshPortal]);
+  }, [rsvpBusy, portalEntry, loading, event, error, portalAccessFailureCode, eventId, refresh, refreshPortal]);
 
   const onShareToPulse = useCallback(async (): Promise<void> => {
     if (pulseShareBusy || pulseShared) return;
-    if (portalEntry && (loading || error != null || portalAccessFailureCode != null || event?.visibility !== 'public' || event.myRsvp !== 'going')) return;
+    if (portalEntry && (loading || error != null || portalAccessFailureCode != null || event == null || !canSharePortalJoin(event, Date.now()))) return;
     setPulseShareBusy(true);
     setPulseShareError(null);
     try {
@@ -267,7 +279,7 @@ export function EventDetailScreen(): React.JSX.Element {
         ? <Text style={styles.fullNote}>This event is at capacity.</Text>
         : null}
 
-      {event.visibility === 'public' && event.myRsvp === 'going' ? (
+      {(portalEntry ? canSharePortalJoin(event, portalAsOf) : event.visibility === 'public' && event.myRsvp === 'going') ? (
         <View style={styles.pulseShareCard}>
           <View style={styles.pulseShareHeader}>
             <Icon name="pulse" size={20} color={colors.primary} />

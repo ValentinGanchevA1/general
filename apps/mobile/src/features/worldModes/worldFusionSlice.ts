@@ -91,7 +91,9 @@ const worldFusionSlice = createSlice({
       .addCase(hydrateWorldFusion.rejected, (state, action) => {
         if (state.ownerId !== action.meta.arg ||
             state.hydrationRequestId !== action.meta.requestId) return;
-        state.hydrated = true;
+        // A failed read is not a confirmed empty preference. Keep writes
+        // blocked until an explicit retry (or a new screen visit) succeeds.
+        state.hydrated = false;
         state.hydrationRequestId = null;
         state.error = typeof action.payload === 'string'
           ? action.payload

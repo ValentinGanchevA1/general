@@ -2,13 +2,15 @@
 
 Scope: Android closed/internal testing readiness. This document distinguishes code-level readiness from external Play Console, legal, credential, and physical-device gates.
 
+**2026-12-04 reconciliation:** see [current status](STATUS_CURRENT.md) and [Play release gate](qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md). Merged [#1242](https://github.com/ValentinGanchevA1/general/pull/1242) reports Alpha release 2 (version 1.0.1, code 13) and partial Huawei QA; this is not full device or production approval.
+
 ## Code-level DoD
 
 ### Android build and signing
 
 - [x] Package/namespace is `com.g88`.
-- [x] Android `versionName` is `1.0.0`.
-- [x] CI supplies a monotonically changing `versionCode` via `github.run_number`.
+- [x] Android release workflow supports versioned bundles; Alpha 1.0.1 (13) is reported in #1242. Verify source and artifact identity for each new candidate.
+- [x] The AAB workflow accepts an explicit `versionCode` and otherwise uses `github.run_number`. Verify the selected code exceeds the highest Play upload.
 - [x] Signed AAB workflow exists for Play distribution.
 - [x] Release workflow injects the upload keystore from GitHub secrets.
 - [x] Release workflow rejects a debug-signed AAB.
@@ -42,7 +44,7 @@ There is no `ACCESS_BACKGROUND_LOCATION` permission in the application manifest.
 - [x] `sendDefaultPii=false`.
 - [x] events and breadcrumbs pass through the shared scrubber.
 - [x] navigation tracing and NEXUS launch performance spans are wired.
-- [x] Sentry release identity is aligned to Android `1.0.0` and CI `versionCode`.
+- [x] Sentry release identity is wired to Android release version and CI `versionCode`; verify alignment for the selected artifact.
 - [ ] Source-map/native-symbol upload hooks are not yet wired. `SENTRY_AUTH_TOKEN` alone is not proof of symbolication.
 
 ### Account deletion and privacy
@@ -59,12 +61,13 @@ There is no `ACCESS_BACKGROUND_LOCATION` permission in the application manifest.
 ### Legal release guard
 
 - [x] Privacy Policy has a dedicated HTTPS URL.
-- [x] CI blocks the `production` Play track while Terms of Service resolves to the Privacy Policy.
-- [ ] Dedicated legal-reviewed NEXUS Terms of Service remains issue #592.
+- [x] The [production legal gate](../apps/mobile/scripts/check-production-legal-urls.mjs) checks the separate URLs and verifies published Terms against the expected version and SHA-256.
+- [x] Owner approval and hosted Terms v1.0 verification recorded in [#592](https://github.com/ValentinGanchevA1/general/issues/592) and [workflow 47150460263](https://github.com/ValentinGanchevA1/general/actions/runs/47150460263). External counsel sign-off was waived, not performed.
+- [ ] Verify runtime configuration, staging migration 0079 and signed-device acceptance/reacceptance and UGC enforcement after merged #1188. Keep mandatory enforcement off until gates pass.
 
-Closed/internal testing may continue while #592 is open. Public production remains NO-GO until the dedicated Terms document is reviewed, published, reachable without authentication, and wired in the app.
+Closed/internal testing may continue while #592 is open. Public production remains NO-GO until the remaining runtime, device and release gates are satisfied; publication evidence alone does not close #592.
 
-## Deliberately not implemented in this PR
+## Additional scope and historical limitations
 
 ### App Links / deep links
 
@@ -79,9 +82,7 @@ Push notification re-entry is a separate, already allow-listed mechanism and doe
 
 ### Product analytics / retention
 
-`apps/mobile/src/lib/analytics.ts` currently sanitizes properties and records Sentry breadcrumbs only. It is useful for crash context but is not an analytics warehouse and cannot reliably answer activation, funnel, D1, or D7 retention questions.
-
-Before the first cohort intended for product-learning decisions, add a dedicated privacy-safe analytics sink with a versioned event contract. Never send exact coordinates, message text, ID media, email/phone, auth tokens, or raw internal trust data.
+The canonical backend/Postgres allow-listed analytics pipeline is merged; see [product analytics](PRODUCT_ANALYTICS_V1.md) and [current status](STATUS_CURRENT.md). The optional backend-only PostHog mirror remains disabled pending retention/deletion verification (#815). Verify deployed persistence and cohort instrumentation before relying on retention metrics. Never send exact coordinates, message text, ID media, email/phone, auth tokens, or raw internal trust data.
 
 Minimum first-cohort funnel:
 
@@ -110,7 +111,7 @@ These cannot be proven by repository code alone:
 
 ## Production-only gates
 
-- [ ] Issue #592: dedicated legal-reviewed Terms of Service.
+- [ ] Issue #592: runtime Terms acceptance/enforcement, staging migration and signed-release verification; owner-approved hosted Terms already verified.
 - [ ] Sentry source-map/native-symbol upload and verified symbolication.
 - [ ] App Links contract + `assetlinks.json`, if external links are part of launch scope.
 - [ ] Explicit verification-document retention period and storage lifecycle policy.
@@ -120,3 +121,4 @@ These cannot be proven by repository code alone:
 Closed/internal Android testing is **GO** when all code-level checks above are green and every item under “External gates before Play closed testing” that applies to the selected track has been manually verified.
 
 Public production is **NO-GO** while any Production-only gate required for launch scope remains unresolved.
+

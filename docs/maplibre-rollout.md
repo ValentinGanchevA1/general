@@ -10,6 +10,10 @@ The manual `Android MapLibre Canary` workflow builds a non-production Release AP
 
 B2.6 provides a server-owned runtime renderer policy so MapLibre-capable production releases can be disabled without publishing a new mobile binary. B2.6a defines the public backend contract. B2.6b wires that contract into the mobile Redux/runtime renderer gate with bounded local caching and fail-closed refresh behavior.
 
+## Source and QA distinction — 2026-12-04
+
+The [mobile manifest](../apps/mobile/package.json) pins native MapLibre 11.5.0. The [policy lifecycle](../apps/mobile/src/features/map/useMapRendererPolicyLifecycle.ts) refreshes and expires permission on the existing map lifecycle. The browser has a separate [runtime resolver](../web/src/map-runtime.ts); do not apply the native legacy-default rule to non-loopback web. World Fusion [#1198](https://github.com/ValentinGanchevA1/general/pull/1198) reports missing dedicated `NEXA_MAPTILER_API_KEY_QA` at its Android QA preflight; this does not prove a native compile failure or real-provider acceptance. The QA workflow uses separate credentials; never substitute production secrets. No renderer activation, provider change or live policy proof follows from this audit.
+
 ## Canary prerequisites
 
 The repository must provide:

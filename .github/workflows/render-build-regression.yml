@@ -1,0 +1,48 @@
+name: Render Build Supply Chain Regression
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/render/build-backend.sh'
+      - 'apps/backend/**'
+      - 'packages/shared/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.nvmrc'
+      - '.github/workflows/android-release.yml'
+      - '.github/workflows/render-build-regression.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  clean-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+      - name: Check release download and build policy
+        run: |
+          set -euo pipefail
+          bash -n scripts/render/build-backend.sh
+          grep -F -- "--proto '=https' --proto-redir '=https'" .github/workflows/android-release.yml
+          grep -Fx -- 'npm install -g --ignore-scripts pnpm@11.1.3' scripts/render/build-backend.sh
+          grep -Fx -- 'pnpm --filter @g88/backend run build' scripts/render/build-backend.sh
+          if grep -Eq '^[[:space:]]*npx[[:space:]]' scripts/render/build-backend.sh; then
+            exit 1
+          fi
+      - name: Run actual Render build script without service credentials
+        run: |
+          set -euo pipefail
+          test -z "${DATABASE_URL:-}"
+          test -z "${REDIS_URL:-}"
+          bash scripts/render/build-backend.sh
+          test -f apps/backend/dist/main.js
+          test "$(pnpm --version)" = "11.1.3"
+          git diff --exit-code -- pnpm-lock.yaml package.json pnpm-workspace.yaml
+      - name: Native bcrypt smoke test
+        run: node apps/backend/scripts/qa-bcrypt-runtime.cjs

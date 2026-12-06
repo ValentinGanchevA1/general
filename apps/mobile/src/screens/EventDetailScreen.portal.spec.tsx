@@ -6,6 +6,7 @@ import type { EventDetail } from '@g88/shared';
 import { rsvpToEvent, shareEventJoinToPulse, useEvent } from '@/features/events/useEvents';
 import { EventDetailScreen } from './EventDetailScreen';
 
+let mockViewerId = 'viewer-id';
 let mockRoute: { params: { eventId: string; entry?: 'portal' } } = {
   params: { eventId: 'portal-event', entry: 'portal' },
 };
@@ -25,7 +26,7 @@ jest.mock('@/theme', () => ({
   }),
 }));
 jest.mock('@/hooks/redux', () => ({
-  useAppSelector: () => 'viewer-id',
+  useAppSelector: () => mockViewerId,
 }));
 jest.mock('@/navigation/openRootScreen', () => ({
   openRootScreen: jest.fn(),
@@ -78,6 +79,8 @@ function setup(detail: EventDetail | null = event, error: unknown | null = null,
 beforeEach(() => {
   jest.clearAllMocks();
   jest.mocked(rsvpToEvent).mockReset();
+  jest.mocked(shareEventJoinToPulse).mockReset();
+  mockViewerId = 'viewer-id';
   jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
   mockRoute = { params: { eventId: 'portal-event', entry: 'portal' } };
 });
@@ -126,6 +129,25 @@ describe('Portal Entry EventDetail integration', () => {
     expect(screen.queryByText(/private event metadata/i)).toBeNull();
   });
 
+  it('does not retain a previous account access failure when the route is reused', async () => {
+    jest.mocked(shareEventJoinToPulse).mockRejectedValueOnce({ statusCode: 404 });
+    const { screen } = setup({ ...event, myRsvp: 'going' });
+    fireEvent.press(screen.getByRole('button', { name: 'Share event RSVP to Pulse' }));
+    expect(await screen.findByText('Portal unavailable')).toBeTruthy();
+
+    mockViewerId = 'different-viewer';
+    jest.mocked(useEvent).mockReturnValue({
+      event: { ...event, myRsvp: null }, polls: [], questions: [],
+      loading: false, error: null, refresh: jest.fn(),
+      refreshPolls: jest.fn(), refreshQuestions: jest.fn(),
+    });
+    screen.rerender(<View><EventDetailScreen /></View>);
+    expect(screen.queryByText('Portal unavailable')).toBeNull();
+    expect(screen.getByText('Sea Garden Meet-up')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Share event RSVP to Pulse' })).toBeNull();
+    expect(shareEventJoinToPulse).toHaveBeenCalledTimes(1);
+  });
+
   it('distinguishes backend ended conflicts and refreshes without claiming capacity is full', async () => {
     jest.mocked(rsvpToEvent).mockRejectedValueOnce({
       statusCode: 409,
@@ -172,6 +194,21 @@ describe('Portal Entry EventDetail integration', () => {
       });
       expect(screen.getByText('Event ended')).toBeTruthy();
       expect(screen.getByTestId('event-rsvp-going').props.accessibilityState.disabled).toBe(true);
+      screen.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('removes Share to Pulse at the scheduled start boundary without sharing', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2030-01-01T09:59:59.000Z'));
+    try {
+      const { screen } = setup({ ...event, myRsvp: 'going' });
+      expect(screen.getByRole('button', { name: 'Share event RSVP to Pulse' })).toBeTruthy();
+      act(() => { jest.advanceTimersByTime(1_500); });
+      expect(screen.queryByRole('button', { name: 'Share event RSVP to Pulse' })).toBeNull();
+      expect(shareEventJoinToPulse).not.toHaveBeenCalled();
       screen.unmount();
     } finally {
       jest.useRealTimers();

@@ -1,13 +1,18 @@
 name: Android Release (AAB)
 
 # Builds a signed Android App Bundle for Google Play (closed testing / production).
-# Manual builds via Actions, or build-only on v* tag pushes (no implicit Play upload).
+# Signing requires an explicit manual dispatch on master and owner enablement.
 # The first upload to the Play Console must be done by hand (Play requires it to
 # establish the app); afterwards the .aab artifact from here can be uploaded
 # manually or wired to a service-account auto-publish step (see DEPLOY.md).
 on:
   workflow_dispatch:
     inputs:
+      sign_release:
+        description: "Explicitly authorize release AAB signing on master"
+        type: boolean
+        required: true
+        default: false
       track:
         description: "Play track to publish to (e.g. closed track name, 'alpha', or 'internal')"
         required: false
@@ -27,9 +32,6 @@ on:
         required: false
         default: "completed"
         options: ["completed", "draft", "halted", "inProgress"]
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: read
@@ -40,6 +42,8 @@ env:
 jobs:
   release:
     name: Signed AAB
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.sign_release == true && vars.NEXUS_ANDROID_SIGNING_ENABLED == 'true'
+    environment: android-release-signing
     runs-on: ubuntu-latest
     # Surface secret presence as a plain env value so the publish step's `if:`
     # can gate on it (the `secrets` context isn't allowed in `if:` directly).
@@ -60,6 +64,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -81,11 +87,11 @@ jobs:
         if: inputs.publish == true
         env:
           NEXA_PLAY_TRACK: ${{ inputs.track || 'alpha' }}
-          # Exact immutable version approved by counsel and configured for backend Terms acceptance.
-          # Empty until legal sign-off: a production dispatch must fail closed.
+          # Exact immutable version approved by the release owner and configured for backend Terms acceptance.
+          # Empty until release-owner sign-off: a production dispatch must fail closed.
           NEXUS_TERMS_VERSION: ${{ vars.NEXUS_TERMS_VERSION }}
           # Exact approved HTML digest recorded by the human reviewer.
-          # Required only for production; never populate before legal sign-off.
+          # Required only for production; never populate before release-owner sign-off.
           NEXUS_TERMS_SHA256: ${{ vars.NEXUS_TERMS_SHA256 }}
         run: node scripts/check-production-legal-urls.mjs
 
@@ -160,8 +166,8 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-
+          key: gradle-release-signing-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-release-signing-
 
       - name: Resolve and validate version code
         env:
@@ -208,7 +214,7 @@ jobs:
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -f "$AAB" || { echo "::error::Release AAB missing"; exit 1; }
           BUNDLETOOL_VERSION=1.18.2
-          curl --fail --location --retry 3 --silent --show-error \
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --silent --show-error \
             "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar" \
             --output /tmp/bundletool.jar
           java -jar /tmp/bundletool.jar dump manifest --bundle="$AAB" --module=base > /tmp/rc2-aab-manifest.xml
@@ -255,9 +261,8 @@ jobs:
           path: apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
           retention-days: 14
 
-      # Never upload solely because a v* tag was pushed, even if Play credentials exist.
-      # Publishing requires a manual workflow_dispatch with publish=true AND a
-      # configured Play service account. Tag pushes always remain build-only.
+      # Publishing additionally requires explicit publish=true and a configured
+      # Play service account; pushes and tags cannot start this signing workflow.
       # The first upload on a new app/track may still need to be performed in Console.
       - name: Publish to Google Play
         if: >-
@@ -279,3 +284,7 @@ jobs:
           inputs.publish != true ||
           env.HAS_PLAY_SA != 'true'
         run: echo "::notice::Build-only AAB; Play upload skipped. Explicit manual publish=true plus PLAY_SERVICE_ACCOUNT_JSON are required. The first Play upload can be completed manually in the Console."
+
+      - name: Remove release signing material
+        if: always()
+        run: rm -f android/app/upload.keystore android/local.properties android/app/google-services.json

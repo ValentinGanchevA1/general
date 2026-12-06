@@ -21,13 +21,20 @@ name: Android APK (sideload)
 #     `npx @sentry/wizard@latest -i reactNative` wires Gradle/Xcode upload hooks.
 #     Token scopes: org:read, project:releases, project:write. Never commit it.
 #
-# Trigger: manual via the Actions tab (once this file is on the default branch),
-# or by pushing the ci/android-apk branch.
+# Manual signing is an independent opt-in; publishing requires another opt-in.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - ci/android-apk
+    inputs:
+      sign_release:
+        description: "Explicitly authorize release APK signing on master"
+        type: boolean
+        required: true
+        default: false
+      publish_release:
+        description: "Also publish the signed APK to GitHub Releases"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: write   # create/update the GitHub Release that hosts the shareable APK
@@ -38,6 +45,8 @@ env:
 jobs:
   apk:
     name: Signed APK
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.sign_release == true && vars.NEXUS_ANDROID_SIGNING_ENABLED == 'true'
+    environment: android-release-signing
     runs-on: ubuntu-latest
     env:
       # Public client-side MapTiler config consumed by Babel/Metro in release builds.
@@ -55,6 +64,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -237,7 +248,7 @@ jobs:
           echo "package: com.g88"
           keytool -list -v \
             -keystore android/app/upload.keystore \
-            -storepass "$ANDROID_UPLOAD_STORE_PASSWORD" \
+            -storepass:env ANDROID_UPLOAD_STORE_PASSWORD \
             -alias "$ANDROID_UPLOAD_KEY_ALIAS" \
             | grep -E "SHA1:|SHA256:"
 
@@ -247,8 +258,8 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-
+          key: gradle-release-signing-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-release-signing-
 
       - name: Build signed release APK
         # GOOGLE_WEB_CLIENT_ID / SENTRY_DSN are read via process.env at JS bundle
@@ -267,8 +278,6 @@ jobs:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           SENTRY_DIST: ${{ github.run_number }}
           SENTRY_RELEASE: com.g88@0.1.0+${{ github.run_number }}
-          # Present for future Gradle/Xcode upload hooks; unused until wizard is run.
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: |
           cd android
           # Maven Central rate-limits GHA (HTTP 429). Mirror + init-script reduce
@@ -289,16 +298,26 @@ jobs:
             sleep "$sleep_s"
           done
 
-      - name: Verify the APK is not debug-signed
+      - name: Verify the APK upload certificate
+        env:
+          ANDROID_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
+          ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
         run: |
+          set -euo pipefail
           APK=android/app/build/outputs/apk/release/app-release.apk
-          test -f "$APK" || { echo "::error::APK not produced"; exit 1; }
-          # Fail loudly if the APK is still signed with the Android debug key
-          # (would mean the upload keystore secrets are missing/misconfigured).
-          if unzip -p "$APK" META-INF/*.RSA 2>/dev/null | keytool -printcert 2>/dev/null | grep -q "Android Debug"; then
-            echo "::error::APK is debug-signed — upload keystore secrets are missing or misconfigured."
-            exit 1
-          fi
+          test -f "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)"
+          test -x "$APKSIGNER"
+          CERT_OUTPUT="$(LC_ALL=C "$APKSIGNER" verify --print-certs "$APK")"
+          APK_SHA256="$(printf '%s\n' "$CERT_OUTPUT" | sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p')"
+          KEY_SHA256="$(keytool -exportcert -keystore android/app/upload.keystore -storepass:env ANDROID_UPLOAD_STORE_PASSWORD -alias "$ANDROID_UPLOAD_KEY_ALIAS" | sha256sum | awk '{print $1}')"
+          DEBUG_SHA256="$(keytool -exportcert -keystore android/app/debug.keystore -storepass android -alias androiddebugkey | sha256sum | awk '{print $1}')"
+          [[ "$APK_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$KEY_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$DEBUG_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$APK_SHA256" == "$KEY_SHA256" ]]
+          [[ "$APK_SHA256" != "$DEBUG_SHA256" ]]
+          [[ "$(printf '%s\n' "$CERT_OUTPUT" | grep -c '^Signer #[0-9][0-9]* certificate SHA-256 digest:')" == 1 ]]
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -312,6 +331,7 @@ jobs:
       # short path (deep android/… paths + Node 20→24 force caused
       # "Error creating asset temp dir" on v2.2.1).
       - name: Stage APK for release
+        if: inputs.publish_release == true
         working-directory: .
         run: |
           cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/g88-v1.0.apk"
@@ -320,9 +340,10 @@ jobs:
       # softprops v3 = Node 24 runtime (matches FORCE_JAVASCRIPT_ACTIONS_TO_NODE24).
       # Per-run tag apk-v1.0.<run_number>; make_latest keeps the permanent download URL.
       - name: Publish GitHub Release
+        if: inputs.publish_release == true
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
-          token: ${{ secrets.RELEASE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ github.token }}
           tag_name: apk-v1.0.${{ github.run_number }}
           name: "G88 v1.0 (build ${{ github.run_number }}) — Android sideload APK"
           files: g88-v1.0.apk
@@ -348,3 +369,7 @@ jobs:
             - Sentry release tag: `com.g88@0.1.0+${{ github.run_number }}` (events only until wizard + SENTRY_AUTH_TOKEN upload hooks).
 
             Commit: ${{ github.sha }} · Build: ${{ github.run_number }}
+
+      - name: Remove release signing material
+        if: always()
+        run: rm -f android/app/upload.keystore android/local.properties android/app/google-services.json

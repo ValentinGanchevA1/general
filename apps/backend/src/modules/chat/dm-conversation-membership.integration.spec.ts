@@ -252,16 +252,29 @@ suite('Conversation membership PostgreSQL integration', () => {
 
   it('keeps creation keys out of DM uniqueness semantics', async () => {
     const creationKey = randomUUID();
-    await db.query(
-      `INSERT INTO conversations (participant_ids, status, kind, creation_key)
-       VALUES ($1::uuid[], 'accepted', 'dm', $2)`,
-      [[userA, userB].sort(), creationKey],
+    const pairs = [[userA, userB].sort(), [userA, userC].sort()];
+    const ids = [randomUUID(), randomUUID()];
+    for (const [index, pair] of pairs.entries()) {
+      await db.query(
+        `INSERT INTO conversations (id, participant_ids, status, kind, creation_key)
+         VALUES ($1, $2::uuid[], 'accepted', 'dm', $3)`,
+        [ids[index], pair, creationKey],
+      );
+    }
+    const rows = await db.query<Array<{
+      id: string;
+      participant_ids: string[];
+      kind: string;
+      creation_key: string;
+    }>>(
+      `SELECT id, participant_ids, kind, creation_key
+         FROM conversations WHERE creation_key = $1 AND kind = 'dm'`,
+      [creationKey],
     );
-    await db.query(
-      `INSERT INTO conversations (participant_ids, status, kind, creation_key)
-       VALUES ($1::uuid[], 'accepted', 'dm', $2)`,
-      [[userA, userC].sort(), creationKey],
-    );
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining(pairs.map((pair, index) => ({
+      id: ids[index], participant_ids: pair, kind: 'dm', creation_key: creationKey,
+    }))));
   });
 
   it('keeps legacy participant-array cleanup from matching normalized groups', async () => {
