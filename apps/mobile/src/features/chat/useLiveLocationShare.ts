@@ -137,7 +137,7 @@ export function useLiveLocationShare(
       if (e.conversationId !== conversationId) return;
       emitE2EDeviceProbe('location_ended');
       ownGeneration.current += 1;
-      setOwnedSession((prev) => (prev && prev.id === e.sessionId ? null : prev));
+      setOwnedSession((prev) => (prev?.id === e.sessionId ? null : prev));
     });
     return () => {
       unsubStarted();

@@ -96,7 +96,7 @@ suite('C2.5-D actual TypeORM worker pools on disposable TLS PostgreSQL', () => {
       expect(await events()).toEqual(before);
     } finally { await admin.query('REVOKE SELECT ON public.worker_probe_fixture FROM nexus_staging_deletion_worker'); }
     await deletion.delete(USER, snapshot);
-    expect((await events()).length).toBe(3);
+    expect(await events()).toHaveLength(3);
   });
 
   it('deletion checks a replacement backend after idle connection termination', async () => {
@@ -111,7 +111,7 @@ suite('C2.5-D actual TypeORM worker pools on disposable TLS PostgreSQL', () => {
     } finally { await admin.query('ALTER ROLE nexus_staging_deletion_worker NOBYPASSRLS'); }
     await deletion.delete(USER, snapshot);
     const rows = await events();
-    expect(rows.length).toBe(2);
+    expect(rows).toHaveLength(2);
     expect(rows[1]?.pid).not.toBe(first.pid);
   }, 15000);
 
@@ -210,7 +210,7 @@ suite('C2.5-D actual TypeORM worker pools on disposable TLS PostgreSQL', () => {
     } finally { await admin.query('REVOKE EXECUTE ON FUNCTION public.worker_probe_unrelated() FROM nexus_staging_cleanup_worker'); }
     await cleanup.runOnce();
     const rows = await events();
-    expect(rows.length).toBe(6);
+    expect(rows).toHaveLength(6);
     expect(rows[3]?.pid).not.toBe(first.pid);
   }, 15000);
 
