@@ -33,5 +33,7 @@ jobs:
       - run: pnpm --filter @g88/mobile typecheck
       - name: Terms bootstrap regression
         run: pnpm --filter @g88/backend exec jest --ci --runInBand --runTestsByPath src/modules/auth/ugc-terms.controller.spec.ts src/modules/auth/ugc-terms-acceptance.service.spec.ts src/modules/auth/ugc-terms-acceptance.guard.spec.ts
+      - name: Canonical epoch and bounded sweep regression
+        run: pnpm --filter @g88/backend exec jest --ci --runInBand --runTestsByPath src/realtime/socket-session-epoch.spec.ts src/realtime/realtime-session-revocation.spec.ts src/realtime/realtime-age-handshake.spec.ts src/modules/id-verification/gateways/id-verification.gateway.spec.ts
       - name: Mobile session regression
-        run: pnpm --filter @g88/mobile exec jest --ci --runInBand --runTestsByPath src/api/client.spec.ts src/api/tokenStore.spec.ts
+        run: pnpm --filter @g88/mobile exec jest --ci --runInBand --runTestsByPath src/api/client.spec.ts src/api/tokenStore.spec.ts src/realtime/useSocket.session.spec.tsx src/features/friends/friendsSlice.spec.ts

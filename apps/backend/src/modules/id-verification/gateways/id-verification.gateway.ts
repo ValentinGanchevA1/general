@@ -6,16 +6,13 @@ import { Namespace, Socket } from 'socket.io';
 import { DataSource } from 'typeorm';
 import type { VerificationUpdatedEvent } from '@g88/shared';
 import { corsOrigins } from '../../../common/cors-origins';
-import { assertCurrentAccessTokenEpoch, parseAccessTokenEpoch } from '../../auth/access-token-epoch';
+import { assertCurrentAccessTokenEpoch } from '../../auth/access-token-epoch';
+import { parseSocketSessionEpoch, type SocketSessionEpoch } from '../../../realtime/socket-session-epoch';
 import { SessionRevocationNotifier } from '../../auth/session-revocation-notifier';
 import { isAdminUserId } from '../admin.guard';
 import { shouldUseSocketIoRedisAdapter } from '../../../realtime/socket-io-redis.config';
 
-interface AdminData {
-  subject: string;
-  version: number;
-  expiresAt: number;
-}
+type AdminData = SocketSessionEpoch;
 interface AdminEvents {
   'verification:updated': (update: VerificationUpdatedEvent) => void;
 }
@@ -99,12 +96,10 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
     const payload = this.jwt.verify<Record<string, unknown>>(token, {
       secret: process.env.JWT_SECRET,
     });
-    const epoch = parseAccessTokenEpoch(payload);
-    const expiresAt = payload.exp;
-    if (!isAdminUserId(epoch.subject) || typeof expiresAt !== 'number'
-      || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() / 1000) throw new Error('Unauthorized');
+    const epoch = parseSocketSessionEpoch(payload);
+    if (!isAdminUserId(epoch.subject)) throw new Error('Unauthorized');
     await assertCurrentAccessTokenEpoch(this.db, epoch);
-    const data: AdminData = { ...epoch, expiresAt };
+    const data: AdminData = epoch;
     if (this.stopped || !this.isEligible(data)) throw new Error('Unauthorized');
     client.data = data;
   }
@@ -143,13 +138,16 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
       return;
     }
     this.running = true;
+    let timedOut = false;
     const watchdog = setTimeout(() => {
-      this.server.local.disconnectSockets(true);
+      timedOut = true;
+      if (!this.stopped) this.server.local.disconnectSockets(true);
     }, 2_000);
     this.watchdog = watchdog;
     watchdog.unref?.();
     try {
       const sockets = await this.server.local.fetchSockets();
+      if (timedOut || this.stopped || this.watchdog !== watchdog) return;
       const eligible = sockets.filter(socket => {
         if (this.isEligible(socket.data)) return true;
         socket.disconnect(true);
@@ -161,6 +159,7 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
         'SELECT id, auth_version FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
         [ids],
       );
+      if (timedOut || this.stopped || this.watchdog !== watchdog) return;
       const versions = new Map(rows.map(row => [row.id, row.auth_version]));
       for (const socket of eligible) {
         if (!this.isEligible(socket.data) || versions.get(socket.data.subject) !== socket.data.version) {
@@ -168,11 +167,13 @@ export class IdVerificationGateway implements OnGatewayInit, OnGatewayConnection
         }
       }
     } catch {
-      this.logger.warn('Admin session verification failed; disconnecting local sockets');
-      this.server.local.disconnectSockets(true);
+      if (!timedOut && !this.stopped && this.watchdog === watchdog) {
+        this.logger.warn('Admin session verification failed; disconnecting local sockets');
+        this.server.local.disconnectSockets(true);
+      }
     } finally {
       clearTimeout(watchdog);
-      this.watchdog = undefined;
+      if (this.watchdog === watchdog) this.watchdog = undefined;
       this.running = false;
     }
   }

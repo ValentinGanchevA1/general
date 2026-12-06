@@ -15,6 +15,7 @@ import type {
 } from '@g88/shared';
 
 import { tokenStore } from '@/api/tokenStore';
+import { refreshSocketSession } from '@/api/client';
 import { Config } from '@/config';
 import { useAppSelector } from '@/hooks/redux';
 import {
@@ -303,15 +304,48 @@ async function drainConnectedOutbox(socket: G88Socket): Promise<void> {
   }
 }
 
+const STABLE_SOCKET_MS = 60_000;
+
 function bindLifecycle(s: G88Socket): void {
   if (lifecycleBound) return;
   lifecycleBound = true;
+  let connectedAt: number | null = null;
+  let recoveryAttempted = false;
+  let recoveryRunning = false;
+
+  function recoverSession(): void {
+    const generation = socketSessionGeneration;
+    if (generation === null || currentSocket() !== s || AppState.currentState !== 'active'
+      || recoveryAttempted || recoveryRunning) return;
+    recoveryAttempted = true;
+    recoveryRunning = true;
+    void (async () => {
+      try {
+        const outcome = await refreshSocketSession(generation);
+        if (outcome === 'refreshed' && currentSocket() === s
+          && AppState.currentState === 'active' && !s.connected) s.connect();
+      } catch {
+        // Never log tokens or retry a rejected session in a tight loop.
+      } finally {
+        recoveryRunning = false;
+      }
+    })();
+  }
 
   s.on('connect', () => {
-    if (currentSocket() === s) void onConnectedSideEffects(s);
+    if (currentSocket() !== s) return;
+    connectedAt = Date.now();
+    void onConnectedSideEffects(s);
   });
-  s.on('disconnect', () => {
-    /* connected state updated per-hook via shared flag listeners if needed */
+  s.on('disconnect', (reason) => {
+    if (connectedAt !== null && Date.now() - connectedAt >= STABLE_SOCKET_MS) recoveryAttempted = false;
+    connectedAt = null;
+    if (reason === 'io server disconnect') recoverSession();
+  });
+  s.on('connect_error', (error) => {
+    // Namespace middleware deliberately returns only this redacted denial.
+    // Other transport errors retain Socket.IO's normal reconnect policy.
+    if (error.message === 'Unauthorized') recoverSession();
   });
   s.on('error:event', (e) => {
     if (__DEV__) {

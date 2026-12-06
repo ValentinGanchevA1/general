@@ -6,7 +6,7 @@ describe('RealtimeGateway — idle credential epoch revocation', () => {
   const subject = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
   function socket(version?: number, expiresAt = Math.floor(Date.now() / 1000) + 60) {
-    return { data: { userId: subject, credentialVersion: version, credentialExpiresAt: expiresAt }, disconnect: jest.fn() };
+    return { data: { userId: subject, sessionEpoch: { subject, version, expiresAt } }, disconnect: jest.fn() };
   }
 
   function setup(sockets: ReturnType<typeof socket>[]) {
@@ -35,6 +35,29 @@ describe('RealtimeGateway — idle credential epoch revocation', () => {
     expect(query).toHaveBeenCalledWith(expect.stringContaining('auth_version'), [[subject]]);
     expect(current.disconnect).not.toHaveBeenCalled();
     for (const rejected of [stale, expired, missing]) expect(rejected.disconnect).toHaveBeenCalledWith(true);
+    expect(local.disconnectSockets).not.toHaveBeenCalled();
+  });
+
+  it('rejects a socket whose canonical epoch is bound to another subject', async () => {
+    const wrong = socket(2);
+    wrong.data.sessionEpoch.subject = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const { gateway, query } = setup([wrong]);
+    await gateway.sweepSessionSockets();
+    expect(wrong.disconnect).toHaveBeenCalledWith(true);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('does not apply a late sweep result after teardown', async () => {
+    const current = socket(2);
+    const { gateway, query, local } = setup([current]);
+    let finish!: (rows: Array<{ id: string; auth_version: number }>) => void;
+    query.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = gateway.sweepSessionSockets();
+    await Promise.resolve();
+    gateway.onModuleDestroy();
+    finish([]);
+    await pending;
+    expect(current.disconnect).not.toHaveBeenCalled();
     expect(local.disconnectSockets).not.toHaveBeenCalled();
   });
 
@@ -106,8 +129,8 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     const findStartForDelivery = jest.fn().mockResolvedValue({ event: startEvent, credentialVersion: 2 });
     const event = { conversationId, sessionId: conversationId, updatedAt, location: { lat: 43.2, lng: 27.9 } };
     const findUpdateForDelivery = jest.fn().mockResolvedValue({ event, credentialVersion: 2 });
-    const localSocket = { id: 'peer-socket', data: { userId: peer, credentialVersion: 2,
-      credentialExpiresAt: Math.floor(Date.now() / 1000) + 60 }, disconnect: jest.fn() };
+    const localSocket = { id: 'peer-socket', data: { userId: peer, sessionEpoch: { subject: peer, version: 2,
+      expiresAt: Math.floor(Date.now() / 1000) + 60 } }, disconnect: jest.fn() };
     const fetchSockets = jest.fn().mockResolvedValue([localSocket]);
     const local = { in: jest.fn().mockReturnValue({ fetchSockets }), to };
     const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
@@ -159,7 +182,7 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     h.start.mockResolvedValueOnce(h.startEvent);
     h.getRecipientIds.mockResolvedValueOnce([peer]);
     if (mode === 'revoked') h.findStartForDelivery.mockResolvedValueOnce(null);
-    if (mode === 'stale epoch') h.localSocket.data.credentialVersion = 1;
+    if (mode === 'stale epoch') h.localSocket.data.sessionEpoch.version = 1;
     expect(await h.gateway.onLocationShareStart(h.socket, { conversationId, duration:'15m', location:{lat:43.2,lng:27.9} })).toMatchObject({ok:true});
     expect(h.findStartForDelivery).toHaveBeenCalledWith(conversationId, conversationId, peer, subject);
     if (mode === 'authorized') {
@@ -187,7 +210,7 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     const h = setup();
     h.getRecipientIds.mockResolvedValueOnce([peer]);
     if (reason === 'revoked') h.findUpdateForDelivery.mockResolvedValueOnce(null);
-    if (reason === 'stale epoch') h.localSocket.data.credentialVersion = 1;
+    if (reason === 'stale epoch') h.localSocket.data.sessionEpoch.version = 1;
     if (reason === 'database error') h.findUpdateForDelivery.mockRejectedValueOnce(new Error('unavailable'));
     const payload = { sessionId: conversationId, location: { lat: 43.2, lng: 27.9 } };
     expect(await h.gateway.onLocationShareUpdate(h.socket, payload)).toMatchObject({ ok: true });
@@ -199,7 +222,7 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     const h = setup();
     h.getRecipientIds.mockResolvedValueOnce([peer]);
     const stale = {
-      id: 'stale-socket', data: { ...h.localSocket.data, credentialVersion: 1 }, disconnect: jest.fn(),
+      id: 'stale-socket', data: { ...h.localSocket.data, sessionEpoch: { ...h.localSocket.data.sessionEpoch, version: 1 } }, disconnect: jest.fn(),
     };
     const secondCurrent = {
       id: 'second-current-socket', data: { ...h.localSocket.data }, disconnect: jest.fn(),
@@ -222,7 +245,7 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     const h = setup();
     h.getRecipientIds.mockResolvedValueOnce([peer]);
     h.findUpdateForDelivery.mockImplementationOnce(async () => {
-      h.localSocket.data.credentialExpiresAt = 1;
+      h.localSocket.data.sessionEpoch.expiresAt = 1;
       return {
         credentialVersion: 2,
         event: { conversationId, sessionId: conversationId, updatedAt: '2026-12-03T00:00:00Z', location: { lat: 43.2, lng: 27.9 } },
@@ -246,8 +269,8 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
   it('subject hint evicts stale sockets, retains renewed ones and fails closed on DB error', async () => {
     const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
     const expiry = Math.floor(Date.now() / 1000) + 60;
-    const old = { data: { userId: subject, credentialVersion: 1, credentialExpiresAt: expiry }, disconnect: jest.fn() };
-    const fresh = { data: { userId: subject, credentialVersion: 2, credentialExpiresAt: expiry }, disconnect: jest.fn() };
+    const old = { data: { userId: subject, sessionEpoch: { subject, version: 1, expiresAt: expiry } }, disconnect: jest.fn() };
+    const fresh = { data: { userId: subject, sessionEpoch: { subject, version: 2, expiresAt: expiry } }, disconnect: jest.fn() };
     const localRoom = { fetchSockets: jest.fn().mockResolvedValue([old, fresh]), disconnectSockets: jest.fn() };
     const query = jest.fn().mockResolvedValue([{ id: subject, auth_version: 2 }]);
     const inRoom = jest.fn().mockReturnValue(localRoom);
@@ -273,8 +296,8 @@ describe('RealtimeGateway — outbound authorization regressions', () => {
     const emit = jest.fn();
     const to = jest.fn().mockReturnValue({ emit });
     const fetchSockets = jest.fn().mockResolvedValue([
-      { id: 'allowed-socket', data: { userId: subject, credentialVersion: 2, credentialExpiresAt: Math.floor(Date.now()/1000)+60 }, disconnect: jest.fn() },
-      { id: 'revoked-socket', data: { userId: peer, credentialVersion: 2, credentialExpiresAt: Math.floor(Date.now()/1000)+60 }, disconnect: jest.fn() },
+      { id: 'allowed-socket', data: { userId: subject, sessionEpoch: { subject: subject, version: 2, expiresAt: Math.floor(Date.now()/1000)+60 } }, disconnect: jest.fn() },
+      { id: 'revoked-socket', data: { userId: peer, sessionEpoch: { subject: peer, version: 2, expiresAt: Math.floor(Date.now()/1000)+60 } }, disconnect: jest.fn() },
     ]);
     const inRoom = jest.fn().mockReturnValue({ fetchSockets });
     const authorizedViewerIds = jest.fn().mockResolvedValue(new Set([subject]));
@@ -501,7 +524,7 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     h.getRecipientIds.mockResolvedValueOnce([peer]).mockResolvedValueOnce([]);
     const expiresAt = Math.floor(Date.now() / 1000) + 60;
     const candidate = (id: string, userId: string, credentialVersion: number, credentialExpiresAt = expiresAt) =>
-      ({ id, data: { userId, credentialVersion, credentialExpiresAt } });
+      ({ id, data: { userId, sessionEpoch: { subject: userId, version: credentialVersion, expiresAt: credentialExpiresAt } } });
     h.fetchSockets.mockResolvedValueOnce([
       candidate('current-peer', peer, 2),
       candidate('revoked-epoch', peer, 1),
@@ -522,7 +545,7 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     const h = setup();
     h.getRecipientIds.mockResolvedValueOnce([peer]).mockResolvedValueOnce([]);
     h.fetchSockets.mockResolvedValueOnce([{ id: 'peer-socket', data: {
-      userId: peer, credentialVersion: 2, credentialExpiresAt: Math.floor(Date.now() / 1000) + 60,
+      userId: peer, sessionEpoch: { subject: peer, version: 2, expiresAt: Math.floor(Date.now() / 1000) + 60 },
     } }]);
     h.query.mockRejectedValueOnce(new Error('credential database unavailable'));
     expect(await h.gateway.onChatSend(h.socket, { conversationId, body: 'fixture', clientMessageId: 'fixture-message' })).toMatchObject({ ok: true });
@@ -643,7 +666,7 @@ describe('RealtimeGateway — presence, chat and notification privacy', () => {
     const stop = jest.fn().mockResolvedValue({ conversationId, endedAt });
     const event = { sessionId: conversationId, conversationId, reason: 'stopped', endedAt };
     const findEndedForDelivery = jest.fn().mockResolvedValue({event,credentialVersion:2});
-    const sockets = [subject,peer].map(userId=>({id:'local-'+userId,data:{userId,credentialVersion:2,credentialExpiresAt:Math.floor(Date.now()/1000)+60},disconnect:jest.fn()}));
+    const sockets = [subject,peer].map(userId=>({id:'local-'+userId,data:{userId,sessionEpoch:{subject:userId,version:2,expiresAt:Math.floor(Date.now()/1000)+60}},disconnect:jest.fn()}));
     Object.assign(h.gateway, { locationShare: { stop,findEndedForDelivery },
       locationDeliveriesInFlight:0, locationDeliveryStopped:false,
       server:{to:h.to,local:{to:h.to,in:jest.fn().mockReturnValue({fetchSockets:jest.fn().mockResolvedValue(sockets)})}} });

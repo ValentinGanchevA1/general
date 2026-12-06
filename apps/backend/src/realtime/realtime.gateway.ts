@@ -1,4 +1,4 @@
-import { currentSocketSessionIndexes, parseSocketSessionEpoch } from './socket-session-epoch';
+import { boundSocketSessionEpoch, currentSocketSessionIndexes, parseSocketSessionEpoch } from './socket-session-epoch';
 import { datingFeatureEnabled } from '../modules/dating/dating-feature';
 import { UgcTermsAcceptanceService, ugcTermsAcceptanceEnabled } from '../modules/auth/ugc-terms-acceptance.service';
 import { PresencePrivacyNotifier } from '../modules/auth/presence-privacy-notifier';
@@ -267,11 +267,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   private hasUnexpiredCredential(data: SocketData): boolean {
-    return typeof data.userId === 'string' && data.userId.length > 0
-      && typeof data.credentialVersion === 'number' && Number.isInteger(data.credentialVersion)
-      && data.credentialVersion >= 0
-      && typeof data.credentialExpiresAt === 'number' && Number.isSafeInteger(data.credentialExpiresAt)
-      && data.credentialExpiresAt > Date.now() / 1000;
+    return boundSocketSessionEpoch(data, isUUID) !== undefined;
   }
 
   /** Authenticate the signed credential before the namespace sends its connect ACK. */
@@ -285,8 +281,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     if (adultAgeGateEnabled()) await this.adultEligibility.assertEligible(epoch.subject);
     if (expiresAt <= Date.now() / 1000) throw new Error('Unauthorized');
     client.data.userId = epoch.subject;
-    client.data.credentialVersion = epoch.version;
-    client.data.credentialExpiresAt = expiresAt;
+    client.data.sessionEpoch = epoch;
     client.data.rooms = new Set();
     client.data.friendPresenceAnnounced = false;
   }
@@ -330,7 +325,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   private isCurrentCredential(data: SocketData, current: ReadonlyMap<string, number>): boolean {
     return this.hasUnexpiredCredential(data)
-      && current.get(data.userId) === data.credentialVersion;
+      && current.get(data.userId) === data.sessionEpoch?.version;
   }
 
   private async recheckSessionSubject(subject: unknown): Promise<void> {
@@ -367,35 +362,46 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
    * never start overlapping database checks while that query remains pending.
    */
   async sweepSessionSockets(): Promise<void> {
-    if (!this.server) return;
+    if (!this.server || this.locationDeliveryStopped) return;
     if (this.sessionSweepRunning) {
       this.disconnectUnverifiedLocalSessions();
       return;
     }
     this.sessionSweepRunning = true;
+    let timedOut = false;
     const watchdog = setTimeout(() => {
-      this.disconnectUnverifiedLocalSessions();
+      timedOut = true;
+      if (!this.locationDeliveryStopped) this.disconnectUnverifiedLocalSessions();
     }, RealtimeGateway.SESSION_SWEEP_DEADLINE_MS);
     this.sessionSweepWatchdog = watchdog;
     watchdog.unref?.();
     try {
       const sockets = await this.server.local.fetchSockets();
+      if (timedOut || this.locationDeliveryStopped || this.sessionSweepWatchdog !== watchdog) return;
       const candidates = sockets.filter(socket => {
         if (this.hasUnexpiredCredential(socket.data)) return true;
         socket.disconnect(true);
         return false;
       });
       if (candidates.length === 0) return;
-      const ids = [...new Set(candidates.map(socket => socket.data.userId))];
-      const current = await this.currentCredentialVersions(ids);
-      for (const socket of candidates) {
-        if (!this.isCurrentCredential(socket.data, current)) socket.disconnect(true);
+      const epochs = candidates.map(socket => boundSocketSessionEpoch(socket.data, isUUID));
+      const allowed = await currentSocketSessionIndexes(this.db, epochs);
+      if (timedOut || this.locationDeliveryStopped || this.sessionSweepWatchdog !== watchdog) return;
+      for (const [index, socket] of candidates.entries()) {
+        const previous = epochs[index];
+        const current = boundSocketSessionEpoch(socket.data, isUUID);
+        if (!allowed.has(index) || !previous || !current || current.subject !== previous.subject
+          || current.version !== previous.version || current.expiresAt !== previous.expiresAt) {
+          socket.disconnect(true);
+        }
       }
     } catch {
-      this.disconnectUnverifiedLocalSessions();
+      if (!timedOut && !this.locationDeliveryStopped && this.sessionSweepWatchdog === watchdog) {
+        this.disconnectUnverifiedLocalSessions();
+      }
     } finally {
       clearTimeout(watchdog);
-      this.sessionSweepWatchdog = null;
+      if (this.sessionSweepWatchdog === watchdog) this.sessionSweepWatchdog = null;
       this.sessionSweepRunning = false;
     }
   }
@@ -734,7 +740,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   private hasMatchingLocationCredential(data: SocketData, credentialVersion: number): boolean {
-    return this.hasUnexpiredCredential(data) && data.credentialVersion === credentialVersion;
+    return this.hasUnexpiredCredential(data) && data.sessionEpoch?.version === credentialVersion;
   }
 
   private deliverLocationToCurrentSockets<T>(
@@ -1006,15 +1012,16 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       const sockets = await this.server.in([...allowedRecipients].map(id => this.userRoom(id))).fetchSockets();
       const candidates = sockets.map(socket => {
         if (!allowedRecipients.has(socket.data.userId) || !this.hasUnexpiredCredential(socket.data)) return undefined;
-        return { subject: socket.data.userId, version: socket.data.credentialVersion, expiresAt: socket.data.credentialExpiresAt };
+        return boundSocketSessionEpoch(socket.data, isUUID);
       });
       const allowed = await currentSocketSessionIndexes(this.db, candidates);
       // A room or a user ID is not a credential: check each socket independently.
       for (const [index, socket] of sockets.entries()) {
         const candidate = candidates[index];
         if (!candidate || !allowed.has(index) || !this.hasUnexpiredCredential(socket.data)) continue;
-        if (socket.data.userId !== candidate.subject || socket.data.credentialVersion !== candidate.version
-          || socket.data.credentialExpiresAt !== candidate.expiresAt) continue;
+        const current = boundSocketSessionEpoch(socket.data, isUUID);
+        if (!current || current.subject !== candidate.subject || current.version !== candidate.version
+          || current.expiresAt !== candidate.expiresAt) continue;
         this.server.to(socket.id).emit('chat:message', message);
       }
     } catch {

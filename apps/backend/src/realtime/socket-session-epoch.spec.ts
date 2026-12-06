@@ -1,4 +1,4 @@
-import { currentSocketSessionIndexes, parseSocketSessionEpoch } from './socket-session-epoch';
+import { boundSocketSessionEpoch, currentSocketSessionIndexes, parseSocketSessionEpoch } from './socket-session-epoch';
 
 const subject = '11111111-1111-4111-8111-111111111111';
 const expiresAt = Math.floor(Date.now() / 1000) + 3600;
@@ -9,6 +9,13 @@ describe('socket session credential epochs', () => {
     expect(() => parseSocketSessionEpoch({ sub: subject, auth_version: 3 })).toThrow();
     expect(() => parseSocketSessionEpoch({ sub: subject, exp: 1 })).toThrow();
     expect(parseSocketSessionEpoch({ sub: subject, exp: expiresAt })).toEqual({ subject, version: 0, expiresAt });
+  });
+
+  it('binds only canonical server metadata to the same admitted subject', () => {
+    expect(boundSocketSessionEpoch({ userId: subject, sessionEpoch: session }, () => true)).toEqual(session);
+    expect(boundSocketSessionEpoch({ userId: subject, sessionEpoch: { ...session, subject: '22222222-2222-4222-8222-222222222222' } }, () => true)).toBeUndefined();
+    expect(boundSocketSessionEpoch({ userId: subject, credentialVersion: 3, credentialExpiresAt: expiresAt }, () => true)).toBeUndefined();
+    expect(boundSocketSessionEpoch({ userId: subject, sessionEpoch: session }, () => false)).toBeUndefined();
   });
 
   it('distinguishes sockets for the same account and denies missing metadata', async () => {

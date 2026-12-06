@@ -181,8 +181,8 @@ async function refreshOnce(generation: number): Promise<RefreshOutcome> {
 }
 
 /** Share the HTTP refresh coordinator; socket hookup is a separate integration step. */
-export async function refreshSocketSession(): Promise<'refreshed' | 'revoked' | 'unavailable'> {
-  const generation = tokenStore.getSessionGeneration();
+export async function refreshSocketSession(generation = tokenStore.getSessionGeneration()): Promise<'refreshed' | 'revoked' | 'unavailable'> {
+  if (generation !== tokenStore.getSessionGeneration()) return 'unavailable';
   const outcome = await refreshOnce(generation);
   if (generation !== tokenStore.getSessionGeneration()) return 'unavailable';
   if (outcome.ok) return 'refreshed';

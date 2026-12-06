@@ -8,6 +8,8 @@ let mockCommittedGeneration: number | null = 1;
 const mockGetAccessToken = jest.fn();
 const mockListeners = new Set<() => void>();
 const mockIo = jest.fn();
+const mockRefreshSocketSession = jest.fn();
+jest.mock('@/api/client', () => ({ refreshSocketSession: (generation: number) => mockRefreshSocketSession(generation) }));
 
 jest.mock('@/api/tokenStore', () => ({
   tokenStore: {
@@ -40,12 +42,39 @@ describe('socket transport session generation', () => {
     mockCommittedGeneration = 1;
     mockListeners.clear();
     mockIo.mockReset();
+    mockRefreshSocketSession.mockReset().mockResolvedValue('refreshed');
     mockGetAccessToken.mockReset().mockResolvedValue('token-a');
   });
 
   afterEach(() => {
     disconnectSocket();
     AppState.currentState = initialAppState;
+  });
+
+  it('recovers once from namespace denial and ignores late refresh after account replacement', async () => {
+    const socket = {
+      connected: false,
+      on: jest.fn(), off: jest.fn(), connect: jest.fn(), emit: jest.fn(),
+      disconnect: jest.fn(), removeAllListeners: jest.fn(),
+    };
+    mockIo.mockReturnValue(socket);
+    let resolveRefresh!: (outcome: string) => void;
+    mockRefreshSocketSession.mockImplementationOnce(() => new Promise<string>(resolve => { resolveRefresh = resolve; }));
+    const { unmount } = renderHook(() => useSocket());
+    try {
+      await waitFor(() => expect(mockIo).toHaveBeenCalledTimes(1));
+      const listener: unknown = socket.on.mock.calls.find(call => call[0] === 'connect_error')?.[1];
+      if (typeof listener !== 'function') throw new Error('Missing connect_error handler');
+      socket.connect.mockClear();
+      act(() => {
+        listener(new Error('Unauthorized'));
+        listener(new Error('Unauthorized'));
+      });
+      expect(mockRefreshSocketSession).toHaveBeenCalledTimes(1);
+      expect(mockRefreshSocketSession).toHaveBeenCalledWith(1);
+      await act(async () => { replaceSession(); resolveRefresh('refreshed'); });
+      expect(socket.connect).not.toHaveBeenCalled();
+    } finally { unmount(); }
   });
 
   it('does not open a transport from a token read superseded by session replacement', async () => {

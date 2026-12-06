@@ -59,7 +59,10 @@ function pathForTab(tab: Exclude<FriendsTab, 'requests'>): string {
 }
 
 export function friendPresenceClock(): PresenceClock {
-  return { wall: Date.now(), monotonic: performance.now() };
+  // React Native provides a monotonic clock at runtime, but not every TS lib
+  // declares the global. A missing/non-finite clock must invalidate the lease.
+  const runtime = globalThis as typeof globalThis & { performance?: { now?: () => number } };
+  return { wall: Date.now(), monotonic: runtime.performance?.now?.() ?? Number.NaN };
 }
 
 export const fetchFriendsTab = createAsyncThunk(
