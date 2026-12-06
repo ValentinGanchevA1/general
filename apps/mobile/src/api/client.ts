@@ -106,7 +106,7 @@ api.interceptors.response.use(
       const generation = tokenStore.getSessionGeneration();
       const outcome = await refreshOnce(generation);
       if (generation !== tokenStore.getSessionGeneration()) {
-        return Promise.reject(new axios.CanceledError('Authentication session changed'));
+        throw new axios.CanceledError('Authentication session changed');
       }
       if (outcome.ok) {
         original.sessionGeneration = generation;
