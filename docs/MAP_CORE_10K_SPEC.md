@@ -4,6 +4,10 @@ Priority: **Critical / P0 for map-first experience**
 Scope: Mobile (React Native; existing legacy renderer, gated MapLibre) + Web (MapLibre when production provider is approved) + NestJS/PostGIS/H3/Redis/Socket.IO
 Baseline: `master` on 2026-11-04. Normative existing contracts remain in `SPECIFICATION.md`, `packages/shared`, `docs/MAP_V1_DOD.md`, and `apps/mobile/src/components/map/NEXA_MAP_ZOOM_DENSITY.md`.
 
+## Source reconciliation — 2026-12-04
+
+Pinned master [DiscoveryService](../apps/backend/src/modules/discovery/discovery.service.ts) caps returned points at 500 and viewport H3 cells at 5,000; bilateral block filtering remains part of the SQL path. The [subscription gateway](../apps/backend/src/realtime/discovery-subscription.gateway.ts) uses WsJwtGuard and limits viewport span to 15 degrees per axis. The [November 4 benchmark](qa/map-discovery-postgis-results-2026-11-04.md) is synthetic PostgreSQL evidence, not a physical 10k-device pass. [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) records further candidate disposable regressions, not a production performance measurement. Exit status remains OPEN; do not promote a response cap or fixture result to a measured end-to-end SLO.
+
 ## 0. Goal and explicit assumptions
 A user can pan/zoom a viewport with **>=10,000 eligible raw entities** (people, events, listings) and obtain a responsive, privacy-safe map without rendering 10k native markers or losing map coverage. This is a **load/acceptance target**, not a claim already demonstrated.
 

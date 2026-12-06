@@ -3,7 +3,7 @@
 // Data layer for the P3.5 events surface. Wraps /events REST + live poll/Q&A.
 // Read hooks expose error + report to Sentry (keep stale on failure).
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Sentry from '@sentry/react-native';
 
 import type {
@@ -84,45 +84,88 @@ export function useEvent(eventId: string): UseEventResult {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
 
+  const detailRequest = useRef(0);
+  const pollRequest = useRef(0);
+  const questionRequest = useRef(0);
+  const authorized = useRef(false);
+  const mounted = useRef(false);
+
   const refreshPolls = useCallback(() => {
+    if (!authorized.current) return;
+    const request = ++pollRequest.current;
     void (async () => {
       try {
-        setPolls(await getJson<PollResult[]>(`/events/${eventId}/polls`));
+        const next = await getJson<PollResult[]>(`/events/${eventId}/polls`);
+        if (request === pollRequest.current && authorized.current) setPolls(next);
       } catch (err) {
-        Sentry.captureException(err, { tags: { resource: 'events.polls' } });
+        if (request === pollRequest.current) {
+          Sentry.captureException(err, { tags: { resource: 'events.polls' } });
+        }
       }
     })();
   }, [eventId]);
 
   const refreshQuestions = useCallback(() => {
+    if (!authorized.current) return;
+    const request = ++questionRequest.current;
     void (async () => {
       try {
-        setQuestions(await getJson<EventQuestion[]>(`/events/${eventId}/questions`));
+        const next = await getJson<EventQuestion[]>(`/events/${eventId}/questions`);
+        if (request === questionRequest.current && authorized.current) setQuestions(next);
       } catch (err) {
-        Sentry.captureException(err, { tags: { resource: 'events.questions' } });
+        if (request === questionRequest.current) {
+          Sentry.captureException(err, { tags: { resource: 'events.questions' } });
+        }
       }
     })();
   }, [eventId]);
 
   const refresh = useCallback(() => {
+    if (!mounted.current) return;
+    const request = ++detailRequest.current;
+    authorized.current = false;
+    ++pollRequest.current;
+    ++questionRequest.current;
+    setPolls([]);
+    setQuestions([]);
+    setLoading(true);
     void (async () => {
-      setLoading(true);
       try {
-        setEvent(await getJson<EventDetail>(`/events/${eventId}`));
+        const next = await getJson<EventDetail>(`/events/${eventId}`);
+        if (request !== detailRequest.current) return;
+        authorized.current = true;
+        setEvent(next);
         setError(null);
+        refreshPolls();
+        refreshQuestions();
       } catch (err) {
+        if (request !== detailRequest.current) return;
         Sentry.captureException(err, { tags: { resource: 'events.detail' } });
         setError(err);
+        // Never retain private data after an authoritative access denial.
+        const status = err != null && typeof err === 'object' && 'statusCode' in err
+          ? err.statusCode : null;
+        if (status === 401 || status === 403 || status === 404) {
+          setEvent(null);
+          setPolls([]);
+          setQuestions([]);
+        }
       } finally {
-        setLoading(false);
+        if (request === detailRequest.current) setLoading(false);
       }
     })();
-    refreshPolls();
-    refreshQuestions();
   }, [eventId, refreshPolls, refreshQuestions]);
 
   useEffect(() => {
+    mounted.current = true;
     refresh();
+    return () => {
+      mounted.current = false;
+      authorized.current = false;
+      ++detailRequest.current;
+      ++pollRequest.current;
+      ++questionRequest.current;
+    };
   }, [refresh]);
 
   // Live deltas: join the event room and fold poll/Q&A broadcasts into local
@@ -130,19 +173,20 @@ export function useEvent(eventId: string): UseEventResult {
   // refetch. The payloads are viewer-agnostic — eventMerge preserves this
   // client's own myVote / upvotedByMe (see eventMerge.ts).
   const { connected, on, joinEvent, leaveEvent } = useSocket();
+  const canJoinEvent = event != null && error == null;
   useEffect(() => {
-    if (!connected) return;
+    if (!connected || !canJoinEvent) return;
     let active = true;
     void joinEvent(eventId);
 
     const offPoll = on('event:poll', (d) => {
-      if (active && d.eventId === eventId) setPolls((prev) => mergePoll(prev, d));
+      if (active && authorized.current && d.eventId === eventId) setPolls((prev) => mergePoll(prev, d));
     });
     const offQuestion = on('event:question', (d) => {
-      if (active && d.eventId === eventId) setQuestions((prev) => mergeQuestion(prev, d));
+      if (active && authorized.current && d.eventId === eventId) setQuestions((prev) => mergeQuestion(prev, d));
     });
     const offUpvote = on('event:question:upvote', (d) => {
-      if (active && d.eventId === eventId) setQuestions((prev) => applyQuestionUpvote(prev, d));
+      if (active && authorized.current && d.eventId === eventId) setQuestions((prev) => applyQuestionUpvote(prev, d));
     });
 
     return () => {
@@ -152,7 +196,7 @@ export function useEvent(eventId: string): UseEventResult {
       offUpvote();
       void leaveEvent(eventId);
     };
-  }, [connected, eventId, on, joinEvent, leaveEvent]);
+  }, [connected, canJoinEvent, eventId, on, joinEvent, leaveEvent]);
 
   return { event, polls, questions, loading, error, refresh, refreshPolls, refreshQuestions };
 }

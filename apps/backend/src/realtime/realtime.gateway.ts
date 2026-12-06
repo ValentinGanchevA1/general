@@ -11,6 +11,8 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import {
   ConnectedSocket,
   MessageBody,
@@ -64,9 +66,13 @@ import { LocationShareService } from '../modules/chat/location-share.service';
 import { NotificationsService } from '../modules/notifications/notifications.service';
 import { ChallengesService } from '../modules/challenges/challenges.service';
 import { FriendsService } from '../modules/friends/friends.service';
-import type { JwtPayload } from '../modules/auth/jwt.strategy';
+import { assertCurrentAccessTokenEpoch } from '../modules/auth/access-token-epoch';
+import { boundSocketSessionEpoch, currentSocketSessionIndexes, parseSocketSessionEpoch } from './socket-session-epoch';
 import { AdultEligibilityService, adultAgeGateEnabled } from '../modules/auth/adult-eligibility.service';
+import { UgcTermsAcceptanceService, ugcTermsAcceptanceEnabled } from '../modules/auth/ugc-terms-acceptance.service';
 import { corsOrigins } from '../common/cors-origins';
+import { datingFeatureEnabled } from '../modules/dating/dating-feature';
+import { SocketEpochSweep } from '../modules/auth/socket-epoch-sweep';
 
 type G88Server = Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
 type G88Socket = Socket<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
@@ -115,10 +121,17 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private static readonly AGE_SWEEP_MS = 10_000;
   private ageSweepTimer: ReturnType<typeof setInterval> | null = null;
   private ageSweepRunning = false;
+  private sessionSweep: SocketEpochSweep | null = null;
 
   // Property injection preserves the existing gateway constructor contract.
   @Inject(AdultEligibilityService)
   private readonly adultEligibility!: AdultEligibilityService;
+
+  @InjectDataSource()
+  private readonly sessionDb!: DataSource;
+
+  @Inject(UgcTermsAcceptanceService)
+  private readonly ugcTermsAcceptance!: UgcTermsAcceptanceService;
 
   constructor(
     private readonly presence: PresenceService,
@@ -135,6 +148,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   ) {}
 
   afterInit(): void {
+    this.getSessionSweep().start();
     if (!adultAgeGateEnabled() || this.ageSweepTimer !== null) return;
 
     this.ageSweepTimer = setInterval(() => {
@@ -144,6 +158,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   onModuleDestroy(): void {
+    this.sessionSweep?.stop();
+    this.sessionSweep = null;
     if (this.ageSweepTimer !== null) {
       clearInterval(this.ageSweepTimer);
       this.ageSweepTimer = null;
@@ -179,34 +195,49 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
-  async handleConnection(client: G88Socket): Promise<void> {
-    const token = client.handshake.auth?.['token'] as string | undefined;
-    if (!token) {
-      client.disconnect(true);
-      return;
-    }
-    try {
-      const payload = this.jwt.verify<JwtPayload>(token, { secret: process.env.JWT_SECRET! });
-      client.data.userId = payload.sub;
-    } catch {
-      client.disconnect(true);
-      return;
-    }
+  /** Independent of age policy. Each node checks its local sessions. */
+  async sweepCredentialSessions(): Promise<void> {
+    if (this.server) await this.getSessionSweep().run();
+  }
 
-    const userId = client.data.userId;
-    if (adultAgeGateEnabled()) {
-      try {
-        // No user/cell/conversation room is joined before eligibility succeeds.
-        await this.adultEligibility.assertEligible(userId);
-      } catch {
+  private getSessionSweep(): SocketEpochSweep {
+    this.sessionSweep ??= new SocketEpochSweep(this.server.local, this.sessionDb,
+      () => this.logger.error('Socket credential sweep unavailable; disconnecting local sockets'));
+    return this.sessionSweep;
+  }
+
+  async handleConnection(client: G88Socket): Promise<void> {
+    const token: unknown = client.handshake.auth?.['token'];
+    if (typeof token !== 'string' || !token) {
+      client.disconnect(true);
+      return;
+    }
+    // Initialize connection-scoped state before the first asynchronous check.
+    client.data.rooms = new Set();
+    client.data.friendPresenceAnnounced = false;
+    try {
+      const payload: unknown = this.jwt.verify(token, { secret: process.env.JWT_SECRET! });
+      const epoch = parseSocketSessionEpoch(payload);
+      await assertCurrentAccessTokenEpoch(this.sessionDb, epoch);
+      if (adultAgeGateEnabled()) {
+        await this.adultEligibility.assertEligible(epoch.subject);
+      }
+      if (!client.connected) return;
+      client.data.userId = epoch.subject;
+      await client.join(this.userRoom(epoch.subject));
+      // Adapter join can yield; recheck the epoch before considering the
+      // connection admitted. On denial, disconnect removes all joined rooms.
+      await assertCurrentAccessTokenEpoch(this.sessionDb, epoch);
+      if (!client.connected) return;
+      if (epoch.expiresAt <= Math.floor(Date.now() / 1000)) {
         client.disconnect(true);
         return;
       }
+      client.data.sessionEpoch = epoch;
+      this.logger.log(`socket connected: user=${epoch.subject} sid=${client.id}`);
+    } catch {
+      client.disconnect(true);
     }
-    client.data.rooms = new Set();
-    client.data.friendPresenceAnnounced = false;
-    client.join(this.userRoom(userId));
-    this.logger.log(`socket connected: user=${userId} sid=${client.id}`);
   }
 
   async handleDisconnect(client: G88Socket): Promise<void> {
@@ -393,6 +424,25 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @ConnectedSocket() client: G88Socket,
     @MessageBody() payload: ChatSendDto,
   ): Promise<AckResult<ChatMessageEvent>> {
+    if (ugcTermsAcceptanceEnabled()) {
+      try {
+        const accepted = await this.ugcTermsAcceptance.hasCurrentAcceptance(client.data.userId);
+        if (!accepted) {
+          return {
+            ok: false,
+            code: 'legal.terms_acceptance_required',
+            message: 'Accept the current NEXUS Terms before sending a message.',
+          };
+        }
+      } catch {
+        this.logger.error('chat Terms acceptance check failed');
+        return {
+          ok: false,
+          code: 'legal.terms_acceptance_unavailable',
+          message: 'Could not verify the current Terms. Try again.',
+        };
+      }
+    }
     if (!client.rooms.has(this.conversationRoom(payload.conversationId))) {
       return { ok: false, code: 'chat.forbidden', message: 'Join the conversation first' };
     }
@@ -420,12 +470,36 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
+  private async locationTermsDenial(
+    userId: string,
+  ): Promise<{ ok: false; code: string; message: string } | null> {
+    if (!ugcTermsAcceptanceEnabled()) return null;
+    try {
+      if (await this.ugcTermsAcceptance.hasCurrentAcceptance(userId)) return null;
+      return {
+        ok: false,
+        code: 'legal.terms_acceptance_required',
+        message: 'Accept the current NEXUS Terms before sharing live location.',
+      };
+    } catch {
+      this.logger.error('location Terms acceptance check failed');
+      return {
+        ok: false,
+        code: 'legal.terms_acceptance_unavailable',
+        message: 'Could not verify the current Terms. Try again.',
+      };
+    }
+  }
+
   @SubscribeMessage('location:share:start')
   @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
   async onLocationShareStart(
     @ConnectedSocket() client: G88Socket,
     @MessageBody() payload: LocationShareStartDto,
   ): Promise<AckResult<LocationShareSession>> {
+    const termsDenial = await this.locationTermsDenial(client.data.userId);
+    if (termsDenial) return termsDenial;
+
     if (!client.rooms.has(this.conversationRoom(payload.conversationId))) {
       return { ok: false, code: 'chat.forbidden', message: 'Join the conversation first' };
     }
@@ -442,10 +516,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         payload.conversationId,
         true,
       );
-      for (const userId of recipients) {
-        this.server.to(this.userRoom(userId)).emit('location:share:started', { session, message });
-        this.server.to(this.userRoom(userId)).emit('chat:message', message);
-      }
+      await this.deliverToCurrentSessions(recipients, socketId => {
+        this.server.to(socketId).emit('location:share:started', { session, message });
+        this.server.to(socketId).emit('chat:message', message);
+      });
       void this.pushToOfflineParticipants(
         payload.conversationId,
         client.data.userId,
@@ -468,20 +542,24 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @ConnectedSocket() client: G88Socket,
     @MessageBody() payload: LocationShareUpdateDto,
   ): Promise<AckResult<{ updatedAt: string }>> {
+    const termsDenial = await this.locationTermsDenial(client.data.userId);
+    if (termsDenial) return termsDenial;
+
     try {
       const { updatedAt, conversationId } = await this.locationShare.update(
         client.data.userId,
         payload.sessionId,
         payload.location,
       );
-      for (const userId of await this.authorizedConversationRecipients(conversationId, true)) {
-        this.server.to(this.userRoom(userId)).emit('location:share:update', {
+      await this.deliverToCurrentSessions(
+        await this.authorizedConversationRecipients(conversationId, true),
+        socketId => this.server.to(socketId).emit('location:share:update', {
           sessionId: payload.sessionId,
           conversationId,
           location: payload.location,
           updatedAt,
-        });
-      }
+        }),
+      );
       return { ok: true, data: { updatedAt } };
     } catch (err) {
       const { code, message } = extractApiError(err);
@@ -503,14 +581,15 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         client.data.userId,
         payload.sessionId,
       );
-      for (const userId of await this.authorizedConversationRecipients(conversationId, true)) {
-        this.server.to(this.userRoom(userId)).emit('location:share:ended', {
+      await this.deliverToCurrentSessions(
+        await this.authorizedConversationRecipients(conversationId, true),
+        socketId => this.server.to(socketId).emit('location:share:ended', {
           sessionId: payload.sessionId,
           conversationId,
           reason: 'stopped',
           endedAt,
-        });
-      }
+        }),
+      );
       return { ok: true, data: { ended: true } };
     } catch (err) {
       const { code, message } = extractApiError(err);
@@ -628,14 +707,14 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     endedAt: string,
   ): Promise<void> {
     const recipients = await this.authorizedConversationRecipients(conversationId, true);
-    for (const userId of recipients) {
-      this.server.to(this.userRoom(userId)).emit('location:share:ended', {
+    await this.deliverToCurrentSessions(recipients, socketId => {
+      this.server.to(socketId).emit('location:share:ended', {
         sessionId,
         conversationId,
         reason,
         endedAt,
       });
-    }
+    });
   }
 
   async emitFriendRequest(toUserId: string, evt: FriendRequestEvent): Promise<void> {
@@ -668,6 +747,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       createdAt: string;
     },
   ): Promise<void> {
+    if (!datingFeatureEnabled()) return;
     this.server.to(this.userRoom(toUserId)).emit('dating:match_created', evt);
   }
 
@@ -683,6 +763,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       createdAt: string;
     },
   ): Promise<void> {
+    if (!datingFeatureEnabled()) return;
     this.server.to(this.userRoom(toUserId)).emit('dating:like_received', evt);
   }
 
@@ -714,8 +795,28 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private async emitChatMessageToParticipants(message: ChatMessageEvent): Promise<void> {
     // Never fall back to a stale conversation room after authorization lookup fails.
     const recipients = await this.authorizedConversationRecipients(message.conversationId);
-    for (const userId of recipients) {
-      this.server.to(this.userRoom(userId)).emit('chat:message', message);
+    await this.deliverToCurrentSessions(recipients, socketId => {
+      this.server.to(socketId).emit('chat:message', message);
+    });
+  }
+
+  /** Best-effort fanout after persistence: never fall back to a user room on failure. */
+  private async deliverToCurrentSessions(
+    recipientIds: readonly string[],
+    deliver: (socketId: string) => void,
+  ): Promise<void> {
+    if (recipientIds.length === 0) return;
+    try {
+      const recipients = new Set(recipientIds);
+      const sockets = await this.server.in([...recipients].map(id => this.userRoom(id))).fetchSockets();
+      const allowsRecipient = (subject: string) => recipients.has(subject);
+      const candidates = sockets.map(socket => boundSocketSessionEpoch(socket.data, allowsRecipient));
+      const allowed = await currentSocketSessionIndexes(this.sessionDb, candidates);
+      for (const [index, socket] of sockets.entries()) {
+        if (allowed.has(index) && boundSocketSessionEpoch(socket.data, allowsRecipient)) deliver(socket.id);
+      }
+    } catch {
+      this.logger.error('Private realtime delivery authorization unavailable');
     }
   }
 

@@ -75,7 +75,7 @@ IAM for Rekognition:
 
 S3 permissions remain required independently for private upload/read/delete of `verifications/*`.
 
-Fail-open: DNS/IAM/service errors → `rekognition_status=error`, row still `pending` for human decide. **Never auto-approves.** Raw AWS exception messages are logged server-side; only a sanitized error name is persisted for the admin UI.
+Fail-open: DNS/IAM/service errors → `rekognition_status=error`, row still `pending` for human decide. **Never auto-approves.** At pinned master 1138d428, the [Rekognition service](../apps/backend/src/modules/id-verification/rekognition.service.ts) still logs raw AWS exception messages and persists a bounded error name. Treat this as a privacy risk, not an approved logging practice. [SONAR-04 #1239](https://github.com/ValentinGanchevA1/general/pull/1239) proposed ID verification/QA log redaction and is closed without merge (verified 2026-12-04); verify the exact merged source and regression evidence before claiming remediation. Never collect raw provider logs or verification media as release evidence.
 
 ### Production incident note — 2026-10-19 / 2026-10-21
 

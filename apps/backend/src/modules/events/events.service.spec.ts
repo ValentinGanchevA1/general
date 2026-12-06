@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 
@@ -398,4 +399,90 @@ describe('EventsService', () => {
       expect(realtime.emitEventQuestionUpvote).not.toHaveBeenCalled();
     });
   });
+  describe('post-persistence realtime failures', () => {
+    let warn: jest.SpyInstance;
+    beforeEach(() => {
+      warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => warn.mockRestore());
+
+    function assertRedactedWarning(): void {
+      expect(warn).toHaveBeenCalledWith('Event realtime broadcast failed after persistence');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('private-error-detail');
+    }
+
+    it('returns a committed poll even when broadcast rejects', async () => {
+      query
+        .mockResolvedValueOnce([{ host_id: 'h1' }])
+        .mockResolvedValueOnce([{ id: 'p1', event_id: 'e1', question: 'Q', closed_at: null }])
+        .mockResolvedValueOnce([{ id: 'o1', label: 'a', votes: 0 }])
+        .mockResolvedValueOnce([]);
+      const { runner } = makeQueryRunner([[{ id: 'p1' }], [], []]);
+      createQueryRunner.mockReturnValue(runner);
+      realtime.emitEventPoll.mockRejectedValueOnce(new Error('private-error-detail'));
+      await expect(service.createPoll('h1', 'e1', { question: 'Q', options: ['a', 'b'] } as never))
+        .resolves.toMatchObject({ id: 'p1' });
+      expect(runner.commitTransaction).toHaveBeenCalledTimes(1);
+      expect(runner.rollbackTransaction).not.toHaveBeenCalled();
+      expect(runner.release).toHaveBeenCalledTimes(1);
+      expect(realtime.emitEventPoll).toHaveBeenCalledTimes(1);
+      expect(runner.release.mock.invocationCallOrder[0]).toBeLessThan(realtime.emitEventPoll.mock.invocationCallOrder[0]!);
+      assertRedactedWarning();
+    });
+
+    it('does not attempt rollback if the poll read fails after commit', async () => {
+      query.mockResolvedValueOnce([{ host_id: 'h1' }]).mockRejectedValueOnce(new Error('read failed'));
+      const { runner } = makeQueryRunner([[{ id: 'p1' }], [], []]);
+      createQueryRunner.mockReturnValue(runner);
+      await expect(service.createPoll('h1', 'e1', { question: 'Q', options: ['a', 'b'] } as never))
+        .rejects.toThrow('read failed');
+      expect(runner.commitTransaction).toHaveBeenCalledTimes(1);
+      expect(runner.rollbackTransaction).not.toHaveBeenCalled();
+      expect(runner.release).toHaveBeenCalledTimes(1);
+      expect(realtime.emitEventPoll).not.toHaveBeenCalled();
+    });
+
+    it('returns the saved vote when broadcast rejects', async () => {
+      query
+        .mockResolvedValueOnce([{ closed_at: null }])
+        .mockResolvedValueOnce([{ id: 'o1' }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 'p1', event_id: 'e1', question: 'Q', closed_at: null }])
+        .mockResolvedValueOnce([{ id: 'o1', label: 'a', votes: 1 }])
+        .mockResolvedValueOnce([{ option_id: 'o1' }]);
+      realtime.emitEventPoll.mockRejectedValueOnce(new Error('private-error-detail'));
+      await expect(service.vote('u1', 'p1', 'o1')).resolves.toMatchObject({ myVote: 'o1' });
+      expect(realtime.emitEventPoll).toHaveBeenCalledTimes(1);
+      assertRedactedWarning();
+    });
+
+    it('returns the saved question when broadcast rejects', async () => {
+      query
+        .mockResolvedValueOnce([{ id: 'e1' }])
+        .mockResolvedValueOnce([{ id: 'q1', event_id: 'e1', user_id: 'u1', body: 'B',
+          upvotes: 0, answered: false, created_at: new Date() }])
+        .mockResolvedValueOnce([{ display_name: 'Alex' }]);
+      realtime.emitEventQuestion.mockRejectedValueOnce(new Error('private-error-detail'));
+      await expect(service.askQuestion('u1', 'e1', { body: 'B' } as never))
+        .resolves.toMatchObject({ id: 'q1' });
+      expect(realtime.emitEventQuestion).toHaveBeenCalledTimes(1);
+      assertRedactedWarning();
+    });
+
+    it('returns the committed upvote when broadcast rejects without rollback', async () => {
+      const { runner } = makeQueryRunner([
+        [{ event_id: 'e1' }], [{ question_id: 'q1' }], [], [{ upvotes: 4, event_id: 'e1' }],
+      ]);
+      createQueryRunner.mockReturnValue(runner);
+      realtime.emitEventQuestionUpvote.mockRejectedValueOnce(new Error('private-error-detail'));
+      await expect(service.upvoteQuestion('u1', 'q1')).resolves.toEqual({ id: 'q1', upvotes: 4 });
+      expect(runner.commitTransaction).toHaveBeenCalledTimes(1);
+      expect(runner.rollbackTransaction).not.toHaveBeenCalled();
+      expect(runner.release).toHaveBeenCalledTimes(1);
+      expect(realtime.emitEventQuestionUpvote).toHaveBeenCalledTimes(1);
+      expect(runner.release.mock.invocationCallOrder[0]).toBeLessThan(realtime.emitEventQuestionUpvote.mock.invocationCallOrder[0]!);
+      assertRedactedWarning();
+    });
+  });
+
 });

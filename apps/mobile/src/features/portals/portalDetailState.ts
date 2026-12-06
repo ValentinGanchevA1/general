@@ -98,6 +98,18 @@ export function canSubmitPortalRsvp(
   return state.canChangeRsvp && (status !== 'going' || state.canRequestGoing);
 }
 
+/** Match the server's explicit upcoming/public/Going share policy. */
+export function canSharePortalJoin(
+  event: Pick<EventDetail, 'visibility' | 'myRsvp' | 'startsAt' | 'endsAt'>,
+  nowMs: number,
+): boolean {
+  const startsAt = Date.parse(event.startsAt);
+  const endsAt = event.endsAt == null ? null : Date.parse(event.endsAt);
+  return event.visibility === 'public' && event.myRsvp === 'going' &&
+    Number.isFinite(startsAt) && startsAt > nowMs &&
+    (endsAt === null || (Number.isFinite(endsAt) && endsAt >= startsAt));
+}
+
 export type PortalLoadPresentation = {
   title: string;
   body: string;

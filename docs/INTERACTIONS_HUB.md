@@ -3,6 +3,8 @@
 **Branch:** `feature/interactions-hub-chats-pulse-cleanup`  
 **Date:** 2026-08-29
 
+**Historical branch implementation record.** Current navigation and interaction contracts are in [IA_NAVIGATION.md](IA_NAVIGATION.md), [SPECIFICATION.md](../SPECIFICATION.md) and [STATUS_CURRENT.md](STATUS_CURRENT.md). The historical unread algorithm and route labels below are not current implementation guidance.
+
 ## Goals
 1. Move **Chats** into the **Interactions** screen (someone messaged you or you messaged them). Tap → open Chat screen.
 2. Remove **Chat**, **Waves**, and **Matches** from **Pulse**.

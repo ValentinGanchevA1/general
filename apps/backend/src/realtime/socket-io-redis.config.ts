@@ -24,7 +24,10 @@ export function shouldUseSocketIoRedisAdapter(
 ): boolean {
   const mode = socketIoRedisMode(env);
   if (mode === 'enabled') return true;
-  if (mode === 'disabled') return false;
+  if (mode === 'disabled') {
+    if (env.NODE_ENV === 'production') throw new Error('Production Socket.IO Redis adapter cannot be disabled');
+    return false;
+  }
   return env.NODE_ENV === 'production';
 }
 

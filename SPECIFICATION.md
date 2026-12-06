@@ -15,6 +15,10 @@
 - `packages/shared` is the field-level source of truth over prose here.
 - UI state is never the security boundary for blocks, visibility, verification or messaging permissions.
 
+### Terms acceptance and Worlds boundary (2026-12-04)
+
+Merged #1188 records account-scoped Terms version, content hash and acceptance timestamp (migration 0079). When mandatory enforcement is enabled, current acceptance is required for covered UGC writers, including realtime sends/live-location start and update; reporting, blocking, deletion and authorized live-location stop remain available. Lookup failures must deny protected writes. Activation is gated by [#592](https://github.com/ValentinGanchevA1/general/issues/592); this contract is not a claim of deployed enforcement. Worlds selection never grants permissions or changes authoritative visibility, age or block checks ([contract](docs/worlds/W2-5-PRIVACY-REALTIME-ABUSE-CONTRACT.md)).
+
 ## §2 — Shipped features
 
 ### §2.1–§2.2 Auth & Profile

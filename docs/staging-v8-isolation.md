@@ -1,6 +1,10 @@
 # NEXUS v8 — staging isolation gate (draft, no deployment authorization)
 
-## Current evidence
+## Current decision — 2026-12-04
+
+**STG-04J-C2 OPEN / STG-05 NO-GO.** Dedicated Render staging API and staging database resources now exist; their existence does not prove the actual runtime target. [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) reports distinct Redis configuration and operator-confirmed staging Data API Off, but live TLS, effective runtime grants, provider acceptance and physical Android remain open. [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) is the draft approval package. Follow the [bootstrap gate](qa/NEXUS_STAGING_FRESH_BOOTSTRAP_GATE.md); do not execute remote migrations or deploy.
+
+## Historical initial evidence (superseded for resource inventory)
 - The inspected Render workspace has `g88-api` on `master` with auto-deploy off. Its build includes `pnpm --filter @g88/backend migration:run`. **Do not trigger it** for staging.
 - The public `nexus-many-worlds-demo` runs with `PUBLIC_DEMO_ONLY=1`, denying API/Socket.IO proxy access. It is a presentation environment, **not** an isolated backend.
 - No separate staging API service and database were confirmed by this review.

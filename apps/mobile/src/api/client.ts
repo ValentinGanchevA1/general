@@ -1,5 +1,6 @@
 import axios, {
   type AxiosInstance,
+  type AxiosResponse,
   type AxiosRequestConfig,
   type InternalAxiosRequestConfig,
 } from 'axios';
@@ -60,7 +61,8 @@ export class ApiClientError extends Error {
   }
 }
 
-let refreshInFlight: Promise<RefreshOutcome> | null = null;
+let refreshInFlight: { generation: number; promise: Promise<RefreshOutcome> } | null = null;
+type SessionRequest = InternalAxiosRequestConfig & { _retry?: boolean; _sessionGeneration?: number };
 
 export const api: AxiosInstance = axios.create({
   baseURL: `${Config.API_BASE_URL}/api/v1`,
@@ -69,7 +71,16 @@ export const api: AxiosInstance = axios.create({
 });
 
 api.interceptors.request.use(async (cfg: InternalAxiosRequestConfig) => {
+  const request = cfg as SessionRequest;
+  const generation = tokenStore.getGeneration();
+  if (request._sessionGeneration !== undefined && request._sessionGeneration !== generation) {
+    throw new ApiClientError({ statusCode: 0, code: 'session_changed', message: 'Session changed.' });
+  }
+  request._sessionGeneration = generation;
   const token = await tokenStore.getAccessToken();
+  if (tokenStore.getGeneration() !== generation) {
+    throw new ApiClientError({ statusCode: 0, code: 'session_changed', message: 'Session changed.' });
+  }
   if (token && cfg.headers) {
     cfg.headers.Authorization = `Bearer ${token}`;
   }
@@ -82,7 +93,7 @@ api.interceptors.response.use(
     return res;
   },
   async (err) => {
-    const original = err.config as InternalAxiosRequestConfig & { _retry?: boolean };
+    const original = err.config as SessionRequest | undefined;
     if (
       err.response?.status === 401 &&
       original &&
@@ -90,67 +101,90 @@ api.interceptors.response.use(
       !isAuthEndpoint(original.url)
     ) {
       original._retry = true;
-      const outcome = await refreshOnce();
-      if (outcome.ok) {
-        if (original.headers) {
-          original.headers.Authorization = `Bearer ${outcome.tokens.accessToken}`;
-        }
-        return api.request(original);
-      }
-      if (outcome.authFailed) {
-        // Refresh token is genuinely invalid → end the session.
-        // Await clear so any listener reading tokens after the event sees null.
-        await tokenStore.clear();
-        authEvents.emit('logout', 'refresh_failed');
-        const normalized = normalizeError(err);
-        reportDiscoveryApiFailure(original.url, normalized);
-        return Promise.reject(toClientError(normalized));
-      }
-      // Transient refresh failure (timeout / offline / 5xx cold-start): keep the
-      // tokens and surface a network-style error so callers (e.g. restoreSession)
-      // don't mistake the original 401 for an auth failure and wipe the session.
-      const transient: ApiError = {
-        statusCode: 0,
-        code: 'refresh_unavailable',
-        message: 'Could not reach the server to refresh your session. Please try again.',
-      };
-      reportDiscoveryApiFailure(original.url, transient);
-      return Promise.reject(toClientError(transient));
+      return retryAfterRefresh(original, err);
     }
     const normalized = normalizeError(err);
     reportDiscoveryApiFailure(original?.url, normalized, axios.isCancel(err));
-    return Promise.reject(toClientError(normalized));
+    throw toClientError(normalized);
   },
 );
+
+async function retryAfterRefresh(original: SessionRequest, err: unknown): Promise<AxiosResponse> {
+  const generation = original._sessionGeneration;
+  if (generation === undefined || tokenStore.getGeneration() !== generation) {
+    throw toClientError({ statusCode: 0, code: 'session_changed', message: 'Session changed.' });
+  }
+  const outcome = await refreshOnce(generation);
+  if (tokenStore.getGeneration() !== generation) {
+    throw toClientError({ statusCode: 0, code: 'session_changed', message: 'Session changed.' });
+  }
+  if (outcome.ok) {
+    if (original.headers) {
+      original.headers.Authorization = `Bearer ${outcome.tokens.accessToken}`;
+    }
+    return api.request(original);
+  }
+  if (outcome.authFailed) {
+    // Only the session that initiated this refresh may be cleared.
+    if (await tokenStore.clearIfCurrent(generation)) authEvents.emit('logout', 'refresh_failed');
+    const normalized = normalizeError(err);
+    reportDiscoveryApiFailure(original.url, normalized);
+    throw toClientError(normalized);
+  }
+  // Preserve credentials on transient failures.
+  const transient: ApiError = {
+    statusCode: 0,
+    code: 'refresh_unavailable',
+    message: 'Could not reach the server to refresh your session. Please try again.',
+  };
+  reportDiscoveryApiFailure(original.url, transient);
+  throw toClientError(transient);
+}
 
 function toClientError(api: ApiError): ApiClientError {
   return new ApiClientError(api);
 }
 
-async function refreshOnce(): Promise<RefreshOutcome> {
-  if (refreshInFlight) return refreshInFlight;
-  refreshInFlight = (async (): Promise<RefreshOutcome> => {
+async function refreshOnce(generation: number): Promise<RefreshOutcome> {
+  if (tokenStore.getGeneration() !== generation) return { ok: false, authFailed: false };
+  if (refreshInFlight?.generation === generation) return refreshInFlight.promise;
+  const promise = (async (): Promise<RefreshOutcome> => {
     try {
       const refreshToken = await tokenStore.getRefreshToken();
       // No stored refresh token → nothing to refresh; the user must re-auth.
+      if (tokenStore.getGeneration() !== generation) return { ok: false, authFailed: false };
       if (!refreshToken) return { ok: false, authFailed: true };
       const res = await axios.post<AuthTokens>(
         `${Config.API_BASE_URL}/api/v1/auth/refresh`,
         { refreshToken },
         { timeout: 10_000 },
       );
-      await tokenStore.set(res.data);
+      if (!await tokenStore.rotateIfCurrent(generation, res.data)) return { ok: false, authFailed: false };
       return { ok: true, tokens: res.data };
     } catch (e) {
       // 401/403 → the refresh token is genuinely invalid (log out). Anything else
       // (timeout, network, 5xx cold-start) is transient → keep the tokens.
       const status = axios.isAxiosError(e) ? e.response?.status : undefined;
       return { ok: false, authFailed: status === 401 || status === 403 };
-    } finally {
-      refreshInFlight = null;
     }
   })();
-  return refreshInFlight;
+  refreshInFlight = { generation, promise };
+  void promise.then(() => {
+    if (refreshInFlight?.promise === promise) refreshInFlight = null;
+  });
+  return promise;
+}
+
+/** Socket recovery uses the same rotation coordinator as HTTP requests. */
+export async function refreshSocketSession(): Promise<'refreshed' | 'revoked' | 'unavailable'> {
+  const generation = tokenStore.getGeneration();
+  const outcome = await refreshOnce(generation);
+  if (tokenStore.getGeneration() !== generation) return 'unavailable';
+  if (outcome.ok) return 'refreshed';
+  if (!outcome.authFailed) return 'unavailable';
+  if (!await tokenStore.clearIfCurrent(generation)) return 'unavailable';
+  authEvents.emit('logout', 'refresh_failed');
+  return 'revoked';
 }
 
 function isAuthEndpoint(url?: string): boolean {

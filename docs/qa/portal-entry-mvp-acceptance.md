@@ -87,3 +87,11 @@ migrations, event endpoints or Socket.IO rooms. PORTAL-02 #1046 is merged. Keep 
 - Share to Pulse remains explicit; 401/403/404 hides cached details, other failures show fixed copy and refresh.
 - SonarCloud previously reported six new issues and 0% new-code coverage despite a passing gate. Exact findings and LCOV import need independent inspection; do not mark resolved based on green CI alone.
 
+
+## MW-P0.2 regression additions
+- Reverse GET completion order: a newer 401/403/404 must not be overwritten by a late successful detail response. Only the newest request may clear loading or update detail.
+- Invalidate child reads during detail refresh; do not request polls/questions until the latest detail succeeds. Leave the existing event room on access denial.
+- Route/account changes remount local detail state. Verify with two accounts on the same event, including pending RSVP/share completions.
+- Explicit Pulse share: both update and fallback queries exclude either direction of a host block. Inaccessible events return the same not-found result; no broadcast.
+- For Portal, show Share to Pulse only while the authorized public Going event is upcoming, including the exact start boundary. No automatic share.
+- Unit/regression CI and connected device/SQL evidence are separate gates; no device or real database acceptance asserted by this change.

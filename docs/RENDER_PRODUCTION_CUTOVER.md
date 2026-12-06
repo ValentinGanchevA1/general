@@ -4,7 +4,11 @@ Status: preparation / execution checklist for #906.
 
 This runbook exists to make the production move off Render Free tiers explicit, reversible and independently verifiable. It does **not** authorize a paid-plan purchase, a network-policy change or a production deploy by itself.
 
-## Current verified baseline — 2026-10-29
+## Current operational decision — 2026-12-04
+
+**Production NO-GO.** [#1235](https://github.com/ValentinGanchevA1/general/pull/1235) records auto-deploy OFF for g88-api, g88-legal and nexus-staging-api at its verification time; the historical auto-deploy setting below is not current guidance. Recheck live service metadata before any authorized operation. The staging API is not the production cutover target. [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) and [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) remain draft; STG-05 is blocked. No paid-plan, migration, network, or deployment authorization is implied. See [current status](STATUS_CURRENT.md).
+
+## Historical verified baseline — 2026-10-29
 
 Render workspace: `g88` (`tea-d87btoog4nts73domv40`).
 

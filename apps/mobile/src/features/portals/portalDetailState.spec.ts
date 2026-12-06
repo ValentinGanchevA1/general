@@ -1,6 +1,7 @@
 import type { EventDetail } from '@g88/shared';
 import {
   canSubmitPortalRsvp,
+  canSharePortalJoin,
   resolvePortalDetailState,
   resolvePortalLoadPresentation,
   resolvePortalRsvpFailure,
@@ -153,5 +154,17 @@ describe('Portal RSVP failure presentation', () => {
       expect(result.message).toContain('Refresh');
       expect(result.message).not.toContain('database');
     }
+  });
+});
+
+describe('Portal Pulse eligibility', () => {
+  const shareable = { ...event, visibility: 'public' as const, myRsvp: 'going' as const };
+  it('only offers sharing for upcoming public events with a confirmed Going RSVP', () => {
+    expect(canSharePortalJoin(shareable, now)).toBe(true);
+    expect(canSharePortalJoin(shareable, Date.parse(shareable.startsAt))).toBe(false);
+    expect(canSharePortalJoin({ ...shareable, visibility: 'private' }, now)).toBe(false);
+    expect(canSharePortalJoin({ ...shareable, myRsvp: 'maybe' }, now)).toBe(false);
+    expect(canSharePortalJoin({ ...shareable, startsAt: 'bad' }, now)).toBe(false);
+    expect(canSharePortalJoin({ ...shareable, endsAt: 'bad' }, now)).toBe(false);
   });
 });
