@@ -68,3 +68,5 @@ jobs:
         run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/discovery/discovery.service.spec.ts src/modules/discovery/discoveryDiff.spec.ts src/modules/discovery/discovery-entity-resolver.service.spec.ts src/modules/discovery/discovery-pin-privacy.spec.ts src/modules/discovery/ranking/scoring.spec.ts src/modules/discovery/ranking/sql-topk.spec.ts
       - name: Terms UI and navigation lifecycle regression
         run: pnpm --filter @g88/mobile exec jest --ci --runInBand --runTestsByPath src/features/auth/termsAcceptanceSlice.spec.ts src/navigation/AppNavigator.spec.tsx
+      - name: Dating verification and event persistence security regressions
+        run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/dating/dating.service.spec.ts src/modules/verification/verification.service.spec.ts src/modules/events/events.service.spec.ts
