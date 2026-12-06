@@ -105,9 +105,10 @@ class SourceAuditTests(unittest.TestCase):
         self.assertEqual(records[-1]["counts"]["invalid_utf8"], 1)
 
     def test_audit_rejects_trailing_batch_data(self):
+        entries = parse_tree(tree_entry())
+        stream = io.BytesIO(batch(b"ok").getvalue() + b"x")
         with self.assertRaises(ValueError):
-            audit(parse_tree(tree_entry()), io.BytesIO(batch(b"ok").getvalue() + b"x"), 10)
-
+            audit(entries, stream, 10)
 
     def test_cli_rejects_all_extra_path_arguments_before_io(self):
         for args in (["audit", "../../secret"], ["objects", "/etc/passwd"],
@@ -136,6 +137,37 @@ class SourceAuditTests(unittest.TestCase):
             opened.assert_called_once_with(3, "rb", closefd=False)
         summary = json.loads(output.getvalue().splitlines()[-1])
         self.assertEqual(summary["counts"]["regular_blobs"], 1)
+
+
+    def test_python_shebang_version_digits_remain_ascii(self):
+        for shebang in (b"#!/usr/bin/python3.10\n", b"#!/usr/bin/env python3.14\n",
+                        b"#!/usr/bin/env python\n"):
+            with self.subTest(shebang=shebang):
+                self.assertTrue(is_python("tool", shebang))
+        self.assertFalse(is_python("tool", "#!/usr/bin/python٣\n".encode()))
+
+    def test_audit_preserves_record_order_and_aggregates_all_categories(self):
+        entries = parse_tree(
+            tree_entry(name=b"ok.py") + tree_entry(name=b"broken.py")
+            + tree_entry(name=b"image.png") + tree_entry("120000", name=b"link")
+            + tree_entry("160000", "commit", b"module")
+        )
+        sources = (b"pass\n", b"def broken(\n", b"\x89PNG\0")
+        stream = io.BytesIO(b"".join(batch(data).getvalue() for data in sources))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            audit(entries, stream, 10)
+        records = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([item["type"] for item in records], ["python", "python", "summary"])
+        self.assertEqual([item["path"] for item in records[:-1]], ["ok.py", "broken.py"])
+        summary = records[-1]
+        self.assertEqual(summary["counts"], {
+            "tree_entries": 5, "regular_blobs": 3, "kind_source_candidate": 2,
+            "utf8": 2, "python_files": 2, "python_native_failures": 1,
+            "kind_binary_candidate": 1, "binary_candidate": 1,
+            "symlink": 1, "submodule": 1,
+        })
+        self.assertEqual(summary["grammar_failures"], {"3.10": 1})
 
 
 if __name__ == "__main__":

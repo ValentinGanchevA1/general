@@ -53,3 +53,7 @@ No scanner/OIDC change, no global exclusions and no analysis method change. Actu
 ### CONFIG-08D/E security correction
 
 The initial automatic analysis reported a command-line path traversal finding. The audit now accepts only a fixed mode argument. The workflow redirects the committed tree into stdin for object enumeration and into inherited descriptor 3 for the audit, with blob bytes on stdin. The Python process never opens an argument-derived pathname. Regression tests exercise invalid extra arguments and both input channels. No warning suppression or scanner configuration change is used.
+
+### CONFIG-08F — maintainability remediation
+
+The six reported open Sonar findings on the previous candidate are addressed in the source audit and its tests: extract encoding and Python reporting from the audit loop, use ASCII-equivalent digit classes in the bytes shebang regex, remove redundant UnicodeError handlers (covered by ValueError), and prepare the trailing-batch fixture before the exception assertion. Added synthetic regression coverage for ASCII shebang classification and mixed inventory aggregation/record order. No workflow, scanner, migration or analysis setting changes. Fresh exact-head CI and Sonar results are required before acceptance; warning closure and runtime compatibility are not implied.

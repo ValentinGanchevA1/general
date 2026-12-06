@@ -95,14 +95,14 @@ def is_python(name, data):
         return True
     first = data.split(b"\n", 1)[0]
     return first.startswith(b"#!") and bool(
-        re.search(rb"(?:^|[/\s])python(?:[0-9]+(?:\.[0-9]+)*)?(?:\s|$)", first)
+        re.search(rb"(?:^|[/\s])python(?:\d+(?:\.\d+)*)?(?:\s|$)", first)
     )
 
 
 def parse_status(data, minor):
     try:
         ast.parse(data, filename="<tracked-python>", feature_version=(3, minor))
-    except (SyntaxError, ValueError, UnicodeError) as error:
+    except (SyntaxError, ValueError) as error:
         return {"status": "fail", "line": getattr(error, "lineno", None)}
     return {"status": "pass"}
 
@@ -112,7 +112,7 @@ def python_inventory(data, max_minor):
         warnings.simplefilter("always")
         try:
             compile(data, "<tracked-python>", "exec", dont_inherit=True)
-        except (SyntaxError, ValueError, UnicodeError) as error:
+        except (SyntaxError, ValueError) as error:
             native = {"status": "fail", "line": getattr(error, "lineno", None)}
         else:
             native = {"status": "pass"}
@@ -132,6 +132,26 @@ def emit(record):
     print(json.dumps(record, ensure_ascii=True, sort_keys=True))
 
 
+def report_encoding(name, oid, data, counts):
+    kind, encoding = classify_encoding(name, data)
+    counts["kind_" + kind] += 1
+    counts[encoding] += 1
+    if encoding not in {"utf8", "binary_candidate"}:
+        emit({"type": "encoding", "path": name, "blob": oid,
+              "kind": kind, "encoding": encoding})
+
+
+def report_python(name, oid, data, max_minor, counts, grammar_failures):
+    counts["python_files"] += 1
+    result = python_inventory(data, max_minor)
+    if result["native_compile"]["status"] != "pass":
+        counts["python_native_failures"] += 1
+    for version, status in result["grammar"].items():
+        if status["status"] != "pass":
+            grammar_failures[version] += 1
+    emit({"type": "python", "path": name, "blob": oid, **result})
+
+
 def audit(entries, stream, max_minor):
     counts = Counter()
     grammar_failures = Counter()
@@ -142,21 +162,9 @@ def audit(entries, stream, max_minor):
             continue
         data = read_blob(stream, oid)
         counts["regular_blobs"] += 1
-        kind, encoding = classify_encoding(name, data)
-        counts["kind_" + kind] += 1
-        counts[encoding] += 1
-        if encoding not in {"utf8", "binary_candidate"}:
-            emit({"type": "encoding", "path": name, "blob": oid,
-                  "kind": kind, "encoding": encoding})
+        report_encoding(name, oid, data, counts)
         if is_python(name, data):
-            counts["python_files"] += 1
-            result = python_inventory(data, max_minor)
-            if result["native_compile"]["status"] != "pass":
-                counts["python_native_failures"] += 1
-            for version, status in result["grammar"].items():
-                if status["status"] != "pass":
-                    grammar_failures[version] += 1
-            emit({"type": "python", "path": name, "blob": oid, **result})
+            report_python(name, oid, data, max_minor, counts, grammar_failures)
     if stream.read(1):
         raise ValueError("unexpected trailing Git batch data")
     emit({"type": "summary", "counts": dict(counts),
