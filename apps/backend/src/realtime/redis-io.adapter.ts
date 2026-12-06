@@ -26,6 +26,7 @@ export class RedisIoAdapter extends IoAdapter {
   private subscriber: Redis | null = null;
   private isolated = false;
   private closing = false;
+  private starting = false;
   private readonly transports = new Set<LocalTransport>();
 
   private isolate(): void {
@@ -37,8 +38,19 @@ export class RedisIoAdapter extends IoAdapter {
   }
 
   async connectToRedis(env: RedisEnvironment = process.env): Promise<void> {
+    if (this.starting || this.closing || this.isolated || this.publisher || this.subscriber) {
+      throw new Error('RedisIoAdapter cannot be reused');
+    }
     assertSocketIoRedisConfiguration(env);
+    this.starting = true;
+    try {
+      await this.initializeRedis(env);
+    } finally {
+      this.starting = false;
+    }
+  }
 
+  private async initializeRedis(env: RedisEnvironment): Promise<void> {
     const publisher = createRedisClient(
       {
         lazyConnect: true,
@@ -61,6 +73,7 @@ export class RedisIoAdapter extends IoAdapter {
 
     try {
       await connectRedisForStartup([publisher, subscriber]);
+      if (this.closing || this.isolated) throw new Error('Realtime unavailable');
       const channelKey = socketIoRedisChannelKey(env);
       // The upstream adapter has fire-and-forget Redis commands. Observe their
       // rejections without changing the original promise returned to awaiting callers.

@@ -9,6 +9,27 @@ jobs:
     if: github.ref == 'refs/heads/qa/c2-6b-compatibility-20261206'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexa_test
+          POSTGRES_PASSWORD: nexa_test
+          POSTGRES_DB: nexa_room_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nexa_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -34,6 +55,12 @@ jobs:
       - name: Terms bootstrap regression
         run: pnpm --filter @g88/backend exec jest --ci --runInBand --runTestsByPath src/modules/auth/ugc-terms.controller.spec.ts src/modules/auth/ugc-terms-acceptance.service.spec.ts src/modules/auth/ugc-terms-acceptance.guard.spec.ts
       - name: Canonical epoch and bounded sweep regression
-        run: pnpm --filter @g88/backend exec jest --ci --runInBand --runTestsByPath src/realtime/socket-session-epoch.spec.ts src/realtime/realtime-session-revocation.spec.ts src/realtime/realtime-age-handshake.spec.ts src/modules/id-verification/gateways/id-verification.gateway.spec.ts
+        run: pnpm --filter @g88/backend exec jest --ci --runInBand --runTestsByPath src/modules/auth/socket-epoch-sweep.deadline.spec.ts src/realtime/socket-session-epoch.spec.ts src/realtime/realtime-session-revocation.spec.ts src/realtime/realtime-age-handshake.spec.ts src/modules/id-verification/gateways/id-verification.gateway.spec.ts
       - name: Mobile session regression
         run: pnpm --filter @g88/mobile exec jest --ci --runInBand --runTestsByPath src/api/client.spec.ts src/api/tokenStore.spec.ts src/realtime/useSocket.session.spec.tsx src/features/friends/friendsSlice.spec.ts
+      - name: Disposable two-node Redis topology and destination authorization
+        env:
+          REDIS_ADAPTER_TEST: 'true'
+          NEXUS_DISPOSABLE_SOCKET_REHEARSAL: '1'
+          NEXA_ROOM_TEST_DATABASE_URL: postgresql://nexa_test:nexa_test@127.0.0.1:5432/nexa_room_test
+        run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.redis-adapter.integration.spec.ts src/realtime/realtime.gateway.socket-integration.spec.ts src/realtime/realtime.socketio-location-revocation.integration.spec.ts src/modules/id-verification/gateways/id-verification.gateway.socket-integration.spec.ts

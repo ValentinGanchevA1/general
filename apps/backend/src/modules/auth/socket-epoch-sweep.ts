@@ -2,6 +2,7 @@ import type { DataSource } from 'typeorm';
 import { boundSocketSessionEpoch, currentSocketSessionIndexes } from '../../realtime/socket-session-epoch';
 
 export const SOCKET_EPOCH_SWEEP_MS = 10_000;
+const SWEEP_DEADLINE_MS = 2_000;
 
 interface EpochSocket {
   data: unknown;
@@ -17,6 +18,9 @@ interface LocalSocketSource {
 export class SocketEpochSweep {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  private generation = 0;
+  private watchdog: ReturnType<typeof setTimeout> | null = null;
+  private stopped = false;
 
   constructor(
     private readonly local: LocalSocketSource,
@@ -27,6 +31,7 @@ export class SocketEpochSweep {
 
   start(): void {
     if (this.timer !== null) return;
+    this.stopped = false;
     this.timer = setInterval(() => { void this.run(); }, SOCKET_EPOCH_SWEEP_MS);
     this.timer.unref?.();
   }
@@ -34,26 +39,51 @@ export class SocketEpochSweep {
   stop(): void {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
+    this.stopped = true;
+    this.generation += 1;
+    if (this.watchdog !== null) clearTimeout(this.watchdog);
+    this.watchdog = null;
+  }
+
+  private failClosed(): void {
+    this.onFailure();
+    this.local.disconnectSockets(true);
   }
 
   async run(): Promise<void> {
-    if (this.running) return;
+    if (this.stopped) return;
+    if (this.running) { this.failClosed(); return; }
     this.running = true;
+    const generation = this.generation;
+    let timedOut = false;
+    const active = () => !this.stopped && !timedOut && generation === this.generation;
+    const watchdog = setTimeout(() => {
+      if (active()) {
+        timedOut = true;
+        this.failClosed();
+      }
+    }, SWEEP_DEADLINE_MS);
+    this.watchdog = watchdog;
+    watchdog.unref?.();
     try {
       const sockets = await this.local.fetchSockets();
+      if (!active()) return;
       const candidates = sockets.map(socket => boundSocketSessionEpoch(socket.data, this.allowSubject));
       const allowed = await currentSocketSessionIndexes(this.db, candidates);
+      if (!active()) return;
       for (const [index, socket] of sockets.entries()) {
-        if (!allowed.has(index) || !boundSocketSessionEpoch(socket.data, this.allowSubject)) {
+        const original = candidates[index];
+        const current = boundSocketSessionEpoch(socket.data, this.allowSubject);
+        if (!allowed.has(index) || !original || !current || original.subject !== current.subject
+          || original.version !== current.version || original.expiresAt !== current.expiresAt) {
           socket.disconnect(true);
         }
       }
     } catch {
-      // Do not retain local recipient memberships when the snapshot cannot be read.
-      // No raw JWTs, database errors or account identifiers in this log path.
-      this.onFailure();
-      this.local.disconnectSockets(true);
+      if (active()) this.failClosed();
     } finally {
+      clearTimeout(watchdog);
+      if (this.watchdog === watchdog) this.watchdog = null;
       this.running = false;
     }
   }
