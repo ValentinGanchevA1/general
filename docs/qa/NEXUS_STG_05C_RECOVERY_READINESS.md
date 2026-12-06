@@ -23,3 +23,15 @@ Official references: https://supabase.com/docs/guides/platform/backups and https
 - [ ] Measured recovery evidence and operator sign-off recorded.
 
 No backup created, downloaded or restored by this documentation change. No managed SQL mutation, credential rotation, deployment or merge authorized.
+
+## Backup route decision — operator evidence 2026-12-06
+
+Operator-provided Database Backups screenshot shows Free Plan does not include scheduled project backups. The screenshot does not display the project reference, so attribution to NEXUS-STAGING is based on the operator's ongoing task. Selected route: staging-only logical backup, encrypted local retention and isolated restore rehearsal. No plan upgrade requested. PITR and actual recovery points are not attested by this screenshot.
+
+CI at 675296ace2b14874fc73e018c5cb05d38a75979c: 21/21 workflows successful, including [staging rehearsal](https://github.com/ValentinGanchevA1/general/actions/runs/47625007877) and [Android Build](https://github.com/ValentinGanchevA1/general/actions/runs/47625007822). This is not backup evidence.
+
+### Local preparation (no managed connection)
+
+Use a trusted WSL/Linux terminal and Docker. Check Docker daemon availability, PostgreSQL 17 compatible client tooling, encryption tooling, free disk space and a private backup directory outside the repository. Verify the pinned checkout and migration manifest. Review the current Supabase logical backup guide for managed-schema exclusions. Do not reuse the production credentials or the screenshots as credential sources.
+
+Before export, independently verify staging project identity, verified TLS, selected backup account privileges, and whether staging contains non-synthetic data. Obtain explicit backup-handling approval. Before restoring, verify a fresh local PostgreSQL 17/PostGIS target with no published port, no production credentials, and no outbound provider side effects; use an isolated container/network. A plain PostGIS restore is not automatically equivalent to a Supabase restore; stop on missing managed roles/extensions/schemas and document scope. Preserve role ownership/ACL evidence separately, never silently drop ACL/ownership to obtain a passing restore. Encrypt dumps before retention, keep encryption keys separately, record a checksum of the encrypted artifact, and never upload the artifact to GitHub. Compare the restored 71 exact filenames and scoped metadata before running any forward rehearsal. Keep all managed changes held.
