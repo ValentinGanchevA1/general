@@ -44,6 +44,9 @@ const H3_CELL_AREA_KM2: Record<number, number> = {
 };
 const SNAPSHOT_TTL_SECONDS = 30;
 const MAX_PENDING_SNAPSHOT_WRITES = 64;
+const MAX_PENDING_SNAPSHOT_READS = 64;
+const SNAPSHOT_READ_DEADLINE_MS = 250;
+const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
 const SNAPSHOT_TOKEN_PATTERN = /^[a-f0-9]{12}-[a-f0-9]{64}$/;
 
 function listingModeSql(mode: ListingMode | undefined): string {
@@ -96,6 +99,7 @@ function blockIsolationSql(requesterParam: string): string {
 export class DiscoveryService {
   private readonly logger = new Logger(DiscoveryService.name);
   private pendingSnapshotWrites = 0;
+  private pendingSnapshotReads = 0;
 
   constructor(
     @InjectDataSource() private readonly db: DataSource,
@@ -306,22 +310,42 @@ export class DiscoveryService {
   }
 
   private async readSnapshot(requesterId: string, token?: string): Promise<string | null> {
-    if (!token || !SNAPSHOT_TOKEN_PATTERN.test(token)) return null;
+    if (!token || !SNAPSHOT_TOKEN_PATTERN.test(token) || this.redis.status !== 'ready'
+      || this.pendingSnapshotReads >= MAX_PENDING_SNAPSHOT_READS) return null;
+    this.pendingSnapshotReads += 1;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Keep the slot occupied until the actual Redis command settles, even if
+    // the HTTP request has already fallen back to a full authoritative read.
+    const read = Promise.resolve().then(() => this.redis.get(this.snapshotKey(requesterId, token)))
+      .finally(() => { this.pendingSnapshotReads -= 1; });
     try {
-      const snapshot = await this.redis.get(this.snapshotKey(requesterId, token));
-      return snapshot !== null && token.endsWith('-' + this.snapshotDigest(snapshot)) ? snapshot : null;
+      const deadline = new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), SNAPSHOT_READ_DEADLINE_MS);
+        timer.unref?.();
+      });
+      const snapshot = await Promise.race([read, deadline]);
+      return snapshot !== null && Buffer.byteLength(snapshot, 'utf8') <= MAX_SNAPSHOT_BYTES
+        && token.endsWith('-' + this.snapshotDigest(snapshot)) ? snapshot : null;
     } catch {
       this.logger.warn('Discovery snapshot unavailable; returning full response');
       return null;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 
   private storeSnapshot(requesterId: string, hash: string, snapshot: string): void {
-    if (this.pendingSnapshotWrites >= MAX_PENDING_SNAPSHOT_WRITES || this.redis.status !== 'ready') return;
+    if (this.pendingSnapshotWrites >= MAX_PENDING_SNAPSHOT_WRITES || this.redis.status !== 'ready'
+      || Buffer.byteLength(snapshot, 'utf8') > MAX_SNAPSHOT_BYTES) return;
     this.pendingSnapshotWrites += 1;
-    void this.redis.set(this.snapshotKey(requesterId, hash), snapshot, 'EX', SNAPSHOT_TTL_SECONDS)
-      .catch(() => this.logger.warn('Discovery snapshot write unavailable'))
-      .finally(() => { this.pendingSnapshotWrites -= 1; });
+    try {
+      void this.redis.set(this.snapshotKey(requesterId, hash), snapshot, 'EX', SNAPSHOT_TTL_SECONDS)
+        .catch(() => this.logger.warn('Discovery snapshot write unavailable'))
+        .finally(() => { this.pendingSnapshotWrites -= 1; });
+    } catch {
+      this.pendingSnapshotWrites -= 1;
+      this.logger.warn('Discovery snapshot write unavailable');
+    }
   }
 
   private async clusterByCell(

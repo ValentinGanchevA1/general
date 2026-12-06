@@ -93,10 +93,32 @@ export function buildDiscoveryDiffFromSnapshot(
     return null;
   }
 
-  if (!Array.isArray(parsed)) return null;
+  if (!Array.isArray(parsed) || parsed.length > 500) return null;
+  const keys = new Set<string>();
+  for (const point of parsed) {
+    if (!isSnapshotPoint(point)) return null;
+    const key = getDiscoveryPointKey(point);
+    if (keys.has(key)) return null;
+    keys.add(key);
+  }
   return buildDiscoveryDiff(
     parsed as DiscoveryPoint[],
     currentPoints,
     fallbackThreshold,
   );
+}
+
+/** Cached rows are only a diff baseline, never an authorization source. */
+function isSnapshotPoint(value: unknown): value is DiscoveryPoint {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const p = value as Record<string, unknown>;
+  if (typeof p.lat !== 'number' || !Number.isFinite(p.lat) || Math.abs(p.lat) > 90
+    || typeof p.lng !== 'number' || !Number.isFinite(p.lng) || Math.abs(p.lng) > 180) return false;
+  if (p.kind === 'cluster') {
+    return typeof p.cellId === 'string' && p.cellId.length > 0
+      && typeof p.count === 'number' && Number.isSafeInteger(p.count) && p.count > 0;
+  }
+  return (p.kind === 'user' || p.kind === 'event' || p.kind === 'listing')
+    && typeof p.id === 'string' && p.id.length > 0
+    && typeof p.meta === 'object' && p.meta !== null && !Array.isArray(p.meta);
 }

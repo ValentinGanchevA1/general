@@ -64,3 +64,5 @@ jobs:
           NEXUS_DISPOSABLE_SOCKET_REHEARSAL: '1'
           NEXA_ROOM_TEST_DATABASE_URL: postgresql://nexa_test:nexa_test@127.0.0.1:5432/nexa_room_test
         run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.redis-adapter.integration.spec.ts src/realtime/realtime.gateway.socket-integration.spec.ts src/realtime/realtime.socketio-location-revocation.integration.spec.ts src/modules/id-verification/gateways/id-verification.gateway.socket-integration.spec.ts
+      - name: Discovery snapshot and privacy regression
+        run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/discovery/discovery.service.spec.ts src/modules/discovery/discoveryDiff.spec.ts src/modules/discovery/discovery-entity-resolver.service.spec.ts src/modules/discovery/discovery-pin-privacy.spec.ts src/modules/discovery/ranking/scoring.spec.ts src/modules/discovery/ranking/sql-topk.spec.ts

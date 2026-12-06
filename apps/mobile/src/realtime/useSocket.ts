@@ -23,6 +23,7 @@ import {
   shouldReplayCachedPresence,
 } from './socketAppState';
 import { SocketRoomRegistry } from './socketRoomRegistry';
+import { joinOutboxConversations, replayJoinedOutbox } from './socketOutboxReplay';
 
 type G88Socket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -217,7 +218,9 @@ async function rejoinTrackedRooms(): Promise<void> {
 }
 
 async function onConnectedSideEffects(socket: G88Socket): Promise<void> {
-  if (currentSocket() !== socket) return;
+  const connectionId = socket.id;
+  const isCurrent = () => currentSocket() === socket && socket.connected && socket.id === connectionId;
+  if (!isCurrent()) return;
   if (
     shouldReplayCachedPresence(
       AppState.currentState,
@@ -233,71 +236,50 @@ async function onConnectedSideEffects(socket: G88Socket): Promise<void> {
   // Socket.IO rooms are connection-scoped. Restore the current session's room
   // intents before any reconnect listener or queued chat send can depend on them.
   await rejoinTrackedRooms();
-  if (currentSocket() !== socket) return;
+  if (!isCurrent()) return;
 
   notifyConnectListeners();
   // Heal friends badge after any gap offline.
   try {
     const { store } = await import('@/store');
     const { fetchPendingCount } = await import('@/features/friends/friendsSlice');
-    if (currentSocket() !== socket) return;
+    if (!isCurrent()) return;
     void store.dispatch(fetchPendingCount());
   } catch (e) {
     Sentry.captureException(e, { tags: { resource: 'socket.fetch_pending_count' } });
     if (__DEV__) console.warn('[socket] fetchPendingCount on connect failed', e);
   }
-  await drainConnectedOutbox(socket);
+  await drainConnectedOutbox(isCurrent);
 }
 
-async function drainConnectedOutbox(socket: G88Socket): Promise<void> {
+async function drainConnectedOutbox(isCurrent: () => boolean): Promise<void> {
   // Drain chat outbox (dynamic import avoids circular dep).
   try {
     const { store } = await import('@/store');
-    if (currentSocket() !== socket) return;
+    if (!isCurrent()) return;
     const { outbox } = store.getState().chat;
     if (outbox.length === 0) return;
 
     // Persisted/queued messages can outlive the ChatScreen that originally joined
     // the room. Join those conversations transiently before the first retry;
     // do not retain them in the active-screen room intent registry.
-    const outboxConversationIds = [
-      ...new Set(outbox.map((entry) => entry.conversationId)),
-    ];
-    const joinResults = await Promise.all(
-      outboxConversationIds.map((conversationId) =>
-        socketJoinConversation(conversationId),
-      ),
-    );
-    const joinedConversations = new Set(
-      outboxConversationIds.filter((_, index) => joinResults[index] === true),
-    );
+    const joinedConversations = await joinOutboxConversations(outbox, conversationId =>
+      isCurrent() ? socketJoinConversation(conversationId) : Promise.resolve(false));
+    if (!isCurrent()) return;
 
     const { messageConfirmed, outboxRetryIncremented } = await import(
       '@/features/chat/chatSlice'
     );
-    for (const entry of outbox) {
-      if (currentSocket() !== socket) return;
-      if (!joinedConversations.has(entry.conversationId)) {
-        store.dispatch(outboxRetryIncremented(entry.optimisticId));
-        continue;
-      }
-      const result = await socketSendMessage(
-        entry.conversationId,
-        entry.body,
-        entry.optimisticId,
-      );
-      if (currentSocket() !== socket) return;
-      if (result) {
-        store.dispatch(
-          messageConfirmed({
-            optimisticId: entry.optimisticId,
-            confirmed: toChatMessage(result),
-          }),
-        );
-      } else {
-        store.dispatch(outboxRetryIncremented(entry.optimisticId));
-      }
-    }
+    await replayJoinedOutbox(outbox, joinedConversations, {
+      isCurrent,
+      send: socketSendMessage,
+      confirm: (optimisticId, result) => {
+        store.dispatch(messageConfirmed({ optimisticId, confirmed: toChatMessage(result) }));
+      },
+      retry: optimisticId => {
+        store.dispatch(outboxRetryIncremented(optimisticId));
+      },
+    });
   } catch (e) {
     Sentry.captureException(e, { tags: { resource: 'socket.outbox_drain' } });
     if (__DEV__) console.warn('[socket] outbox drain failed', e);

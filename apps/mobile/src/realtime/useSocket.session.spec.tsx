@@ -1,5 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { AppState } from 'react-native';
+import type { ChatMessageEvent } from '@g88/shared';
+import { joinOutboxConversations, replayJoinedOutbox } from './socketOutboxReplay';
 
 import { disconnectSocket, socketSendMessage, useSocket } from './useSocket';
 
@@ -149,5 +151,64 @@ describe('socket transport session generation', () => {
       await expect(socketSendMessage('conversation-a', 'synthetic', 'client-b')).resolves.toBeNull();
       expect(socket.emit).toHaveBeenCalledTimes(1);
     } finally { unmount(); }
+  });
+});
+
+describe('socket outbox replay session fence', () => {
+  const entries = [
+    { optimisticId: 'first', conversationId: 'a', body: 'first body', retries: 0 },
+    { optimisticId: 'second', conversationId: 'b', body: 'second body', retries: 0 },
+    { optimisticId: 'third', conversationId: 'a', body: 'third body', retries: 0 },
+  ];
+  const acknowledged: ChatMessageEvent = {
+    id: 'confirmed', conversationId: 'a', senderId: 'fixture-user', body: 'first body',
+    type: 'text', location: null, locationSessionId: null, createdAt: '2026-12-06T00:00:00Z',
+  };
+
+  function dependencies() {
+    return {
+      isCurrent: jest.fn().mockReturnValue(true),
+      send: jest.fn<Promise<ChatMessageEvent | null>, [string, string, string]>(),
+      confirm: jest.fn(),
+      retry: jest.fn(),
+    };
+  }
+
+  it('joins each conversation once and retries denied joins or missing acknowledgements', async () => {
+    const join = jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const joined = await joinOutboxConversations(entries, join);
+    expect(join.mock.calls).toEqual([['a'], ['b']]);
+    expect(joined).toEqual(new Set(['a']));
+    const deps = dependencies();
+    deps.send.mockResolvedValueOnce(acknowledged).mockResolvedValueOnce(null);
+    await replayJoinedOutbox(entries, joined, deps);
+    expect(deps.send.mock.calls).toEqual([
+      ['a', 'first body', 'first'], ['a', 'third body', 'third'],
+    ]);
+    expect(deps.confirm.mock.calls).toEqual([['first', acknowledged]]);
+    expect(deps.retry.mock.calls).toEqual([['second'], ['third']]);
+  });
+
+  it('does not send or increment retries once the session changes before replay', async () => {
+    const deps = dependencies();
+    deps.isCurrent.mockReturnValue(false);
+    await replayJoinedOutbox(entries, new Set(['a']), deps);
+    expect(deps.send).not.toHaveBeenCalled();
+    expect(deps.confirm).not.toHaveBeenCalled();
+    expect(deps.retry).not.toHaveBeenCalled();
+  });
+
+  it.each([acknowledged, null])('ignores a late acknowledgement after session replacement (%p)', async result => {
+    const deps = dependencies();
+    let finish!: (value: ChatMessageEvent | null) => void;
+    deps.send.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const replay = replayJoinedOutbox(entries, new Set(['a', 'b']), deps);
+    expect(deps.send).toHaveBeenCalledTimes(1);
+    deps.isCurrent.mockReturnValue(false);
+    finish(result);
+    await replay;
+    expect(deps.send).toHaveBeenCalledTimes(1);
+    expect(deps.confirm).not.toHaveBeenCalled();
+    expect(deps.retry).not.toHaveBeenCalled();
   });
 });

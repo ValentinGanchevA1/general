@@ -216,6 +216,30 @@ describe('DiscoveryService', () => {
       expect(second.diff).toBeNull();
     });
 
+    it('falls back to fresh authorization when Redis read never settles within the deadline', async () => {
+      const first = await call();
+      let finish!: (value: string | null) => void;
+      redisGet.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      try {
+        jest.useFakeTimers();
+        const response = call({ prevViewportHash: first.viewportHash });
+        await Promise.resolve();
+        await jest.advanceTimersByTimeAsync(250);
+        await expect(response).resolves.toMatchObject({ diff: null });
+        expect(query).toHaveBeenCalled();
+      } finally {
+        finish?.(null);
+        jest.useRealTimers();
+      }
+    });
+
+    it('returns a full authoritative response if snapshot write throws synchronously', async () => {
+      redisSet.mockImplementationOnce(() => { throw new Error('fixture cache write unavailable'); });
+      await expect(call()).resolves.toMatchObject({ diff: null });
+      await expect(call()).resolves.toMatchObject({ diff: null });
+      expect(redisSet).toHaveBeenCalledTimes(2);
+    });
+
     it('does not wait for a pending snapshot write after authorization', async () => {
       let finish!: (value: string) => void;
       redisSet.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));

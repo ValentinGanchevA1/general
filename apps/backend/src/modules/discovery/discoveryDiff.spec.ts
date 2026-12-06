@@ -92,6 +92,19 @@ describe('buildDiscoveryDiffFromSnapshot', () => {
     });
   });
 
+  it.each([null, {}, { kind: 'unexpected', id: 'u1', lat: 1, lng: 2, meta: {} },
+    { kind: 'user', id: 'u1', lat: 100, lng: 2, meta: {} },
+    { kind: 'user', id: 'u1', lat: 1, lng: 2, meta: null }])(
+    'falls back on malformed cached point %p', point => {
+      expect(buildDiscoveryDiffFromSnapshot(JSON.stringify([point]), [user('u1')])).toBeNull();
+    },
+  );
+
+  it('falls back for duplicate canonical identities or an oversized point array', () => {
+    expect(buildDiscoveryDiffFromSnapshot(JSON.stringify([user('u1'), user('u1')]), [])).toBeNull();
+    expect(buildDiscoveryDiffFromSnapshot(JSON.stringify(Array.from({ length: 501 }, (_, i) => user(String(i)))), [])).toBeNull();
+  });
+
   it('falls back when the cached snapshot is malformed JSON', () => {
     expect(buildDiscoveryDiffFromSnapshot('{broken', [user('u1')])).toBeNull();
   });
