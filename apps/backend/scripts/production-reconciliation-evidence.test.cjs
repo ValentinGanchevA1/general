@@ -30,10 +30,12 @@ test('unknown, missing, duplicate and traversal ledger filenames fail closed',()
 });
 test('checkout drift and changed SQL bytes or protected guard fail',()=>{
   check((e,i)=>i.migrationBlobs.pop());
-  check((e,i)=>i.migrationBlobs.push({filename:'0099_new.sql',gitBlob:'0'.repeat(40)}));
-  check((e,i)=>{i.migrationBlobs[0].gitBlob='0'.repeat(40);});
-  check((e,i)=>{i.protectedFiles[0].gitBlob='0'.repeat(40);});
-  check((e,i)=>{i.historicalBlob='0'.repeat(40);});
+  check((e,i)=>i.migrationBlobs.push({filename:'0099_new.sql',sha256:'0'.repeat(64)}));
+  check((e,i)=>{i.migrationBlobs[0].sha256='0'.repeat(64);});
+  check((e,i)=>{i.protectedFiles[0].sha256='0'.repeat(64);});
+  check((e,i)=>{i.historicalSha256='0'.repeat(64);});
+  check(e=>{e.masterMigrations[0].sha256='0'.repeat(64);});
+  check(e=>{e.protectedFiles[0].sha256='0'.repeat(64);});
 });
 test('historical claims cannot become aliases or execution proofs',()=>{
   check(e=>{e.ledgerOnly[0].sourceGitBlob='0'.repeat(40);});

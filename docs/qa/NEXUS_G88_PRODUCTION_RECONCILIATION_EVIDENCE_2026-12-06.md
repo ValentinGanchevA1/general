@@ -6,7 +6,7 @@ Audited Supabase G88 catalog via explicit read-only transactions on 2026-12-06; 
 
 ## Evidence contract
 
-[Machine-readable manifest](./NEXUS_G88_PRODUCTION_RECONCILIATION_EVIDENCE_2026-12-06.json) records 85 ledger filenames, 72 exact master migration Git blobs, 71 matching names, 14 ledger-only names, one missing 0079; all 14 original timestamps and immutable Git source candidates plus partial catalog observations. The observed name set equals the unchanged historical 85-name fixture. The 15 historical source candidates (including restored 0076) were re-fetched at their original immutable refs and all blob identifiers matched. This verifies candidate sources, **not executed SQL bytes**: G88 ledger has no checksum. The November sources remain historical evidence.
+[Machine-readable manifest](./NEXUS_G88_PRODUCTION_RECONCILIATION_EVIDENCE_2026-12-06.json) records 85 ledger filenames, 72 exact master migration Git blobs and SHA-256 byte fingerprints, 71 matching names, 14 ledger-only names, one missing 0079; all 14 original timestamps and immutable Git source candidates plus partial catalog observations. The observed name set equals the unchanged historical 85-name fixture. The 15 historical source candidates (including restored 0076) were re-fetched at their original immutable refs and all blob identifiers matched. This verifies candidate sources, **not executed SQL bytes**: G88 ledger has no checksum. The November sources remain historical evidence.
 
 | Category | Finding |
 | --- | --- |
@@ -28,7 +28,7 @@ node apps/backend/scripts/production-reconciliation-evidence.cjs
 # Valid snapshot intentionally exits 2; invalid/changed evidence exits 1.
 ```
 
-The validator pins the master migration Git blob bytes, historical source inventory and existing runner/guard/fixture source. It recomputes sets, verifies exact historical candidate mapping, refuses altered authorization claims, and has no database client or execution path. It is an evidence consistency test, not a signature, live catalog attestation or proof of recovery. The real guard is tested with a mock that rejects anything other than two expected SELECTs. Preserve guard behavior and original SQL bytes. Do not import this manifest into the runner as an allowlist.
+The validator pins SHA-256 fingerprints of all 72 master migration files and six protected runner/guard/fixture/source-inventory files; Git blob identifiers are retained as source provenance metadata, not used as a weak integrity hash. It recomputes sets, verifies exact historical candidate mapping, refuses altered authorization claims, and has no database client or execution path. It is an evidence consistency test, not a signature, live catalog attestation or proof of recovery. The real guard is tested with a mock that rejects anything other than two expected SELECTs. Preserve guard behavior and original SQL bytes. Do not import this manifest into the runner as an allowlist.
 
 ## Remaining gates
 
