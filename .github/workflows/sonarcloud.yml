@@ -1,0 +1,92 @@
+name: NEXUS SonarCloud Analysis Preflight
+
+# Validation only. This draft must never authenticate or submit an analysis.
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  analysis-preflight:
+    name: SonarCloud Analysis Preflight
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'ci/sonar-vii-analysis-preflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexa_test
+          POSTGRES_PASSWORD: nexa_test
+          POSTGRES_DB: nexa_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nexa_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      EVENT_REVIEWS_TEST_DATABASE_URL: postgresql://nexa_test:nexa_test@localhost:5432/nexa_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Confirm exact candidate revision
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - name: Install locked workspace
+        run: pnpm install --frozen-lockfile
+      - name: Build shared package
+        run: pnpm --filter @g88/shared build
+      - name: Preflight validator regression tests
+        run: node --test scripts/ci/sonar-lcov-preflight.test.mjs
+      - name: Resolve all tracked TypeScript configurations
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=0
+          while IFS= read -r -d '' config; do
+            case "$config" in
+              tsconfig*.json|*/tsconfig*.json)
+                pnpm exec tsc --showConfig -p "$config" > /dev/null
+                printf 'Resolved: %s\n' "$config"
+                count=$((count + 1))
+                ;;
+            esac
+          done < <(git ls-files -z)
+          test "$count" -ge 6
+          echo "Resolved TypeScript configurations: $count"
+      - name: Backend coverage
+        run: |
+          pnpm --filter @g88/backend exec jest --ci --runInBand --coverage \
+            --coverageReporters=lcov --coverageReporters=text-summary \
+            --collectCoverageFrom='src/**/*.{ts,tsx}' \
+            --collectCoverageFrom='!src/**/*.d.ts' \
+            --collectCoverageFrom='!src/**/*.{spec,test}.{ts,tsx}'
+      - name: Mobile coverage
+        run: |
+          pnpm --filter @g88/mobile exec jest --ci --runInBand --coverage \
+            --coverageReporters=lcov --coverageReporters=text-summary \
+            --collectCoverageFrom='src/**/*.{ts,tsx}' \
+            --collectCoverageFrom='!src/**/*.d.ts' \
+            --collectCoverageFrom='!src/**/*.{spec,test}.{ts,tsx}'
+      - name: Verify and normalize LCOV source paths
+        run: node scripts/ci/sonar-lcov-preflight.mjs
+      - name: Retain normalized coverage evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: nexus-sonar-preflight-lcov-${{ github.event.pull_request.head.sha }}
+          path: |
+            apps/backend/coverage/lcov.sonar.info
+            apps/mobile/coverage/lcov.sonar.info
+          if-no-files-found: error
+          retention-days: 3
