@@ -61,6 +61,11 @@ jobs:
         run: pnpm --filter @g88/shared build
       - name: Preflight validator regression tests
         run: node --test scripts/ci/sonar-lcov-preflight.test.mjs scripts/ci/sonar-oidc-disabled.test.mjs
+      - name: Source and test classification regression
+        run: node --test scripts/ci/sonar-scope-inventory.test.mjs
+      - name: Read-only tracked scope inventory and migration identity
+        shell: bash
+        run: node scripts/ci/sonar-scope-inventory.mjs < "$RUNNER_TEMP/nexus-sonar-tree"
       - name: Resolve all tracked TypeScript configurations
         shell: bash
         run: |
