@@ -58,6 +58,15 @@ interface UseDiscoveryResult {
   refresh: () => void;
 }
 
+// Both discovery keys use the same locale-independent, deduplicated order.
+function canonicalizeKinds(kinds: readonly EntityKind[] | undefined): EntityKind[] {
+  return [...new Set(kinds ?? [])].sort((a, b) => {
+    if (a < b) return -1;
+    if (a > b) return 1;
+    return 0;
+  });
+}
+
 function isViewportTooLarge(vp: Viewport): boolean {
   const latSpan = Math.abs(vp.ne.lat - vp.sw.lat);
   const rawLng = vp.ne.lng - vp.sw.lng;
@@ -163,7 +172,7 @@ export function useDiscovery({
   // A filter transition is not an ordinary pan. Never carry the previous
   // filter's authorized baseline into a different discovery context.
   const filterKey = JSON.stringify({
-    kinds: [...new Set(kinds ?? [])].sort(),
+    kinds: canonicalizeKinds(kinds),
     topic: topic ?? null,
     listingMode: listingMode ?? null,
     marketplaceKind: marketplaceKind ?? null,
@@ -257,7 +266,7 @@ export function useDiscovery({
         sessionGeneration,
         vp,
         z,
-        k: [...new Set(k ?? [])].sort(),
+        k: canonicalizeKinds(k),
         t: t ?? null,
         lm: lm ?? null,
         mk: mk ?? null,

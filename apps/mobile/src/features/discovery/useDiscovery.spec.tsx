@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
-import type { Viewport } from '@g88/shared';
+import type { EntityKind, Viewport } from '@g88/shared';
 
 import { useDiscovery } from './useDiscovery';
 
@@ -235,6 +235,52 @@ describe('useDiscovery account isolation', () => {
       act(() => result.current.refresh());
       expect(mockPostJson).toHaveBeenCalledTimes(1);
     } finally { unmount(); }
+  });
+
+  it('deduplicates settled discovery requests for reordered and repeated kinds without clearing the snapshot', async () => {
+    jest.useFakeTimers();
+    const snapshot = { points: [], viewportHash: 'kind-snapshot', resolution: 8, generatedAt: '2026-12-04T00:00:00Z', diff: null };
+    mockPostJson.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({ ...snapshot, viewportHash: 'new-kind-snapshot' });
+    const initialKinds: EntityKind[] = ['user', 'event'];
+    const reorderedKinds: EntityKind[] = ['event', 'user'];
+    const repeatedKinds: EntityKind[] = ['event', 'user', 'event'];
+    const { result, rerender, unmount } = renderHook(
+      ({ kinds }: { kinds: EntityKind[] }) => useDiscovery({ viewport: VIEWPORT_A, zoom: 16, kinds, debounceMs: 1 }),
+      { initialProps: { kinds: initialKinds } },
+    );
+    try {
+      await act(async () => { jest.advanceTimersByTime(1); });
+      expect(result.current.data?.viewportHash).toBe('kind-snapshot');
+      expect(mockPostJson).toHaveBeenCalledTimes(1);
+      expect(initialKinds).toEqual(['user', 'event']);
+      expect(mockPostJson.mock.calls[0]?.[1]).toMatchObject({ kinds: ['user', 'event'] });
+
+      for (const kinds of [reorderedKinds, repeatedKinds]) {
+        mockDispatch.mockClear();
+        rerender({ kinds });
+        expect(result.current.data?.viewportHash).toBe('kind-snapshot');
+        await act(async () => { jest.advanceTimersByTime(1); });
+        expect(mockPostJson).toHaveBeenCalledTimes(1);
+        expect(result.current.data?.viewportHash).toBe('kind-snapshot');
+        expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'discovery/setPoints', payload: [] });
+      }
+      expect(mockTryAcquire).toHaveBeenCalledTimes(1);
+      expect(reorderedKinds).toEqual(['event', 'user']);
+      expect(repeatedKinds).toEqual(['event', 'user', 'event']);
+
+      mockDispatch.mockClear();
+      rerender({ kinds: ['event'] });
+      expect(result.current.data).toBeNull();
+      expect(mockDispatch).toHaveBeenCalledWith({ type: 'discovery/setPoints', payload: [] });
+      await act(async () => { jest.advanceTimersByTime(1); });
+      expect(mockPostJson).toHaveBeenCalledTimes(2);
+      expect(mockPostJson.mock.calls[1]?.[1]).toMatchObject({ kinds: ['event'] });
+      expect(mockPostJson.mock.calls[1]?.[1]).not.toHaveProperty('prevViewportHash');
+      expect(result.current.data?.viewportHash).toBe('new-kind-snapshot');
+    } finally {
+      unmount();
+      jest.useRealTimers();
+    }
   });
 
   it('clears the previous filter snapshot before the new debounced request is allowed', async () => {
