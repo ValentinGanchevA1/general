@@ -136,38 +136,58 @@ async function inspect(client: ReturnType<ProbeDependencies['database']>, role: 
   }
 }
 
-/** Manual review-only worker probe; no Nest startup or worker routine execution. */
-export async function attestStagingWorkers(env: Environment, dependencies: Pick<ProbeDependencies, 'resolvePostgres' | 'database'>) {
-  const report = {
-    configuration: { serviceApproved: false, requiredWorker: false, cleanupEnabled: false,
-      apiTargetApproved: false, deletionTargetApproved: false, cleanupTargetApproved: false,
-      credentialsDistinct: false },
-    deletion: workerEvidence(), cleanup: workerEvidence(),
-    disposition: 'BLOCKED_PENDING_ATTESTATION' as 'BLOCKED_PENDING_ATTESTATION' | 'PROBE_CHECKS_PASS_REVIEW_REQUIRED',
-  };
-  const config = report.configuration;
-  config.serviceApproved = env.RENDER_SERVICE_ID === SERVICE && env.NODE_TLS_REJECT_UNAUTHORIZED !== '0';
-  config.requiredWorker = env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true';
-  config.cleanupEnabled = env.ACCOUNT_CLEANUP_ENABLED === 'true';
+type WorkerTargets = Readonly<{ deletion: Target; cleanup: Target }>;
+type WorkerProbeDependencies = Pick<ProbeDependencies, 'resolvePostgres' | 'database'>;
+
+function evaluateWorkerConfiguration(env: Environment) {
   const host = env.NEXUS_ATTEST_DB_HOST ?? '';
   const api = target(env.DATABASE_URL, host, API);
   const deletion = target(env.ACCOUNT_DELETION_DATABASE_URL, host, DELETION);
   const cleanup = target(env.ACCOUNT_CLEANUP_DATABASE_URL, host, CLEANUP);
-  config.apiTargetApproved = api !== null;
-  config.deletionTargetApproved = deletion !== null && api?.protocol === deletion.protocol;
-  config.cleanupTargetApproved = cleanup !== null && api?.protocol === cleanup.protocol;
-  config.credentialsDistinct = Boolean(api && deletion && cleanup &&
-    new Set([api.password, deletion.password, cleanup.password]).size === 3);
-  if (!api || !deletion || !cleanup || !Object.values(config).every(Boolean)) return report;
+  const configuration = {
+    serviceApproved: env.RENDER_SERVICE_ID === SERVICE && env.NODE_TLS_REJECT_UNAUTHORIZED !== '0',
+    requiredWorker: env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true',
+    cleanupEnabled: env.ACCOUNT_CLEANUP_ENABLED === 'true',
+    apiTargetApproved: api !== null,
+    deletionTargetApproved: deletion !== null && api?.protocol === deletion.protocol,
+    cleanupTargetApproved: cleanup !== null && api?.protocol === cleanup.protocol,
+    credentialsDistinct: Boolean(api && deletion && cleanup &&
+      new Set([api.password, deletion.password, cleanup.password]).size === 3),
+  };
+  const approved: WorkerTargets | null =
+    api && deletion && cleanup && Object.values(configuration).every(Boolean)
+      ? { deletion, cleanup } : null;
+  return { configuration, approved };
+}
+
+async function probeApprovedWorkers(
+  env: Environment, targets: WorkerTargets, dependencies: WorkerProbeDependencies,
+  deletion: ReturnType<typeof workerEvidence>, cleanup: ReturnType<typeof workerEvidence>,
+): Promise<boolean> {
+  const secureEnv = { ...env, NODE_ENV: 'production' };
+  const deleteSettings = dependencies.resolvePostgres(targets.deletion.raw, secureEnv);
+  const cleanupSettings = dependencies.resolvePostgres(targets.cleanup.raw, secureEnv);
+  // Both resolvers must require verified TLS before either client is created.
+  if (deleteSettings.ssl?.rejectUnauthorized !== true || cleanupSettings.ssl?.rejectUnauthorized !== true) return false;
+  await inspect(dependencies.database(deleteSettings), DELETION, deletion);
+  if (!Object.values(deletion).every(Boolean)) return false;
+  await inspect(dependencies.database(cleanupSettings), CLEANUP, cleanup);
+  return Object.values(cleanup).every(Boolean);
+}
+
+/** Manual review-only worker probe; no Nest startup or worker routine execution. */
+export async function attestStagingWorkers(env: Environment, dependencies: WorkerProbeDependencies) {
+  const { configuration, approved } = evaluateWorkerConfiguration(env);
+  const report = {
+    configuration,
+    deletion: workerEvidence(), cleanup: workerEvidence(),
+    disposition: 'BLOCKED_PENDING_ATTESTATION' as 'BLOCKED_PENDING_ATTESTATION' | 'PROBE_CHECKS_PASS_REVIEW_REQUIRED',
+  };
+  if (!approved) return report;
   try {
-    const secureEnv = { ...env, NODE_ENV: 'production' };
-    const deleteSettings = dependencies.resolvePostgres(deletion.raw, secureEnv);
-    const cleanupSettings = dependencies.resolvePostgres(cleanup.raw, secureEnv);
-    if (deleteSettings.ssl?.rejectUnauthorized !== true || cleanupSettings.ssl?.rejectUnauthorized !== true) return report;
-    await inspect(dependencies.database(deleteSettings), DELETION, report.deletion);
-    if (!Object.values(report.deletion).every(Boolean)) return report;
-    await inspect(dependencies.database(cleanupSettings), CLEANUP, report.cleanup);
-    if (Object.values(report.cleanup).every(Boolean)) report.disposition = 'PROBE_CHECKS_PASS_REVIEW_REQUIRED';
+    if (await probeApprovedWorkers(env, approved, dependencies, report.deletion, report.cleanup)) {
+      report.disposition = 'PROBE_CHECKS_PASS_REVIEW_REQUIRED';
+    }
   } catch { /* redacted resolver/factory failure */ }
   return report;
 }

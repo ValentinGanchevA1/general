@@ -229,6 +229,41 @@ describe('manual staging worker attestation (mock clients only)', () => {
     expect((await attestStagingWorkers({ ...workerEnv, ...override }, f.dependencies)).disposition).toBe('BLOCKED_PENDING_ATTESTATION');
     expect(f.dependencies.database).not.toHaveBeenCalled();
   });
+  it.each(['deletion', 'cleanup'])('blocks before opening either client if the %s resolver disables TLS verification', async role => {
+    const f = workerFixture();
+    const resolvePostgres = jest.fn((raw: string, settings: Parameters<typeof resolvePostgresConnection>[1]) => {
+      const resolved = resolvePostgresConnection(raw, settings);
+      const rejectedRaw = role === 'deletion' ? workerEnv.ACCOUNT_DELETION_DATABASE_URL : workerEnv.ACCOUNT_CLEANUP_DATABASE_URL;
+      if (raw !== rejectedRaw) return resolved;
+      // Deliberately violate the resolver's verified-TLS type to exercise the
+      // runtime fail-closed check. The production resolver remains strictly typed.
+      return { ...resolved, ssl: { rejectUnauthorized: false } } as unknown as ReturnType<typeof resolvePostgresConnection>;
+    });
+    const report = await attestStagingWorkers(workerEnv, { ...f.dependencies, resolvePostgres });
+    expect(resolvePostgres).toHaveBeenCalledTimes(2);
+    expect(f.dependencies.database).not.toHaveBeenCalled();
+    expect(report.configuration.credentialsDistinct).toBe(true);
+    expect(report.disposition).toBe('BLOCKED_PENDING_ATTESTATION');
+    expect(JSON.stringify(report)).not.toMatch(/DELETE_TEST|CLEANUP_TEST|DB_SECRET/);
+  });
+  it('does not open cleanup if deletion rollback fails after verified metadata', async () => {
+    const f = workerFixture();
+    f.deletion.db.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ ok: true }] })
+      .mockRejectedValueOnce(new Error('DELETE_TEST'));
+    const report = await attestStagingWorkers(workerEnv, f.dependencies);
+    expect(report.deletion).toEqual({ clientTlsVerified: true, metadataVerified: true, rollbackCompleted: false, connectionClosed: true });
+    expect(f.dependencies.database).toHaveBeenCalledTimes(1);
+    expect(report.disposition).toBe('BLOCKED_PENDING_ATTESTATION');
+    expect(JSON.stringify(report)).not.toContain('DELETE_TEST');
+  });
+  it('does not report success when cleanup connection closure fails', async () => {
+    const f = workerFixture();
+    f.cleanup.db.end.mockRejectedValueOnce(new Error('CLEANUP_TEST'));
+    const report = await attestStagingWorkers(workerEnv, f.dependencies);
+    expect(report.cleanup).toEqual({ clientTlsVerified: true, metadataVerified: true, rollbackCompleted: true, connectionClosed: false });
+    expect(report.disposition).toBe('BLOCKED_PENDING_ATTESTATION');
+    expect(JSON.stringify(report)).not.toContain('CLEANUP_TEST');
+  });
   it('blocks on unverified client TLS without querying or opening cleanup', async () => {
     const f = workerFixture();
     f.deletion.db.verifiedTls.mockReturnValueOnce(false);
