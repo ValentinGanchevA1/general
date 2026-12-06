@@ -139,7 +139,7 @@ function resolveCandidate(
   savedWorld: WorldModeId | null,
 ): WorldModeId | null {
   if (!fusionReady) return null;
-  if (draft != null && draft.ownerId === userId) return draft.discoveryWorld;
+  if (draft?.ownerId === userId) return draft.discoveryWorld;
   return savedWorld;
 }
 
@@ -293,7 +293,7 @@ function useFusionController() {
 }
 
 type FusionActions = ReturnType<typeof createFusionActions>;
-type FusionSectionProps = { model: FusionModel; styles: FusionStyles; colors: ThemeColors };
+type FusionSectionProps = Readonly<{ model: FusionModel; styles: FusionStyles; colors: ThemeColors }>;
 
 function savedFusionLabel(model: FusionModel): string {
   const { fusionReady, activeSecondary, appearanceWorld } = model;
