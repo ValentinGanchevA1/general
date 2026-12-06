@@ -105,3 +105,12 @@ test('guard rejects unexpected trigger and job keys, including underscore names'
   assert.throws(() => assertDormant(workflow.replace('  pull_request:\n', '  extra_event:\n    types: [opened]\n  pull_request:\n')), /unexpected trigger section/);
   assert.throws(() => assertDormant(workflow.replace('  analysis-preflight:\n', '  extra_job:\n    runs-on: ubuntu-latest\n  analysis-preflight:\n')), /unexpected job section/);
 });
+
+test('configuration enumeration separates all tracked paths from selected configs and fails closed', () => {
+  const { preflight } = splitWorkflow(workflow);
+  assert.ok(preflight.includes('/usr/bin/git ls-files --cached -z > "$RUNNER_TEMP/nexus-sonar-tracked-files"'));
+  assert.ok(preflight.includes("/usr/bin/git ls-files --cached -z -- ':(glob)**/tsconfig*.json' > \"$RUNNER_TEMP/nexus-sonar-tsconfigs\""));
+  assert.match(preflight, /case "\$config" in\n\s+tsconfig\*\.json\|\*\/tsconfig\*\.json\)\n[\s\S]+?\n\s+\*\)\n\s+printf 'Unexpected TypeScript configuration path: %q\\n' "\$config" >&2\n\s+exit 1\n\s+;;\n\s+esac\n\s+done < "\$RUNNER_TEMP\/nexus-sonar-tsconfigs"/u);
+  assert.ok(preflight.includes('test "$count" -ge 6'));
+  assert.ok(preflight.includes('node scripts/ci/sonar-lcov-preflight.mjs < "$RUNNER_TEMP/nexus-sonar-tracked-files"'));
+});

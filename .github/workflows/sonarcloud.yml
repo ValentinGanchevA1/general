@@ -54,6 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           /usr/bin/git ls-files --cached -z > "$RUNNER_TEMP/nexus-sonar-tracked-files"
+          /usr/bin/git ls-files --cached -z -- ':(glob)**/tsconfig*.json' > "$RUNNER_TEMP/nexus-sonar-tsconfigs"
           count=0
           while IFS= read -r -d '' config; do
             case "$config" in
@@ -62,8 +63,12 @@ jobs:
                 printf 'Resolved: %s\n' "$config"
                 count=$((count + 1))
                 ;;
+              *)
+                printf 'Unexpected TypeScript configuration path: %q\n' "$config" >&2
+                exit 1
+                ;;
             esac
-          done < "$RUNNER_TEMP/nexus-sonar-tracked-files"
+          done < "$RUNNER_TEMP/nexus-sonar-tsconfigs"
           test "$count" -ge 6
           echo "Resolved TypeScript configurations: $count"
       - name: Backend coverage

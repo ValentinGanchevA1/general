@@ -96,3 +96,32 @@ test('rejects unsafe tracked inventory paths', () => {
     assert.throws(() => parseTrackedPaths(Buffer.from(entry + '\0')), /Invalid/u);
   }
 });
+
+test('preserves function, branch, checksum and line counters when normalizing mixed line endings', (t) => {
+  const c = fixture(t);
+  const input = 'TN:unit\r\nSF:src/a.ts\nFN:1,example\r\nFNDA:2,example\nFNF:1\nFNH:1\nBRDA:1,0,0,2\nBRF:1\nBRH:1\nDA:1,2,checksum\nLF:1\nLH:1\nend_of_record\r\n';
+  const result = normalizeLcov(input, c);
+  assert.equal(result.text, input.replaceAll('\r\n', '\n').replace('SF:src/a.ts', 'SF:apps/backend/src/a.ts'));
+  assert.equal(result.records, 1);
+  assert.equal(result.dataLines, 1);
+});
+
+test('rejects non-source extensions and accepts exact TS and TSX suffixes', (t) => {
+  const c = fixture(t);
+  for (const name of ['src/a.ts.bak', 'src/a.TS', 'src/a.tsx.tmp', 'src/a.test.tsx']) {
+    const file = 'apps/backend/' + name;
+    writeFileSync(path.join(c.root, file), '');
+    c.tracked.add(file);
+    assert.throws(() => resolveSource(name, c), /outside tracked package source scope/u);
+  }
+  assert.equal(resolveSource('src/a.ts', c), 'apps/backend/src/a.ts');
+  assert.equal(resolveSource('src/b.tsx', c), 'apps/backend/src/b.tsx');
+});
+
+test('rejects malformed DA entries and data outside a source record', (t) => {
+  const c = fixture(t);
+  for (const line of ['DA:1,-1', 'DA:1,', 'DA:1,2,', 'DA:1,2,x,y']) {
+    assert.throws(() => normalizeLcov('SF:src/a.ts\n' + line + '\nend_of_record\n', c), /Invalid LCOV line coverage entry/u);
+  }
+  assert.throws(() => normalizeLcov('LF:1\n' + record('src/a.ts'), c), /outside source record/u);
+});

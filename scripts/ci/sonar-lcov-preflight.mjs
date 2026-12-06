@@ -14,12 +14,14 @@ export function resolveSource(raw, { root, packageDir, tracked }) {
     throw new Error('Invalid LCOV source path');
   }
   const prefix = packageDir + '/src/';
-  const absolute = path.isAbsolute(raw)
-    ? path.resolve(raw)
-    : path.resolve(root, raw.startsWith(packageDir + '/') ? raw : packageDir + '/' + raw);
+  let sourcePath = raw;
+  if (!path.isAbsolute(raw) && !raw.startsWith(packageDir + '/')) {
+    sourcePath = packageDir + '/' + raw;
+  }
+  const absolute = path.resolve(root, sourcePath);
   const relative = path.relative(root, absolute).split(path.sep).join('/');
   if (!relative.startsWith(prefix) ||
-      !/\.tsx?$/u.test(relative) || /\.d\.ts$/u.test(relative) ||
+      !(relative.endsWith('.ts') || relative.endsWith('.tsx')) || relative.endsWith('.d.ts') ||
       /\.(?:spec|test)\.tsx?$/u.test(relative) || !tracked.has(relative)) {
     throw new Error('LCOV source outside tracked package source scope: ' + relative);
   }
@@ -31,7 +33,7 @@ export function resolveSource(raw, { root, packageDir, tracked }) {
 
 /** Preserve coverage data while replacing SF with repository-relative paths. */
 export function normalizeLcov(input, context) {
-  const lines = input.replace(/\r\n/g, '\n').split('\n');
+  const lines = input.replaceAll('\r\n', '\n').split('\n');
   const seen = new Set();
   let active = false;
   let records = 0;
@@ -68,7 +70,7 @@ export function normalizeLcov(input, context) {
 /** Parse the NUL-delimited tracked-file inventory supplied by the CI checkout. */
 export function parseTrackedPaths(bytes) {
   const manifest = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  if (!manifest || !manifest.endsWith('\0')) {
+  if (!manifest.endsWith('\0')) {
     throw new Error('Empty or unterminated tracked-file inventory');
   }
   const tracked = new Set();
