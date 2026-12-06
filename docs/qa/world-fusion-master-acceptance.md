@@ -2,6 +2,12 @@
 
 Replaces the stale stacked #1057/#1058/#1059 path based on closed #1037. Base: 8f0fb353dfd137fad5eb1076fbea72cd775b0d0b. Uses #1147 first-run and shared WorldId plus W2-7 aggregate spatial suggestions. Pathfinder/Nocturne -> Experiences; Bazaar -> Opportunities. Architect remains a Map context, not a lens shortcut. No change to production flags, backend or external systems.
 
+## MW-P0.1 — hydration hardening
+
+- A failed AsyncStorage read is not an empty saved preference. Apply, Remove and lens shortcuts remain unavailable until hydration succeeds.
+- Retry is explicit on the mounted screen and rechecks the live account; repeated in-flight reads are deduplicated.
+- Regression tests cover read failure, write denial, retry recovery and a late rejected retry after account switch. Fresh exact-head CI and device acceptance are required.
+
 ## Acceptance
 - [ ] Preview has no writes or map effects; Apply and Remove explicitly persist only World B under the account key.
 - [ ] Account switching/logout clears Redux and map intent; late saves/hydration cannot update another account.

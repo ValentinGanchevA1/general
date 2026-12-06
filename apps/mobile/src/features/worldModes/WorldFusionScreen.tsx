@@ -148,7 +148,10 @@ function buildFusionModel(
   draft: FusionDraft, currentLens: FusionLens, mapIntent: MapIntent,
 ) {
   const primaryReady = userId != null && primary.ownerId === userId && primary.hydrated;
-  const fusionReady = userId != null && fusion.ownerId === userId && fusion.hydrated;
+  const ownsFusion = userId != null && fusion.ownerId === userId;
+  const fusionReady = ownsFusion && fusion.hydrated;
+  const canRetryHydration = FUSION_ENABLED && ownsFusion && !fusion.hydrated &&
+    fusion.hydrationRequestId === null && !fusion.saving && fusion.error != null;
   const ready = FUSION_ENABLED && primaryReady && fusionReady && !primary.saving;
   const candidate = resolveCandidate(fusionReady, draft, userId, fusion.discoveryWorld);
   const appearanceWorld = primaryReady ? primary.selectedId : 'nexus';
@@ -173,7 +176,7 @@ function buildFusionModel(
     preview.canOfferLensChange && navigationRef.isReady();
   return {
     appearanceWorld, appearancePalette, secondary, discoveryPalette, activeSecondary,
-    ready, fusionReady, unchanged, saving, canApply, canRemove, canOpenLens,
+    ready, fusionReady, unchanged, saving, canApply, canRemove, canOpenLens, canRetryHydration,
     preview, currentLens, mapIntent, fusion,
   };
 }
@@ -249,7 +252,16 @@ function createFusionActions(
     if (!ready || saving || secondary !== fusion.discoveryWorld) return;
     tryOpenSavedLens(getState, userId, secondary);
   };
-  return { selectWorld, apply, remove, openSuggestedLens };
+  const retryHydration = (): void => {
+    if (!FUSION_ENABLED || userId == null) return;
+    const state = getState();
+    const current = state.worldFusion;
+    if (state.auth.user?.id !== userId || current.ownerId !== userId ||
+        current.hydrated || current.hydrationRequestId !== null ||
+        current.saving || current.error == null) return;
+    void dispatch(hydrateWorldFusion(userId));
+  };
+  return { selectWorld, apply, remove, openSuggestedLens, retryHydration };
 }
 
 function useFusionController() {
@@ -285,6 +297,7 @@ type FusionSectionProps = { model: FusionModel; styles: FusionStyles; colors: Th
 
 function savedFusionLabel(model: FusionModel): string {
   const { fusionReady, activeSecondary, appearanceWorld } = model;
+  if (model.canRetryHydration) return 'Saved Fusion unavailable';
   if (!fusionReady) return 'Loading your saved Fusion…';
   if (activeSecondary == null) return 'No Fusion currently active';
   return `Saved: ${WORLD_MODES[appearanceWorld].label} + ${WORLD_MODES[activeSecondary].label}`;
@@ -307,6 +320,7 @@ function lensBlockedMessage(mapIntent: MapIntent, currentLens: FusionLens): stri
 }
 
 function applyButtonLabel(model: FusionModel): string {
+  if (model.canRetryHydration) return 'Load saved Fusion first';
   if (!model.ready) return 'Loading Fusion…';
   if (model.unchanged && model.secondary !== null) return 'Fusion saved';
   return 'Apply Fusion';
@@ -452,14 +466,25 @@ function FusionLensShortcut({ model, styles, openSuggestedLens }: Omit<FusionSec
   );
 }
 
-function FusionFooter({ model, styles, colors, apply, remove }: FusionSectionProps & Pick<FusionActions, 'apply' | 'remove'>): React.JSX.Element {
-  const { fusion, saving, canApply, canRemove, fusionReady } = model;
+function FusionFooter({ model, styles, colors, apply, remove, retryHydration }: FusionSectionProps & Pick<FusionActions, 'apply' | 'remove' | 'retryHydration'>): React.JSX.Element {
+  const { fusion, saving, canApply, canRemove, fusionReady, canRetryHydration } = model;
   return (
     <View style={styles.footer}>
-      {fusion.error != null ? (
+      {(fusionReady || canRetryHydration) && fusion.error != null ? (
         <Text accessibilityRole="alert" style={styles.error} testID="fusion-error">
           {fusion.error}
         </Text>
+      ) : null}
+      {canRetryHydration ? (
+        <TouchableOpacity
+          onPress={retryHydration}
+          accessibilityRole="button"
+          accessibilityLabel="Retry loading saved Fusion"
+          style={styles.secondaryButton}
+          testID="fusion-retry-hydration"
+        >
+          <Text style={styles.secondaryText}>Retry</Text>
+        </TouchableOpacity>
       ) : null}
       <TouchableOpacity
         onPress={() => { void apply(); }}
@@ -533,7 +558,7 @@ export function WorldFusionScreen(): React.JSX.Element {
         <FusionPreview model={model} styles={styles} colors={colors} />
         <FusionLensShortcut model={model} styles={styles} openSuggestedLens={actions.openSuggestedLens} />
       </ScrollView>
-      <FusionFooter model={model} styles={styles} colors={colors} apply={actions.apply} remove={actions.remove} />
+      <FusionFooter model={model} styles={styles} colors={colors} apply={actions.apply} remove={actions.remove} retryHydration={actions.retryHydration} />
     </View>
   );
 }

@@ -61,6 +61,30 @@ describe('WorldFusionScreen interaction flow', () => {
     jest.mocked(navigationRef.isReady).mockReturnValue(true);
   });
 
+  it('keeps writes and lens actions disabled after a read failure until an explicit retry succeeds', async () => {
+    const store = makeStore('user-a');
+    await store.dispatch(hydrateWorldMode('user-a'));
+    storage.getItem.mockRejectedValueOnce(new Error('storage unavailable'));
+    const screen = render(<Provider store={store}><WorldFusionScreen /></Provider>);
+    await waitFor(() => expect(screen.getByTestId('fusion-retry-hydration')).toBeTruthy());
+    expect(screen.getByText('Saved Fusion unavailable')).toBeTruthy();
+    expect(screen.getByTestId('fusion-apply').props.accessibilityState.disabled).toBe(true);
+    expect(screen.getByTestId('fusion-option-bazaar').props.accessibilityState.disabled).toBe(true);
+    expect(screen.queryByTestId('fusion-remove')).toBeNull();
+    expect(screen.queryByTestId('fusion-open-lens')).toBeNull();
+    expect(storage.setItem).not.toHaveBeenCalled();
+
+    storage.getItem.mockResolvedValueOnce(JSON.stringify({ version: 1, discoveryWorld: 'nocturne' }));
+    fireEvent.press(screen.getByTestId('fusion-retry-hydration'));
+    await waitFor(() => expect(screen.getByText('Saved: Nexus + Nocturne')).toBeTruthy());
+    expect(screen.queryByTestId('fusion-retry-hydration')).toBeNull();
+    expect(screen.queryByTestId('fusion-error')).toBeNull();
+    expect(screen.getByTestId('fusion-remove').props.accessibilityState.disabled).toBe(false);
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(nexaSpatialLensStore.getSnapshot()).toBe('map');
+    expect(navigationRef.navigate).not.toHaveBeenCalled();
+  });
+
   it('shows active appearance and previews a different World without saving', async () => {
     const { screen } = await setup();
     expect(screen.getByText('Combine two worlds.')).toBeTruthy();
