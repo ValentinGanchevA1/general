@@ -237,7 +237,7 @@ export class DiscoveryEntityResolver {
     // Resolve the entity and current friendship/preference together after
     // asynchronous presence sampling. Never reuse an earlier location/meta row.
     const [current] = await readRows();
-    if (!current || current.kind !== 'user') return null;
+    if (current?.kind !== 'user') return null;
     const currentlyFriend = current.is_friend === true;
     if (friendsOnly && !currentlyFriend) return null;
     const canReveal = isFriend && currentlyFriend && current.allows_online === true;
