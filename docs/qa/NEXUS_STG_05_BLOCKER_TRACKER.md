@@ -32,3 +32,11 @@ Proposed sequencing (local planning labels, not existing official gates): A docu
 - CI at a338a149: 20/21 success, Android Build in progress at observation.
 
 No managed mutations, deployment, merge or authorization. Backup/restore, fresh full ACL drift, actual login, TLS and provider isolation remain gates.
+
+## Operator screenshot evidence — 2026-12-06
+
+Operator-provided Render environment screenshots show separate configured Supabase project references and Redis endpoints for staging and production. Staging uses the administrative postgres username, not nexus_staging_api_login; runtime least privilege FAIL. Staging uses Upstash rediss scheme, enabled Socket.IO adapter, staging channel prefix, and ALLOW_DEV_VERIFICATION=false. Displayed JWT fragments differ across environments. Production channel prefix, effective running environment, actual TLS verification, Redis ownership/connectivity and provider side effects remain unverified. Screenshots are from configuration UI, including edit mode, not proof of saved or deployed values. No screenshots or secret values are retained in the repository. Operator advised to rotate potentially exposed credentials in a separately approved controlled process.
+
+CI at 05cb2366660172528ec8d58753b7a2fa752cc97e: 21/21 successful workflows. [Staging rehearsal](https://github.com/ValentinGanchevA1/general/actions/runs/47585349396), [Android build](https://github.com/ValentinGanchevA1/general/actions/runs/47585349313). This is source-head CI evidence only.
+
+STG-05C: [recovery readiness plan](NEXUS_STG_05C_RECOVERY_READINESS.md); backup inventory and actual restore remain pending. No production backup or restore permitted.
