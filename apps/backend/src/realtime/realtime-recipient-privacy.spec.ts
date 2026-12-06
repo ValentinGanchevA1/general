@@ -22,7 +22,7 @@ describe('realtime conversation recipient privacy', () => {
     const handler = gatewaySource.split("@SubscribeMessage('location:share:update')")[1]!
       .split("@SubscribeMessage('location:share:stop')")[0]!;
     expect(handler).toContain('authorizedConversationRecipients(conversationId, true)');
-    expect(handler).toContain('this.userRoom(userId)');
+    expect(handler).toContain('this.server.local.to(socketId)');
     expect(handler).not.toContain('this.server.to(this.conversationRoom(conversationId)).emit');
   });
 
@@ -30,7 +30,8 @@ describe('realtime conversation recipient privacy', () => {
     const handler = gatewaySource.split('private async emitChatMessageToParticipants(')[1]!
       .split('private async pushToOfflineParticipants(')[0]!;
     expect(handler).toContain('authorizedConversationRecipients');
-    expect(handler).toContain('this.userRoom(userId)');
+    expect(handler).toContain('this.server.to(socket.id)');
+    expect(handler).toContain('currentSocketSessionIndexes');
     expect(handler).not.toContain('this.conversationRoom(');
   });
 

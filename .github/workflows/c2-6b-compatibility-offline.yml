@@ -72,3 +72,9 @@ jobs:
         run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/dating/dating.service.spec.ts src/modules/verification/verification.service.spec.ts src/modules/events/events.service.spec.ts
       - name: Actual loopback HTTP UGC authorization
         run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/auth/ugc-terms-http.integration.spec.ts
+      - name: Canonical realtime regression fixtures
+        run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/realtime/realtime.gateway.chat.spec.ts src/realtime/realtime.location-revocation.spec.ts src/realtime/realtime-recipient-privacy.spec.ts src/realtime/realtime-credential-sweep.spec.ts
+      - name: Disposable DM membership migration regression
+        env:
+          CHAT_MEMBERSHIP_TEST_DATABASE_URL: postgresql://nexa_test:nexa_test@127.0.0.1:5432/nexa_room_test
+        run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/chat/dm-conversation-membership.integration.spec.ts
