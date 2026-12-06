@@ -47,9 +47,9 @@ jobs:
           set -euo pipefail
           export GIT_NO_REPLACE_OBJECTS=1
           /usr/bin/git ls-tree -r -z HEAD > "$RUNNER_TEMP/nexus-sonar-tree"
-          /usr/bin/python3 -I -B scripts/ci/sonar_source_audit.py objects "$RUNNER_TEMP/nexus-sonar-tree" \
+          /usr/bin/python3 -I -B scripts/ci/sonar_source_audit.py objects < "$RUNNER_TEMP/nexus-sonar-tree" \
             | /usr/bin/git cat-file --batch \
-            | /usr/bin/python3 -I -B scripts/ci/sonar_source_audit.py audit "$RUNNER_TEMP/nexus-sonar-tree"
+            | /usr/bin/python3 -I -B scripts/ci/sonar_source_audit.py audit 3< "$RUNNER_TEMP/nexus-sonar-tree"
       - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:

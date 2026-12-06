@@ -5,9 +5,10 @@ import io
 import json
 import sys
 import unittest
+from unittest.mock import patch
 
 from sonar_source_audit import (
-    audit, classify_encoding, is_python, parse_tree, python_inventory, read_blob,
+    audit, classify_encoding, is_python, main, parse_tree, python_inventory, read_blob,
 )
 
 OID = "a" * 40
@@ -106,6 +107,35 @@ class SourceAuditTests(unittest.TestCase):
     def test_audit_rejects_trailing_batch_data(self):
         with self.assertRaises(ValueError):
             audit(parse_tree(tree_entry()), io.BytesIO(batch(b"ok").getvalue() + b"x"), 10)
+
+
+    def test_cli_rejects_all_extra_path_arguments_before_io(self):
+        for args in (["audit", "../../secret"], ["objects", "/etc/passwd"],
+                     ["unknown"], []):
+            with self.subTest(args=args), patch.object(sys, "argv", ["audit.py", *args]):
+                with patch("builtins.open") as opened, self.assertRaises(SystemExit):
+                    main()
+                opened.assert_not_called()
+
+    def test_objects_mode_consumes_only_stdin(self):
+        source = io.TextIOWrapper(io.BytesIO(tree_entry() + tree_entry("120000", name=b"link")))
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["audit.py", "objects"]), patch.object(sys, "stdin", source):
+            with patch("builtins.open") as opened, contextlib.redirect_stdout(output):
+                main()
+            opened.assert_not_called()
+        self.assertEqual(output.getvalue(), OID + "\n")
+
+    def test_audit_mode_uses_fixed_descriptor_and_blob_stdin(self):
+        source = io.TextIOWrapper(batch(b"ok"))
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["audit.py", "audit"]), patch.object(sys, "stdin", source):
+            with patch("builtins.open", return_value=io.BytesIO(tree_entry())) as opened:
+                with contextlib.redirect_stdout(output):
+                    main()
+            opened.assert_called_once_with(3, "rb", closefd=False)
+        summary = json.loads(output.getvalue().splitlines()[-1])
+        self.assertEqual(summary["counts"]["regular_blobs"], 1)
 
 
 if __name__ == "__main__":

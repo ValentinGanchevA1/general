@@ -6,7 +6,7 @@ import re
 import sys
 import warnings
 from collections import Counter
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 REGULAR_MODES = {"100644", "100755"}
 TEXT_EXTENSIONS = set(
@@ -166,16 +166,20 @@ def audit(entries, stream, max_minor):
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in {"objects", "audit"}:
-        raise SystemExit("usage: sonar_source_audit.py objects|audit TREE_FILE")
-    entries = parse_tree(Path(sys.argv[2]).read_bytes())
+    if len(sys.argv) != 2 or sys.argv[1] not in {"objects", "audit"}:
+        raise SystemExit("usage: sonar_source_audit.py objects|audit")
     if sys.argv[1] == "objects":
+        entries = parse_tree(sys.stdin.buffer.read())
         for mode, oid, _ in entries:
             if mode in REGULAR_MODES:
                 print(oid)
         return
     if sys.version_info.major != 3 or sys.version_info.minor < 10:
         raise SystemExit("Python 3.10+ required for grammar inventory")
+    # The workflow supplies the committed tree on a fixed inherited descriptor.
+    # No CLI argument or tree path is used to open a filesystem path.
+    with open(3, "rb", closefd=False) as tree:
+        entries = parse_tree(tree.read())
     audit(entries, sys.stdin.buffer, min(sys.version_info.minor, 15))
 
 
