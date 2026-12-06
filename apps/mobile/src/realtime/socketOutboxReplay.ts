@@ -6,7 +6,7 @@ export async function joinOutboxConversations(
   join: (conversationId: string) => Promise<boolean>,
 ): Promise<Set<string>> {
   const ids = [...new Set(outbox.map(entry => entry.conversationId))];
-  const results = await Promise.all(ids.map(join));
+  const results = await Promise.all(ids.map(conversationId => join(conversationId)));
   return new Set(ids.filter((_, index) => results[index] === true));
 }
 
