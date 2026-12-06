@@ -73,8 +73,8 @@ export function validateDeletionTarget(runtimeRaw: string, workerRaw: string, ex
 }
 
 /**
- * Dedicated connection pool, not a separate process or a durable media-cleanup
- * queue. Legacy mode remains until an operator explicitly requires the worker.
+ * Dedicated function-only connection pool, not a separate process.
+ * Legacy mode remains until an operator explicitly requires the worker.
  * A configured worker never silently falls back to the general runtime.
  */
 @Injectable()
@@ -95,7 +95,16 @@ export class AccountDeletionWorker implements OnModuleDestroy {
       throw unavailable();
     });
     const worker = await this.connection;
-    await deleteAccountTransaction(worker, userId, snapshot);
+    const [result] = await worker.query<Array<{ outcome: string }>>(
+      'SELECT public.delete_account_atomic($1,$2,$3) AS outcome',
+      [userId, snapshot.password_hash, snapshot.auth_version],
+    );
+    if (result?.outcome === 'deleted') return;
+    if (result?.outcome === 'not_found') throw new NotFoundException({ code: 'account.not_found', message: 'Account not found' });
+    if (result?.outcome === 'credentials_changed') {
+      throw new UnauthorizedException({ code: 'account.credentials_changed', message: 'Account credentials changed. Please authenticate again before deleting your account.' });
+    }
+    throw unavailable();
   }
 
   private async connect(raw: string, expected: string): Promise<DataSource> {
@@ -106,6 +115,25 @@ export class AccountDeletionWorker implements OnModuleDestroy {
       const [row] = await db.query<Array<{ login: string; effective: string; restricted: boolean; no_memberships: boolean }>>(
         'SELECT session_user::text AS login, current_user::text AS effective, NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication) AS restricted, NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid) AS no_memberships FROM pg_roles WHERE rolname=current_user');
       if (row?.login !== expected || row.effective !== expected || !row.restricted || !row.no_memberships) throw unavailable();
+      const [capability] = await db.query<Array<{ ok: boolean }>>(`
+        SELECT p.prosecdef AND o.rolname='nexus_account_deletion_owner'
+          AND NOT (o.rolcanlogin OR o.rolsuper OR o.rolcreatedb OR o.rolcreaterole OR o.rolbypassrls OR o.rolreplication)
+          AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=o.oid)
+          AND has_function_privilege(current_user,p.oid,'EXECUTE')
+          AND NOT has_schema_privilege(current_user,'public','CREATE')
+          AND NOT EXISTS (
+            SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f')
+              AND (has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+          )
+          AND NOT has_function_privilege(current_user,'public.claim_account_cleanup()','EXECUTE')
+          AND NOT has_function_privilege(current_user,'public.finish_account_cleanup(uuid,uuid,boolean)','EXECUTE')
+          AND NOT has_function_privilege(current_user,'public.reap_account_cleanup()','EXECUTE') AS ok
+        FROM pg_proc p JOIN pg_roles o ON o.oid=p.proowner
+        WHERE p.oid=to_regprocedure('public.delete_account_atomic(uuid,text,integer)')
+      `);
+      if (!capability?.ok) throw unavailable();
       return db;
     } catch (error) {
       if (db.isInitialized) await db.destroy();

@@ -27,6 +27,22 @@ async function verifyAccountCleanup(admin, owner, runtime) {
       for(const sql of ['SELECT * FROM public.account_cleanup_outbox','DELETE FROM public.account_cleanup_outbox WHERE false','UPDATE public.account_cleanup_outbox SET attempts=0 WHERE false','INSERT INTO public.account_cleanup_outbox(user_id) VALUES(gen_random_uuid())','SELECT id FROM public.users','SET ROLE nexus_staging_migrator']) await assert.rejects(client.query(sql),{code:'42501'});
     }
     for(const sql of ['SELECT * FROM public.claim_account_cleanup()','SELECT public.finish_account_cleanup(gen_random_uuid(),gen_random_uuid(),true)','SELECT public.reap_account_cleanup()','SELECT * FROM public.account_cleanup_outbox']) await assert.rejects(runtime.query(sql),{code:'42501'});
+    // Even a malformed owner-inserted queue entry must not target a live account.
+    const {rows:[live]}=await owner.query("INSERT INTO public.users(email,display_name,visibility,date_of_birth) VALUES('qa-cleanup-live@example.invalid','QA live guard','private','1990-01-01') RETURNING id");
+    try {
+      await owner.query('INSERT INTO public.account_cleanup_outbox(user_id) VALUES($1)',[live.id]);
+      await due(live.id);
+      assert.equal(await claim(first),undefined);
+      const token=randomUUID();
+      await owner.query("UPDATE public.account_cleanup_outbox SET status='leased',lease_token=$2,lease_until=clock_timestamp()+interval '10 minutes' WHERE user_id=$1",[live.id,token]);
+      assert.equal(await finish(first,{user_id:live.id,lease_token:token},true),false);
+      assert.equal(await finish(first,{user_id:live.id,lease_token:token},false),false);
+      assert.equal((await owner.query('SELECT id FROM public.users WHERE id=$1',[live.id])).rowCount,1);
+      process.stdout.write('Live-account cleanup claim and finish denied\\n');
+    } finally {
+      await owner.query('DELETE FROM public.account_cleanup_outbox WHERE user_id=$1',[live.id]);
+      await owner.query('DELETE FROM public.users WHERE id=$1',[live.id]);
+    }
     const id=randomUUID();
     await owner.query('BEGIN');
     await owner.query('INSERT INTO public.account_cleanup_outbox(user_id) VALUES($1)',[id]);

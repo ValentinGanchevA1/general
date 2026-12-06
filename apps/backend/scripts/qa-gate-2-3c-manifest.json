@@ -294,6 +294,10 @@
     {
       "filename": "0079_user_ugc_terms_acceptances.sql",
       "gitBlob": "1145b9490b1bfa7b6f80d64996ca977c57f16601"
+    },
+    {
+      "filename": "0080_account_deletion_capability.sql",
+      "gitBlob": "3e0aee2f98ad610355a4d3d4b259df1e2a6b37d0"
     }
   ],
   "relations": [

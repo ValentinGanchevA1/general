@@ -10,6 +10,7 @@ const { run } = require('./migrate.js');
 const migrations = join(__dirname, '..', 'migrations');
 const outboxMigration = '0077_account_cleanup_outbox.sql';
 const followupMigration = '0079_user_ugc_terms_acceptances.sql';
+const capabilityMigration = '0080_account_deletion_capability.sql';
 
 async function tracker(client) {
   const { rows } = await client.query(
@@ -62,7 +63,7 @@ async function verifyRestoredBaseline(archive, connect, baseline, expectedAccoun
       await run(restored);
       const replayed = await tracker(restored);
       assert.deepEqual(replayed.slice(0, baseline.length), baseline);
-      assert.deepEqual(replayed.slice(baseline.length).map(row => row.filename), [outboxMigration, followupMigration]);
+      assert.deepEqual(replayed.slice(baseline.length).map(row => row.filename), [outboxMigration, followupMigration, capabilityMigration]);
       assert.deepEqual(await outboxInventory(restored), present);
       assert.deepEqual(await account(), expectedAccount);
     } finally {
@@ -79,10 +80,10 @@ async function verifyOutboxUpgrade(client, connectRecovery) {
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL, '1');
 
   const files = readdirSync(migrations).filter(file => file.endsWith('.sql')).sort();
-  assert.equal(files.length, 73);
-  assert.deepEqual(files.slice(-2), [outboxMigration, followupMigration]);
-  const baselineFiles = files.slice(0, -2);
-  const outboxFiles = files.slice(0, -1);
+  assert.equal(files.length, 74);
+  assert.deepEqual(files.slice(-3), [outboxMigration, followupMigration, capabilityMigration]);
+  const baselineFiles = files.slice(0, -3);
+  const outboxFiles = files.slice(0, -2);
   const migrationSql = readFileSync(join(migrations, outboxMigration), 'utf8');
   const stopAtBaseline = new Error('Disposable upgrade baseline reached');
   await assert.rejects(run({

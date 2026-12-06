@@ -65,10 +65,11 @@ const termsHash = 'ce208f190495900173af036da760c239bf93191b1490563ea63f9d9840e95
 test('accepts only the pinned archive baseline and rejects modified hashes or a newer manifest', { skip: !manifestFile }, () => {
   const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
   let historicalFixture = manifest;
-  if (manifest.files.length === 73) {
+  if (manifest.files.length === 73 || manifest.files.length === 74) {
     // The disposable rehearsal now includes Terms. This is not authorization
     // to capture a remote archive with a different migration manifest.
-    assert.equal(manifest.manifestSha256, termsDigest);
+    if (manifest.files.length === 73) assert.equal(manifest.manifestSha256, termsDigest);
+    else assert.equal(manifest.files[73].filename, '0080_account_deletion_capability.sql');
     const terms = manifest.files[72];
     assert.equal(terms.filename, '0079_user_ugc_terms_acceptances.sql');
     assert.equal(terms.sha256, termsHash);

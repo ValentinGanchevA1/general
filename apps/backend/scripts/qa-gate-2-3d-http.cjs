@@ -14,14 +14,58 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   await admin.query("CREATE ROLE nexus_staging_deletion_worker LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+pw+"'");
   await admin.query('GRANT CONNECT ON DATABASE nexa_qa_bootstrap TO nexus_staging_deletion_worker');
   await admin.query('GRANT USAGE ON SCHEMA public, extensions TO nexus_staging_deletion_worker');
-  // FOR UPDATE needs one UPDATE column; do not grant full-table UPDATE.
-  await owner.query('GRANT SELECT(id,password_hash,auth_version,deleted_at), UPDATE(updated_at), DELETE ON public.users TO nexus_staging_deletion_worker');
-  await owner.query('GRANT SELECT(id,participant_ids,kind), UPDATE(last_message_at), DELETE ON public.conversations TO nexus_staging_deletion_worker');
-  await owner.query('GRANT SELECT(conversation_id), UPDATE(conversation_id) ON public.waves TO nexus_staging_deletion_worker');
-  await owner.query('GRANT SELECT(reviewed_by), UPDATE(reviewed_by) ON public.user_id_verifications TO nexus_staging_deletion_worker');
-  await owner.query('GRANT INSERT(provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_staging_deletion_worker');
-  await owner.query('GRANT SELECT(conversation_id,user_id,role,joined_at,left_at), UPDATE(role) ON public.conversation_members TO nexus_staging_deletion_worker');
-  await owner.query('GRANT INSERT(user_id) ON public.account_cleanup_outbox TO nexus_staging_deletion_worker');
+  // Capability is locked until a separate reviewed owner activation. This
+  // provisioning exists only in the guarded disposable rehearsal.
+  await assert.rejects(owner.query("SELECT public.delete_account_atomic(gen_random_uuid(),NULL,0)"),{code:'42501'});
+  await admin.query('CREATE ROLE nexus_account_deletion_owner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS');
+  await admin.query('GRANT USAGE, CREATE ON SCHEMA public TO nexus_account_deletion_owner');
+  await admin.query('GRANT USAGE ON SCHEMA extensions TO nexus_account_deletion_owner');
+  await owner.query(`
+    GRANT SELECT(id,password_hash,auth_version,deleted_at), UPDATE(updated_at), DELETE ON public.users TO nexus_account_deletion_owner;
+    GRANT SELECT(id,participant_ids,kind), UPDATE(last_message_at), DELETE ON public.conversations TO nexus_account_deletion_owner;
+    GRANT SELECT(conversation_id), UPDATE(conversation_id) ON public.waves TO nexus_account_deletion_owner;
+    GRANT SELECT(reviewed_by), UPDATE(reviewed_by) ON public.user_id_verifications TO nexus_account_deletion_owner;
+    GRANT INSERT(provider,kind,subject_hash) ON public.analytics_external_deletion_requests TO nexus_account_deletion_owner;
+    GRANT SELECT(conversation_id,user_id,role,joined_at,left_at), UPDATE(role) ON public.conversation_members TO nexus_account_deletion_owner;
+    GRANT INSERT(user_id) ON public.account_cleanup_outbox TO nexus_account_deletion_owner;
+  `);
+  await admin.query('ALTER FUNCTION public.delete_account_atomic(uuid,text,integer) OWNER TO nexus_account_deletion_owner');
+  await admin.query('REVOKE CREATE ON SCHEMA public FROM nexus_account_deletion_owner');
+  await admin.query('REVOKE ALL ON FUNCTION public.delete_account_atomic(uuid,text,integer) FROM PUBLIC, anon, authenticated, service_role, nexus_staging_runtime');
+  await admin.query('GRANT EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) TO nexus_staging_deletion_worker');
+  const {Client}=require('pg');
+  const probe=new Client({host:'127.0.0.1',port:5432,database:'nexa_qa_bootstrap',user:'nexus_staging_deletion_worker',password:pw});
+  try {
+    await probe.connect();
+    for(const statement of [
+      'SELECT id FROM public.users', 'SELECT password_hash FROM public.users',
+      'DELETE FROM public.users WHERE false','DELETE FROM public.conversations WHERE false',
+      'UPDATE public.user_id_verifications SET reviewed_by=NULL WHERE false',
+      'INSERT INTO public.account_cleanup_outbox(user_id) VALUES(gen_random_uuid())',
+      'SELECT * FROM public.claim_account_cleanup()',
+      'SET ROLE nexus_account_deletion_owner','SET ROLE nexus_staging_migrator',
+      'CREATE TABLE public.qa_forbidden_deletion(id integer)',
+    ]) await assert.rejects(probe.query(statement),{code:'42501'});
+    const {rows:[acl]}=await admin.query(`SELECT p.prosecdef, o.rolcanlogin,
+      o.rolsuper OR o.rolcreaterole OR o.rolcreatedb OR o.rolreplication OR o.rolbypassrls AS elevated,
+      has_schema_privilege(o.oid,'public','CREATE') AS owner_create,
+      EXISTS(SELECT 1 FROM pg_auth_members WHERE member=o.oid OR roleid=o.oid) AS memberships,
+      has_function_privilege('nexus_staging_runtime',p.oid,'EXECUTE') AS runtime_execute,
+      has_function_privilege('anon',p.oid,'EXECUTE') AS anon_execute,
+      has_function_privilege('authenticated',p.oid,'EXECUTE') AS authenticated_execute,
+      has_function_privilege('service_role',p.oid,'EXECUTE') AS service_execute
+      FROM pg_proc p JOIN pg_roles o ON o.oid=p.proowner
+      WHERE p.oid='public.delete_account_atomic(uuid,text,integer)'::regprocedure`);
+    assert.deepEqual(acl,{prosecdef:true,rolcanlogin:false,elevated:false,owner_create:false,memberships:false,
+      runtime_execute:false,anon_execute:false,authenticated_execute:false,service_execute:false});
+    const {rows:[fixture]}=await owner.query("INSERT INTO public.users(email,display_name,visibility,date_of_birth) VALUES('qa-capability-epoch@example.invalid','QA capability','private','1990-01-01') RETURNING id,auth_version");
+    try {
+      assert.deepEqual((await probe.query('SELECT public.delete_account_atomic($1,NULL,$2) AS outcome',[fixture.id,fixture.auth_version+1])).rows,[{outcome:'credentials_changed'}]);
+      assert.equal((await owner.query('SELECT id FROM public.users WHERE id=$1',[fixture.id])).rowCount,1);
+      assert.equal((await owner.query('SELECT user_id FROM public.account_cleanup_outbox WHERE user_id=$1',[fixture.id])).rowCount,0);
+    } finally { await owner.query('DELETE FROM public.users WHERE id=$1',[fixture.id]); }
+    process.stdout.write(JSON.stringify({atomicDeletionCapabilityAcl:true,directWorkerOperationsDenied:10,credentialMismatchPreservedAccount:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\\n');
+  } finally { await probe.end(); }
   // Disposable-only fault injection after enqueue and all user-delete cascades.
   await owner.query(`CREATE FUNCTION public.qa_reject_account_delete() RETURNS trigger
     LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $qa$
