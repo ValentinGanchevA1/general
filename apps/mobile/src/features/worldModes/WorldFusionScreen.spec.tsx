@@ -77,6 +77,35 @@ describe('WorldFusionScreen interaction flow', () => {
     expect(nexaSpatialLensStore.getSnapshot()).toBe('map');
   });
 
+  it('never applies another account’s unsaved draft over the current saved Fusion', async () => {
+    const { screen } = await setup();
+    fireEvent.press(screen.getByTestId('fusion-option-nocturne'));
+    expect(screen.getByText('Nocturne discovery inspiration')).toBeTruthy();
+
+    storage.getItem.mockImplementation(async (key) =>
+      key === 'g88:world-fusion:v1:user-b'
+        ? JSON.stringify({ version: 1, discoveryWorld: 'bazaar' })
+        : null,
+    );
+    const nextStore = makeStore('user-b');
+    await nextStore.dispatch(hydrateWorldMode('user-b'));
+    await nextStore.dispatch(hydrateWorldFusion('user-b'));
+    screen.rerender(
+      <Provider store={nextStore}>
+        <WorldFusionScreen />
+      </Provider>,
+    );
+
+    await waitFor(() => expect(screen.getByText('Saved: Nexus + Bazaar')).toBeTruthy());
+    expect(screen.queryByText('Nocturne discovery inspiration')).toBeNull();
+    expect(screen.getByText('Bazaar discovery inspiration')).toBeTruthy();
+    expect(screen.getByTestId('fusion-option-bazaar').props.accessibilityState.selected).toBe(true);
+    expect(screen.getByTestId('fusion-apply').props.accessibilityState.disabled).toBe(true);
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(navigationRef.navigate).not.toHaveBeenCalled();
+    expect(nexaSpatialLensStore.getSnapshot()).toBe('map');
+  });
+
   it('keeps writes and lens actions disabled after a read failure until an explicit retry succeeds', async () => {
     const { store, screen } = await setup();
     // The slice tests exercise actual rejected storage reads. Drive the same

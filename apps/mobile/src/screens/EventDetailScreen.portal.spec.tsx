@@ -129,6 +129,36 @@ describe('Portal Entry EventDetail integration', () => {
     expect(screen.queryByText(/private event metadata/i)).toBeNull();
   });
 
+  it('preserves explicit Pulse consent and a neutral retry after a transient sharing failure', async () => {
+    jest.mocked(shareEventJoinToPulse).mockRejectedValueOnce({
+      statusCode: 503, message: 'sensitive server detail',
+    });
+    const { screen, refresh } = setup({ ...event, myRsvp: 'going' });
+    expect(shareEventJoinToPulse).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByRole('button', { name: 'Share event RSVP to Pulse' }));
+    expect(await screen.findByText('Could not confirm sharing to Pulse. Check your connection and refresh.')).toBeTruthy();
+    expect(screen.queryByText(/sensitive server detail/i)).toBeNull();
+    expect(screen.getByText('Sea Garden Meet-up')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Share event RSVP to Pulse' }).props.accessibilityState.disabled).toBe(false);
+    expect(shareEventJoinToPulse).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(rsvpToEvent).not.toHaveBeenCalled();
+  });
+
+  it('preserves legacy missing-event and retry presentations', () => {
+    mockRoute = { params: { eventId: 'portal-event' } };
+    const missing = setup(null);
+    expect(missing.screen.getByText('Event not found')).toBeTruthy();
+    missing.screen.unmount();
+
+    const failed = setup(null, { statusCode: 503 });
+    expect(failed.screen.getByText("Couldn't load event")).toBeTruthy();
+    fireEvent.press(failed.screen.getByRole('button', { name: 'Try again' }));
+    expect(failed.refresh).toHaveBeenCalledTimes(1);
+    expect(rsvpToEvent).not.toHaveBeenCalled();
+    expect(shareEventJoinToPulse).not.toHaveBeenCalled();
+  });
+
   it('does not retain a previous account access failure when the route is reused', async () => {
     jest.mocked(shareEventJoinToPulse).mockRejectedValueOnce({ statusCode: 404 });
     const { screen } = setup({ ...event, myRsvp: 'going' });

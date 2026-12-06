@@ -6,8 +6,8 @@ import { useAppTheme, type ThemeColors } from '@/theme';
 import type { PortalDetailProjection } from './portalDetailState';
 
 interface Props {
-  state: PortalDetailProjection;
-  currentRsvp: 'going' | 'maybe' | 'declined' | null;
+  readonly state: PortalDetailProjection;
+  readonly currentRsvp: 'going' | 'maybe' | 'declined' | null;
 }
 
 const STATUS_ICONS: Record<PortalDetailProjection['status'], string> = {

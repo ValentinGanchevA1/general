@@ -157,6 +157,12 @@ export interface PortalRsvpFailure {
   statusCode: number | null;
 }
 
+function resolvePortalConflictMessage(code: string | null): string {
+  if (code === 'event.ended') return 'This event has ended. RSVP changes are unavailable.';
+  if (code === 'event.full') return 'This event is at capacity. Refresh to check availability.';
+  return 'Event availability has changed. Refresh before responding.';
+}
+
 /**
  * API conflict codes, not HTTP 409 alone, distinguish lifecycle from capacity.
  * Do not pass untrusted server exception text into user-visible screens.
@@ -182,11 +188,7 @@ export function resolvePortalRsvpFailure(error: unknown): PortalRsvpFailure {
     };
   }
   if (statusCode === 409) {
-    const message = code === 'event.ended'
-      ? 'This event has ended. RSVP changes are unavailable.'
-      : code === 'event.full'
-        ? 'This event is at capacity. Refresh to check availability.'
-        : 'Event availability has changed. Refresh before responding.';
+    const message = resolvePortalConflictMessage(code);
     return { message, accessLost: false, requiresRefresh: true, statusCode };
   }
   return {
