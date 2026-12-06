@@ -42,6 +42,15 @@ describe('receiver live location lease', () => {
     h.unmount();
   });
 
+  it('rejects malformed terminal dates without exposing coordinates', async () => {
+    mockGetJson.mockResolvedValue({ ...fixture, endsAt: 'invalid-date' });
+    const h = renderHook(() => usePeerLocationLease('c1','viewer',true,true,on));
+    await settle();
+    expect(h.result.current.session).toBeNull();
+    expect(h.result.current.getCurrentSession()).toBeNull();
+    h.unmount();
+  });
+
   it('clears a missed terminal hint on the next authorized poll', async () => {
     mockGetJson.mockResolvedValueOnce(fixture).mockResolvedValueOnce(null);
     const h = renderHook(() => usePeerLocationLease('c1','viewer',true,true,on));
