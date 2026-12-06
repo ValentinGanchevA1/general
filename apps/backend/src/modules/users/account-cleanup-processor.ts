@@ -1,11 +1,11 @@
-import { DataSource } from 'typeorm';
+import type { DataSource } from 'typeorm';
 
 type CleanupJob = { user_id: string; lease_token: string };
 
 /** Caller must supply the dedicated cleanup-role connection, never the API pool. */
 export class AccountCleanupProcessor {
   constructor(
-    private readonly db: DataSource,
+    private readonly db: Pick<DataSource, 'query'>,
     private readonly purge: (userId: string) => Promise<void>,
   ) {}
 
