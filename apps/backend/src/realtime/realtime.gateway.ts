@@ -91,6 +91,7 @@ export interface RealtimeInterServerEvents {
 
 type G88Server = Server<ClientToServerEvents, ServerToClientEvents, RealtimeInterServerEvents, SocketData>;
 type G88Socket = Socket<ClientToServerEvents, ServerToClientEvents, RealtimeInterServerEvents, SocketData>;
+type LocationDeliverySocket = Pick<Awaited<ReturnType<G88Server['fetchSockets']>>[number], 'id' | 'data' | 'disconnect'>;
 
 /** Match the 0.02-degree public discovery grid for legacy cell presence deltas. */
 export function approximatePublicLocation(lat: number, lng: number): { lat: number; lng: number } {
@@ -736,6 +737,21 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     return this.hasUnexpiredCredential(data) && data.credentialVersion === credentialVersion;
   }
 
+  private deliverLocationToCurrentSockets<T>(
+    sockets: readonly LocationDeliverySocket[],
+    snapshot: { event: T; credentialVersion: number },
+    deliver: (socketId: string, event: T) => void,
+  ): void {
+    // Recheck each socket immediately before delivery, including expiry during the snapshot read.
+    for (const socket of sockets) {
+      if (!this.hasMatchingLocationCredential(socket.data, snapshot.credentialVersion)) {
+        socket.disconnect(true);
+        continue;
+      }
+      deliver(socket.id, snapshot.event);
+    }
+  }
+
   private async deliverLocalLocationSnapshot<T>(
     conversationId: string,
     knownRecipients: string[] | undefined,
@@ -757,13 +773,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         if (!live()) return;
         const snapshot = await resolve(userId);
         if (!snapshot || !live()) continue;
-        for (const socket of local) {
-          if (!this.hasMatchingLocationCredential(socket.data, snapshot.credentialVersion)) {
-            socket.disconnect(true);
-            continue;
-          }
-          deliver(socket.id, snapshot.event);
-        }
+        this.deliverLocationToCurrentSockets(local, snapshot, deliver);
       }
     } catch {
       this.logger.warn('Location delivery authorization failed; dropping payload');

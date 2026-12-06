@@ -108,13 +108,14 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     const findUpdateForDelivery = jest.fn().mockResolvedValue({ event, credentialVersion: 2 });
     const localSocket = { id: 'peer-socket', data: { userId: peer, credentialVersion: 2,
       credentialExpiresAt: Math.floor(Date.now() / 1000) + 60 }, disconnect: jest.fn() };
-    const local = { in: jest.fn().mockReturnValue({ fetchSockets: jest.fn().mockResolvedValue([localSocket]) }), to };
+    const fetchSockets = jest.fn().mockResolvedValue([localSocket]);
+    const local = { in: jest.fn().mockReturnValue({ fetchSockets }), to };
     const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
     Object.assign(gateway, { chatRealtimeAccess: { getRecipientIds }, eventRoomAccess: { canView },
       locationShare: { start, update, findUpdateForDelivery, findStartForDelivery }, server: { to, local },
       pushToOfflineParticipants: jest.fn().mockResolvedValue(undefined),
       locationDeliveriesInFlight: 0, locationDeliveryStopped: false, logger: { error: jest.fn(), warn: jest.fn() } });
-    return { gateway, client, socket: client as unknown as Client, room, getRecipientIds, canView, emit, to, start, update, findUpdateForDelivery, findStartForDelivery, startEvent, localSocket };
+    return { gateway, client, socket: client as unknown as Client, room, getRecipientIds, canView, emit, to, start, update, findUpdateForDelivery, findStartForDelivery, startEvent, localSocket, fetchSockets };
   }
 
   it('removes a stale conversation subscription when authorization is denied', async () => {
@@ -192,6 +193,46 @@ describe('RealtimeGateway — subject hints and privacy boundaries', () => {
     expect(await h.gateway.onLocationShareUpdate(h.socket, payload)).toMatchObject({ ok: true });
     expect(h.emit).not.toHaveBeenCalled();
     if (reason === 'stale epoch') expect(h.localSocket.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('evicts a stale location socket while still delivering to renewed sockets for the same recipient', async () => {
+    const h = setup();
+    h.getRecipientIds.mockResolvedValueOnce([peer]);
+    const stale = {
+      id: 'stale-socket', data: { ...h.localSocket.data, credentialVersion: 1 }, disconnect: jest.fn(),
+    };
+    const secondCurrent = {
+      id: 'second-current-socket', data: { ...h.localSocket.data }, disconnect: jest.fn(),
+    };
+    const unrelated = {
+      id: 'unrelated-socket', data: { ...h.localSocket.data, userId: subject }, disconnect: jest.fn(),
+    };
+    h.fetchSockets.mockResolvedValueOnce([stale, h.localSocket, unrelated, secondCurrent]);
+    const payload = { sessionId: conversationId, location: { lat: 43.2, lng: 27.9 } };
+    expect(await h.gateway.onLocationShareUpdate(h.socket, payload)).toMatchObject({ ok: true });
+    expect(stale.disconnect).toHaveBeenCalledWith(true);
+    expect(h.localSocket.disconnect).not.toHaveBeenCalled();
+    expect(secondCurrent.disconnect).not.toHaveBeenCalled();
+    expect(h.to.mock.calls).toEqual([['peer-socket'], ['second-current-socket']]);
+    expect(h.emit).toHaveBeenCalledTimes(2);
+    expect(h.findUpdateForDelivery).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks socket expiry after the authorized location snapshot is read', async () => {
+    const h = setup();
+    h.getRecipientIds.mockResolvedValueOnce([peer]);
+    h.findUpdateForDelivery.mockImplementationOnce(async () => {
+      h.localSocket.data.credentialExpiresAt = 1;
+      return {
+        credentialVersion: 2,
+        event: { conversationId, sessionId: conversationId, updatedAt: '2026-12-03T00:00:00Z', location: { lat: 43.2, lng: 27.9 } },
+      };
+    });
+    const payload = { sessionId: conversationId, location: { lat: 43.2, lng: 27.9 } };
+    expect(await h.gateway.onLocationShareUpdate(h.socket, payload)).toMatchObject({ ok: true });
+    expect(h.localSocket.disconnect).toHaveBeenCalledWith(true);
+    expect(h.to).not.toHaveBeenCalled();
+    expect(h.emit).not.toHaveBeenCalled();
   });
 
   it('never falls back to room broadcast when location authorization fails', async () => {
