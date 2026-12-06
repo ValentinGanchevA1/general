@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { masterCandidate, matchesMasterEvidence } from './sonar-master-continuity.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/sonarcloud.yml', import.meta.url), 'utf8');
 const autoProperties = readFileSync(new URL('../../.sonarcloud.properties', import.meta.url), 'utf8');
@@ -166,4 +167,147 @@ test('preparation verifies relocated configs and downloads its own context artif
   assert.ok(preflight.includes('3< "$RUNNER_TEMP/context-before.json" 4< "$RUNNER_TEMP/context-after.json"'));
   assert.ok(preflight.includes('Download same-run data-only context for handoff test'));
   assert.ok(preflight.includes('cmp "$RUNNER_TEMP/nexus-sonar-context.tar.gz" "$context"'));
+});
+
+
+// CONFIG-10E: synthetic master continuity contract, not an active event route.
+const masterSha = 'a'.repeat(40);
+const previousSha = 'b'.repeat(40);
+const expectedRepo = 'ValentinGanchevA1/general';
+const expectedRepoId = 1238636759;
+
+function masterFixture() {
+  const context = {
+    eventName: 'push', repository: expectedRepo, repositoryId: expectedRepoId,
+    ref: 'refs/heads/master', sha: masterSha, runId: 123,
+  };
+  const event = {
+    repository: { full_name: expectedRepo, id: expectedRepoId, default_branch: 'master' },
+    ref: 'refs/heads/master', before: previousSha, after: masterSha,
+    created: false, deleted: false, forced: false, head_commit: { id: masterSha },
+  };
+  return { context, event };
+}
+
+function evidenceFixture(candidate) {
+  const workflowRun = {
+    id: candidate.runId, repository_id: expectedRepoId, head_repository_id: expectedRepoId,
+    head_branch: 'master', head_sha: candidate.revision,
+  };
+  const artifact = (id, name) => ({
+    id, name, expired: false, digest: 'sha256:' + 'c'.repeat(64),
+    workflow_run: { ...workflowRun },
+  });
+  return {
+    checkoutSha: candidate.revision, currentMasterSha: candidate.revision,
+    context: artifact(1, candidate.contextName), lcov: artifact(2, candidate.lcovName),
+  };
+}
+
+test('master model plans only the exact pushed commit and SHA-bound artifact names', () => {
+  const { context, event } = masterFixture();
+  assert.deepEqual(masterCandidate(context, event), {
+    revision: masterSha, runId: 123, branch: 'master',
+    contextName: 'nexus-sonar-context-' + masterSha,
+    lcovName: 'nexus-sonar-preflight-lcov-' + masterSha,
+  });
+});
+
+test('master model rejects PR, dispatch, tag and non-master contexts', () => {
+  const { context, event } = masterFixture();
+  for (const change of [
+    { eventName: 'pull_request' }, { eventName: 'pull_request_target' },
+    { eventName: 'workflow_dispatch' }, { eventName: 'workflow_run' },
+    { ref: 'refs/heads/ci/sonar-vii-analysis-preflight' }, { ref: 'refs/tags/v1' },
+  ]) {
+    assert.equal(masterCandidate({ ...context, ...change }, event), null);
+  }
+  assert.equal(masterCandidate(context, { ...event, ref: 'refs/heads/other' }), null);
+});
+
+test('master model rejects foreign repository identity and changed default branch', () => {
+  const { context, event } = masterFixture();
+  for (const change of [{ repository: 'other/general' }, { repositoryId: 42 }]) {
+    assert.equal(masterCandidate({ ...context, ...change }, event), null);
+  }
+  for (const change of [{ full_name: 'other/general' }, { id: 42 }, { default_branch: 'main' }]) {
+    assert.equal(masterCandidate(context, { ...event, repository: { ...event.repository, ...change } }), null);
+  }
+});
+
+test('master model rejects deleted, created, forced and incomplete push events', () => {
+  const { context, event } = masterFixture();
+  for (const change of [
+    { created: true }, { deleted: true }, { forced: true }, { forced: undefined },
+    { head_commit: null }, { head_commit: { id: previousSha } },
+    { before: '0'.repeat(40) }, { before: masterSha }, { after: previousSha },
+  ]) {
+    assert.equal(masterCandidate(context, { ...event, ...change }), null);
+  }
+  assert.equal(masterCandidate(context, null), null);
+});
+
+test('master model rejects malformed revisions and run IDs', () => {
+  const { context, event } = masterFixture();
+  for (const sha of ['0'.repeat(40), masterSha + '\n', 'A'.repeat(40), '../master', undefined]) {
+    assert.equal(masterCandidate({ ...context, sha }, event), null);
+  }
+  for (const runId of [0, -1, 1.5, '123', undefined]) {
+    assert.equal(masterCandidate({ ...context, runId }, event), null);
+  }
+});
+
+test('master evidence matches both same-run artifacts and current tip', () => {
+  const { context, event } = masterFixture();
+  const candidate = masterCandidate(context, event);
+  assert.ok(candidate);
+  assert.equal(matchesMasterEvidence(candidate, evidenceFixture(candidate)), true);
+});
+
+test('master evidence rejects stale master, checkout mismatch and missing evidence', () => {
+  const { context, event } = masterFixture();
+  const candidate = masterCandidate(context, event);
+  const evidence = evidenceFixture(candidate);
+  for (const change of [
+    { checkoutSha: previousSha }, { currentMasterSha: previousSha },
+    { currentMasterSha: undefined }, { context: null }, { lcov: null },
+  ]) {
+    assert.equal(matchesMasterEvidence(candidate, { ...evidence, ...change }), false);
+  }
+  assert.equal(matchesMasterEvidence(null, evidence), false);
+  assert.equal(matchesMasterEvidence(candidate, null), false);
+});
+
+test('master evidence rejects cross-run, cross-repository, expired and misnamed artifacts', () => {
+  const { context, event } = masterFixture();
+  const candidate = masterCandidate(context, event);
+  const evidence = evidenceFixture(candidate);
+  for (const key of ['context', 'lcov']) {
+    const original = evidence[key];
+    for (const change of [
+      { id: 0 }, { expired: true }, { expired: undefined },
+      { name: original.name + '-wrong' }, { digest: 'invalid' },
+      { digest: original.digest + '\n' },
+    ]) {
+      assert.equal(matchesMasterEvidence(candidate, { ...evidence, [key]: { ...original, ...change } }), false);
+    }
+    for (const change of [
+      { id: 999 }, { repository_id: 42 }, { head_repository_id: 42 },
+      { head_branch: 'ci/sonar-vii-analysis-preflight' }, { head_sha: previousSha },
+    ]) {
+      const wrong = { ...original, workflow_run: { ...original.workflow_run, ...change } };
+      assert.equal(matchesMasterEvidence(candidate, { ...evidence, [key]: wrong }), false);
+    }
+  }
+  assert.equal(matchesMasterEvidence(candidate, {
+    ...evidence, lcov: { ...evidence.lcov, id: evidence.context.id },
+  }), false);
+});
+
+test('master continuity model cannot enable the existing workflow', () => {
+  assertDormant(workflow);
+  assert.doesNotMatch(workflow, /sonar-master-continuity\.mjs/);
+  const pushTrigger = '  push:\n    branches: [master]\n  pull_request:\n';
+  const widened = workflow.replace('  pull_request:\n', pushTrigger);
+  assert.throws(() => assertDormant(widened), /unexpected trigger section/);
 });
