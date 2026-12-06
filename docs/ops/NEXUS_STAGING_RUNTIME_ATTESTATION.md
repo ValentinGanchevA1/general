@@ -31,3 +31,6 @@ The same CLI has a separate `--reviewed-staging-workers-only` mode (60-second wa
 ## C2.5-C worker integration rehearsal (disposable only)
 
 The existing loopback TLS workflow now invokes the worker orchestrator using the real shared pg driver factories and the exact worker metadata SQL. Synthetic worker roles and capability-shaped non-executable fixtures model a restricted catalog; existing PostGIS PUBLIC grants are revoked only in this throwaway container. Negative cases temporarily change effective table/column/sequence, schema, membership, role flag and routine ACLs, verify fail-closed results, revert fixture changes and rerun a positive control. Wrong authenticated identity, untrusted CA, hostname mismatch and stalled cleanup handshake test denial and socket cleanup. The guarded CLI and managed allowlist are unchanged; no provider credentials, external targets or real account deletion execution. These tests complement (not replace) the separate real migration/capability rehearsal. Exact-head results must be recorded before acceptance.
+
+
+The shared worker predicates additionally check the fixed capability search_path and the restricted deletion owner identity/attributes/membership/schema CREATE. Disposable drift tests include these checks. This is not a function-body comparison or a full owner ACL audit. No managed execution is authorized.

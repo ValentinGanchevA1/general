@@ -84,17 +84,17 @@ CREATE TABLE public.worker_probe_fixture (marker text);
 INSERT INTO public.worker_probe_fixture VALUES ('nexus-disposable-worker-probe-v1');
 CREATE SEQUENCE public.worker_probe_sequence;
 CREATE FUNCTION public.delete_account_atomic(uuid,text,integer) RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
-BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $;
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,extensions,pg_temp AS $fixture$
+BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $fixture$;
 CREATE FUNCTION public.claim_account_cleanup() RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
-BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $;
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fixture$
+BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $fixture$;
 CREATE FUNCTION public.finish_account_cleanup(uuid,uuid,boolean) RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
-BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $;
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fixture$
+BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $fixture$;
 CREATE FUNCTION public.reap_account_cleanup() RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $
-BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $;
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fixture$
+BEGIN RAISE EXCEPTION 'Fixture routine must not execute'; END; $fixture$;
 CREATE FUNCTION public.worker_probe_unrelated() RETURNS boolean LANGUAGE sql AS 'SELECT false';
 ALTER FUNCTION public.delete_account_atomic(uuid,text,integer) OWNER TO nexus_account_deletion_owner;
 -- PostGIS may have PUBLIC grants in public. The positive fixture models a

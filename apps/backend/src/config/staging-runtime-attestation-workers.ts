@@ -70,6 +70,12 @@ const routines = {
 // Catalog checks are intentionally conservative; unrelated executable public routines block review.
 export function workerMetadataSql(role: WorkerRole, readOnly = true): string {
   const expected = routines[role].map(name => `to_regprocedure('public.${name}')`).join(', ');
+  const path = role === DELETION ? 'pg_catalog,public,extensions,pg_temp' : 'pg_catalog,pg_temp';
+  const ownerPredicate = role === DELETION ? `AND o.rolname='nexus_account_deletion_owner'
+    AND NOT (o.rolcanlogin OR o.rolsuper OR o.rolcreatedb OR o.rolcreaterole OR o.rolbypassrls OR o.rolreplication)
+    AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=o.oid OR m.roleid=o.oid)
+    AND NOT EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname IN ('public','extensions')
+      AND has_schema_privilege(o.oid,n.oid,'CREATE'))` : '';
   return `SELECT current_database()='postgres'
     AND session_user='${role}' AND current_user='${role}'
     ${readOnly ? "AND current_setting('transaction_read_only')='on'" : ''}
@@ -86,9 +92,12 @@ export function workerMetadataSql(role: WorkerRole, readOnly = true): string {
           has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
           OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
         ELSE false END))
-    AND (SELECT count(*) FROM pg_proc p WHERE p.oid IN (${expected})
+    AND (SELECT count(*) FROM pg_proc p JOIN pg_roles o ON o.oid=p.proowner WHERE p.oid IN (${expected})
       AND p.prosecdef AND has_function_privilege(current_user,p.oid,'EXECUTE')
-      AND NOT pg_has_role(current_user,p.proowner,'MEMBER'))=${routines[role].length}
+      AND NOT pg_has_role(current_user,p.proowner,'MEMBER')
+      AND EXISTS (SELECT 1 FROM unnest(p.proconfig) AS setting(value)
+        WHERE replace(setting.value,' ','')='search_path=${path}')
+      ${ownerPredicate})=${routines[role].length}
     AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
       WHERE n.nspname='public' AND p.prokind IN ('f','p') AND has_function_privilege(current_user,p.oid,'EXECUTE')
       AND p.oid NOT IN (${expected}))
