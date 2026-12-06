@@ -78,3 +78,5 @@ jobs:
         env:
           CHAT_MEMBERSHIP_TEST_DATABASE_URL: postgresql://nexa_test:nexa_test@127.0.0.1:5432/nexa_room_test
         run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --runTestsByPath src/modules/chat/dm-conversation-membership.integration.spec.ts
+      - name: Mobile map and pin interaction regression
+        run: pnpm --filter @g88/mobile exec jest --ci --verbose --runInBand --runTestsByPath src/features/map/pinInteraction.machine.spec.ts src/components/map/__tests__/mapFilterRowTop.contract.test.ts

@@ -293,14 +293,24 @@ describe('pinInteractionMachine', () => {
 
   it('dating: PASS → passed → idle', async () => {
     const actor = createActor(machineWithActors({peerMode: 'both'}));
-    actor.start();
-    actor.send(pinTap('dating'));
-    await toPreview(actor);
-    actor.send({type: 'OPEN_DETAIL'});
-    await waitFor(actor, (s) => s.matches({dating: 'viewing'}), {timeout: 1000});
-    actor.send({type: 'PASS'});
-    await waitFor(actor, (s) => s.matches('idle'), {timeout: 2000});
-    actor.stop();
+    try {
+      actor.start();
+      actor.send(pinTap('dating'));
+      await toPreview(actor);
+      actor.send({type: 'OPEN_DETAIL'});
+      await waitFor(actor, (s) => s.matches({dating: 'viewing'}), {timeout: 1000});
+      actor.send({type: 'PASS'});
+      const passed = actor.getSnapshot();
+      expect(passed.matches({dating: 'passed'})).toBe(true);
+      expect(passed.context.passed).toBe(true);
+      const idle = await waitFor(actor, (s) => s.matches('idle'), {timeout: 2000});
+      expect(idle.matches('idle')).toBe(true);
+      expect(idle.context.pinId).toBe('');
+      expect(idle.context.passed).toBe(false);
+      expect(idle.context.datingConversationId).toBeNull();
+    } finally {
+      actor.stop();
+    }
   });
 
   it('LAYER_CHANGED resets to idle', async () => {
