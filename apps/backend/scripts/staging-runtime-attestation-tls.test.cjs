@@ -44,7 +44,12 @@ async function tunnel(target) {
   const server = net.createServer(socket => {
     accepted += 1;
     track(socket);
-    if (target === undefined) return;
+    if (target === undefined) {
+      // Consume handshake bytes without responding. A paused readable socket
+      // can hide the peer's FIN until the unread data is drained.
+      socket.resume();
+      return;
+    }
     const upstream = net.createConnection({ host: '127.0.0.1', port: target });
     track(upstream);
     socket.on('close', () => upstream.destroy());
