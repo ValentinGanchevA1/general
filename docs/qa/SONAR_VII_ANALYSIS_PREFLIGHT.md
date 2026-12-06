@@ -41,3 +41,11 @@ The scanner would use EU SonarCloud, the existing project key, root checkout, fr
 - Recheck project configuration, master SHA, all required checks and provider IDs, and external deploy isolation. If a required check is missing or Quality Gate fails, keep merge blocked. Report rollback evidence and residual issues before proceeding.
 
 Current state: dormant preparation only. OIDC activation, analysis method switch, scanner execution, merge, production operations and deployments are outside this approval.
+
+## CONFIG-08D/E — tracked source and Python diagnostics
+
+The exact-head preflight now reads the committed tree (not checkout-transformed text) and streams regular Git blobs via the absolute Git executable. It records path and blob ID for UTF-8 BOM, UTF-16/32 BOM, strict UTF-8 decoding failures and NUL/possibly binary data. Known binary extensions are classified separately; unknown types are not silently excluded. Symlink and submodule entries are counted, not followed. No source bytes are logged, no file is rewritten, and historical SQL migrations are untouched. This diagnostic classification is not the Sonar effective source scope; binary extension classification is heuristic.
+
+The inventory includes tracked Python extensions and Python shebangs. It compiles bytes without execution and checks best-effort grammar compatibility from Python 3.10 through the installed interpreter minor (capped at 3.15). It does not import audited modules, execute application or QA code, install Python dependencies, check third-party API compatibility, or analyze Python embedded in other file types. A native compile or grammar success is not a runtime support declaration. Report native interpreter version and per-file results before deciding whether to configure sonar.python.version. Findings are diagnostic, not hidden or silently repaired; malformed inventory, missing/truncated blobs and regression failure fail the step.
+
+No scanner/OIDC change, no global exclusions and no analysis method change. Actual Sonar warning closure remains a separate cutover verification. Source audit results appear in exact-head job logs; the LCOV artifact contract stays unchanged.

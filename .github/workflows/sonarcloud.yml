@@ -38,6 +38,18 @@ jobs:
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: test "$(/usr/bin/git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Tracked source encoding and Python inventory regression
+        shell: bash
+        run: /usr/bin/python3 -I -B -m unittest discover -s scripts/ci -p 'test_sonar_source_audit.py' -v
+      - name: Read-only tracked Git blob encoding and Python inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_NO_REPLACE_OBJECTS=1
+          /usr/bin/git ls-tree -r -z HEAD > "$RUNNER_TEMP/nexus-sonar-tree"
+          /usr/bin/python3 -I -B scripts/ci/sonar_source_audit.py objects "$RUNNER_TEMP/nexus-sonar-tree" \
+            | /usr/bin/git cat-file --batch \
+            | /usr/bin/python3 -I -B scripts/ci/sonar_source_audit.py audit "$RUNNER_TEMP/nexus-sonar-tree"
       - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
