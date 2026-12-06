@@ -11,18 +11,23 @@ const reportName = 'nexus-sonar-preflight-lcov-' + '$' + '{{ github.event.pull_r
 function splitWorkflow(input) {
   const parts = input.split(marker);
   assert.equal(parts.length, 2, 'expected exactly one scanner job');
-  assert.deepEqual(input.match(/^  [a-z][a-z0-9-]*:$/gm), [
-    '  pull_request:', '  analysis-preflight:', '  sonarqube-scanner:',
-  ]);
+  const sections = input.split('\njobs:\n');
+  assert.equal(sections.length, 2, 'expected exactly one jobs section');
+  assert.deepEqual(sections[0].match(/^  [a-z][a-z0-9_-]*:$/gm), [
+    '  pull_request:',
+  ], 'unexpected trigger section');
+  assert.deepEqual(sections[1].match(/^  [a-z][a-z0-9_-]*:$/gm), [
+    '  analysis-preflight:', '  sonarqube-scanner:',
+  ], 'unexpected job section');
   return { preflight: parts[0], scanner: parts[1] };
 }
 
 function assertDormant(input) {
   const { preflight, scanner } = splitWorkflow(input);
-  assert.deepEqual(scanner.match(/^    if:.*$/gm), [gate]);
+  assert.deepEqual(scanner.match(/^    if:.*$/gm), [gate], 'scanner interlock must remain literal false');
   assert.match(scanner, /^    needs: analysis-preflight$/m);
-  assert.match(input, /^permissions:\n  contents: read\n\njobs:/m);
-  assert.doesNotMatch(preflight, /id-token:|SonarSource\/sonarqube-|SONAR_TOKEN:/);
+  assert.match(input, /^permissions:\n  contents: read\n\njobs:/m, 'global permissions must remain read-only');
+  assert.doesNotMatch(preflight, /id-token:|SonarSource\/sonarqube-|SONAR_TOKEN:/, 'preflight must not authenticate');
   assert.deepEqual(input.match(/^\s+id-token:.*$/gm), ['      id-token: write']);
   assert.match(scanner, /^    permissions:\n      contents: read\n      id-token: write\n    steps:$/m);
   assert.doesNotMatch(input, /secrets\.|pull_request_target:|workflow_dispatch:|workflow_call:|^  push:|continue-on-error:/m);
@@ -34,14 +39,16 @@ test('scanner has an unconditional false interlock and isolated OIDC permissions
 });
 
 test('guard rejects removed or externally controlled interlocks', () => {
-  assert.throws(() => assertDormant(workflow.replace(gate + '\n', '')));
-  assert.throws(() => assertDormant(workflow.replace(gate, '    if: true')));
-  assert.throws(() => assertDormant(workflow.replace(gate, '    if: ' + '$' + '{{ vars.SONAR_ENABLED }}')));
+  assertDormant(workflow);
+  assert.throws(() => assertDormant(workflow.replace(gate + '\n', '')), /scanner interlock must remain literal false/);
+  assert.throws(() => assertDormant(workflow.replace(gate, '    if: true')), /scanner interlock must remain literal false/);
+  assert.throws(() => assertDormant(workflow.replace(gate, '    if: ' + '$' + '{{ vars.SONAR_ENABLED }}')), /scanner interlock must remain literal false/);
 });
 
 test('guard rejects OIDC permission or authentication outside scanner', () => {
-  assert.throws(() => assertDormant(workflow.replace('  contents: read\n\njobs:', '  contents: read\n  id-token: write\n\njobs:')));
-  assert.throws(() => assertDormant(workflow.replace('      - name: Backend coverage', '      - uses: SonarSource/sonarqube-auth-action@v1\n      - name: Backend coverage')));
+  assertDormant(workflow);
+  assert.throws(() => assertDormant(workflow.replace('  contents: read\n\njobs:', '  contents: read\n  id-token: write\n\njobs:')), /global permissions must remain read-only/);
+  assert.throws(() => assertDormant(workflow.replace('      - name: Backend coverage', '      - uses: SonarSource/sonarqube-auth-action@v1\n      - name: Backend coverage')), /preflight must not authenticate/);
 });
 
 test('all actions have immutable SHA references and official scanner pins match', () => {
@@ -91,4 +98,10 @@ test('both checkouts use exact PR head with full history and no persisted creden
   assert.equal(workflow.split(ref).length - 1, 2);
   assert.equal((workflow.match(/fetch-depth: 0/g) || []).length, 2);
   assert.equal((workflow.match(/persist-credentials: false/g) || []).length, 2);
+});
+
+test('guard rejects unexpected trigger and job keys, including underscore names', () => {
+  assertDormant(workflow);
+  assert.throws(() => assertDormant(workflow.replace('  pull_request:\n', '  extra_event:\n    types: [opened]\n  pull_request:\n')), /unexpected trigger section/);
+  assert.throws(() => assertDormant(workflow.replace('  analysis-preflight:\n', '  extra_job:\n    runs-on: ubuntu-latest\n  analysis-preflight:\n')), /unexpected job section/);
 });
