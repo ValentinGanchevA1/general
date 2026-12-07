@@ -8,22 +8,29 @@ module OidcWorkflowInventoryTest
   PLAIN = '.github/workflows/plain.yml'.freeze
   SHA = 'a' * 40
   GUARD = AUDIT::FALSE_GUARD
-  BASE = "on: [pull_request]\npermissions: {contents: read}\njobs:\n  sonarqube-scanner:\n    if: #{GUARD}\n    permissions: {id-token: write}\n    runs-on: ubuntu-latest\n".freeze
+  PULL_REQUEST_EVENTS = '[pull_request]'.freeze
+  READ_PERMISSIONS = '{contents: read}'.freeze
+  OIDC_WRITE = 'id-token: write'.freeze
+  OIDC_PERMISSIONS = "{#{OIDC_WRITE}}".freeze
+
+  class AssertionFailure < StandardError; end
+
+  BASE = "on: #{PULL_REQUEST_EVENTS}\npermissions: #{READ_PERMISSIONS}\njobs:\n  sonarqube-scanner:\n    if: #{GUARD}\n    permissions: #{OIDC_PERMISSIONS}\n    runs-on: ubuntu-latest\n".freeze
 
   def self.check(condition)
-    raise 'assertion failed' unless condition
+    raise AssertionFailure, 'assertion failed' unless condition
   end
 
   def self.reject
     yield
-    raise 'expected fail-closed rejection'
+    raise AssertionFailure, 'expected fail-closed rejection'
   rescue AUDIT::Invalid
     true
   end
 
   def self.run
     check(AUDIT.audit(SONAR, BASE).fetch('dormant') == ['sonarqube-scanner'])
-    aws = BASE.sub('[pull_request]', '[pull_request, push, workflow_dispatch]').sub('sonarqube-scanner:', 'policy-validator:')
+    aws = BASE.sub(PULL_REQUEST_EVENTS, '[pull_request, push, workflow_dispatch]').sub('sonarqube-scanner:', 'policy-validator:')
     check(AUDIT.audit(AWS, aws).fetch('dormant') == ['policy-validator'])
     ordinary = "on: push\njobs: {build: {runs-on: ubuntu-latest}}\n"
     check(AUDIT.audit(PLAIN, ordinary).fetch('dormant').empty?)
@@ -31,16 +38,16 @@ module OidcWorkflowInventoryTest
     reject { AUDIT.audit(SONAR, BASE.sub("    if: #{GUARD}\n", '')) }
     reject { AUDIT.audit(SONAR, BASE.sub(GUARD, '${{ vars.ENABLED }}')) }
     reject { AUDIT.audit(PLAIN, BASE) }
-    reject { AUDIT.audit(SONAR, BASE.sub('{contents: read}', '{id-token: write}')) }
-    reject { AUDIT.audit(SONAR, BASE.sub('{contents: read}', 'write-all')) }
-    reject { AUDIT.audit(SONAR, BASE.sub('{id-token: write}', 'write-all')) }
-    reject { AUDIT.audit(SONAR, BASE.sub('[pull_request]', '[pull_request, push]')) }
-    reject { AUDIT.audit(SONAR, BASE.sub('[pull_request]', '[pull_request, pull_request_target]')) }
-    reject { AUDIT.audit(SONAR, BASE.sub('[pull_request]', '[pull_request, workflow_call]')) }
-    reject { AUDIT.audit(SONAR, BASE.sub('id-token: write', 'id-token: none')) }
-    reject { AUDIT.audit(SONAR, BASE.sub('id-token: write', 'id-token: read, id-token: write')) }
-    reject { AUDIT.audit(SONAR, BASE.sub('id-token: write', 'id-token: ${{ vars.GRANT }}')) }
-    reject { AUDIT.audit(SONAR, BASE.sub('{contents: read}', '&p {contents: read}').sub('{id-token: write}', '*p')) }
+    reject { AUDIT.audit(SONAR, BASE.sub(READ_PERMISSIONS, OIDC_PERMISSIONS)) }
+    reject { AUDIT.audit(SONAR, BASE.sub(READ_PERMISSIONS, 'write-all')) }
+    reject { AUDIT.audit(SONAR, BASE.sub(OIDC_PERMISSIONS, 'write-all')) }
+    reject { AUDIT.audit(SONAR, BASE.sub(PULL_REQUEST_EVENTS, '[pull_request, push]')) }
+    reject { AUDIT.audit(SONAR, BASE.sub(PULL_REQUEST_EVENTS, '[pull_request, pull_request_target]')) }
+    reject { AUDIT.audit(SONAR, BASE.sub(PULL_REQUEST_EVENTS, '[pull_request, workflow_call]')) }
+    reject { AUDIT.audit(SONAR, BASE.sub(OIDC_WRITE, 'id-token: none')) }
+    reject { AUDIT.audit(SONAR, BASE.sub(OIDC_WRITE, 'id-token: read, id-token: write')) }
+    reject { AUDIT.audit(SONAR, BASE.sub(OIDC_WRITE, 'id-token: ${{ vars.GRANT }}')) }
+    reject { AUDIT.audit(SONAR, BASE.sub(READ_PERMISSIONS, '&p {contents: read}').sub(OIDC_PERMISSIONS, '*p')) }
     reject { AUDIT.audit(SONAR, BASE.sub('runs-on: ubuntu-latest', 'uses: org/repo/.github/workflows/call.yml@main')) }
     reject { AUDIT.audit(SONAR, BASE + "---\non: push\n") }
     record = "100644 blob #{SHA}\t#{PLAIN}\0"
