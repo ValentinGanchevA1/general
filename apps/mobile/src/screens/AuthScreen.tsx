@@ -24,6 +24,11 @@ import { clearPasswordRecovery } from '@/features/auth/passwordResetSlice';
 import { FormField } from '@/components/FormField';
 import { BirthDateField } from '@/components/Profile/ProfileOriginFields';
 import { registrationBirthDateError } from '@/features/auth/registrationAge';
+import {
+  confirmPasswordError,
+  passwordRuleError,
+  passwordRuleState,
+} from '@/features/auth/passwordRules';
 import { PRIVACY_POLICY_URL, SUPPORT_EMAIL, TERMS_OF_SERVICE_URL } from '@/constants/app';
 import { clearError, login, loginWithGoogle, register } from '@/features/auth/authSlice';
 import { useAppDispatch, useAppSelector } from '@/hooks/redux';
@@ -32,26 +37,29 @@ import { fontSize, radius, spacing, useAppTheme } from '@/theme';
 
 // Linear character classes only — avoids super-linear backtracking on adversarial input.
 const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
-const MIN_PASSWORD_LEN = 8;
 
 const MODE_LABELS = {
   login: { primary: 'Sign in', prompt: 'New to NEXUS?', switchMode: 'Create account', autoComplete: 'current-password' },
-  register: { primary: 'Join NEXUS', prompt: 'Already on NEXUS?', switchMode: 'Sign in', autoComplete: 'new-password' },
+  register: { primary: 'Create account', prompt: 'Already on NEXUS?', switchMode: 'Sign in', autoComplete: 'new-password' },
 } as const;
 
 interface FieldErrors {
   email?: string;
   password?: string;
+  confirmPassword?: string;
   displayName?: string;
   dateOfBirth?: string;
+  acceptedTerms?: string;
 }
 
 function validate(
   mode: 'login' | 'register',
   email: string,
   password: string,
+  confirmPassword: string,
   displayName: string,
   dateOfBirth: string,
+  acceptedTerms: boolean,
 ): FieldErrors {
   const errors: FieldErrors = {};
   const e = email.trim();
@@ -60,12 +68,13 @@ function validate(
   } else if (!EMAIL_RE.test(e)) {
     errors.email = 'Enter a valid email address';
   }
-  if (!password) {
-    errors.password = 'Password is required';
-  } else if (password.length < MIN_PASSWORD_LEN) {
-    errors.password = `Password must be at least ${MIN_PASSWORD_LEN} characters`;
-  }
-  if (mode === 'register') {
+  if (mode === 'login') {
+    if (!password) errors.password = 'Password is required';
+  } else {
+    const passwordError = passwordRuleError(password);
+    if (passwordError) errors.password = passwordError;
+    const confirmError = confirmPasswordError(password, confirmPassword);
+    if (confirmError) errors.confirmPassword = confirmError;
     const name = displayName.trim();
     if (!name) {
       errors.displayName = 'Display name is required';
@@ -74,8 +83,80 @@ function validate(
     }
     const dateError = registrationBirthDateError(dateOfBirth);
     if (dateError) errors.dateOfBirth = dateError;
+    if (!acceptedTerms) {
+      errors.acceptedTerms = 'Accept the Terms of Service and Privacy Policy to continue.';
+    }
   }
   return errors;
+}
+
+function PasswordChecklist({ password }: { password: string }): React.JSX.Element {
+  const { colors } = useAppTheme();
+  const rules = passwordRuleState(password);
+  const items = [
+    { ok: rules.minLength, label: 'At least 8 characters' },
+    { ok: rules.number, label: 'One number' },
+    { ok: rules.uppercase, label: 'One uppercase letter' },
+  ];
+  return (
+    <View accessibilityRole="text" accessibilityLabel="Password requirements">
+      {items.map((item) => (
+        <Text
+          key={item.label}
+          style={[styles.ruleLine, { color: item.ok ? colors.success : colors.textTertiary }]}
+        >
+          {item.ok ? '✓ ' : '○ '}
+          {item.label}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
+function TermsConsent({
+  accepted,
+  error,
+  onToggle,
+  onOpenTerms,
+  onOpenPrivacy,
+}: {
+  accepted: boolean;
+  error?: string;
+  onToggle: () => void;
+  onOpenTerms: () => void;
+  onOpenPrivacy: () => void;
+}): React.JSX.Element {
+  const { colors } = useAppTheme();
+  return (
+    <View>
+      <View style={styles.consentRow}>
+        <TouchableOpacity
+          onPress={onToggle}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: accepted }}
+          accessibilityLabel="I agree to the Terms of Service and Privacy Policy"
+          style={styles.consentBoxHit}
+        >
+          <Icon
+            name={accepted ? 'checkbox-marked' : 'checkbox-blank-outline'}
+            size={22}
+            color={accepted ? colors.actionPrimary : colors.textSecondary}
+          />
+        </TouchableOpacity>
+        <Text style={[styles.consentText, { color: colors.textSecondary }]}>
+          I agree to the{' '}
+          <Text style={[styles.legalLink, { color: colors.actionPrimary }]} onPress={onOpenTerms}>
+            Terms of Service
+          </Text>
+          {' '}and{' '}
+          <Text style={[styles.legalLink, { color: colors.actionPrimary }]} onPress={onOpenPrivacy}>
+            Privacy Policy
+          </Text>
+        </Text>
+      </View>
+      {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
+    </View>
+  );
 }
 
 export function AuthScreen(): React.JSX.Element {
@@ -88,6 +169,8 @@ export function AuthScreen(): React.JSX.Element {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('');
   const [phone, setPhone] = useState('');
@@ -111,7 +194,7 @@ export function AuthScreen(): React.JSX.Element {
     void (async () => {
       if (loading) return;
       dispatch(clearError());
-      const nextErrors = validate(mode, email, password, displayName, dateOfBirth);
+      const nextErrors = validate(mode, email, password, confirmPassword, displayName, dateOfBirth, acceptedTerms);
       setFieldErrors(nextErrors);
       if (Object.keys(nextErrors).length > 0) return;
 
@@ -138,6 +221,8 @@ export function AuthScreen(): React.JSX.Element {
     dispatch(clearError());
     setFieldErrors({});
     setPasswordVisible(false);
+    setConfirmPassword('');
+    setAcceptedTerms(false);
     setDateOfBirth(''); // Never retain a previous registration DOB when switching modes.
     setMode((m) => (m === 'login' ? 'register' : 'login'));
   };
@@ -158,6 +243,9 @@ export function AuthScreen(): React.JSX.Element {
 
   const isLogin = mode === 'login';
   const labels = MODE_LABELS[mode];
+  const registerBlocked = !isLogin && Object.keys(
+    validate('register', email, password, confirmPassword, displayName, dateOfBirth, acceptedTerms),
+  ).length > 0;
 
   if (recovering) {
     return <PasswordRecoveryScreen initialEmail={email} onClose={(recoveryEmail) => {
@@ -293,15 +381,47 @@ export function AuthScreen(): React.JSX.Element {
               accessibilityLabel="Password"
             />
 
+            {mode === 'register' ? (
+              <>
+                <PasswordChecklist password={password} />
+                <FormField
+                  placeholder="Confirm password"
+                  value={confirmPassword}
+                  onChangeText={(text) => {
+                    setConfirmPassword(text);
+                    clearFieldError('confirmPassword');
+                  }}
+                  secureTextEntry={!passwordVisible}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="new-password"
+                  returnKeyType="done"
+                  onSubmitEditing={submit}
+                  error={fieldErrors.confirmPassword}
+                  accessibilityLabel="Confirm password"
+                />
+                <TermsConsent
+                  accepted={acceptedTerms}
+                  error={fieldErrors.acceptedTerms}
+                  onToggle={() => {
+                    setAcceptedTerms((current) => !current);
+                    clearFieldError('acceptedTerms');
+                  }}
+                  onOpenTerms={() => openLink(TERMS_OF_SERVICE_URL)}
+                  onOpenPrivacy={() => openLink(PRIVACY_POLICY_URL)}
+                />
+              </>
+            ) : null}
+
             {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
 
             <TouchableOpacity
-              style={[styles.primaryButton, loading && styles.disabled]}
+              style={[styles.primaryButton, (loading || registerBlocked) && styles.disabled]}
               onPress={submit}
-              disabled={loading}
+              disabled={loading || registerBlocked}
               activeOpacity={0.82}
               accessibilityRole="button"
-              accessibilityState={{ disabled: loading, busy: loading }}
+              accessibilityState={{ disabled: loading || registerBlocked, busy: loading }}
               accessibilityLabel={labels.primary}
             >
               <LinearGradient
@@ -407,6 +527,10 @@ const styles = StyleSheet.create({
   fieldIcon: { marginLeft: spacing.lg },
   birthDateSection: { gap: spacing.xs },
   birthDateHint: { fontSize: fontSize.xs, lineHeight: 18 },
+  ruleLine: { fontSize: fontSize.xs, lineHeight: 18 },
+  consentRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  consentBoxHit: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  consentText: { flex: 1, fontSize: fontSize.sm, lineHeight: 20 },
   visibilityButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   error: { fontSize: fontSize.sm, lineHeight: 19, textAlign: 'center' },
   primaryButton: { borderRadius: radius.md, overflow: 'hidden', marginTop: spacing.sm },
