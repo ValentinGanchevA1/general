@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "derivedFrom": "69cde2df5ca52b218e70051f4c23f7bc5a79bb4a",
+  "derivedFrom": "643d07f70e27aa567bf686254d95611c87d32f41",
   "entries": [
     [".claude/settings.json","100644","json","MAIN"],
     [".dockerignore","100644","other","OTHER"],
@@ -1369,6 +1369,9 @@
     ["scripts/ci/check-play-release-workflow.test.mjs","100644","javascript","TEST"],
     ["scripts/ci/check-supabase-api-acl-hotfix.test.mjs","100644","javascript","TEST"],
     ["scripts/ci/numeric-api-modernization.test.mjs","100644","javascript","TEST"],
+    ["scripts/ci/oidc-workflow-baseline.json","100644","json","MAIN"],
+    ["scripts/ci/oidc-workflow-inventory.rb","100644","ruby","MAIN"],
+    ["scripts/ci/oidc-workflow-inventory.test.rb","100644","ruby","TEST"],
     ["scripts/ci/probe-public-doc-urls.mjs","100644","javascript","MAIN"],
     ["scripts/ci/probe-public-doc-urls.test.mjs","100644","javascript","TEST"],
     ["scripts/ci/sonar-lcov-preflight.mjs","100644","javascript","MAIN"],
