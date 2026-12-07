@@ -88,3 +88,7 @@ jobs:
         run: node --test apps/mobile/scripts/legal-publication-gate.test.mjs scripts/legal/prepare-approved-terms.test.mjs
       - name: Offline Android signing isolation and QA certificate policy
         run: node --test scripts/ci/check-play-release-workflow.test.mjs
+      - name: Offline two-device privacy shell and workflow policy
+        run: |
+          bash -n scripts/android-two-device-privacy-e2e.sh
+          node --test scripts/ci/android-two-device-offline.test.mjs

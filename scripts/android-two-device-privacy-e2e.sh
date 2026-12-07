@@ -267,8 +267,8 @@ stop_share_if_visible() {
 }
 
 main() {
-  test -f "$APK_PATH" || { echo "::error::APK not found: $APK_PATH"; exit 1; }
-  test -f "$STATE_FILE" || { echo "::error::state file not found: $STATE_FILE"; exit 1; }
+  [[ -f "$APK_PATH" ]] || { echo "::error::APK not found: $APK_PATH"; exit 1; }
+  [[ -f "$STATE_FILE" ]] || { echo "::error::state file not found: $STATE_FILE"; exit 1; }
 
   local password a_email b_email a_name b_name c_email d_email c_name d_name
   password="$(state password)"

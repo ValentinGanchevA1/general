@@ -2,6 +2,12 @@ name: Android Two-Device Realtime Privacy E2E
 
 on:
   workflow_dispatch:
+    inputs:
+      authorize_disposable_e2e:
+        description: Explicitly authorize isolated QA account and message setup
+        type: boolean
+        required: true
+        default: false
   pull_request:
     branches: [master]
     paths:
@@ -30,14 +36,24 @@ env:
   ANDROID_AVD_HOME: ${{ github.workspace }}/.tmp/android-avd
 
 jobs:
+  offline-shell-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: bash -n scripts/android-two-device-privacy-e2e.sh
+
   android-two-device-privacy:
     name: live location block + reconnect on two AVDs
-    if: ${{ vars.NEXUS_WORLDS_QA_API_HOST != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.authorize_disposable_e2e == true && vars.NEXUS_WORLDS_QA_API_HOST != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
