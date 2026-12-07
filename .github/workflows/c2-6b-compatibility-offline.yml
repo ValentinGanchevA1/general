@@ -86,3 +86,5 @@ jobs:
         run: node --experimental-strip-types --test scripts/ci/admin-verification-detail.test.mjs
       - name: Offline legal publication and approval regressions
         run: node --test apps/mobile/scripts/legal-publication-gate.test.mjs scripts/legal/prepare-approved-terms.test.mjs
+      - name: Offline Android signing isolation and QA certificate policy
+        run: node --test scripts/ci/check-play-release-workflow.test.mjs
