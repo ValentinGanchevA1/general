@@ -59,7 +59,10 @@ describe('UsersService public profile privacy regression', () => {
   });
 
   function arrange(row: ReturnType<typeof profileRow>): void {
-    query.mockResolvedValueOnce([row]);
+    query.mockImplementation(async (sql: string) => {
+      if (sql.includes("date_part('year', age(date_of_birth))")) return [{ ...row }];
+      return [];
+    });
   }
 
   it('omits exact DOB and every hidden profile field from the public JSON', async () => {
@@ -109,5 +112,21 @@ describe('UsersService public profile privacy regression', () => {
     const [sql] = query.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain("date_part('year', age(date_of_birth))");
     expect(sql).not.toMatch(/date_of_birth\s+AS\s+date_of_birth/i);
+    expect(query.mock.calls.filter(([statement]) => statement.includes("date_part('year', age(date_of_birth))"))).toHaveLength(2);
+  });
+
+  it.each(['missing', 'changed'] as const)('rejects a %s projection after asynchronous enrichment', async (scenario) => {
+    const row = profileRow();
+    let reads = 0;
+    query.mockImplementation(async (sql: string) => {
+      if (!sql.includes("date_part('year', age(date_of_birth))")) return [];
+      reads++;
+      if (reads === 1) return [{ ...row }];
+      return scenario === 'missing' ? [] : [{ ...row, show_occupation: true }];
+    });
+    await expect(service.getPublicProfile(USER_ID)).rejects.toMatchObject({
+      response: { code: 'users.not_found' },
+    });
+    expect(reads).toBe(2);
   });
 });

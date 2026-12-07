@@ -103,12 +103,11 @@ describe('UsersService — occupation', () => {
   });
 
   it('omits a saved occupation from the public response when visibility is off', async () => {
-    query
-      .mockResolvedValueOnce([publicRow(false)])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([]);
+    const row = publicRow(false);
+    query.mockImplementation(async (sql: string) => {
+      if (sql.includes('date_part(\'year\', age(date_of_birth))')) return [{ ...row }];
+      return [];
+    });
 
     const profile = await service.getPublicProfile(USER);
 
@@ -116,12 +115,11 @@ describe('UsersService — occupation', () => {
   });
 
   it('includes occupation in the public response when visibility is on', async () => {
-    query
-      .mockResolvedValueOnce([publicRow(true)])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([]);
+    const row = publicRow(true);
+    query.mockImplementation(async (sql: string) => {
+      if (sql.includes('date_part(\'year\', age(date_of_birth))')) return [{ ...row }];
+      return [];
+    });
 
     const profile = await service.getPublicProfile(USER);
 
