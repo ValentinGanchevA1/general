@@ -46,7 +46,7 @@ async function main() {
     if (input.startsWith('#')) {
       const raw = input.slice(1);
       if (!/^[0-9a-fA-F]{6}$/.test(raw)) throw new Error('Invalid hex: ' + input);
-      return { r: parseInt(raw.slice(0, 2), 16) / 255, g: parseInt(raw.slice(2, 4), 16) / 255, b: parseInt(raw.slice(4, 6), 16) / 255, a: 1 };
+      return { r: Number.parseInt(raw.slice(0, 2), 16) / 255, g: Number.parseInt(raw.slice(2, 4), 16) / 255, b: Number.parseInt(raw.slice(4, 6), 16) / 255, a: 1 };
     }
     const parsed = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(0(?:\.\d+)?|1(?:\.0+)?))?\s*\)$/.exec(input);
     if (!parsed) throw new Error('Unsupported color value: ' + input);

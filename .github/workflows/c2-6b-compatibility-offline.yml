@@ -92,3 +92,5 @@ jobs:
         run: |
           bash -n scripts/android-two-device-privacy-e2e.sh
           node --test scripts/ci/android-two-device-offline.test.mjs
+      - name: Offline Figma generated bundle and token parity
+        run: node --test tools/figma/nexa-library/test.mjs
