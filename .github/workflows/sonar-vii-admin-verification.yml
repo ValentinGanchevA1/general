@@ -1,0 +1,26 @@
+name: SONAR VII-B admin verification regression
+on:
+  pull_request:
+    paths:
+      - 'apps/admin/src/features/verification/components/**'
+      - 'scripts/ci/admin-verification-detail.test.mjs'
+      - '.github/workflows/sonar-vii-admin-verification.yml'
+permissions:
+  contents: read
+jobs:
+  offline-admin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - run: node --test scripts/ci/admin-verification-detail.test.mjs
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @g88/shared build
+      - run: pnpm --filter @g88/admin typecheck
