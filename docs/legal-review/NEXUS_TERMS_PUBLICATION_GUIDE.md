@@ -3,7 +3,11 @@
 This safeguards the step between the **unapproved** Terms preview (PR #1067)
 and the public Render page served from `docs/legal/terms/index.html`.
 
-## Current status
+## Historical context and current candidate restrictions
+
+See [C2.6 integration evidence](../qa/NEXUS_C2_6_RELEASE_RECONCILIATION_2026-12-07.md). Historical owner approval or waived external counsel review does not satisfy this candidate's stricter approval contract. No public HTML, approval record, release variables or hosted pages were changed in this reconciliation.
+
+## Historical PR status
 - PRs #1064 and #1065 are **already merged**. #1065 included only a legal review draft.
 - PR #1067 contains Terms acceptance API, migration 0072 and a React Native
   affirmative consent modal, but requires an actual approved Terms URL.
@@ -37,7 +41,7 @@ and the public Render page served from `docs/legal/terms/index.html`.
    `NEXUS_TERMS_PUBLICATION_AUTHORIZED=YES node scripts/legal/prepare-approved-terms.mjs --write`.
    It writes `docs/legal/terms/index.html` only if all checks succeed. The
    output MUST go through a reviewed PR to master; never auto-merge to publish.
-6. After merge, wait for Render g88-legal automatic deployment and verify the
+6. After a separately approved publication and deployment, verify the
    **public** `/terms` URL using an unauthenticated browser. Re-verify content,
    version, effective date and privacy link. Keep the earlier approved version
    archived securely.
@@ -53,10 +57,10 @@ and the public Render page served from `docs/legal/terms/index.html`.
    exact SHA-256 of the approved HTML. Rehashing a different served document
    is not approval. Render or another CDN must preserve the candidate HTML bytes.
    Missing configuration, stale deployment or checksum mismatch fails closed.
-   Closed-testing tracks intentionally skip the live publication check.
+   The actual Android AAB workflow calls the legal URL gate for publish=true; its track-specific behavior must be checked before any separately authorized release. Offline tests do not attest live publication.
    This technical guard does **not** replace independent legal/release approval.
    Build the exact signed Android AAB only after all release gates pass.
-8. Confirm backend migration 0072 has applied, and only **then** configure
+8. The historical PR used migration 0072; the current candidate uses `0079_user_ugc_terms_acceptances.sql`. Independently verify the managed migration history and runtime compatibility under a separately authorized procedure, and only **then** configure
    `NEXUS_TERMS_VERSION` and `NEXUS_TERMS_URL`. Enable
    `NEXUS_REQUIRE_UGC_TERMS=true` after real device acceptance QA, in that
    order. Do not turn it on merely because code merged.

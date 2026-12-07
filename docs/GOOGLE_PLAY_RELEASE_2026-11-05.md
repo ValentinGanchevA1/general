@@ -1,5 +1,7 @@
 # NEXUS — Google Play first release gate (2026-11-05)
 
+> Historical November snapshot, not a current release decision. See [C2.6 integration evidence and current release restrictions](qa/NEXUS_C2_6_RELEASE_RECONCILIATION_2026-12-07.md). Later CI evidence does not establish current Play Console state, legal approval or device sign-off.
+
 **Status: ANDROID CLOSED ALPHA RC1 BUILT / PLAY SUBMISSION NOT CONFIRMED.** Evidence checked on **2026-11-07** (Europe/Sofia). Developer identity was verified by Google on **2026-11-06**; the earlier proof-of-address rejection is superseded by this approval. The personal developer account is registered, non-trader declared, and physical-device verification complete. A **signed AAB has been produced in CI** and saved as a GitHub Actions artifact; this does not prove a Play Console upload, accepted track release, physical-device sign-off or Production access. Phone verification and actual Play app creation are **UNKNOWN**, not failed or complete. Google Payments bank verification is a separate owner-side process and its current status is unknown; do not treat it as proof that Google Play developer identity is pending.
 
 ## Current sign-off board (2026-11-07)

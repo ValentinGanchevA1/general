@@ -2,14 +2,16 @@
 
 Scope: Android closed/internal testing readiness. This document distinguishes code-level readiness from external Play Console, legal, credential, and physical-device gates.
 
+**2026-12-07 integration checkpoint:** [C2.6 integration evidence and current release restrictions](qa/NEXUS_C2_6_RELEASE_RECONCILIATION_2026-12-07.md). This is code-level evidence only; production remains NO-GO, managed staging and current device/Play evidence remain unverified.
+
 ## Code-level DoD
 
 ### Android build and signing
 
 - [x] Package/namespace is `com.g88`.
-- [x] Android `versionName` is `1.0.0`.
+- [x] Production Android source `versionName` is `1.0.1`; QA identity is separate (`com.g88.qa`). Actual installed release identity remains unverified.
 - [x] The AAB workflow accepts an explicit `versionCode` and otherwise uses `github.run_number`. Verify the selected code exceeds the highest Play upload.
-- [x] Signed AAB workflow exists for Play distribution.
+- [x] Signed AAB workflow definition exists; manual master dispatch, explicit sign_release, owner enablement and signing environment are required. Actual environment protections and artifact provenance remain unverified.
 - [x] Release workflow injects the upload keystore from GitHub secrets.
 - [x] Release workflow rejects a debug-signed AAB.
 - [x] Release manifest sets `usesCleartextTraffic=false`.
@@ -42,7 +44,7 @@ There is no `ACCESS_BACKGROUND_LOCATION` permission in the application manifest.
 - [x] `sendDefaultPii=false`.
 - [x] events and breadcrumbs pass through the shared scrubber.
 - [x] navigation tracing and NEXUS launch performance spans are wired.
-- [x] Sentry release identity is aligned to Android `1.0.0` and CI `versionCode`.
+- [x] Sentry release identity must match the selected production versionName and CI versionCode; offline policy tests passed on the accepted candidate.
 - [ ] Source-map/native-symbol upload hooks are not yet wired. `SENTRY_AUTH_TOKEN` alone is not proof of symbolication.
 
 ### Account deletion and privacy
@@ -60,9 +62,9 @@ There is no `ACCESS_BACKGROUND_LOCATION` permission in the application manifest.
 
 - [x] Privacy Policy has a dedicated HTTPS URL.
 - [x] The [production legal gate](../apps/mobile/scripts/check-production-legal-urls.mjs) checks the separate URLs and verifies published Terms against the expected version and SHA-256.
-- [ ] Record approval and hosted-content verification for issue #592. The mobile app already points to separate `/terms/` and `/privacy/` paths.
+- [ ] Independently verify qualified legal approval and exact hosted-content parity for issue #592. Historical owner approval or waived counsel review is not evidence that the stricter candidate approval contract has passed. The mobile app already points to separate `/terms/` and `/privacy/` paths.
 
-Closed/internal testing may continue while #592 is open. Public production remains NO-GO until the dedicated Terms document is reviewed, published, reachable without authentication, and wired in the app.
+Closed/internal testing is conditional on the applicable external gates and explicit authorization; this checkpoint authorizes no release or remote testing. Public production remains NO-GO.
 
 ## Deliberately not implemented in this PR
 
@@ -117,7 +119,7 @@ These cannot be proven by repository code alone:
 
 ## Release decision
 
-Closed/internal Android testing is **GO** when all code-level checks above are green and every item under “External gates before Play closed testing” that applies to the selected track has been manually verified.
+Closed/internal Android testing may be considered for separate sign-off only when all code-level checks above are green and every item under “External gates before Play closed testing” that applies to the selected track has been manually verified.
 
 Public production is **NO-GO** while any Production-only gate required for launch scope remains unresolved.
 
