@@ -68,9 +68,11 @@ suite('Full AppModule disposable lifecycle', () => {
         .compile();
       const mailer = moduleRef.get(PasswordResetMailer);
       jest.spyOn(mailer, 'send').mockImplementation(fail);
-      db = moduleRef.get(DataSource);
+      db = moduleRef.get<DataSource>(DataSource);
+      if (!db) throw new Error('Missing AppModule DataSource');
       redis = moduleRef.get<Redis>(REDIS_CLIENT);
       const [identity] = await db.query<Array<{ db: string; role: string; version: number }>>("SELECT current_database() AS db, current_user AS role, current_setting('server_version_num')::integer AS version");
+      if (!identity) throw new Error('Missing disposable database identity');
       expect(identity).toMatchObject({ db: 'nexa_app_di', role: 'nexa_qa' });
       expect(Math.floor(identity.version / 10000)).toBe(17);
       const expected = readdirSync(join(__dirname, '../migrations')).filter(n=>n.endsWith('.sql')).sort();
