@@ -140,6 +140,15 @@ jobs:
           grep -F 'Tests:       1 passed, 1 total' "$RUNNER_TEMP/discovery-full-http.log"
           test "$(grep -c 'DISCOVERY_FULL_SCHEMA_MIXED_HTTP_PROFILE {' "$RUNNER_TEMP/discovery-full-http.log")" -eq 3
 
+      - name: Offline migration reconciliation inventory regression
+        run: node --test apps/backend/scripts/migration-reconciliation-report.test.cjs
+      - name: Safe local QA seeder fail-closed regression
+        run: node --test apps/backend/scripts/seed.test.cjs
+      - name: Fresh disposable PostgreSQL 17 PostGIS seeder integration
+        env:
+          NEXUS_LOCAL_SEED_CI_DISPOSABLE: 'true'
+        run: node apps/backend/scripts/seed-ci-runner.cjs
+
   security-coverage:
     if: github.ref == 'refs/heads/qa/c2-6b-compatibility-20261206'
     runs-on: ubuntu-24.04

@@ -1,5 +1,7 @@
 import { ValidationPipe } from '@nestjs/common';
-import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { GUARDS_METADATA, PATH_METADATA, METHOD_METADATA, MODULE_METADATA } from '@nestjs/common/constants';
+import { AuthController } from './auth.controller';
+import { AuthModule } from './auth.module';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { AcceptUgcTermsDto } from './dto';
 import { UgcTermsController } from './ugc-terms.controller';
@@ -29,5 +31,27 @@ describe('UGC Terms bootstrap contract', () => {
     await controller.accept('subject', valid);
     expect(status).toHaveBeenCalledWith('subject');
     expect(accept).toHaveBeenCalledWith('subject', valid);
+  });
+});
+
+describe('Canonical Terms route ownership', () => {
+  it('registers both controllers without duplicate Terms routes', () => {
+    const controllers = Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, AuthModule) as Function[];
+    expect(controllers).toContain(AuthController);
+    expect(controllers).toContain(UgcTermsController);
+    const routes = controllers.flatMap(controller =>
+      Object.getOwnPropertyNames(controller.prototype).flatMap(name => {
+        if (name === 'constructor') return [];
+        const handler = Object.getOwnPropertyDescriptor(controller.prototype, name)?.value;
+        if (typeof handler !== 'function') return [];
+        const method = Reflect.getMetadata(METHOD_METADATA, handler);
+        const paths: unknown = Reflect.getMetadata(PATH_METADATA, handler);
+        if (method === undefined || paths === undefined) return [];
+        return (Array.isArray(paths) ? paths : [paths]).map(path => ({ method, path, owner: controller }));
+      }),
+    ).filter(route => ['terms-acceptance', 'ugc-terms', 'ugc-terms/accept'].includes(String(route.path)));
+    expect(routes).toHaveLength(4);
+    expect(new Set(routes.map(route => String(route.method) + ':' + String(route.path))).size).toBe(4);
+    expect(routes.every(route => route.owner === UgcTermsController)).toBe(true);
   });
 });
