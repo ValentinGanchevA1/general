@@ -84,3 +84,5 @@ jobs:
         run: pnpm --filter @g88/admin typecheck && pnpm --filter @g88/admin build
       - name: Admin verification detail request and decision fencing
         run: node --experimental-strip-types --test scripts/ci/admin-verification-detail.test.mjs
+      - name: Offline legal publication and approval regressions
+        run: node --test apps/mobile/scripts/legal-publication-gate.test.mjs scripts/legal/prepare-approved-terms.test.mjs

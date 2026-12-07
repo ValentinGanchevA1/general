@@ -142,3 +142,18 @@ test('rejects non-UTF-8 or excessively large public HTML before parsing', async 
     );
   }
 });
+
+test('normalizes only terminal slash runs without changing the exact Terms hash', async () => {
+  const slashRun = '/'.repeat(20_000);
+  await assert.deepEqual(await check(makeFetch({
+    [privacyUrl]: fakeResponse(privacyUrl + slashRun, privacyHtml),
+    [termsUrl]: fakeResponse(termsUrl + slashRun, termsHtml),
+  })), { verified: true, version: expectedVersion });
+  for (const url of [termsUrl + '/other/', termsUrl.replace('/terms', '//terms'),
+    termsUrl.replace('https:', 'http:'), 'https://other.invalid/terms/']) {
+    await assert.rejects(check(makeFetch({ [termsUrl]: fakeResponse(url, termsHtml) })), /redirected away/);
+  }
+  await assert.rejects(check(makeFetch({
+    [termsUrl]: fakeResponse(termsUrl + slashRun, termsHtml + ' '),
+  })), /SHA-256 differs/);
+});

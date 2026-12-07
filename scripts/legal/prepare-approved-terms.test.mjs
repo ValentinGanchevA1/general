@@ -110,3 +110,9 @@ test('requires exact effective date in a time element, not unrelated text', () =
     }).join(' '), /effective date/, page);
   }
 });
+
+test('rejects non-string approval identities, versions and hashes without coercion', () => {
+  for (const patch of [{ approvedBy: { name: 12345, role: 'Legal Counsel' } }, { approvedBy: { name: 'Reviewer Example', role: ['Legal Counsel'] } }, { version: [version] }, { contentSha256: [sha256(html)] }]) {
+    assert.notEqual(validateApprovedTerms(html, { ...approval, ...patch }).length, 0);
+  }
+});

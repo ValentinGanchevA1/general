@@ -42,7 +42,7 @@ export function validateApprovedTerms(html, record) {
     return ['Valid signed-off approval metadata is required'];
   }
   if (record.status !== 'approved') problems.push('approval.status must be approved');
-  if (!versionRe.test(record.version ?? '')) problems.push('Valid immutable Terms version is required');
+  if (typeof record.version !== 'string' || !versionRe.test(record.version)) problems.push('Valid immutable Terms version is required');
   if (!isValidIsoDate(record.effectiveDate)) {
     problems.push('Valid effectiveDate YYYY-MM-DD required');
   }
@@ -53,11 +53,11 @@ export function validateApprovedTerms(html, record) {
       record.approvedAt > record.effectiveDate) {
     problems.push('approvedAt must not be after effectiveDate');
   }
-  if (String(record.approvedBy?.name ?? '').trim().length < 5 ||
-      String(record.approvedBy?.role ?? '').trim().length < 5) {
+  if (typeof record.approvedBy?.name !== 'string' || record.approvedBy.name.trim().length < 5 ||
+      typeof record.approvedBy?.role !== 'string' || record.approvedBy.role.trim().length < 5) {
     problems.push('Identified human legal approver and role required');
   }
-  if (!/^[0-9a-f]{64}$/i.test(record.contentSha256 ?? '') ||
+  if (typeof record.contentSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(record.contentSha256) ||
       record.contentSha256?.toLowerCase() !== sha256(html)) {
     problems.push('Exact reviewed HTML SHA-256 does not match approval');
   }
