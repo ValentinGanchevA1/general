@@ -94,3 +94,5 @@ jobs:
           node --test scripts/ci/android-two-device-offline.test.mjs
       - name: Offline Figma generated bundle and token parity
         run: node --test tools/figma/nexa-library/test.mjs
+      - name: Mobile owned and peer location terminal event regression
+        run: pnpm --filter @g88/mobile exec jest --ci --verbose --runInBand --runTestsByPath src/features/chat/usePeerLocationLease.spec.tsx

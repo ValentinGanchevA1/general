@@ -81,9 +81,7 @@ export class AccountCleanupRunner implements OnModuleInit, OnModuleDestroy {
   /** Single-flight iteration, also used by the timer. No operation retry here. */
   async runOnce(): Promise<boolean> {
     if (this.stopping || !this.processor) return false;
-    if (!this.active) {
-      this.active = this.processor.runOnce().finally(() => { this.active = undefined; });
-    }
+    this.active ??= this.processor.runOnce().finally(() => { this.active = undefined; });
     return this.active;
   }
 
