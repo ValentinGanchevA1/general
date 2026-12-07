@@ -1,0 +1,23 @@
+# NEXUS Phase II.7-B3.1 — canonical ACL fixture candidate
+**DISPOSABLE ONLY / NOT REMOTE AUTHORIZATION / STG-05 BLOCKED / PRODUCTION NO-GO**
+
+C2 source 6d0ac08a333c5794ccc251da12edec190a434cc9; overlay source 4981fb18d435c7032d15e01efcfe0814ce5078f2. Do not substitute integration 0080_function_search_path_hardening.sql for C2 0080_account_deletion_capability.sql. All 74 migration Git blob identifiers matched source listing against the original manifest before authoring. Historical SHA-256 fb2dee8427253f4420c09848e94600f6f5ee57338cff3371f924c03769763e5d is recorded, not independently recomputed here. Historical production ledger not queried or changed.
+
+## Contract
+Eight DB identities for seven functional roles. API login inherits only runtime with no SET/ADMIN option. Exact runtime candidate from C2 baseline + column overrides minus 29 overlay grants and two analytics maintenance DELETE rights. Sequence USAGE only for runtime; API login inherits it. Moderation columns imported from INF-09C candidate. Deletion owner: 23 column rights + 2 table DELETE; owner inherently holds grant option on its own routine. Existing snapshot-only deletion function is **fixture-only legacy**; SEC-CAP-01 remains OPEN. Analytics future capabilities are names, not executable routines; analytics worker currently has zero direct relation grants. Removing maintenance grants before routing replacement would break existing runtime; not deployable.
+
+## Verification
+- Static contract cases: 15/15 passed in isolated JavaScript evaluation using source listing. Node test wrapper authored, not executed.
+- Fixture SQL contains explicit grant candidate and overlay revocations; requires already provisioned independent roles and schema. Grant-only: no blanket reset. Any unexpected effective grant fails catalog review. Fixture runs only via caller-owned existing disposable client with explicit opt-in, runner loopback identity, PG17 and rollback. No connection creation or credentials.
+- Catalog verifier checks scoped relation/column/sequence/function effective privileges and grant options, relation ownership, expected memberships and routine path; not yet executed. Default ACL, implicit PUBLIC and provider roles, database TEMP/CONNECT, trusted schema writers/dependencies, routine body parity and direct independent logins need additional tests. A catalog result is not global ACL parity.
+- No PostgreSQL/psql/Docker available in authoring environment. No DB test, CI workflow or remote operation executed. Candidate is not wired into existing workflow. No automatic CI or deployment authorized; branch uses skip-ci commit pending explicit zero-cost runner confirmation.
+- ACL-R14 source Git blob parity only; full worktree SHA-256 and ledger/restore evidence not run. All other ACL-R01–16 NOT RUN, not PASS. Preserve B1 IDs and B2 scenarios, do not claim new source-level test mappings as original.
+
+## Next disposable acceptance
+1. Prepare empty isolated PG17/PostGIS and apply immutable C2 migrations through existing reviewed runner. Verify synthetic-only sentinel, ledger names and byte hashes. Provision fixture roles independently with no managed credentials; align ownership and membership with contract.
+2. Establish baseline normalized ACL snapshot; call rollbackFixture with the preconnected local admin; compare post-rollback snapshot to baseline. Independently validate global/default/PUBLIC/provider/schema/extension ACL and direct grants. Do not treat grant-only overlay as remediation of drift.
+3. Rehearse committed fixture separately; actual independent LOGIN sessions for runtime, moderation, analytics, deletion and cleanup; positive operations and SQLSTATE 42501 negatives, SET ROLE denial. Verify account deletion rollback and durable outbox, lease exclusivity, linked waves and migration replay. Never claim snapshot-only function resolves SEC-CAP-01.
+4. ACL-R02–06 real application location/privacy/story/provider recovery require runtime acceptance; ACL-R07–08 proposed analytics routines are not implemented. ACL-R09–13 independent login/TLS/state and full ACL verification pending. ACL-R15 backup/restore/replay pending; ACL-R16 exact-head CI/LCOV pending. Fixture proof cannot stand in for runtime or managed evidence.
+5. Exact-head test run only after runner cost/authorization confirmed. Report separate PASS/FAIL/BLOCKED/NOT RUN for each original ACL-R ID and retain all evidence. No merge/deploy, remote writes, credentials, migrations, runtime commits or infrastructure changes.
+
+Release First Directive: stability before expansion, security before release, product before features.
