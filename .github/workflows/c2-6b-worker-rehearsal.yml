@@ -149,6 +149,17 @@ jobs:
           NEXUS_LOCAL_SEED_CI_DISPOSABLE: 'true'
         run: node apps/backend/scripts/seed-ci-runner.cjs
 
+      - name: Full AppModule DI and HTTP lifecycle on separate disposable schema
+        env:
+          APP_DI_ACK_DISPOSABLE: 'YES'
+          APP_DI_DATABASE_URL: postgresql://nexa_qa:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_app_di
+          APP_DI_REDIS_URL: redis://127.0.0.1:6379/14
+        run: |
+          set -o pipefail
+          node apps/backend/scripts/qa-app-module-bootstrap.cjs
+          pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --detectOpenHandles --runTestsByPath src/app-module.lifecycle.integration.spec.ts 2>&1 | tee "$RUNNER_TEMP/app-di.log"
+          grep -F 'Tests:       2 passed, 2 total' "$RUNNER_TEMP/app-di.log"
+
   security-coverage:
     if: github.ref == 'refs/heads/qa/c2-6b-compatibility-20261206'
     runs-on: ubuntu-24.04
