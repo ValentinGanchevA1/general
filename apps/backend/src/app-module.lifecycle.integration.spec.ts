@@ -112,8 +112,27 @@ suite('Full AppModule disposable lifecycle', () => {
       expect((await request('POST','/stories/presign',media)).status).toBe(503);
       expect(externalCalls).toBe(0);
       const server = app.getHttpServer() as { listening:boolean };
-      await app.close();
-      app=undefined; moduleRef=undefined;
+      const closedRedis = redis;
+      const disconnect = jest.spyOn(closedRedis, 'disconnect');
+      // ioredis disconnect() initiates socket closure; the end event is asynchronous.
+      // Observe the actual terminal event before test cleanup can disconnect it.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onEnd: (() => void) | undefined;
+      const ended = new Promise<boolean>(resolve => {
+        onEnd = () => resolve(true);
+        closedRedis.once('end', onEnd);
+        timer = setTimeout(() => resolve(false), 3000);
+      });
+      try {
+        await app.close();
+        app=undefined; moduleRef=undefined;
+        expect(disconnect).toHaveBeenCalled();
+        expect(await ended).toBe(true);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        if (onEnd) closedRedis.removeListener('end', onEnd);
+        disconnect.mockRestore();
+      }
       expect(server.listening).toBe(false);
       expect(db.isInitialized).toBe(false);
       expect(redis.status).toBe('end');
