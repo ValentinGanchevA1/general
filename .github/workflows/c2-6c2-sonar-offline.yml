@@ -1,0 +1,227 @@
+name: C2.6-C.2 credential-free Sonar preparation
+
+# No scanner or token exchange is present in this workflow.
+on:
+  push:
+    branches: [qa/c2-6b-compatibility-20261206]
+
+permissions:
+  contents: read
+
+jobs:
+  analysis-preflight:
+    name: SonarCloud Analysis Preflight
+    if: github.ref == 'refs/heads/qa/c2-6b-compatibility-20261206'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexa_test
+          POSTGRES_PASSWORD: nexa_test
+          POSTGRES_DB: nexa_test
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nexa_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      EVENT_REVIEWS_TEST_DATABASE_URL: postgresql://nexa_test:nexa_test@127.0.0.1:5432/nexa_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Confirm exact candidate revision
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: test "$(/usr/bin/git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Tracked source encoding and Python inventory regression
+        shell: bash
+        run: /usr/bin/python3 -I -B -m unittest discover -s scripts/ci -p 'test_sonar_source_audit.py' -v
+      - name: Read-only tracked Git blob encoding and Python inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_NO_REPLACE_OBJECTS=1
+          /usr/bin/git ls-tree -r -z HEAD > "$RUNNER_TEMP/nexus-sonar-tree"
+          /usr/bin/python3 -I -B scripts/ci/sonar_source_audit.py objects < "$RUNNER_TEMP/nexus-sonar-tree" \
+            | /usr/bin/git cat-file --batch \
+            | /usr/bin/python3 -I -B scripts/ci/sonar_source_audit.py audit 3< "$RUNNER_TEMP/nexus-sonar-tree"
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - name: Install locked workspace
+        run: pnpm install --frozen-lockfile
+      - name: Build shared package
+        run: pnpm --filter @g88/shared build
+      - name: Preflight validator regression tests
+        run: node --test scripts/ci/sonar-lcov-preflight.test.mjs
+      - name: Source and test classification regression
+        run: node --test scripts/ci/sonar-scope-inventory.test.mjs
+      - name: Read-only tracked scope inventory and migration identity
+        shell: bash
+        run: |
+          /usr/bin/git ls-tree -r -z 29b226b0e7713668c1211508083af3019f6a4b3f > "$RUNNER_TEMP/nexus-sonar-baseline"
+          node scripts/ci/c2-6c2-scope.mjs "$RUNNER_TEMP/nexus-sonar-baseline" < "$RUNNER_TEMP/nexus-sonar-tree"
+      - name: Resolve all tracked TypeScript configurations
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/git ls-files --cached -z > "$RUNNER_TEMP/nexus-sonar-tracked-files"
+          /usr/bin/git ls-files --cached -z -- ':(glob)**/tsconfig*.json' > "$RUNNER_TEMP/nexus-sonar-tsconfigs"
+          count=0
+          while IFS= read -r -d '' config; do
+            case "$config" in
+              tsconfig*.json|*/tsconfig*.json)
+                pnpm exec tsc --showConfig -p "$config" > /dev/null
+                printf 'Resolved: %s\n' "$config"
+                count=$((count + 1))
+                ;;
+              *)
+                printf 'Unexpected TypeScript configuration path: %q\n' "$config" >&2
+                exit 1
+                ;;
+            esac
+          done < "$RUNNER_TEMP/nexus-sonar-tsconfigs"
+          test "$count" -eq 6
+          echo "Resolved TypeScript configurations: $count"
+      - name: Backend coverage
+        run: |
+          pnpm --filter @g88/backend exec jest --ci --runInBand --coverage \
+            --coverageReporters=lcov --coverageReporters=text-summary \
+            --collectCoverageFrom='src/**/*.{ts,tsx}' \
+            --collectCoverageFrom='!src/**/*.d.ts' \
+            --collectCoverageFrom='!src/**/*.{spec,test}.{ts,tsx}'
+      - name: Mobile coverage
+        run: |
+          pnpm --filter @g88/mobile exec jest --ci --runInBand --coverage \
+            --coverageReporters=lcov --coverageReporters=text-summary \
+            --collectCoverageFrom='src/**/*.{ts,tsx}' \
+            --collectCoverageFrom='!src/**/*.d.ts' \
+            --collectCoverageFrom='!src/**/*.{spec,test}.{ts,tsx}'
+      - name: Verify and normalize LCOV source paths
+        run: node scripts/ci/sonar-lcov-preflight.mjs < "$RUNNER_TEMP/nexus-sonar-tracked-files"
+      - name: Record exact-head LCOV provenance
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > apps/sonar-provenance.txt
+          sha256sum apps/backend/coverage/lcov.sonar.info apps/mobile/coverage/lcov.sonar.info >> apps/sonar-provenance.txt
+          cat apps/sonar-provenance.txt
+      - name: Retain normalized coverage evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: nexus-c2-6c2-lcov-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            apps/backend/coverage/lcov.sonar.info
+            apps/mobile/coverage/lcov.sonar.info
+            apps/sonar-provenance.txt
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Download same-run LCOV evidence for handoff test
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nexus-c2-6c2-lcov-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nexus-sonar-roundtrip
+          digest-mismatch: error
+      - name: Verify LCOV artifact round-trip
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmp apps/backend/coverage/lcov.sonar.info "$RUNNER_TEMP/nexus-sonar-roundtrip/backend/coverage/lcov.sonar.info"
+          cmp apps/mobile/coverage/lcov.sonar.info "$RUNNER_TEMP/nexus-sonar-roundtrip/mobile/coverage/lcov.sonar.info"
+          cmp apps/sonar-provenance.txt "$RUNNER_TEMP/nexus-sonar-roundtrip/sonar-provenance.txt"
+
+
+  analysis-preparation:
+    name: Credential-free Sonar analysis preparation
+    if: github.ref == 'refs/heads/qa/c2-6b-compatibility-20261206'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      context-sha256: ${{ steps.context-digest.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Confirm exact preparation revision
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: test "$(/usr/bin/git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - name: Install locked analysis dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Compile shared TypeScript declarations
+        run: pnpm --filter @g88/shared exec tsc -b
+      - name: Test data-only context boundary
+        run: /usr/bin/python3 -I -B -m unittest discover -s scripts/ci -p 'test_sonar_type_context.py' -v
+      - name: Prepare and verify data-only TypeScript context
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I -B scripts/ci/sonar_type_context.py pack > "$RUNNER_TEMP/nexus-sonar-context.tar.gz"
+          roundtrip="$(mktemp -d "$RUNNER_TEMP/nexus-sonar-context.XXXXXXXX")"
+          /usr/bin/git archive HEAD | /usr/bin/tar -xf - -C "$roundtrip"
+          (
+            cd "$roundtrip"
+            /usr/bin/python3 -I -B "$GITHUB_WORKSPACE/scripts/ci/sonar_type_context.py" restore < "$RUNNER_TEMP/nexus-sonar-context.tar.gz"
+          )
+          /usr/bin/git ls-files --cached -z -- ':(glob)**/tsconfig*.json' > "$RUNNER_TEMP/nexus-sonar-context-configs"
+          count=0
+          while IFS= read -r -d '' config; do
+            node "$GITHUB_WORKSPACE/node_modules/typescript/bin/tsc" --showConfig -p "$config" > "$RUNNER_TEMP/context-before.json"
+            (
+              cd "$roundtrip"
+              node "$GITHUB_WORKSPACE/node_modules/typescript/bin/tsc" --showConfig -p "$config"
+            ) > "$RUNNER_TEMP/context-after.json"
+            printf 'Compare TypeScript configuration: %q\n' "$config"
+            BEFORE_ROOT="$GITHUB_WORKSPACE" AFTER_ROOT="$roundtrip" \
+              /usr/bin/python3 -I -B scripts/ci/sonar_type_context.py compare \
+              3< "$RUNNER_TEMP/context-before.json" 4< "$RUNNER_TEMP/context-after.json"
+            count=$((count + 1))
+          done < "$RUNNER_TEMP/nexus-sonar-context-configs"
+          test "$count" -eq 6
+          echo "Data-only TypeScript configuration parity: $count"
+      - name: Record context digest
+        id: context-digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(/usr/bin/sha256sum "$RUNNER_TEMP/nexus-sonar-context.tar.gz")"
+          printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+      - name: Retain exact-head data-only analysis context
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: nexus-c2-6c2-context-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nexus-sonar-context.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Download same-run data-only context for handoff test
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: nexus-c2-6c2-context-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nexus-sonar-context-roundtrip
+          digest-mismatch: error
+      - name: Verify context artifact round-trip
+        shell: bash
+        env:
+          EXPECTED_CONTEXT_SHA256: ${{ steps.context-digest.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_CONTEXT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          context="$RUNNER_TEMP/nexus-sonar-context-roundtrip/nexus-sonar-context.tar.gz"
+          test -f "$context" && test ! -L "$context" && test -s "$context"
+          printf '%s  %s\n' "$EXPECTED_CONTEXT_SHA256" "$context" | /usr/bin/sha256sum --check --strict
+          cmp "$RUNNER_TEMP/nexus-sonar-context.tar.gz" "$context"
