@@ -6,6 +6,10 @@ NEXUS is a map-first social app for finding people, events, and marketplace list
 
 People appear at approximate locations on the discovery map. The backend stores ordinary discovery positions at the center of an H3 cell. Sharing a more precise live location is a separate, time-limited action in a one-to-one chat.
 
+## Availability
+
+NEXUS is in early-access development. The last documented Google Play closed Alpha baseline is Android version **1.0.1 (build 13)**, verified on December 4, 2026 and recorded in [PR #1242](https://github.com/ValentinGanchevA1/general/pull/1242). Public production release readiness is not yet approved. See the [current project status](docs/STATUS_CURRENT.md) for release evidence, testing progress and open gates.
+
 ## Try the map in a browser
 
 The local preview opens with sample activity around Varna. You can pan, zoom, and switch between events and listings without an account. Sign in against a running backend to use live discovery and your own conversations.

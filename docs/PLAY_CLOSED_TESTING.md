@@ -4,9 +4,9 @@
 **Android package / applicationId:** `com.g88` *(compatibility identifier; intentionally unchanged)*  
 **targetSdk:** 36 · **minSdk:** 24  
 **Reported Play Alpha baseline (2026-12-04):** release 2, version 1.0.1 (13), per merged [#1242](https://github.com/ValentinGanchevA1/general/pull/1242). **versionCode:** explicit workflow override or `github.run_number` fallback  
-**AAB workflow:** `.github/workflows/android-release.yml` (`workflow_dispatch` + `v*` tags)
+**AAB workflow:** [Android Release (AAB)](../.github/workflows/android-release.yml) (manual `workflow_dispatch` on `master` only)
 
-**AAB upload safety (PR #1072):** `v*` tag pushes **build only** even if the Play service-account secret exists. Upload requires a human-triggered `workflow_dispatch` run with `publish=true` and available `PLAY_SERVICE_ACCOUNT_JSON`. Default `publish=false` creates an AAB artifact without changing Play. The workflow verifies an actual JAR signature and rejects Android Debug certificates, but you must still compare the actual upload certificate SHA-256 against **Play Console → App integrity** before any rollout. Do not use automated publishing merely to finish the Play setup checklist.
+**AAB signing and upload safety:** Signed AAB generation requires an explicitly authorized manual `workflow_dispatch` on `master`, `sign_release=true`, and `NEXUS_ANDROID_SIGNING_ENABLED=true`. The job uses the `android-release-signing` environment; independently verify its protections and the intended upload certificate before signing. `publish=false` is build-only; `publish=true` and `PLAY_SERVICE_ACCOUNT_JSON` are additionally required for workflow upload. Tag pushes do not trigger this workflow. Publishing requires separate owner approval. Compare the actual upload certificate SHA-256 against **Play Console → App integrity** before any rollout. Do not use automated publishing merely to finish the Play setup checklist. [#1258](https://github.com/ValentinGanchevA1/general/pull/1258) is additional unmerged signing hardening, not current workflow behavior.
 
 ## Verdict: **CONDITIONAL GO** for closed testing
 
@@ -37,10 +37,12 @@ The [mobile configuration](../apps/mobile/src/constants/app.ts) uses separate Te
 
 The Alpha track evidence in #1242 establishes a reported uploaded artifact and partial Huawei device smoke, not completion of every gate below. StoryViewer #1177 and backend parity/reviewer readiness #1077 remain open.
 
+Additional manual Android observations are recorded in open [#1259](https://github.com/ValentinGanchevA1/general/pull/1259) (December 6, photo rendering in standalone StoryViewer reported successful) and [#1265](https://github.com/ValentinGanchevA1/general/pull/1265) (December 8, conditional smoke only). These are unmerged evidence candidates; video playback, exact-build linkage for the retests, clean Play installation/update delivery and full device acceptance remain open.
+
 | # | Gate | Required action |
 |---|---|---|
 | 1 | **Play Console identity** | Create/configure app as **NEXUS** while keeping package `com.g88` |
-| 2 | **Release signing secrets** | Confirm upload keystore alias/password secrets and `ANDROID_UPLOAD_KEYSTORE_BASE64` are configured |
+| 2 | **Release signing secrets** | Independently verify protected signing environment, approved upload certificate and required keystore/alias/password secrets; keep signing disabled until separately authorized |
 | 3 | **Data Safety** | Complete from current architecture/policy; do not infer from branding docs alone |
 | 4 | **Store listing assets** | NEXUS feature graphic, 512×512 icon, ≥2 current phone screenshots, short + full description |
 | 5 | **Privacy policy** | Confirm hosted policy is public, current, and visibly NEXUS-branded |
@@ -54,17 +56,20 @@ The Alpha track evidence in #1242 establishes a reported uploaded artifact and p
 
 ```bash
 cd apps/mobile
+# Local smoke build only; not a Play upload candidate.
 ./android/gradlew -p android bundleRelease -PversionCodeOverride=1
 # android/app/build/outputs/bundle/release/app-release.aab
 ```
 
+A local bundle may be debug-signed. For a Play candidate, verify the highest uploaded `versionCode` across all tracks (last documented maximum: 13 on December 4), select a strictly higher code, and use the separately authorized signed AAB workflow. Do not assume that 14 or the run-number fallback is available.
+
 ## CI / Play path
 
-1. Confirm release signing secrets.
-2. Run **Android Release (AAB)**.
-3. Verify build, signing and embedded JS bundle checks pass.
-4. Download the AAB artifact or publish through the configured Play service account.
-5. Upload/promote only to the intended closed-testing track.
+1. Verify the approved upload certificate, signing-environment protections, required secrets and current highest Play `versionCode`.
+2. Only after owner authorization, manually run **Android Release (AAB)** on `master` with `sign_release=true`, signing enablement verified, a valid higher `version_code`, and `publish=false`.
+3. Verify build, signing, packaged version, artifact digest and embedded JS bundle checks pass.
+4. Download the exact AAB artifact for acceptance; do not publish as part of build validation.
+5. After separate rollout approval, upload/promote only to the intended closed-testing track.
 6. Complete Play Console Data Safety, content rating, app access and listing assets.
 7. Repeat the applicable historical #580 matrix against the exact release candidate on a physical Android device and record fresh evidence.
 8. Before any production rollout, resolve #592 and verify Privacy and Terms as separate public documents from a non-authenticated browser.
