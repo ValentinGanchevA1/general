@@ -62,15 +62,17 @@ Play re-signs distributed builds with the **App signing key**, so the certificat
 
 A grey/blank map on Play-installed builds is a release blocker until this restriction is correct.
 
-## 5. Build and upload the first AAB
+## 5. Build and upload the next approved AAB
 
-- [ ] GitHub Actions → **Android Release (AAB)** → produce a fresh release candidate.
+- [ ] Recheck the highest uploaded Play `versionCode` across all tracks (13 was the last documented maximum on December 4); select a strictly higher value.
+- [ ] Verify `android-release-signing` environment protections, intended upload certificate and required signing credentials. Signing enablement requires separate owner authorization.
+- [ ] Once authorized, GitHub Actions → **Android Release (AAB)** → manual dispatch on `master`, `sign_release=true`, `NEXUS_ANDROID_SIGNING_ENABLED=true`, approved higher `version_code`, `publish=false`. Tag pushes cannot trigger this workflow.
 - [ ] Download the `g88-release-aab` artifact. The artifact name is a technical compatibility name; the public app remains NEXUS.
 - [ ] Play Console → **Closed testing → track → Create new release**.
 - [ ] Upload the `.aab`.
 - [ ] Paste release notes from `docs/play-release-notes.md`.
 - [ ] Review the resolved package/version/signing details before rollout.
-- [ ] Roll out only to the intended closed-testing track.
+- [ ] Roll out only to the intended closed-testing track after separate approval and candidate acceptance.
 
 ## 6. Store listing + policy declarations
 
