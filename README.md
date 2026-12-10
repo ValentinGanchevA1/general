@@ -8,7 +8,7 @@ People appear at approximate locations on the discovery map. The backend stores 
 
 ## Availability
 
-NEXUS is in early-access development. The last documented Google Play closed Alpha baseline is Android version **1.0.1 (build 13)**, verified on December 4, 2026 and recorded in [PR #1242](https://github.com/ValentinGanchevA1/general/pull/1242). Public production release readiness is not yet approved. See the [current project status](docs/STATUS_CURRENT.md) for release evidence, testing progress and open gates.
+NEXUS is in early-access development. The last documented Google Play closed Alpha baseline is Android version **1.0.1 (build 13)**, verified on December 4, 2026 and recorded in [PR #1242](https://github.com/ValentinGanchevA1/general/pull/1242). An owner-provided Play Console screenshot dated December 10, 2026 shows a published closed test and the minimum 12 opted-in testers milestone complete. The continuous 14-day requirement remains pending; production access is not yet available. Public production release readiness is not yet approved. See the [current project status](docs/STATUS_CURRENT.md) for release evidence, testing progress and open gates.
 
 ## Try the map in a browser
 
