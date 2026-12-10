@@ -64,6 +64,12 @@ export class AuthService {
     }
     if (dateOfBirth !== undefined) assertAdultDateOfBirth(dateOfBirth);
 
+    if (Buffer.byteLength(password, 'utf8') > 72) {
+      throw new BadRequestException({
+        code: 'auth.password_too_long',
+        message: 'Use no more than 72 UTF-8 bytes.',
+      });
+    }
     const passwordHash = await bcrypt.hash(password, AuthService.BCRYPT_ROUNDS);
     let rows: UserRow[];
     try {
