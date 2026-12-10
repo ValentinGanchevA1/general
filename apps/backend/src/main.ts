@@ -12,6 +12,7 @@ import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { DiscoveryHttpDiagnosticsService } from './common/discovery-http-diagnostics.service';
 import { assertProductionCorsOrigins, corsOrigins } from './common/cors-origins';
 import { RedisReadinessService } from './config/redis-readiness.service';
+import { assertStagingWorkerConfiguration } from './config/staging-runtime-attestation-workers';
 import { RedisIoAdapter } from './realtime/redis-io.adapter';
 import { shouldUseSocketIoRedisAdapter } from './realtime/socket-io-redis.config';
 import { configureDatabaseUrl } from '../scripts/preview-db-guard';
@@ -21,6 +22,8 @@ loadEnv({ path: join(process.cwd(), '../../.env') });
 // closed unless an explicitly separate preview DB has been configured.
 configureDatabaseUrl(process.env);
 assertProductionCorsOrigins();
+// Required managed worker configuration must fail before Sentry or Nest startup.
+assertStagingWorkerConfiguration(process.env);
 
 Sentry.init({
   dsn: process.env.SENTRY_DSN,
