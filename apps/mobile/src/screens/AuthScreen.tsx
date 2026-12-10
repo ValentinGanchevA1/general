@@ -52,6 +52,32 @@ interface FieldErrors {
   acceptedTerms?: string;
 }
 
+function validateRegistration(
+  password: string,
+  confirmPassword: string,
+  displayName: string,
+  dateOfBirth: string,
+  acceptedTerms: boolean,
+): FieldErrors {
+  const errors: FieldErrors = {};
+  const passwordError = passwordRuleError(password);
+  if (passwordError) errors.password = passwordError;
+  const confirmError = confirmPasswordError(password, confirmPassword);
+  if (confirmError) errors.confirmPassword = confirmError;
+  const name = displayName.trim();
+  if (!name) {
+    errors.displayName = 'Display name is required';
+  } else if (name.length < 2) {
+    errors.displayName = 'Display name must be at least 2 characters';
+  }
+  const dateError = registrationBirthDateError(dateOfBirth);
+  if (dateError) errors.dateOfBirth = dateError;
+  if (!acceptedTerms) {
+    errors.acceptedTerms = 'Acknowledge the Terms of Service and Privacy Policy to continue.';
+  }
+  return errors;
+}
+
 function validate(
   mode: 'login' | 'register',
   email: string,
@@ -68,29 +94,14 @@ function validate(
   } else if (!EMAIL_RE.test(e)) {
     errors.email = 'Enter a valid email address';
   }
-  if (mode === 'login') {
-    if (!password) errors.password = 'Password is required';
-  } else {
-    const passwordError = passwordRuleError(password);
-    if (passwordError) errors.password = passwordError;
-    const confirmError = confirmPasswordError(password, confirmPassword);
-    if (confirmError) errors.confirmPassword = confirmError;
-    const name = displayName.trim();
-    if (!name) {
-      errors.displayName = 'Display name is required';
-    } else if (name.length < 2) {
-      errors.displayName = 'Display name must be at least 2 characters';
-    }
-    const dateError = registrationBirthDateError(dateOfBirth);
-    if (dateError) errors.dateOfBirth = dateError;
-    if (!acceptedTerms) {
-      errors.acceptedTerms = 'Acknowledge the Terms of Service and Privacy Policy to continue.';
-    }
+  if (mode === 'register') {
+    return { ...errors, ...validateRegistration(password, confirmPassword, displayName, dateOfBirth, acceptedTerms) };
   }
+  if (!password) errors.password = 'Password is required';
   return errors;
 }
 
-function PasswordChecklist({ password }: { password: string }): React.JSX.Element {
+function PasswordChecklist({ password }: Readonly<{ password: string }>): React.JSX.Element {
   const { colors } = useAppTheme();
   const rules = passwordRuleState(password);
   const items = [
@@ -121,13 +132,13 @@ function TermsConsent({
   onToggle,
   onOpenTerms,
   onOpenPrivacy,
-}: {
+}: Readonly<{
   accepted: boolean;
   error: string | undefined;
   onToggle: () => void;
   onOpenTerms: () => void;
   onOpenPrivacy: () => void;
-}): React.JSX.Element {
+}>): React.JSX.Element {
   const { colors } = useAppTheme();
   return (
     <View>

@@ -7,6 +7,14 @@ describe('passwordRuleState', () => {
     expect(passwordRuleState('😀'.repeat(4)).minLength).toBe(false);
   });
 
+  it('keeps number guidance limited to ASCII digits', () => {
+    expect(passwordRuleState('password0').number).toBe(true);
+    expect(passwordRuleState('password9').number).toBe(true);
+    expect(passwordRuleState('password١').number).toBe(false);
+    expect(passwordRuleState('password９').number).toBe(false);
+    expect(passwordRuleError('password١')).toBeNull();
+  });
+
   it('handles the bcrypt UTF-8 byte boundary', () => {
     expect(passwordRuleState('😀'.repeat(18)).maxBytes).toBe(true);
     expect(passwordRuleState('😀'.repeat(19)).maxBytes).toBe(false);

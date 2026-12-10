@@ -26,7 +26,7 @@ export function passwordRuleState(password: string): PasswordRuleState {
   return {
     minLength: characters >= MIN_PASSWORD_LEN,
     maxBytes: bytes <= MAX_PASSWORD_BYTES,
-    number: /[0-9]/.test(password),
+    number: /\d/.test(password),
     uppercase: /[A-Z]/.test(password),
   };
 }

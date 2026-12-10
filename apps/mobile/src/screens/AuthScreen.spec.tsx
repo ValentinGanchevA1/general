@@ -126,6 +126,31 @@ it('blocks email signup without matching confirmation or local legal acknowledge
   });
 });
 
+it('preserves every registration validation error while keeping legacy login nonempty-only', () => {
+  const screen = render(<AuthScreen />);
+  fireEvent.press(screen.getByText('Create account'));
+  fireEvent.changeText(screen.getByLabelText('Display name'), ' A ');
+  fireEvent.changeText(screen.getByLabelText('Email'), 'invalid');
+  fireEvent.changeText(screen.getByLabelText('Password'), 'short');
+  fireEvent.changeText(screen.getByLabelText('Confirm password'), 'different');
+  fireEvent(screen.UNSAFE_getByType('BirthDateField' as unknown as React.ComponentType), 'change', '2015-01-01');
+  fireEvent.press(screen.getByLabelText('Create account'));
+  expect(screen.getByText('Enter a valid email address')).toBeTruthy();
+  expect(screen.getByText('Use at least 8 characters and no more than 72 UTF-8 bytes.')).toBeTruthy();
+  expect(screen.getByText('Passwords do not match.')).toBeTruthy();
+  expect(screen.getByText('Display name must be at least 2 characters')).toBeTruthy();
+  expect(screen.UNSAFE_getByType('BirthDateField' as unknown as React.ComponentType).props.error)
+    .toBe('You must be at least 18 years old');
+  expect(screen.getByText('Acknowledge the Terms of Service and Privacy Policy to continue.')).toBeTruthy();
+  expect(register).not.toHaveBeenCalled();
+
+  fireEvent.press(screen.getByText('Sign in'));
+  fireEvent.changeText(screen.getByLabelText('Email'), 'person@example.com');
+  fireEvent.changeText(screen.getByLabelText('Password'), 'x');
+  fireEvent.press(screen.getByLabelText('Sign in'));
+  expect(login).toHaveBeenCalledWith({ email: 'person@example.com', password: 'x' });
+});
+
 it('clears stale errors before Google sign-in and displays server errors', () => {
   mockAuth.error = 'Unable to sign in';
   const screen = render(<AuthScreen />);

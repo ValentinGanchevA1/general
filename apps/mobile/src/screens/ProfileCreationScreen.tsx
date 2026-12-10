@@ -22,9 +22,8 @@ import { PURPOSE_OPTIONS } from '@/features/profile/goalOptions';
 import { fetchProfile, updateProfile } from '@/features/profile/profileSlice';
 import { registrationBirthDateError } from '@/features/auth/registrationAge';
 import { useAppDispatch, useAppSelector } from '@/hooks/redux';
+import { getOnboardingContinueLabel, TOTAL_STEPS } from '@/features/profile/onboardingNavigation';
 import { fontSize, radius, spacing, useAppTheme } from '@/theme';
-
-const TOTAL_STEPS = 5;
 
 interface OnboardingState {
   displayName: string;
@@ -134,11 +133,11 @@ function StepInterests({
   selected,
   onToggle,
   atCap,
-}: {
+}: Readonly<{
   selected: string[];
   onToggle: (value: string) => void;
   atCap: boolean;
-}): React.JSX.Element {
+}>): React.JSX.Element {
   const { colors } = useAppTheme();
   return (
     <View style={styles.stepBody}>
@@ -297,6 +296,46 @@ function StepVisibility({ value, onChange }: { value: 'public' | 'private'; onCh
   );
 }
 
+function OnboardingFooter({
+  step,
+  interestCount,
+  allowAdvance,
+  loading,
+  onBack,
+  onAdvance,
+}: Readonly<{
+  step: number;
+  interestCount: number;
+  allowAdvance: boolean;
+  loading: boolean;
+  onBack: () => void;
+  onAdvance: () => void;
+}>): React.JSX.Element {
+  const { colors } = useAppTheme();
+  const continueLabel = getOnboardingContinueLabel(step, interestCount);
+  return (
+    <View style={[styles.footer, { backgroundColor: colors.canvas, borderTopColor: colors.borderSubtle }]}>
+      <TouchableOpacity style={[styles.backButton, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle }]} onPress={onBack} activeOpacity={0.8}>
+        <Icon name="arrow-left" size={24} color={colors.textSecondary} />
+        <Text style={[styles.backText, { color: colors.textSecondary }]}>Back</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={[styles.continueButton, { backgroundColor: colors.actionPrimary, opacity: allowAdvance && !loading ? 1 : 0.45 }]}
+        onPress={onAdvance}
+        disabled={!allowAdvance || loading}
+        activeOpacity={0.82}
+      >
+        {loading ? <ActivityIndicator color={colors.onPrimary} /> : <>
+          <Text style={[styles.continueText, { color: colors.onPrimary }]}>
+            {continueLabel}
+          </Text>
+          <Icon name="arrow-right" size={24} color={colors.onPrimary} />
+        </>}
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 export function ProfileCreationScreen(): React.JSX.Element {
   const { colors } = useAppTheme();
   const dispatch = useAppDispatch();
@@ -405,7 +444,6 @@ export function ProfileCreationScreen(): React.JSX.Element {
     );
   }
 
-  const isLastStep = step === TOTAL_STEPS;
   const allowAdvance = canAdvance();
 
   return (
@@ -431,25 +469,14 @@ export function ProfileCreationScreen(): React.JSX.Element {
         {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
       </ScrollView>
 
-      <View style={[styles.footer, { backgroundColor: colors.canvas, borderTopColor: colors.borderSubtle }]}>
-        <TouchableOpacity style={[styles.backButton, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle }]} onPress={() => setStep((current) => Math.max(0, current - 1))} activeOpacity={0.8}>
-          <Icon name="arrow-left" size={24} color={colors.textSecondary} />
-          <Text style={[styles.backText, { color: colors.textSecondary }]}>Back</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.continueButton, { backgroundColor: colors.actionPrimary, opacity: allowAdvance && !loading ? 1 : 0.45 }]}
-          onPress={advance}
-          disabled={!allowAdvance || loading}
-          activeOpacity={0.82}
-        >
-          {loading ? <ActivityIndicator color={colors.onPrimary} /> : <>
-            <Text style={[styles.continueText, { color: colors.onPrimary }]}>
-              {isLastStep ? 'Enter NEXUS' : step === 2 && form.interests.length === 0 ? 'Skip for now' : 'Continue'}
-            </Text>
-            <Icon name="arrow-right" size={24} color={colors.onPrimary} />
-          </>}
-        </TouchableOpacity>
-      </View>
+      <OnboardingFooter
+        step={step}
+        interestCount={form.interests.length}
+        allowAdvance={allowAdvance}
+        loading={loading}
+        onBack={() => setStep((current) => Math.max(0, current - 1))}
+        onAdvance={advance}
+      />
     </KeyboardAvoidingView>
   );
 }
