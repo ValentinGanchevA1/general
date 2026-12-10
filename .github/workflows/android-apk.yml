@@ -37,7 +37,7 @@ on:
         default: false
 
 permissions:
-  contents: write   # create/update the GitHub Release that hosts the shareable APK
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -53,11 +53,11 @@ jobs:
       NEXA_MAPTILER_API_KEY: ${{ secrets.NEXA_MAPTILER_API_KEY }}
       NEXA_MAPTILER_MAP_ID: ${{ vars.NEXA_MAPTILER_MAP_ID || 'streets-v4' }}
       NEXA_MAPTILER_REGION: ${{ vars.NEXA_MAPTILER_REGION || 'eu' }}
-    # Job-level permissions are required in addition to workflow-level:
-    # some GitHub runners / org policies only honor the job scope for
-    # contents:write when creating releases/tags.
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_sha256: ${{ steps.digest.outputs.sha256 }}
     defaults:
       run:
         working-directory: apps/mobile
@@ -300,6 +300,7 @@ jobs:
 
       - name: Verify the APK upload certificate
         env:
+          EXPECTED_UPLOAD_CERT_SHA256: ${{ vars.NEXUS_ANDROID_UPLOAD_CERT_SHA256 }}
           ANDROID_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
           ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
         run: |
@@ -315,32 +316,73 @@ jobs:
           [[ "$APK_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ "$KEY_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ "$DEBUG_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXPECTED_UPLOAD_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ "$APK_SHA256" == "$KEY_SHA256" ]]
+          [[ "$APK_SHA256" == "$EXPECTED_UPLOAD_CERT_SHA256" ]]
           [[ "$APK_SHA256" != "$DEBUG_SHA256" ]]
           [[ "$(printf '%s\n' "$CERT_OUTPUT" | grep -c '^Signer #[0-9][0-9]* certificate SHA-256 digest:')" == 1 ]]
 
+      - name: Record verified artifact digest
+        id: digest
+        run: |
+          set -euo pipefail
+          sha256="$(sha256sum android/app/build/outputs/apk/release/app-release.apk | cut -d ' ' -f 1)"
+          [[ "$sha256" =~ ^[0-9a-f]{64}$ ]]
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
       - name: Upload APK artifact
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: g88-release-apk
           path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
           retention-days: 14
 
-      # Stable filename for releases/latest/download/g88-v1.0.apk.
-      # Copy to workspace root — softprops temp-dir logic is more reliable with a
-      # short path (deep android/… paths + Node 20→24 force caused
-      # "Error creating asset temp dir" on v2.2.1).
-      - name: Stage APK for release
-        if: inputs.publish_release == true
-        working-directory: .
-        run: |
-          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/g88-v1.0.apk"
-          ls -la "$GITHUB_WORKSPACE/g88-v1.0.apk"
+      - name: Remove release signing material
+        if: always()
+        run: rm -f android/app/upload.keystore android/local.properties android/app/google-services.json
 
-      # softprops v3 = Node 24 runtime (matches FORCE_JAVASCRIPT_ACTIONS_TO_NODE24).
-      # Per-run tag apk-v1.0.<run_number>; make_latest keeps the permanent download URL.
+  publish:
+    name: Publish signed APK
+    needs: apk
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.sign_release == true && inputs.publish_release == true && vars.NEXUS_ANDROID_SIGNING_ENABLED == 'true' && vars.NEXUS_ANDROID_PUBLISHING_ENABLED == 'true'
+    environment: android-github-publishing
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Validate artifact handoff metadata
+        env:
+          EXPECTED_ARTIFACT_ID: ${{ needs.apk.outputs.artifact_id }}
+          EXPECTED_SHA256: ${{ needs.apk.outputs.artifact_sha256 }}
+        run: |
+          set -euo pipefail
+          # Exactly one decimal ID, bounded below JavaScript's safe integer limit.
+          [[ "$EXPECTED_ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test ! -e release-artifact && test ! -L release-artifact
+
+      - name: Download exact signed artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.apk.outputs.artifact_id }}
+          path: release-artifact
+
+      - name: Verify artifact handoff digest
+        env:
+          EXPECTED_SHA256: ${{ needs.apk.outputs.artifact_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test -f release-artifact/app-release.apk
+          test ! -L release-artifact/app-release.apk
+          printf '%s  %s\n' "$EXPECTED_SHA256" release-artifact/app-release.apk | sha256sum --check --strict
+
+      - name: Stage APK for release
+        run: cp release-artifact/app-release.apk g88-v1.0.apk
+
       - name: Publish GitHub Release
-        if: inputs.publish_release == true
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
           token: ${{ github.token }}
@@ -369,7 +411,3 @@ jobs:
             - Sentry release tag: `com.g88@0.1.0+${{ github.run_number }}` (events only until wizard + SENTRY_AUTH_TOKEN upload hooks).
 
             Commit: ${{ github.sha }} · Build: ${{ github.run_number }}
-
-      - name: Remove release signing material
-        if: always()
-        run: rm -f android/app/upload.keystore android/local.properties android/app/google-services.json
