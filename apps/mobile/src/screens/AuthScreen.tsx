@@ -123,7 +123,7 @@ function TermsConsent({
   onOpenPrivacy,
 }: {
   accepted: boolean;
-  error?: string;
+  error: string | undefined;
   onToggle: () => void;
   onOpenTerms: () => void;
   onOpenPrivacy: () => void;
