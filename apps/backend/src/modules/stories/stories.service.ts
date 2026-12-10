@@ -489,15 +489,19 @@ export class StoriesService {
     }
 
     const tokenKey = this.presignRedisKey(userId, mediaUrl);
-    const bound = await this.redis.get(tokenKey);
-    if (!bound) {
+    // Atomic compare-and-consume: concurrent requests cannot redeem one upload twice.
+    // The full URL is compared to the stored value, not just its hashed key.
+    const consumed = await this.redis.eval(
+      "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+      1, tokenKey, mediaUrl,
+    );
+    if (consumed !== 1) {
       throw new BadRequestException({
         code: 'story.media_url_untrusted',
         message: 'Media URL is expired or was not issued by presign. Request a new upload URL.',
       });
     }
 
-    await this.redis.del(tokenKey);
   }
 
   private presignRedisKey(userId: string, publicUrl: string): string {

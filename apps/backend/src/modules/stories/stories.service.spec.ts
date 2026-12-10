@@ -19,8 +19,7 @@ describe('StoriesService', () => {
   let service: StoriesService;
   let query: jest.Mock;
   let redisSet: jest.Mock;
-  let redisGet: jest.Mock;
-  let redisDel: jest.Mock;
+  let redisEval: jest.Mock;
   let storyPresignedUrl: jest.Mock;
   let mediaReadUrl: jest.Mock;
   let emitStoryNew: jest.Mock;
@@ -77,8 +76,7 @@ describe('StoriesService', () => {
   beforeEach(async () => {
     query = jest.fn().mockResolvedValue([]);
     redisSet = jest.fn().mockResolvedValue('OK');
-    redisGet = jest.fn().mockResolvedValue(null);
-    redisDel = jest.fn().mockResolvedValue(1);
+    redisEval = jest.fn().mockResolvedValue(0);
     storyPresignedUrl = jest.fn().mockResolvedValue({
       uploadUrl: 'https://s3.example/put',
       publicUrl: PUBLIC_URL,
@@ -97,7 +95,7 @@ describe('StoriesService', () => {
         { provide: RealtimeGateway, useValue: { emitStoryNew } },
         {
           provide: REDIS_CLIENT,
-          useValue: { set: redisSet, get: redisGet, del: redisDel },
+          useValue: { set: redisSet, eval: redisEval },
         },
       ],
     }).compile();
@@ -212,7 +210,7 @@ describe('StoriesService', () => {
       ).rejects.toMatchObject({
         response: expect.objectContaining({ code: 'story.media_url_untrusted' }),
       });
-      expect(redisGet).not.toHaveBeenCalled();
+      expect(redisEval).not.toHaveBeenCalled();
     });
 
     it('rejects stories path owned by another user', async () => {
@@ -226,12 +224,31 @@ describe('StoriesService', () => {
 
     it('rejects valid path without live Redis presign token', async () => {
       mockGateOk();
-      redisGet.mockResolvedValueOnce(null);
+      redisEval.mockResolvedValueOnce(0);
       await expect(service.create(USER, dto)).rejects.toMatchObject({
         response: expect.objectContaining({ code: 'story.media_url_untrusted' }),
       });
-      expect(redisGet).toHaveBeenCalled();
-      expect(redisDel).not.toHaveBeenCalled();
+      expect(redisEval).toHaveBeenCalled();
+      expect(query.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO stories'))).toBe(false);
+    });
+
+    it('rejects a second redemption of the same upload before insertion', async () => {
+      // Model the atomic Redis return contract; actual Redis concurrency is a separate integration gate.
+      redisEval.mockResolvedValueOnce(0);
+      mockGateOk();
+      await expect(service.create(USER, dto)).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'story.media_url_untrusted' }),
+      });
+      expect(query.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO stories'))).toBe(false);
+      expect(emitStoryNew).not.toHaveBeenCalled();
+    });
+
+    it('does not insert if token consumption has an unknown transport outcome', async () => {
+      mockGateOk();
+      redisEval.mockRejectedValueOnce(new Error('synthetic Redis unavailable'));
+      await expect(service.create(USER, dto)).rejects.toThrow();
+      expect(query.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO stories'))).toBe(false);
+      expect(redisEval).toHaveBeenCalledTimes(1);
     });
 
     it('rejects malformed mediaUrl', async () => {
@@ -243,7 +260,7 @@ describe('StoriesService', () => {
 
     it('accepts bound publicUrl and consumes Redis token before insert', async () => {
       mockGateOk();
-      redisGet.mockResolvedValueOnce(PUBLIC_URL);
+      redisEval.mockResolvedValueOnce(1);
       query
         .mockResolvedValueOnce([{ n: 0 }])
         .mockResolvedValueOnce([
@@ -272,7 +289,8 @@ describe('StoriesService', () => {
 
       const card = await service.create(USER, dto);
 
-      expect(redisDel).toHaveBeenCalled();
+      expect(redisEval).toHaveBeenCalledWith(expect.stringContaining("redis.call('DEL', KEYS[1])"), 1,
+        expect.stringMatching(new RegExp(`^story:presign:${USER}:`)), PUBLIC_URL);
       expect(card.id).toBe('story-1');
       expect(card.mediaUrl).toBe(`signed:${PUBLIC_URL}`);
       expect(mediaReadUrl).toHaveBeenCalledWith(PUBLIC_URL, USER);

@@ -22,7 +22,7 @@ describe('StoriesService precise GPS retention', () => {
       .mockResolvedValueOnce([{ n: 0 }])
       .mockResolvedValueOnce([row])
       .mockResolvedValueOnce([{ display_name: 'Tester', avatar_url: null, verification_level: 'phone' }]);
-    const redis = { get: jest.fn().mockResolvedValue('valid upload'), del: jest.fn().mockResolvedValue(1) };
+    const redis = { eval: jest.fn().mockResolvedValue(1) };
     const realtime = { emitStoryNew: jest.fn() };
     const service = new StoriesService({ query } as never, {} as never, realtime as never, redis as never);
 
