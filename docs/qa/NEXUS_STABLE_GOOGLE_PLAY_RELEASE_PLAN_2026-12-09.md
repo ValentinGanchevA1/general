@@ -51,3 +51,78 @@ Official Play references (checked 2026-12-09): target API requirements https://s
 ## Immediate execution decision
 
 Owner to approve Phase II.8 disposable-only implementation as one isolated candidate (not parallel new features); separate explicit migration numbering decision and managed remediation approval. Start with REM-01/02 and REL-04 evidence, while owner verifies Console track/tester/production access and declarations. Keep #1264 HOLD; #1265 documentation review only. No merge, close, deploy, remote SQL, credentials, migration edits/renames, rebase or runtime source changes performed by this checkpoint. New documentation commit requires its own CI.
+
+---
+
+## 2026-12-10 checkpoint — Phase II.8-C3-A / C3-B (documentation only)
+
+**Disposition: LOCAL PATCHES READY FOR RECONCILIATION; MIG-DEC-01 HOLD; REL-02 BLOCKED; REL-03 NOT RUN unified; STG-05 BLOCKED; production NO-GO.** This addendum records the owner-approved disposable implementation workstream and subsequent evidence; the 2026-12-09 approved plan remains preserved at commit `30313c269394fd2e48db7e67b0112e20fd1bdef3`. The isolated unified candidate has not been created. This checkpoint does not grant migration numbering, managed cutover, signing, merge or publication approval.
+
+### Exact-head GitHub evidence, rechecked 2026-12-10
+
+| PR | Head | Successful / total | Other checks | Sonar quality gate / new issues |
+|---|---|---:|---|---|
+| [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) | `6d0ac08a333c5794ccc251da12edec190a434cc9` | 7/9 | 1 neutral Socket Security, 1 skipped Supabase Preview | PASS / 6 |
+| [#1243](https://github.com/ValentinGanchevA1/general/pull/1243) | `4981fb18d435c7032d15e01efcfe0814ce5078f2` | 32/36 | 4 skipped, incl. two-AVD location and P1 critical path | PASS / 9 |
+| [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) | `a8af100117cc4360ce46d6fcc3bab5fe95141c76` | 13/14 | 1 skipped | PASS / 0 |
+| [#1261](https://github.com/ValentinGanchevA1/general/pull/1261) | `efedbb227c8666f8f63c23661850b4aab4a89c69` | 17/19 | 2 skipped | PASS / 0 |
+| [#1258](https://github.com/ValentinGanchevA1/general/pull/1258) | `2e77cc27b53fd261030043e0fd8695701101cc72` | 20/22 | 2 skipped | PASS / 0 |
+| [#1260](https://github.com/ValentinGanchevA1/general/pull/1260) | `fb150a438ae1918950e3c5bd16dee2621c754883` | 16/20 | 4 skipped, including disabled OIDC scanner | PASS / 0 |
+| [#1263](https://github.com/ValentinGanchevA1/general/pull/1263) | `30313c269394fd2e48db7e67b0112e20fd1bdef3` | 15/17 | 2 skipped | PASS / 0 |
+
+All seven remain open drafts; no failed or pending checks were returned for these exact heads. These checks do not cover the local patch stack or this new documentation revision. Actual LCOV import remains unverified: [#1260 preflight run](https://github.com/ValentinGanchevA1/general/actions/runs/47721515407), [disabled scanner job](https://github.com/ValentinGanchevA1/general/actions/runs/47721515407/job/146311011707). No fresh whole-portfolio count or Console audit was performed. Actual #1228 base observed today is `d21e5266f3b691d4fc31ddc167c6c16ff36e2f6b`, not the historical `e8f9d62b6071492750bb133099382e231500c099` recorded above; do not retarget/rebase original PRs. #1243 and #1263 base remains master `866b15ea736e6472f620be82ec02c174ad745e8a`.
+
+### Local remediation evidence (not committed runtime source)
+
+| Package | Scope | Previously recorded offline checks | Disposition |
+|---|---|---:|---|
+| C3-A1 | Redis managed TLS, caller option allowlist | 24/24 | PATCH READY |
+| C3-A2 | Worker bootstrap / cleanup early-return guard | 20/20 | PATCH READY |
+| C3-A3.1 | Session-bound analytics/moderation query and transaction attestation | 19/19 | PATCH READY |
+| C3-A3.2 | Effective relation/column/sequence ACL exact matcher | 28/28 | PATCH READY |
+| C3-A3.3 / A5 | Routine/default ACL, disposable drift suite and stack preflight | 53/53 + 7/7 | TESTS READY; limited scope |
+| C3-A4 | Five-identity credential binding and observed drift latch | 43/43 | PATCH READY |
+| C3-B | Conditional migration inventory preflight | 8/8 | SOURCE PASS; HOLD |
+
+The local evidence text files were inspected today and all eight patch digests recomputed. The migration preflight self-test was rerun today (8/8). Other counts are carried forward from those local reports, not fresh reruns or full Jest acceptance. Counts overlap and are not an aggregate integration-test metric. Node 22.16.0 / TypeScript 5.8.3, source subsets, mocked/stubbed dependencies or synthetic Git fixtures were used. Actual PG17/PostGIS/Redis runtime, TLS handshake, complete strict repository typecheck, Jest, full patch-stack application to the real reconciled checkout and new exact-head CI/Sonar remain NOT RUN. The 22 new actual analytics/moderation integration cases (including 18 drift cases) are authored, not executed. Gate 2.3D uses plaintext loopback and legacy direct-DML deletion; C2.5-D uses separate TLS and atomic capability fixtures. They must be reconciled and independently accepted. Routine/default ACL coverage is limited to non-extension routines in public/extensions and migrator defaults; additional schemas/extension ACLs, performance and concurrent administrator drift are not proven. C3-A4 binding covers pinned managed staging, not production. REM-01–05, ACL-R01–16 and OFF-01–17 remain unaccepted as a unified gate, including location privacy, durable stories recovery and analytics worker lifecycle.
+
+### Local patch artifact manifest (SHA-256, checked 2026-12-10)
+
+These are local deliverables, not GitHub artifacts or applied commits. Retain the original files and verify their hashes before applying; do not infer acceptance from the digests.
+
+| File | SHA-256 |
+|---|---|
+| NEXUS-II8-C3A-redis-tls.patch | `8e0a3f71354c6d432cc3bfbf9179fa9e75abb8bb0f873a561a3764322cd560f7` |
+| NEXUS-II8-C3A2-worker-startup.patch | `4a58d07d01aff0ebcd87e48855c6cb0087dd79929d2b3e712bab3b8a18af975c` |
+| NEXUS-II8-C3A3-privileged-session-core.patch | `58579a204b135eb346d7cae7d8bb6f2f28d06082f38b4cdb2698b4714125390a` |
+| NEXUS-II8-C3A3-privileged-session-integration-types.patch | `4f2e2f5617b2b8f0da7347460c01f8992af197352dc77ae15828e91858354c63` |
+| NEXUS-II8-C3A32-effective-acl.patch | `9abac64aacb0b2c125c8dcb3933ec29ba69320c3360dc38b8dac46917f54c44b` |
+| NEXUS-II8-C3A4-credential-binding-core.patch | `221a1d7f100124d34efce2d7ebd25607df4b211bc275beaac250e0b385d86fae` |
+| NEXUS-II8-C3A4-credential-binding-integration.patch | `a7d47d085bf8f3506dcc38c7c870deb9eeeb30d535b137bae1dc54afae975461` |
+| NEXUS-II8-C3A5-acl-drift.patch | `10b8243ea8529982e427aa36c2318a7aa1c614907515fd2f76bffd3cacd5c5ed` |
+
+Local preflight tools: NEXUS-II8-C3A5-patch-stack-preflight.cjs (requires repository, exact candidate SHA and patch directory; synthetic preflight evidence only) and NEXUS-II8-C3B-migration-preflight.cjs (supports --self-test and read-only Git inventory). No patch binaries or evidence logs uploaded by this checkpoint.
+
+### MIG-DEC-01 / C3-B source review
+
+Fresh full Git-tree comparison: master 72, #1228 74, #1243 74 migrations; 73 identical common paths, no same-filename blob conflicts, all master migration blobs retained in the 75-path union. Only duplicate prefix is 0080. Both 0081 prefixes are unoccupied in the checked source trees. Both QA manifests have identical non-migration sections and 73 identical migration entries; this is not semantic ACL acceptance.
+
+| Conditional final filename | Original Git blob | Decision |
+|---|---|---|
+| 0077_account_cleanup_outbox.sql | `a9163f2746ada5664663c5a6939e4d1efd53031f` | Preserve |
+| 0079_user_ugc_terms_acceptances.sql | `1145b9490b1bfa7b6f80d64996ca977c57f16601` | Preserve |
+| 0080_function_search_path_hardening.sql | `6178ccf19d13de02a550f73569f47afbd1b43115` | Preserve |
+| 0081_account_deletion_capability.sql | `3e0aee2f98ad610355a4d3d4b259df1e2a6b37d0` | PROPOSED filename only; not authorized |
+
+0081 depends on the existing schema and 0077 outbox/routines; 0080 pins five other application routines. Filename order is not proof of runtime capability activation. The deletion function must remain locked until separately reviewed owner/worker provisioning. Update the manifest, QA runtime assertions, staging-role rehearsal and workflow byte assertions only after naming decision; retain original evidence. No automatic ledger alias, rewrite or replay. The history guard must reject unknown/untracked history.
+
+Historical II.5/II.6 snapshots from 2026-12-07: staging 71, production 85 tracker rows (14 production ledger-only); both lacked the outbox, 0079 and both 0080 registered/current effects. Preserve legacy production 0077_adult_only_rc1_visibility.sql and all ledger timestamps. Actual Render-to-DB binding, historical execution/reversion and uninspected environments are UNKNOWN. No fresh database query, credential read or infrastructure verification was performed for this update.
+
+### Next execution order
+
+1. C3-B2 / REL-04: verify actual runtime target identity via approved read-only, secret-free operator evidence, resolve historical execution scope and backup/isolated restore evidence. Keep existing migration bytes, names and ledgers unchanged.
+2. Obtain separate explicit MIG-DEC-01 numbering approval only after remaining provenance checks; do not silently select 0081 or activate deletion.
+3. Build one isolated master-based validation candidate, reconcile native conflict evidence and patch stack with no feature expansion; test all applicable REM/ACL/OFF gates on disposable canonical Node 24.11.1 / pnpm 11.1.3 / PG17 / PostGIS / Redis. Preserve legacy guard and legal/age/privacy restrictions. No original PR retarget/rebase.
+4. Record exact candidate head, CI, actual LCOV import, Sonar findings and migration manifest; synchronize #1224 and #1258 acceptance references only after verified evidence. REL-07 disposable signing only; actual signing and Play publication separately approved. REL-08 Console evidence and REL-09 exact artifact/device acceptance remain open.
+
+WIP remains #1228/#1261/#1258; this documentation-only checkpoint is outside implementation WIP. MANY WORLDS deferred, Dating OFF, #1199 DO NOT MERGE. No runtime, workflow, migration, ledger, managed infrastructure, release or signing changes in this report update. New documentation head requires independent CI verification.
