@@ -72,14 +72,42 @@ test('credential is project-scoped, not globally exported, and only passed to sc
   assert.ok(scanner.indexOf('id: sonar-auth') < scanner.indexOf('SONAR_TOKEN:'));
 });
 
+function assertLcovHandoff(preflight) {
+  const [producer, consumer] = preflight.split('\n  analysis-preparation:\n');
+  assert.ok(consumer);
+  assert.match(consumer, /^    needs: analysis-preflight$/m);
+  assert.ok(producer.includes('backend-lcov-sha256: ' + '$' + '{{ steps.lcov-digests.outputs.backend }}'));
+  assert.ok(producer.includes('mobile-lcov-sha256: ' + '$' + '{{ steps.lcov-digests.outputs.mobile }}'));
+  assert.ok(producer.indexOf('id: lcov-digests') < producer.indexOf('Retain normalized coverage evidence'));
+  assert.doesNotMatch(producer, /Download same-run LCOV evidence/);
+  assert.ok(consumer.includes('Download same-run LCOV evidence for handoff test'));
+  assert.ok(consumer.includes('BACKEND_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.backend-lcov-sha256 }}'));
+  assert.ok(consumer.includes('MOBILE_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.mobile-lcov-sha256 }}'));
+  assert.ok(consumer.includes('[[ "$BACKEND_LCOV_SHA256" =~ ^[0-9a-f]{64}$ ]]'));
+  assert.ok(consumer.includes('[[ "$MOBILE_LCOV_SHA256" =~ ^[0-9a-f]{64}$ ]]'));
+  assert.ok(consumer.includes('"$BACKEND_LCOV_SHA256" "$backend" "$MOBILE_LCOV_SHA256" "$mobile" | /usr/bin/sha256sum --check --strict'));
+}
+
+test('LCOV handoff rejects removal of dependency or either digest binding', () => {
+  const { preflight } = splitWorkflow(workflow);
+  assertLcovHandoff(preflight);
+  for (const fragment of [
+    '    needs: analysis-preflight\n',
+    'BACKEND_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.backend-lcov-sha256 }}',
+    'MOBILE_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.mobile-lcov-sha256 }}',
+    '"$BACKEND_LCOV_SHA256" "$backend" "$MOBILE_LCOV_SHA256" "$mobile" | /usr/bin/sha256sum --check --strict',
+  ]) {
+    assert.throws(() => assertLcovHandoff(preflight.replace(fragment, '')));
+  }
+});
+
 test('coverage handoff is same-run exact-head with digest verification', () => {
   const { preflight, scanner } = splitWorkflow(workflow);
   assert.equal(preflight.split(reportName).length - 1, 2);
   assert.equal(scanner.split(reportName).length - 1, 1);
   assert.equal((workflow.match(/digest-mismatch: error/g) || []).length, 4);
   assert.doesNotMatch(workflow, /^\s+(run-id|github-token|artifact-ids|pattern):/m);
-  assert.ok(preflight.includes('cmp apps/backend/coverage/lcov.sonar.info'));
-  assert.ok(preflight.includes('cmp apps/mobile/coverage/lcov.sonar.info'));
+  assertLcovHandoff(preflight);
   assert.ok(scanner.includes('-Dsonar.javascript.lcov.reportPaths=apps/backend/coverage/lcov.sonar.info,apps/mobile/coverage/lcov.sonar.info'));
 });
 
