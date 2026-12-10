@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "derivedFrom": "5a941c82aee3d51613c9bbe3985113d0b8f19a7f",
+  "derivedFrom": "9cc206da5a967ef619d0ceb5c7d277595e9bc895",
   "entries": [
     [
       ".claude/settings.json",
@@ -8386,6 +8386,12 @@
     ],
     [
       "scripts/ci/sonar-master-continuity.mjs",
+      "100644",
+      "javascript",
+      "MAIN"
+    ],
+    [
+      "scripts/ci/sonar-master-metadata.mjs",
       "100644",
       "javascript",
       "MAIN"

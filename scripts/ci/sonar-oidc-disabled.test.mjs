@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { masterEvidenceAdmission } from './sonar-master-admission.mjs';
+import { acquireMasterMetadata } from './sonar-master-metadata.mjs';
 import { masterCandidate, matchesMasterEvidence } from './sonar-master-continuity.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/sonarcloud.yml', import.meta.url), 'utf8');
@@ -446,4 +447,132 @@ test('master admission rejects missing, empty, directory and symlink evidence', 
 test('master admission cannot create an active scanner or push trigger', () => {
   assertDormant(workflow);
   assert.doesNotMatch(workflow, /sonar-master-admission\.mjs/);
+});
+
+
+// CONFIG-11B.2-B: authenticated metadata contract; synthetic HTTP transport only.
+function metadataFixture() {
+  const { context, event } = masterFixture();
+  const candidate = masterCandidate(context, event);
+  const evidence = evidenceFixture(candidate);
+  const producer = {
+    lcovId: evidence.lcov.id, contextId: evidence.context.id,
+    lcovArchive: evidence.lcov.digest.slice(7), contextArchive: evidence.context.digest.slice(7),
+    backend: 'd'.repeat(64), mobile: 'e'.repeat(64), context: 'f'.repeat(64),
+  };
+  return {
+    input: { context: { ...context, runAttempt: 1 }, event, checkoutSha: candidate.revision, producer },
+    run: { id: candidate.runId, run_attempt: 1, repository: { id: expectedRepoId },
+      head_repository: { id: expectedRepoId }, event: 'push', head_branch: 'master',
+      head_sha: candidate.revision, workflow_id: 443047749, path: '.github/workflows/sonarcloud.yml',
+      status: 'in_progress' },
+    list: { total_count: 2, artifacts: [evidence.lcov, evidence.context] },
+    tip: { name: 'master', commit: { sha: candidate.revision } },
+  };
+}
+
+function metadataTransport(fixture) {
+  const requests = [];
+  const root = 'https://api.github.com/repos/ValentinGanchevA1/general';
+  const fetcher = async (url, options) => {
+    requests.push(url);
+    assert.equal(options.method, 'GET');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.Authorization, 'Bearer synthetic-token');
+    assert.ok(options.signal instanceof AbortSignal);
+    const routes = {
+      [root + '/actions/runs/123']: fixture.run,
+      [root + '/actions/runs/123/artifacts?per_page=100']: fixture.list,
+      [root + '/branches/master']: fixture.tip,
+    };
+    assert.ok(Object.hasOwn(routes, url));
+    return Response.json(routes[url]);
+  };
+  return { requests, fetcher };
+}
+
+test('master metadata binds fixed REST routes to run attempt and current producer IDs', async () => {
+  const fixture = metadataFixture();
+  const { requests, fetcher } = metadataTransport(fixture);
+  const result = await acquireMasterMetadata(fixture.input, 'synthetic-token', fetcher);
+  assert.equal(result.status, 'METADATA_READY_FOR_REVIEW');
+  assert.equal(requests.length, 3);
+  assert.deepEqual(result.producerDigests, { backend: 'd'.repeat(64), mobile: 'e'.repeat(64), context: 'f'.repeat(64) });
+  assert.equal(result.evidence.currentMasterSha, masterSha);
+});
+
+test('master metadata rejects invalid inputs before any network request', async () => {
+  const fixture = metadataFixture();
+  for (const change of [
+    { checkoutSha: previousSha },
+    { context: { ...fixture.input.context, runAttempt: 0 } },
+    { producer: { ...fixture.input.producer, lcovId: 0 } },
+    { producer: { ...fixture.input.producer, contextArchive: 'bad' } },
+  ]) {
+    const { requests, fetcher } = metadataTransport(fixture);
+    assert.equal((await acquireMasterMetadata({ ...fixture.input, ...change }, 'synthetic-token', fetcher)).status, 'BLOCKED');
+    assert.equal(requests.length, 0);
+  }
+  const { requests, fetcher } = metadataTransport(fixture);
+  assert.equal((await acquireMasterMetadata(fixture.input, 'bad\nvalue', fetcher)).reason, 'INVALID_AUTH_INPUT');
+  assert.equal(requests.length, 0);
+});
+
+test('master metadata rejects different run, attempt, workflow, event and revision', async () => {
+  for (const change of [
+    { id: 124 }, { run_attempt: 2 }, { event: 'pull_request' }, { head_branch: 'other' },
+    { head_sha: previousSha }, { workflow_id: 99 }, { path: '.github/workflows/other.yml' },
+    { head_repository: { id: 99 } }, { status: 'completed' },
+  ]) {
+    const fixture = metadataFixture();
+    Object.assign(fixture.run, change);
+    const { requests, fetcher } = metadataTransport(fixture);
+    assert.equal((await acquireMasterMetadata(fixture.input, 'synthetic-token', fetcher)).reason, 'RUN_IDENTITY');
+    assert.equal(requests.length, 1);
+  }
+});
+
+test('master metadata rejects wrong upload IDs, digests and duplicate or paginated evidence', async () => {
+  for (const change of [
+    list => { list.artifacts[0].id = 999; },
+    list => { list.artifacts[0].digest = 'sha256:' + '0'.repeat(64); },
+    list => { list.artifacts[1] = list.artifacts[0]; },
+    list => { list.total_count = 3; },
+  ]) {
+    const fixture = metadataFixture();
+    change(fixture.list);
+    const { fetcher } = metadataTransport(fixture);
+    assert.equal((await acquireMasterMetadata(fixture.input, 'synthetic-token', fetcher)).reason, 'ARTIFACT_OUTPUT_MISMATCH');
+  }
+});
+
+test('master metadata rejects stale remote tip, expired artifact and cross-run metadata', async () => {
+  for (const change of [
+    fixture => { fixture.tip.commit.sha = previousSha; },
+    fixture => { fixture.list.artifacts[0].expired = true; },
+    fixture => { fixture.list.artifacts[0].workflow_run.id = 124; },
+    fixture => { fixture.list.artifacts[0].name = 'incorrect'; },
+  ]) {
+    const fixture = metadataFixture();
+    change(fixture);
+    const { fetcher } = metadataTransport(fixture);
+    assert.equal((await acquireMasterMetadata(fixture.input, 'synthetic-token', fetcher)).reason, 'REVISION_OR_ARTIFACT_IDENTITY');
+  }
+});
+
+test('master metadata fails closed on HTTP errors, malformed and oversized JSON', async () => {
+  const fixture = metadataFixture();
+  for (const response of [
+    new Response('forbidden', { status: 403 }),
+    new Response('invalid json'),
+    new Response('x'.repeat(1024 * 1024 + 1)),
+  ]) {
+    assert.equal((await acquireMasterMetadata(fixture.input, 'synthetic-token', async () => response)).reason, 'METADATA_UNAVAILABLE');
+  }
+  assert.equal((await acquireMasterMetadata(fixture.input, 'synthetic-token', async () => { throw new Error('transport failed'); })).reason, 'METADATA_UNAVAILABLE');
+});
+
+test('master metadata remains outside active workflow routing', () => {
+  assertDormant(workflow);
+  assert.doesNotMatch(workflow, /sonar-master-metadata\.mjs/);
 });
