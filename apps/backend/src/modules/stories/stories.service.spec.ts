@@ -246,7 +246,9 @@ describe('StoriesService', () => {
     it('does not insert if token consumption has an unknown transport outcome', async () => {
       mockGateOk();
       redisEval.mockRejectedValueOnce(new Error('synthetic Redis unavailable'));
-      await expect(service.create(USER, dto)).rejects.toThrow();
+      await expect(service.create(USER, dto)).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'story.upload_authorization_unavailable' }),
+      });
       expect(query.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO stories'))).toBe(false);
       expect(redisEval).toHaveBeenCalledTimes(1);
     });

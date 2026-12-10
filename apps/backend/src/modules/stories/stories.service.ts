@@ -6,6 +6,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
@@ -491,10 +492,19 @@ export class StoriesService {
     const tokenKey = this.presignRedisKey(userId, mediaUrl);
     // Atomic compare-and-consume: concurrent requests cannot redeem one upload twice.
     // The full URL is compared to the stored value, not just its hashed key.
-    const consumed = await this.redis.eval(
-      "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
-      1, tokenKey, mediaUrl,
-    );
+    let consumed: unknown;
+    try {
+      consumed = await this.redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        1, tokenKey, mediaUrl,
+      );
+    } catch {
+      // The token may already be consumed; never insert on an unknown outcome.
+      throw new ServiceUnavailableException({
+        code: 'story.upload_authorization_unavailable',
+        message: 'Upload authorization unavailable. Request a new upload URL.',
+      });
+    }
     if (consumed !== 1) {
       throw new BadRequestException({
         code: 'story.media_url_untrusted',

@@ -43,7 +43,7 @@ export class StoriesCleanupService implements OnModuleInit, OnModuleDestroy {
 
   async sweep(): Promise<void> {
     try {
-      const expired = await this.db.query<Array<{ id: string; author_id: string; media_url: string }>>(
+      const expired = await this.db.query<Array<{ id: string; author_id: string; media_url: string; has_active_reference: boolean }>>(
         `WITH expired AS (
            UPDATE stories
               SET deleted_at = NOW()
@@ -51,12 +51,23 @@ export class StoriesCleanupService implements OnModuleInit, OnModuleDestroy {
               AND expires_at < NOW()
             RETURNING id, author_id, media_url
          )
-         SELECT id, author_id, media_url FROM expired`,
+         SELECT expired.id, expired.author_id, expired.media_url,
+                EXISTS (
+                  SELECT 1 FROM stories AS active
+                   WHERE active.media_url = expired.media_url
+                     AND active.deleted_at IS NULL
+                     AND active.expires_at >= NOW()
+                ) AS has_active_reference
+           FROM expired`,
       );
 
       if (expired.length === 0) return;
 
-      const resolved = expired.map(row => this.s3.storyCleanupKey(row.author_id, row.media_url));
+      // Conservative snapshot guard for historical duplicate references.
+      // This is not a durable lease or a concurrency-safe deletion protocol.
+      const eligible = expired.filter(row => row.has_active_reference === false);
+      const deferred = expired.length - eligible.length;
+      const resolved = eligible.map(row => this.s3.storyCleanupKey(row.author_id, row.media_url));
       const keys = [...new Set(resolved.filter((key): key is string => key !== null))];
       const rejected = resolved.filter(key => key === null).length;
       if (rejected > 0) {
@@ -69,7 +80,7 @@ export class StoriesCleanupService implements OnModuleInit, OnModuleDestroy {
       }
 
       // This is a storage-request result, not a durable recovery assertion.
-      this.logger.log(`Expired stories marked: ${expired.length}; storage requests succeeded: ${keys.length}; rejected references: ${rejected}.`);
+      this.logger.log(`Expired stories marked: ${expired.length}; storage requests succeeded: ${keys.length}; rejected references: ${rejected}; deferred shared/unknown references: ${deferred}.`);
     } catch {
       this.logger.warn('Stories cleanup failed; durable recovery is not confirmed.');
     }
