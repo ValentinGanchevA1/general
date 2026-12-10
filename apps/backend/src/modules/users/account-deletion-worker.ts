@@ -1,9 +1,13 @@
-import { Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, type QueryRunner } from 'typeorm';
+import { withVerifiedWorkerSession } from './worker-pool-session';
 import { resolvePostgresConnection } from '../../config/postgres-ssl';
+import { assertStagingWorkerConfiguration, requiresStagingWorkerIsolation, workerMetadataSql } from '../../config/staging-runtime-attestation-workers';
 
 type CredentialSnapshot = { password_hash: string | null; auth_version: number };
+type WorkerConfiguration = Readonly<{ raw: string; strict: boolean }>;
+type DeletionResult = { outcome: string };
 const ROLE = 'nexus_staging_deletion_worker';
 
 /** One DB transaction; external cleanup belongs after the commit. */
@@ -52,60 +56,189 @@ function unavailable(): ServiceUnavailableException {
   return new ServiceUnavailableException({ code: 'account.deletion_unavailable', message: 'Account deletion is temporarily unavailable.' });
 }
 
+function hasMatchingDatabaseEndpoint(runtime: URL, worker: URL): boolean {
+  return ['postgres:', 'postgresql:'].includes(worker.protocol) &&
+    worker.protocol === runtime.protocol &&
+    worker.hostname === runtime.hostname &&
+    (worker.port || '5432') === (runtime.port || '5432') &&
+    worker.pathname === runtime.pathname &&
+    !worker.hash && !runtime.hash;
+}
+
+function hasDistinctWorkerIdentity(runtime: URL, worker: URL, expectedRole: string): boolean {
+  const user = decodeURIComponent(worker.username);
+  const runtimeUser = decodeURIComponent(runtime.username);
+  const pooler = worker.hostname.endsWith('.pooler.supabase.com');
+  const suffix = pooler ? '.' + runtimeUser.split('.').at(-1) : '';
+  return Boolean(worker.password) &&
+    decodeURIComponent(worker.password) !== decodeURIComponent(runtime.password) &&
+    user === expectedRole + suffix &&
+    user !== runtimeUser &&
+    (!pooler || /^[a-z0-9]{20}$/.test(suffix.slice(1)));
+}
+
+function hasAllowedWorkerOptions(worker: URL): boolean {
+  return [...worker.searchParams.keys()].every(key => key === 'sslmode') &&
+    worker.searchParams.getAll('sslmode').length <= 1;
+}
+
 /** Only an explicitly configured distinct, same-target connection is accepted. */
 export function validateDeletionTarget(runtimeRaw: string, workerRaw: string, expectedRole = ROLE): string {
   try {
     const runtime = new URL(runtimeRaw);
     const worker = new URL(workerRaw);
-    const user = decodeURIComponent(worker.username);
-    const runtimeUser = decodeURIComponent(runtime.username);
-    const pooler = worker.hostname.endsWith('.pooler.supabase.com');
-    const suffix = pooler ? '.' + runtimeUser.split('.').at(-1) : '';
-    if (!['postgres:', 'postgresql:'].includes(worker.protocol) ||
-        worker.protocol !== runtime.protocol || worker.hostname !== runtime.hostname ||
-        (worker.port || '5432') !== (runtime.port || '5432') || worker.pathname !== runtime.pathname ||
-        worker.hash || runtime.hash || !worker.password || worker.password === runtime.password ||
-        user !== expectedRole + suffix || user === runtimeUser ||
-        (pooler && !/^[a-z0-9]{20}$/.test(suffix.slice(1))) ||
-        [...worker.searchParams.keys()].some(key => key !== 'sslmode')) throw unavailable();
+    if (!hasMatchingDatabaseEndpoint(runtime, worker) ||
+        !hasDistinctWorkerIdentity(runtime, worker, expectedRole) ||
+        !hasAllowedWorkerOptions(worker)) throw unavailable();
     return expectedRole;
   } catch { throw unavailable(); }
 }
 
 /**
- * Dedicated connection pool, not a separate process or a durable media-cleanup
- * queue. Legacy mode remains until an operator explicitly requires the worker.
+ * Dedicated function-only connection pool, not a separate process.
+ * Legacy mode remains until an operator explicitly requires the worker.
  * A configured worker never silently falls back to the general runtime.
  */
 @Injectable()
-export class AccountDeletionWorker implements OnModuleDestroy {
+export class AccountDeletionWorker implements OnModuleInit, OnModuleDestroy {
   private connection?: Promise<DataSource>;
+  private boundConfiguration?: WorkerConfiguration;
+  private stopping = false;
 
   constructor(@InjectDataSource() private readonly runtime: DataSource) {}
 
+  /** A configured/required worker must be ready before Nest finishes initialization. */
+  async onModuleInit(): Promise<void> {
+    try {
+      assertStagingWorkerConfiguration(process.env);
+      if (this.stopping) throw unavailable();
+      const raw = process.env.ACCOUNT_DELETION_DATABASE_URL?.trim();
+      const strict = requiresStagingWorkerIsolation(process.env);
+      if (!raw) {
+        if (strict || process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true' || this.boundConfiguration) throw unavailable();
+        return;
+      }
+      const expected = validateDeletionTarget(process.env.DATABASE_URL ?? '', raw);
+      const db = await this.getOrCreateConnection({ raw, strict }, expected);
+      await withVerifiedWorkerSession(db, async runner => {
+        this.assertBoundConfiguration(raw, strict);
+        await this.verify(runner, expected, strict);
+        this.assertBoundConfiguration(raw, strict);
+      }, async () => undefined);
+    } catch { throw unavailable(); }
+  }
+
   async delete(userId: string, snapshot: CredentialSnapshot): Promise<void> {
+    if (this.stopping) throw unavailable();
+    try { assertStagingWorkerConfiguration(process.env); } catch { throw unavailable(); }
     const raw = process.env.ACCOUNT_DELETION_DATABASE_URL?.trim();
     if (!raw) {
-      if (process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true') throw unavailable();
+      if (this.boundConfiguration || process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true') throw unavailable();
       return deleteAccountTransaction(this.runtime, userId, snapshot);
     }
     const expected = validateDeletionTarget(process.env.DATABASE_URL ?? '', raw);
-    this.connection ??= this.connect(raw, expected).catch(() => {
-      this.connection = undefined;
-      throw unavailable();
-    });
-    const worker = await this.connection;
-    await deleteAccountTransaction(worker, userId, snapshot);
+    const strict = requiresStagingWorkerIsolation(process.env);
+    const configuration = { raw, strict };
+    const connection = this.getOrCreateConnection(configuration, expected);
+    const result = await this.executeDeletion(connection, configuration, expected, userId, snapshot);
+    this.assertDeletionOutcome(result);
   }
 
-  private async connect(raw: string, expected: string): Promise<DataSource> {
+  private getOrCreateConnection(configuration: WorkerConfiguration, expected: string): Promise<DataSource> {
+    const { raw, strict } = configuration;
+    if (this.boundConfiguration && (this.boundConfiguration.raw !== raw || this.boundConfiguration.strict !== strict)) {
+      throw unavailable();
+    }
+    if (!this.connection) {
+      // Keep the binding even after failed initialization: never fall back to
+      // the general runtime after an explicit worker has been selected.
+      this.boundConfiguration = configuration;
+      this.connection = this.connect(raw, expected, strict).catch(() => {
+        this.connection = undefined;
+        throw unavailable();
+      });
+    }
+    return this.connection;
+  }
+
+  private async executeDeletion(
+    connection: Promise<DataSource>, configuration: WorkerConfiguration, expected: string,
+    userId: string, snapshot: CredentialSnapshot,
+  ): Promise<DeletionResult | undefined> {
+    const { raw, strict } = configuration;
+    let operationStarted = false;
+    try {
+      const worker = await connection;
+      const [result] = await withVerifiedWorkerSession(worker, async runner => {
+        this.assertBoundConfiguration(raw, strict);
+        await this.verify(runner, expected, strict);
+        this.assertBoundConfiguration(raw, strict);
+      }, runner => {
+        operationStarted = true;
+        return runner.query('SELECT public.delete_account_atomic($1,$2,$3) AS outcome',
+          [userId, snapshot.password_hash, snapshot.auth_version]) as Promise<DeletionResult[]>;
+      });
+      return result;
+    } catch {
+      // Preserve the established HTTP failure contract without exposing driver
+      // errors or retrying an operation that might already have committed.
+      if (operationStarted) throw new InternalServerErrorException();
+      throw unavailable();
+    }
+  }
+
+  private assertDeletionOutcome(result: DeletionResult | undefined): void {
+    if (result?.outcome === 'deleted') return;
+    if (result?.outcome === 'not_found') throw new NotFoundException({ code: 'account.not_found', message: 'Account not found' });
+    if (result?.outcome === 'credentials_changed') {
+      throw new UnauthorizedException({ code: 'account.credentials_changed', message: 'Account credentials changed. Please authenticate again before deleting your account.' });
+    }
+    throw unavailable();
+  }
+
+  private assertBoundConfiguration(raw: string, strict: boolean): void {
+    if (this.stopping || process.env.ACCOUNT_DELETION_DATABASE_URL?.trim() !== raw ||
+        requiresStagingWorkerIsolation(process.env) !== strict) throw unavailable();
+    assertStagingWorkerConfiguration(process.env);
+    validateDeletionTarget(process.env.DATABASE_URL ?? '', raw);
+  }
+
+  private async verify(runner: QueryRunner, expected: string, strict: boolean): Promise<void> {
+    if (strict) {
+      const [metadata] = await runner.query(workerMetadataSql(ROLE, false));
+      if (metadata?.ok !== true) throw unavailable();
+      return;
+    }
+    const [row] = await runner.query(
+      'SELECT session_user::text AS login, current_user::text AS effective, NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication) AS restricted, NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid) AS no_memberships FROM pg_roles WHERE rolname=current_user');
+    if (row?.login !== expected || row.effective !== expected || !row.restricted || !row.no_memberships) throw unavailable();
+    const [capability] = await runner.query(`
+      SELECT p.prosecdef AND o.rolname='nexus_account_deletion_owner'
+        AND NOT (o.rolcanlogin OR o.rolsuper OR o.rolcreatedb OR o.rolcreaterole OR o.rolbypassrls OR o.rolreplication)
+        AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=o.oid)
+        AND has_function_privilege(current_user,p.oid,'EXECUTE')
+        AND NOT has_schema_privilege(current_user,'public','CREATE')
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f')
+            AND (has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+              OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+        )
+        AND NOT has_function_privilege(current_user,'public.claim_account_cleanup()','EXECUTE')
+        AND NOT has_function_privilege(current_user,'public.finish_account_cleanup(uuid,uuid,boolean)','EXECUTE')
+        AND NOT has_function_privilege(current_user,'public.reap_account_cleanup()','EXECUTE') AS ok
+      FROM pg_proc p JOIN pg_roles o ON o.oid=p.proowner
+      WHERE p.oid=to_regprocedure('public.delete_account_atomic(uuid,text,integer)')
+    `);
+    if (!capability?.ok) throw unavailable();
+  }
+
+  private async connect(raw: string, expected: string, strict: boolean): Promise<DataSource> {
     const db = new DataSource({ type: 'postgres', ...resolvePostgresConnection(raw, process.env),
       entities: [], synchronize: false, extra: { max: 2, connectionTimeoutMillis: 5000 } });
     try {
       await db.initialize();
-      const [row] = await db.query<Array<{ login: string; effective: string; restricted: boolean; no_memberships: boolean }>>(
-        'SELECT session_user::text AS login, current_user::text AS effective, NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication) AS restricted, NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid) AS no_memberships FROM pg_roles WHERE rolname=current_user');
-      if (row?.login !== expected || row.effective !== expected || !row.restricted || !row.no_memberships) throw unavailable();
+      await withVerifiedWorkerSession(db, runner => this.verify(runner, expected, strict), async () => undefined);
       return db;
     } catch (error) {
       if (db.isInitialized) await db.destroy();
@@ -114,6 +247,7 @@ export class AccountDeletionWorker implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
     const db = await this.connection?.catch(() => undefined);
     if (db?.isInitialized) await db.destroy();
   }

@@ -44,6 +44,7 @@ import { PresenceService } from '../presence/presence.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { AccountDeletionWorker, deleteAccountTransaction } from './account-deletion-worker';
+import { requiresStagingWorkerIsolation } from '../../config/staging-runtime-attestation-workers';
 
 interface UserRow {
   id: string;
@@ -190,7 +191,7 @@ export class UsersService {
       await this.deletionWorker.delete(userId, user);
     } else {
       // Compatibility for isolated test modules. Full UsersModule always supplies the worker.
-      if (process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true') {
+      if (requiresStagingWorkerIsolation(process.env) || process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true') {
         throw new Error('Restricted account deletion worker unavailable');
       }
       await deleteAccountTransaction(this.db, userId, user);
