@@ -14,7 +14,7 @@ import { REDIS_CLIENT } from './config/redis.provider';
 import { PasswordResetMailer } from './modules/auth/password-reset-mailer';
 import { DeletionChallengeService } from './modules/users/deletion-challenge.service';
 import { RekognitionService } from './modules/id-verification/rekognition.service';
-import { PrivilegedDbConnections } from './common/privileged-db-connections';
+import { PrivilegedDbConnections, type PrivilegedConnection } from './common/privileged-db-connections';
 import { PostHogPrivacyService } from './modules/analytics/posthog-privacy.service';
 import { S3Service } from './common/s3.service';
 import { deleteAccountTransaction, validateDeletionTarget } from './modules/users/account-deletion-worker';
@@ -58,7 +58,7 @@ describe('account-deletion worker URL boundary (offline)',()=>{
 suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   let app:INestApplication|undefined;
   let db:DataSource;
-  let moderationDb:DataSource;
+  let moderationDb:PrivilegedConnection;
   let redis:Redis|undefined;
   const redisClients:Redis[]=[];
   let origin:string;
@@ -168,7 +168,7 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
   }
 
   it('enforces the split moderation privileges on both disposable logins', async () => {
-    const checks: Array<[DataSource, string]> = [
+    const checks: Array<[Pick<DataSource, 'query'>, string]> = [
       [db, 'SELECT selfie_url FROM user_id_verifications'],
       [db, 'UPDATE user_id_verifications SET status = NULL WHERE false'],
       [db, 'SELECT reviewed_at FROM content_abuse_reports'],
