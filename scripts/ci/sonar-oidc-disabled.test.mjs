@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import { masterEvidenceAdmission } from './sonar-master-admission.mjs';
 import { masterCandidate, matchesMasterEvidence } from './sonar-master-continuity.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/sonarcloud.yml', import.meta.url), 'utf8');
@@ -359,4 +363,87 @@ test('master continuity model cannot enable the existing workflow', () => {
   const pushTrigger = '  push:\n    branches: [master]\n  pull_request:\n';
   const widened = workflow.replace('  pull_request:\n', pushTrigger);
   assert.throws(() => assertDormant(widened), /unexpected trigger section/);
+});
+
+
+// CONFIG-11B.1: executable evidence admission, still no active master event route.
+const evidencePaths = {
+  lcovArchive: 'lcov.zip',
+  contextArchive: 'context.zip',
+  backend: 'backend/coverage/lcov.sonar.info',
+  mobile: 'mobile/coverage/lcov.sonar.info',
+  context: 'nexus-sonar-context.tar.gz',
+};
+
+function admissionFixture(t) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'nexus-master-admission-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { context, event } = masterFixture();
+  const evidence = evidenceFixture(masterCandidate(context, event));
+  const digests = {};
+  for (const [key, relative] of Object.entries(evidencePaths)) {
+    const filename = path.join(root, relative);
+    const bytes = Buffer.from('synthetic-' + key);
+    mkdirSync(path.dirname(filename), { recursive: true });
+    writeFileSync(filename, bytes);
+    digests[key] = createHash('sha256').update(bytes).digest('hex');
+  }
+  evidence.lcov.digest = 'sha256:' + digests.lcovArchive;
+  evidence.context.digest = 'sha256:' + digests.contextArchive;
+  return { root, input: { context, event, evidence, producerDigests: {
+    backend: digests.backend, mobile: digests.mobile, context: digests.context,
+  } } };
+}
+
+test('master admission verifies all five artifact and inner file digests', async (t) => {
+  const { root, input } = admissionFixture(t);
+  assert.deepEqual(await masterEvidenceAdmission(input, root), {
+    status: 'EVIDENCE_READY_FOR_REVIEW', revision: masterSha, runId: 123, verifiedFiles: 5,
+  });
+});
+
+test('master admission rejects invalid event and stale tip before file verification', async (t) => {
+  const { root, input } = admissionFixture(t);
+  const event = { ...input.event, forced: true };
+  assert.deepEqual(await masterEvidenceAdmission({ ...input, event }, root),
+    { status: 'BLOCKED', reason: 'EVENT_IDENTITY' });
+  const evidence = { ...input.evidence, currentMasterSha: previousSha };
+  assert.deepEqual(await masterEvidenceAdmission({ ...input, evidence }, root),
+    { status: 'BLOCKED', reason: 'REVISION_OR_ARTIFACT_IDENTITY' });
+});
+
+test('master admission rejects missing or malformed producer digests', async (t) => {
+  const { root, input } = admissionFixture(t);
+  for (const value of [undefined, '', 'f'.repeat(63), 'F'.repeat(64), '0'.repeat(64) + '\n']) {
+    const producerDigests = { ...input.producerDigests, mobile: value };
+    assert.deepEqual(await masterEvidenceAdmission({ ...input, producerDigests }, root),
+      { status: 'BLOCKED', reason: 'INVALID_PRODUCER_DIGEST' });
+  }
+});
+
+test('master admission rejects tampering of each archive or inner evidence file', async (t) => {
+  for (const [key, relative] of Object.entries(evidencePaths)) {
+    const { root, input } = admissionFixture(t);
+    writeFileSync(path.join(root, relative), 'tampered-' + key);
+    assert.deepEqual(await masterEvidenceAdmission(input, root),
+      { status: 'BLOCKED', reason: 'CONTENT_DIGEST_MISMATCH' });
+  }
+});
+
+test('master admission rejects missing, empty, directory and symlink evidence', async (t) => {
+  for (const kind of ['missing', 'empty', 'directory', 'symlink']) {
+    const { root, input } = admissionFixture(t);
+    const filename = path.join(root, evidencePaths.backend);
+    rmSync(filename);
+    if (kind === 'empty') writeFileSync(filename, '');
+    if (kind === 'directory') mkdirSync(filename);
+    if (kind === 'symlink') symlinkSync(path.join(root, evidencePaths.mobile), filename);
+    assert.deepEqual(await masterEvidenceAdmission(input, root),
+      { status: 'BLOCKED', reason: 'EVIDENCE_UNAVAILABLE_OR_UNSAFE' });
+  }
+});
+
+test('master admission cannot create an active scanner or push trigger', () => {
+  assertDormant(workflow);
+  assert.doesNotMatch(workflow, /sonar-master-admission\.mjs/);
 });
