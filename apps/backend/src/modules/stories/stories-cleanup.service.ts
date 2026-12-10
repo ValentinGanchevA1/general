@@ -43,38 +43,35 @@ export class StoriesCleanupService implements OnModuleInit, OnModuleDestroy {
 
   async sweep(): Promise<void> {
     try {
-      const expired = (await this.db.query(
-        `UPDATE stories
-            SET deleted_at = NOW()
-          WHERE deleted_at IS NULL
-            AND expires_at < NOW()
-          RETURNING id, media_url`,
-      )) as Array<{ id: string; media_url: string }>;
+      const expired = await this.db.query<Array<{ id: string; author_id: string; media_url: string }>>(
+        `WITH expired AS (
+           UPDATE stories
+              SET deleted_at = NOW()
+            WHERE deleted_at IS NULL
+              AND expires_at < NOW()
+            RETURNING id, author_id, media_url
+         )
+         SELECT id, author_id, media_url FROM expired`,
+      );
 
       if (expired.length === 0) return;
 
-      const keys = expired
-        .map((r) => this.keyFromPublicUrl(r.media_url))
-        .filter((k): k is string => Boolean(k));
-
-      if (keys.length > 0) {
-        await this.s3.deleteObjectsByKeys(keys);
+      const resolved = expired.map(row => this.s3.storyCleanupKey(row.author_id, row.media_url));
+      const keys = [...new Set(resolved.filter((key): key is string => key !== null))];
+      const rejected = resolved.filter(key => key === null).length;
+      if (rejected > 0) {
+        this.logger.warn(`Story cleanup rejected ${rejected} non-canonical media references.`);
       }
 
-      this.logger.log(`Swept ${expired.length} expired stories (${keys.length} S3 keys).`);
-    } catch (err) {
-      this.logger.warn(`Stories cleanup failed: ${err instanceof Error ? err.message : err}`);
-    }
-  }
+      if (keys.length > 0) {
+        const deleted = await this.s3.deleteObjectsByKeys(keys);
+        if (deleted !== keys.length) throw new Error('Incomplete story cleanup');
+      }
 
-  private keyFromPublicUrl(url: string): string | null {
-    try {
-      const u = new URL(url);
-      const path = u.pathname.replace(/^\//, '');
-      if (path.startsWith('stories/')) return path;
-      return null;
+      // This is a storage-request result, not a durable recovery assertion.
+      this.logger.log(`Expired stories marked: ${expired.length}; storage requests succeeded: ${keys.length}; rejected references: ${rejected}.`);
     } catch {
-      return null;
+      this.logger.warn('Stories cleanup failed; durable recovery is not confirmed.');
     }
   }
 }

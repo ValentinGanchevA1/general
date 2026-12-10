@@ -41,3 +41,31 @@ describe('StoriesCleanupService lifecycle', () => {
     expect(query).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('StoriesCleanupService storage boundary', () => {
+  const author = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const url = 'https://fixture.invalid/stories/' + author + '/clip.mp4';
+  const key = 'stories/' + author + '/clip.mp4';
+  const row = { id: 'synthetic-story', author_id: author, media_url: url };
+
+  it('passes persisted author identity to storage validation', async () => {
+    const query = jest.fn().mockResolvedValue([row]);
+    const storyCleanupKey = jest.fn().mockReturnValue(key);
+    const deleteObjectsByKeys = jest.fn().mockResolvedValue(1);
+    const service = new StoriesCleanupService({ query } as unknown as DataSource,
+      { storyCleanupKey, deleteObjectsByKeys } as unknown as S3Service);
+    await service.sweep();
+    expect(storyCleanupKey).toHaveBeenCalledWith(author, url);
+    expect(deleteObjectsByKeys).toHaveBeenCalledWith([key]);
+    expect(query.mock.calls[0][0]).toContain('SELECT id, author_id, media_url FROM expired');
+  });
+
+  it('never sends rejected references to storage deletion', async () => {
+    const storyCleanupKey = jest.fn().mockReturnValue(null);
+    const deleteObjectsByKeys = jest.fn();
+    const service = new StoriesCleanupService({ query: jest.fn().mockResolvedValue([row]) } as unknown as DataSource,
+      { storyCleanupKey, deleteObjectsByKeys } as unknown as S3Service);
+    await service.sweep();
+    expect(deleteObjectsByKeys).not.toHaveBeenCalled();
+  });
+});

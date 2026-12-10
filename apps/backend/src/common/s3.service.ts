@@ -126,17 +126,43 @@ export class S3Service {
     return `https://${this.bucket}.s3.${this.region}.amazonaws.com/${key}`;
   }
 
+  /** Only a canonical story object belonging to the persisted author is eligible. */
+  storyCleanupKey(userId: string, publicUrl: string): string | null {
+    if (!this.bucket) throw new Error('Story cleanup storage is not configured');
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) return null;
+    try {
+      const url = new URL(publicUrl);
+      const host = `${this.bucket}.s3.${this.region}.amazonaws.com`;
+      const prefix = `stories/${userId}/`;
+      const key = url.pathname.slice(1);
+      if (!key.startsWith(prefix) ||
+          !/^[a-zA-Z0-9_-]+\.(jpg|png|webp|heic|mp4|mov)$/.test(key.slice(prefix.length)) ||
+          publicUrl !== `https://${host}/${key}`) return null;
+      return key;
+    } catch { return null; }
+  }
+
   async deleteObjectsByKeys(keys: string[]): Promise<number> {
-    if (!this.bucket || keys.length === 0) return 0;
+    if (keys.length === 0) return 0;
+    if (!this.bucket) throw new Error('Story cleanup storage is not configured');
+    const uniqueKeys = [...new Set(keys)];
     let deleted = 0;
-    for (let i = 0; i < keys.length; i += 1000) {
-      const batch = keys.slice(i, i + 1000);
-      await this.client.send(
-        new DeleteObjectsCommand({
-          Bucket: this.bucket,
-          Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
-        }),
-      );
+    for (let i = 0; i < uniqueKeys.length; i += 1000) {
+      const batch = uniqueKeys.slice(i, i + 1000);
+      try {
+        const result = await this.client.send(
+          new DeleteObjectsCommand({
+            Bucket: this.bucket,
+            Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+          }),
+        );
+        // Quiet mode reports unsuccessful keys in Errors. A partial response
+        // is not full success. The caller needs a durable retry intent.
+        if (result.Errors?.length) throw new Error('Partial deletion');
+      } catch {
+        // Provider errors can contain private object keys or request details.
+        throw new Error('Story cleanup storage deletion failed');
+      }
       deleted += batch.length;
     }
     return deleted;
