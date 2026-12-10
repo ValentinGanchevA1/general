@@ -188,3 +188,29 @@ PR metadata updated: #1267/#1268 (exact-head acceptance and remaining device gat
 | NEXT-09 | Owner | Final approval, Google review and public publication of exact tested artifact; confirmed launch region and monitoring/recovery ownership. No promotion or publication without separate approval. |
 
 Parallelizable now: NEXT-01, offline non-migration work, NEXT-03 evidence, NEXT-04 device smoke and NEXT-07 Console verification. No feature expansion, no release date promise. STG-05 BLOCKED; production NO-GO. This documentation change requires its own CI.
+
+
+---
+
+## 2026-12-10 — Merge Batch A and closed-testing evidence reconciliation
+
+**Disposition: 2/3 documentation PRs merged; STG-05 BLOCKED; production NO-GO; MANY WORLDS DEFERRED.** Historical dated snapshots above are retained, not rewritten. Owner authorized this documentation-only reconciliation following #1259 and #1265 acceptance.
+
+| PR | Accepted exact head | Merge commit / disposition |
+|---|---|---|
+| [#1259](https://github.com/ValentinGanchevA1/general/pull/1259) | `1c86817dc267de88cccbaac90d942cb4e58ef243` | `daac7d47430c87e3db584b68878a7744cae90f89`; 15/17 success, 2 skipped; SonarCloud, CodeQL, DeepScan PASS |
+| [#1265](https://github.com/ValentinGanchevA1/general/pull/1265) | `3e46d57b64b9fa429ddd4bdd6ee113e6baddd051` | `614406f34a48fd1720a98eae8d60e6cf2d39f725`; 15/17 success, 2 skipped; SonarCloud, CodeQL, DeepScan PASS; Draft removed |
+| [#1263](https://github.com/ValentinGanchevA1/general/pull/1263) | Prior head `9d02ecf8fed7b50d546afab36cc177109da5441d` | Synchronization and additive documentation update; new exact-head checks required |
+
+Both accepted PR heads skipped public-docs and Supabase Preview; no failed or pending checks at merge. The active NEXUS-MASTER-INTEGRITY ruleset requires merge commits, strict up-to-date required checks and resolved review threads. No bypass or force push. Master push CI after #1259 completed 6/6 successfully ([CI](https://github.com/ValentinGanchevA1/general/actions/runs/48642758588)). Direct master ref after #1265 is `614406f34a48fd1720a98eae8d60e6cf2d39f725`; [new master CI](https://github.com/ValentinGanchevA1/general/actions/runs/48643408240) was still running at this checkpoint. The two merged documents retain the original observed evidence and conditional scope; no new runtime tests were executed in this batch.
+
+### REL-08/09 — current evidence boundary
+
+- [Release gate](NEXUS_PLAY_RELEASE_GATE_2026-12-03.md): the December 10 owner-provided Play Console screenshot reports published closed testing release and at least 12 opted-in testers complete; 14 continuous days incomplete and Apply for production disabled. Exact count, start date, track/version and tester engagement were not shown. This is screenshot-reported evidence, not a fresh independent Console audit. Do not infer completion of REL-09, production eligibility or approval. Alpha 1.0.1 (13) remains the last documented artifact baseline.
+- [Physical Android QA](NEXUS-ALPHA-PHYSICAL-ANDROID-QA-2026-12-08.md) remains conditional observational smoke evidence. QA-001 cold/warm login, QA-005 exact distributed AAB permissions and QA-006 rating vs 18+ enforcement require priority. Exact build/device/track parity, clean Play install, video StoryViewer playback, delivery/update, two-client safety and runtime acceptance remain open. A documentation merge does not close these gates.
+
+### Portfolio / next execution
+
+Direct inventory after #1265 merge: 27 open PRs, 26 drafts, one non-draft. #1267 and #1268 exact heads remain `8234dce5293be6c3dca96952f9c1267a505802c8` and `1417d84c237bc6b15264d32335d38df5bc807a01` respectively in the compared snapshots; they are now 14 commits behind the new master. Prior CI evidence and separate QA artifacts above remain historical to those heads; synchronize and retest before proposing acceptance. #1267 remains HOLD for seven previously reported Sonar findings and connected auth/age/terms/OAuth/persistence/recovery/TalkBack acceptance; #1268 remains HOLD for physical icon/splash/notification and listing QA. #1264 remains HOLD pending supply-chain review. No promotion into active implementation WIP.
+
+Next: finish post-merge master CI and new #1263 exact-head review; maintain WIP #1228/#1261/#1258 and the concrete launch sequence above. No managed SQL, runtime changes, migration renames/edits, infrastructure, deployment, signing, publishing or gate bypass authorized. #1199 DO NOT MERGE. This checkpoint does not certify local patch integration, managed provenance, STG-05, production or device acceptance.

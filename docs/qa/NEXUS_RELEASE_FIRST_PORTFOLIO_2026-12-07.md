@@ -91,3 +91,17 @@ Master observed before documentation branch creation: `866b15ea736e6472f620be82e
 Verified counts after metadata writes: 3 ACTIVE, 8 HOLD, 9 FROZEN, 3 CLOSE CANDIDATE, 1 MERGE CANDIDATE; 24/24 classified, all open. Thirteen new label names were verified in the repository label list. Existing dependency labels were preserved.
 
 Phase I authorizes labels and this isolated documentation draft only. No merge, close, deploy, remote SQL, credential access, migration edits, or release-gate bypass. This record is a portfolio snapshot, not an independent security audit or production acceptance. Refresh PR heads and check results before any future technical sign-off.
+
+
+---
+
+## 6. 2026-12-10 — Merge Batch A execution checkpoint
+
+This additive record preserves the historical Phase I inventory above. Owner authorized sequential documentation-only synchronization and merge acceptance for #1259 and #1265, followed by synchronization and update of #1263. This does not authorize implementation, feature promotion, managed changes or release-gate closure.
+
+- [#1259](https://github.com/ValentinGanchevA1/general/pull/1259) merged as `daac7d47430c87e3db584b68878a7744cae90f89` after exact-head `1c86817dc267de88cccbaac90d942cb4e58ef243` passed 15/17 checks (2 skipped), SonarCloud, CodeQL and DeepScan. Master push workflows subsequently passed 6/6.
+- [#1265](https://github.com/ValentinGanchevA1/general/pull/1265) merged as `614406f34a48fd1720a98eae8d60e6cf2d39f725` after exact-head `3e46d57b64b9fa429ddd4bdd6ee113e6baddd051` passed 15/17 checks (2 skipped), SonarCloud, CodeQL and DeepScan. Draft was removed after acceptance. Post-merge master CI is not yet complete at this checkpoint.
+- Direct open-PR inventory after #1265: 27 open, 26 drafts, one non-draft. Active implementation WIP remains #1228/#1261/#1258. #1267 (registration/onboarding) and #1268 (Android launcher icon) remain HOLD for device/runtime acceptance; #1264 remains HOLD for supply-chain review. #1263 is administrative documentation, outside implementation WIP.
+- Both merged QA records are observational evidence only. See [release gate](NEXUS_PLAY_RELEASE_GATE_2026-12-03.md), [physical Android QA](NEXUS-ALPHA-PHYSICAL-ANDROID-QA-2026-12-08.md) and [current critical path](NEXUS_STABLE_GOOGLE_PLAY_RELEASE_PLAN_2026-12-09.md). The December 10 owner screenshot reports two of three closed-testing prerequisites complete; the 14-day continuous opt-in prerequisite remains incomplete, with start date and exact tester count unknown. Production access is not granted.
+
+No other PR status changes, deployment, remote SQL, migration changes, branch deletion or gate bypass. STG-05 BLOCKED; production NO-GO; MANY WORLDS deferred. #1263 remains draft pending fresh exact-head CI and review.
