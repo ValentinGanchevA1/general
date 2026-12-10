@@ -6,7 +6,7 @@
   "sourceCommit": "6d0ac08a333c5794ccc251da12edec190a434cc9",
   "baselineManifestBlob": "dba6b659dc23eff895dd52f24fac33fa8772fd76",
   "baselineMigrationCount": 74,
-  "migrationCount": 75,
+  "migrationCount": 76,
   "migrations": [
     {
       "filename": "0001_initial.sql",
@@ -307,9 +307,18 @@
     {
       "filename": "0081_account_deletion_capability.sql",
       "gitBlob": "3e0aee2f98ad610355a4d3d4b259df1e2a6b37d0"
+    },
+    {
+      "filename": "0082_story_storage_cleanup_outbox.sql",
+      "gitBlob": "70152bb637c88b872fbc21178779d9536b9f6da9"
     }
   ],
   "historicalGate": "qa-gate-2-3c-runtime.cjs remains pinned to the original 74-file fixture; unified gate must be separately reconciled",
   "managedLedger": "NOT_RECHECKED_NO_REMOTE_SQL",
-  "deployment": "NOT_AUTHORIZED"
+  "deployment": "NOT_AUTHORIZED",
+  "approvedDecisions": [
+    "MIG-DEC-01",
+    "MIG-DEC-02"
+  ],
+  "storyStorageActivation": "LOCKED_PENDING_DEDICATED_OWNER_WORKER_AND_RUNTIME_RECONCILIATION"
 }
