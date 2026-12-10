@@ -29,6 +29,27 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('react-native-linear-gradient', () => 'LinearGradient');
 jest.mock('react-native-vector-icons/MaterialCommunityIcons', () => 'Icon');
 
+function fillRegistrationIdentity(
+  screen: ReturnType<typeof render>,
+  name: string,
+  email: string,
+  password: string,
+): void {
+  fireEvent.changeText(screen.getByLabelText('Display name'), name);
+  fireEvent.changeText(screen.getByLabelText('Email'), email);
+  fireEvent.changeText(screen.getByLabelText('Password'), password);
+}
+
+function expectAdultRegistration(): void {
+  expect(register).toHaveBeenCalledTimes(1);
+  expect(register).toHaveBeenCalledWith({
+    email: 'person@example.com',
+    password: 'password123',
+    displayName: 'Person',
+    dateOfBirth: '2000-01-01',
+  });
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockAuth = { loading: false, error: null };
@@ -62,9 +83,7 @@ it('requires DOB before email signup and submits the typed 18+ registration payl
   fireEvent.press(screen.getByText('Create account'));
   fireEvent.press(screen.getByLabelText('Create account'));
   expect(screen.getByText('Display name is required')).toBeTruthy();
-  fireEvent.changeText(screen.getByLabelText('Display name'), ' Person ');
-  fireEvent.changeText(screen.getByLabelText('Email'), 'person@example.com');
-  fireEvent.changeText(screen.getByLabelText('Password'), 'password123');
+  fillRegistrationIdentity(screen, ' Person ', 'person@example.com', 'password123');
   fireEvent.changeText(screen.getByLabelText('Confirm password'), 'password123');
   fireEvent.press(screen.getByLabelText('I acknowledge the Terms of Service and Privacy Policy'));
   fireEvent.press(screen.getByLabelText('Create account'));
@@ -80,21 +99,13 @@ it('requires DOB before email signup and submits the typed 18+ registration payl
 
   fireEvent(picker(), 'change', '2000-01-01');
   fireEvent.press(screen.getByLabelText('Create account'));
-  expect(register).toHaveBeenCalledTimes(1);
-  expect(register).toHaveBeenCalledWith({
-    email: 'person@example.com',
-    password: 'password123',
-    displayName: 'Person',
-    dateOfBirth: '2000-01-01',
-  });
+  expectAdultRegistration();
 });
 
 it('blocks email signup without matching confirmation or local legal acknowledgement', () => {
   const screen = render(<AuthScreen />);
   fireEvent.press(screen.getByText('Create account'));
-  fireEvent.changeText(screen.getByLabelText('Display name'), 'Person');
-  fireEvent.changeText(screen.getByLabelText('Email'), 'person@example.com');
-  fireEvent.changeText(screen.getByLabelText('Password'), 'password123');
+  fillRegistrationIdentity(screen, 'Person', 'person@example.com', 'password123');
   fireEvent(screen.UNSAFE_getByType('BirthDateField' as unknown as React.ComponentType), 'change', '2000-01-01');
   const submit = () => fireEvent.press(screen.getByLabelText('Create account'));
   const consent = () => screen.getByLabelText('I acknowledge the Terms of Service and Privacy Policy');
@@ -117,21 +128,13 @@ it('blocks email signup without matching confirmation or local legal acknowledge
 
   fireEvent.press(consent());
   submit();
-  expect(register).toHaveBeenCalledTimes(1);
-  expect(register).toHaveBeenCalledWith({
-    email: 'person@example.com',
-    password: 'password123',
-    displayName: 'Person',
-    dateOfBirth: '2000-01-01',
-  });
+  expectAdultRegistration();
 });
 
 it('preserves every registration validation error while keeping legacy login nonempty-only', () => {
   const screen = render(<AuthScreen />);
   fireEvent.press(screen.getByText('Create account'));
-  fireEvent.changeText(screen.getByLabelText('Display name'), ' A ');
-  fireEvent.changeText(screen.getByLabelText('Email'), 'invalid');
-  fireEvent.changeText(screen.getByLabelText('Password'), 'short');
+  fillRegistrationIdentity(screen, ' A ', 'invalid', 'short');
   fireEvent.changeText(screen.getByLabelText('Confirm password'), 'different');
   fireEvent(screen.UNSAFE_getByType('BirthDateField' as unknown as React.ComponentType), 'change', '2015-01-01');
   fireEvent.press(screen.getByLabelText('Create account'));
