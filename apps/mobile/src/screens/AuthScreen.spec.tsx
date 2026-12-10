@@ -60,24 +60,64 @@ it('toggles password visibility and restores hidden state when changing mode', (
 it('requires DOB before email signup and submits the typed 18+ registration payload', () => {
   const screen = render(<AuthScreen />);
   fireEvent.press(screen.getByText('Create account'));
-  fireEvent.press(screen.getByLabelText('Join NEXUS'));
+  fireEvent.press(screen.getByLabelText('Create account'));
   expect(screen.getByText('Display name is required')).toBeTruthy();
   fireEvent.changeText(screen.getByLabelText('Display name'), ' Person ');
   fireEvent.changeText(screen.getByLabelText('Email'), 'person@example.com');
   fireEvent.changeText(screen.getByLabelText('Password'), 'password123');
-  fireEvent.press(screen.getByLabelText('Join NEXUS'));
+  fireEvent.changeText(screen.getByLabelText('Confirm password'), 'password123');
+  fireEvent.press(screen.getByLabelText('I acknowledge the Terms of Service and Privacy Policy'));
+  fireEvent.press(screen.getByLabelText('Create account'));
   expect(screen.UNSAFE_getByType('BirthDateField' as unknown as React.ComponentType).props.error)
     .toBe('Choose your date of birth');
   expect(register).not.toHaveBeenCalled();
 
   const picker = () => screen.UNSAFE_getByType('BirthDateField' as unknown as React.ComponentType);
   fireEvent(picker(), 'change', '2015-01-01');
-  fireEvent.press(screen.getByLabelText('Join NEXUS'));
+  fireEvent.press(screen.getByLabelText('Create account'));
   expect(picker().props.error).toBe('You must be at least 18 years old');
   expect(register).not.toHaveBeenCalled();
 
   fireEvent(picker(), 'change', '2000-01-01');
-  fireEvent.press(screen.getByLabelText('Join NEXUS'));
+  fireEvent.press(screen.getByLabelText('Create account'));
+  expect(register).toHaveBeenCalledTimes(1);
+  expect(register).toHaveBeenCalledWith({
+    email: 'person@example.com',
+    password: 'password123',
+    displayName: 'Person',
+    dateOfBirth: '2000-01-01',
+  });
+});
+
+it('blocks email signup without matching confirmation or local legal acknowledgement', () => {
+  const screen = render(<AuthScreen />);
+  fireEvent.press(screen.getByText('Create account'));
+  fireEvent.changeText(screen.getByLabelText('Display name'), 'Person');
+  fireEvent.changeText(screen.getByLabelText('Email'), 'person@example.com');
+  fireEvent.changeText(screen.getByLabelText('Password'), 'password123');
+  fireEvent(screen.UNSAFE_getByType('BirthDateField' as unknown as React.ComponentType), 'change', '2000-01-01');
+  const submit = () => fireEvent.press(screen.getByLabelText('Create account'));
+  const consent = () => screen.getByLabelText('I acknowledge the Terms of Service and Privacy Policy');
+
+  submit();
+  expect(screen.getByText('Confirm your password')).toBeTruthy();
+  expect(screen.getByText('Acknowledge the Terms of Service and Privacy Policy to continue.')).toBeTruthy();
+  expect(register).not.toHaveBeenCalled();
+
+  fireEvent.changeText(screen.getByLabelText('Confirm password'), 'different123');
+  fireEvent.press(consent());
+  submit();
+  expect(screen.getByText('Passwords do not match.')).toBeTruthy();
+  expect(register).not.toHaveBeenCalled();
+
+  fireEvent.changeText(screen.getByLabelText('Confirm password'), 'password123');
+  fireEvent.press(consent());
+  fireEvent(screen.getByLabelText('Confirm password'), 'submitEditing');
+  expect(register).not.toHaveBeenCalled();
+
+  fireEvent.press(consent());
+  submit();
+  expect(register).toHaveBeenCalledTimes(1);
   expect(register).toHaveBeenCalledWith({
     email: 'person@example.com',
     password: 'password123',
