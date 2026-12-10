@@ -18,7 +18,7 @@ function splitWorkflow(input) {
     '  pull_request:',
   ], 'unexpected trigger section');
   assert.deepEqual(sections[1].match(/^  [a-z][a-z0-9_-]*:$/gm), [
-    '  analysis-preflight:', '  analysis-preparation:', '  sonarqube-scanner:',
+    '  analysis-preflight:', '  analysis-preparation:', '  evidence-verification:', '  sonarqube-scanner:',
   ], 'unexpected job section');
   return { preflight: parts[0], scanner: parts[1] };
 }
@@ -26,7 +26,7 @@ function splitWorkflow(input) {
 function assertDormant(input) {
   const { preflight, scanner } = splitWorkflow(input);
   assert.deepEqual(scanner.match(/^    if:.*$/gm), [gate], 'scanner interlock must remain literal false');
-  assert.match(scanner, /^    needs: \[analysis-preflight, analysis-preparation\]$/m);
+  assert.match(scanner, /^    needs: \[analysis-preflight, analysis-preparation, evidence-verification\]$/m);
   assert.match(input, /^permissions:\n  contents: read\n\njobs:/m, 'global permissions must remain read-only');
   assert.doesNotMatch(preflight, /id-token:|SonarSource\/sonarqube-|SONAR_TOKEN:/, 'preflight must not authenticate');
   assert.deepEqual(input.match(/^\s+id-token:.*$/gm), ['      id-token: write']);
@@ -73,9 +73,13 @@ test('credential is project-scoped, not globally exported, and only passed to sc
 });
 
 function assertLcovHandoff(preflight) {
-  const [producer, consumer] = preflight.split('\n  analysis-preparation:\n');
+  const [producers, consumer] = preflight.split('\n  evidence-verification:\n');
   assert.ok(consumer);
-  assert.match(consumer, /^    needs: analysis-preflight$/m);
+  const [producer, preparation] = producers.split('\n  analysis-preparation:\n');
+  assert.ok(preparation);
+  assert.match(consumer, /^    needs: \[analysis-preflight, analysis-preparation\]$/m);
+  assert.doesNotMatch(producers, /Download same-run (?:LCOV|data-only context) evidence|Download same-run data-only context/);
+  assert.doesNotMatch(consumer, /actions\/upload-artifact|pnpm|SONAR_TOKEN:|id-token:/);
   assert.ok(producer.includes('backend-lcov-sha256: ' + '$' + '{{ steps.lcov-digests.outputs.backend }}'));
   assert.ok(producer.includes('mobile-lcov-sha256: ' + '$' + '{{ steps.lcov-digests.outputs.mobile }}'));
   assert.ok(producer.indexOf('id: lcov-digests') < producer.indexOf('Retain normalized coverage evidence'));
@@ -92,7 +96,7 @@ test('LCOV handoff rejects removal of dependency or either digest binding', () =
   const { preflight } = splitWorkflow(workflow);
   assertLcovHandoff(preflight);
   for (const fragment of [
-    '    needs: analysis-preflight\n',
+    '    needs: [analysis-preflight, analysis-preparation]\n',
     'BACKEND_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.backend-lcov-sha256 }}',
     'MOBILE_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.mobile-lcov-sha256 }}',
     '"$BACKEND_LCOV_SHA256" "$backend" "$MOBILE_LCOV_SHA256" "$mobile" | /usr/bin/sha256sum --check --strict',
@@ -188,13 +192,30 @@ test('scanner fails closed on returned organization and project before scan', ()
 });
 
 
-test('preparation verifies relocated configs and downloads its own context artifact', () => {
+function assertContextHandoff(preflight) {
+  const [producers, consumer] = preflight.split('\n  evidence-verification:\n');
+  assert.ok(consumer);
+  assert.ok(producers.includes('BEFORE_ROOT="$GITHUB_WORKSPACE" AFTER_ROOT="$roundtrip"'));
+  assert.ok(producers.includes('sonar_type_context.py compare'));
+  assert.ok(producers.includes('3< "$RUNNER_TEMP/context-before.json" 4< "$RUNNER_TEMP/context-after.json"'));
+  assert.ok(producers.includes('context-sha256: ' + '$' + '{{ steps.context-digest.outputs.sha256 }}'));
+  assert.doesNotMatch(producers, /Download same-run data-only context/);
+  assert.ok(consumer.includes('Download same-run data-only context for handoff test'));
+  assert.ok(consumer.includes('EXPECTED_CONTEXT_SHA256: ' + '$' + '{{ needs.analysis-preparation.outputs.context-sha256 }}'));
+  assert.ok(consumer.includes('[[ "$EXPECTED_CONTEXT_SHA256" =~ ^[0-9a-f]{64}$ ]]'));
+  assert.ok(consumer.includes('test -f "$context" && test ! -L "$context" && test -s "$context"'));
+  assert.ok(consumer.includes('"$EXPECTED_CONTEXT_SHA256" "$context" | /usr/bin/sha256sum --check --strict'));
+}
+
+test('preparation retains config parity and verifies context after both producers complete', () => {
   const { preflight } = splitWorkflow(workflow);
-  assert.ok(preflight.includes('BEFORE_ROOT="$GITHUB_WORKSPACE" AFTER_ROOT="$roundtrip"'));
-  assert.ok(preflight.includes('sonar_type_context.py compare'));
-  assert.ok(preflight.includes('3< "$RUNNER_TEMP/context-before.json" 4< "$RUNNER_TEMP/context-after.json"'));
-  assert.ok(preflight.includes('Download same-run data-only context for handoff test'));
-  assert.ok(preflight.includes('cmp "$RUNNER_TEMP/nexus-sonar-context.tar.gz" "$context"'));
+  assertContextHandoff(preflight);
+  for (const fragment of [
+    'EXPECTED_CONTEXT_SHA256: ' + '$' + '{{ needs.analysis-preparation.outputs.context-sha256 }}',
+    '"$EXPECTED_CONTEXT_SHA256" "$context" | /usr/bin/sha256sum --check --strict',
+  ]) {
+    assert.throws(() => assertContextHandoff(preflight.replace(fragment, '')));
+  }
 });
 
 
