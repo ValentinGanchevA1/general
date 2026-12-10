@@ -1,5 +1,6 @@
 # NEXUS — current status
 
+> **Documentation checkpoint (2026-12-09):** [audited master](https://github.com/ValentinGanchevA1/general/commit/866b15ea736e6472f620be82ec02c174ad745e8a). Source and PR evidence only; no new Play Console or managed runtime verification. STG-05 remains BLOCKED; production remains NO-GO.
 > **Release/status reconciliation (2026-12-04):** [master baseline](https://github.com/ValentinGanchevA1/general/commit/1138d4286a62f42612d69f2905a5d4577a319b29). This update distinguishes merged code, reported QA evidence and operational acceptance; it does not authorize deployment.
 > **Targeted source audit (2026-12-02):** [b42b39a](https://github.com/ValentinGanchevA1/general/commit/b42b39a1003d42e116c01946e129a12a1d831533). Reviewed browser navigation and map dependencies, Android legal URL wiring and deletion-pipeline status. For staging database evidence and pending runtime checks, see the [bootstrap review](qa/NEXUS_STAGING_FRESH_BOOTSTRAP_GATE.md).
 > **Earlier implementation snapshot:** 2026-11-24  
@@ -68,6 +69,8 @@ Do not describe #816 as unimplemented because its device QA issue remains open.
 ### Next candidate scope
 
 RC3 at `040f0ace62438ba0f047171fa60e6ba355ed19ca` is a historical frozen candidate, not the current Play baseline. [Merged #1242](https://github.com/ValentinGanchevA1/general/pull/1242) records Alpha release 2, version 1.0.1 (13), matching AAB evidence and partial Huawei Nova 11 smoke (adult login, map, Photos and Storyline thumbnails). Standalone StoryViewer #1177 and backend parity/reviewer readiness #1077 remain open. This reported evidence is not a full release sign-off. Before selecting a new candidate, record exact commit, artifact/run and SHA-256, confirm backend/schema compatibility, and repeat the applicable historical #580/#669 matrices on the current candidate and complete feature-specific checks. Capture #616 screenshots from the approved candidate. See `docs/EVENT_REVIEWS.md` for review-specific checks.
+
+Additional manual Android observations are recorded in open [#1259](https://github.com/ValentinGanchevA1/general/pull/1259) (December 6, photo rendering in standalone StoryViewer reported successful) and [#1265](https://github.com/ValentinGanchevA1/general/pull/1265) (December 8, conditional smoke only). These are unmerged evidence candidates; video playback, exact-build linkage for the retests, clean Play installation/update delivery and full device acceptance remain open.
 
 ---
 
@@ -142,7 +145,13 @@ Closed/internal testing may continue where its own policy allows, but production
 - **Corepack Gate 8.3.5:** source integrity fix [#1234](https://github.com/ValentinGanchevA1/general/pull/1234) and evidence [#1235](https://github.com/ValentinGanchevA1/general/pull/1235) merged. Independent registry/tarball and frozen-install checks passed; the clean Linux local retest is reported in merged #1242. No lockfile change.
 - **STG-04J-C2 OPEN / STG-05 NO-GO:** [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) and [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) remain open drafts. Disposable test results do not prove managed staging database identity, effective runtime grants, provider isolation or connected device acceptance. Follow the staging bootstrap gate before remote migration or enforcement activation.
 - **Supply chain / coverage:** [#1240](https://github.com/ValentinGanchevA1/general/pull/1240) is closed without merge (verified 2026-12-04); independently reviewed dependency metadata, strict verification/locking and clean build acceptance are outstanding. [#1241](https://github.com/ValentinGanchevA1/general/pull/1241) is closed without merge (verified 2026-12-04); generated LCOV evidence does not establish SonarCloud import or explain the issue-count discrepancy. No analysis-method cutover authorized.
-- **Production: NO-GO.** No new deployment or release approval follows from these records.
+### Release First checkpoint — 2026-12-09
+
+- **Phase VII-F:** [#1253](https://github.com/ValentinGanchevA1/general/pull/1253) merged into audited master; its exact-head nine workflows succeeded. Six master push workflows succeeded at the audited SHA. These are source CI results only.
+- **STG-04J-C2:** [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) remains draft; exact head [`6d0ac08a`](https://github.com/ValentinGanchevA1/general/commit/6d0ac08a333c5794ccc251da12edec190a434cc9) had seven successful, one neutral and one skipped check. Managed runtime and integrated candidate acceptance remain open. [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) remains a draft NO-GO approval package; STG-05 stays BLOCKED.
+- **SonarCloud:** [#1260 preflight](https://github.com/ValentinGanchevA1/general/actions/runs/47721515407) succeeded at exact head `fb150a43`; OIDC scanner was skipped and reported new-code coverage was 0% according to the PR checkpoint. Actual LCOV scanner import remains unverified. No analysis-method cutover authorized.
+- **Release dependencies:** [#1258](https://github.com/ValentinGanchevA1/general/pull/1258) signing hardening and [#1261](https://github.com/ValentinGanchevA1/general/pull/1261) production database reconciliation remain unmerged HOLD candidates. MANY WORLDS is deferred; [#1199](https://github.com/ValentinGanchevA1/general/pull/1199) is offline-only / DO NOT MERGE. See the unmerged [#1263 Release First plan](https://github.com/ValentinGanchevA1/general/pull/1263) for the detailed candidate workstreams.
+- **Production: NO-GO.** No new deployment, signing, migration or release approval follows from these records.
 
 ---
 
