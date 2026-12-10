@@ -9,6 +9,8 @@
 
 ---
 
+**2026-12-10 — owner-provided Play Console screenshot:** the NEXUS `com.g88` Production access panel marks “Publish a closed testing release” and “Have at least 12 testers opted-in to your closed test” complete. The 14-day continuous opt-in requirement remains incomplete and Apply for production is disabled. The exact tester count, qualifying period start date, current track/version and actual tester engagement were not shown; the December 4 Alpha artifact baseline is unchanged as the last documented version. This is screenshot-reported operational evidence, not independent live Console verification or release sign-off.
+
 ## 0. Before you start — have these open
 
 - [ ] Google account used as the **Play developer** (personal or organization).
@@ -141,6 +143,10 @@ Do not ship production with a control labeled **Terms of Service** that opens Pr
 
 ## 8. Ship to closed testers
 
+- [x] Publish a closed testing release (owner screenshot, 2026-12-10).
+- [x] Reach the minimum 12 opted-in testers (same screenshot; exact count not shown).
+- [ ] Verify at least 12 testers remain continuously opted in for 14 days; record actual qualifying start/completion in Console. See [Google Play testing requirements](https://support.google.com/googleplay/android-developer/answer/14151465).
+- [ ] Collect genuine tester feedback, document fixes, and obtain Google's production-access approval. Apply for production was disabled on 2026-12-10.
 - [ ] Copy the closed-testing opt-in URL from the configured track.
 - [ ] Install from Play on a real Android device.
 - [ ] Confirm Maps renders with the Play app-signing certificate.
@@ -178,6 +184,7 @@ If Play/API publishing is enabled later:
 
 Production is **GO** only when all of the following are true:
 
+- [ ] Google Play production access is approved after completing the applicable closed-test prerequisites; separate owner release approval is recorded.
 - [ ] exact release candidate passes applicable historical #580 tests on a physical Android device with fresh evidence;
 - [ ] #592 dedicated Terms requirement is resolved, with affirmative current-version acceptance enforced before UGC creation/upload;
 - [ ] 18+ enforcement passes isolated staging and physical-device tests; Play Console minor restriction is configured where required;

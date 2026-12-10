@@ -8,6 +8,12 @@
 
 **AAB signing and upload safety:** Signed AAB generation requires an explicitly authorized manual `workflow_dispatch` on `master`, `sign_release=true`, and `NEXUS_ANDROID_SIGNING_ENABLED=true`. The job uses the `android-release-signing` environment; independently verify its protections and the intended upload certificate before signing. `publish=false` is build-only; `publish=true` and `PLAY_SERVICE_ACCOUNT_JSON` are additionally required for workflow upload. Tag pushes do not trigger this workflow. Publishing requires separate owner approval. Compare the actual upload certificate SHA-256 against **Play Console → App integrity** before any rollout. Do not use automated publishing merely to finish the Play setup checklist. [#1258](https://github.com/ValentinGanchevA1/general/pull/1258) is additional unmerged signing hardening, not current workflow behavior.
 
+## Play Console production-access milestone (2026-12-10)
+
+**2026-12-10 — owner-provided Play Console screenshot:** the NEXUS `com.g88` Production access panel marks “Publish a closed testing release” and “Have at least 12 testers opted-in to your closed test” complete. The 14-day continuous opt-in requirement remains incomplete and Apply for production is disabled. The exact tester count, qualifying period start date, current track/version and actual tester engagement were not shown; the December 4 Alpha artifact baseline is unchanged as the last documented version. This is screenshot-reported operational evidence, not independent live Console verification or release sign-off.
+
+Maintain at least 12 continuously opted-in testers, collect genuine feedback and record the actual eligibility date from Play Console. See [Google Play testing requirements](https://support.google.com/googleplay/android-developer/answer/14151465).
+
 ## Verdict: **CONDITIONAL GO** for closed testing
 
 The product is suitable for a small closed track after the operational and
@@ -49,7 +55,7 @@ Additional manual Android observations are recorded in open [#1259](https://gith
 | 6 | **Terms / #592** | Owner-approved hosted Terms hash verified in #592; #1188 merged. **Production NO-GO** pending staging migration 0079, runtime configuration and signed-device UGC acceptance/enforcement |
 | 7 | **Backend migrations / production env** | Confirm all migrations required by enabled tester features are applied |
 | 8 | **Content rating / target audience** | Complete Play Console declarations truthfully |
-| 9 | **Closed tester access** | Configure email list or Google Group and opt-in link |
+| 9 | **Closed tester access** | Minimum 12 opted-in testers reported complete (2026-12-10 owner screenshot); verify active track, opt-in link and 14-day continuity; retain genuine tester feedback |
 | 10 | **Physical-device visual QA** | Repeat applicable historical #580 tests on a real Android device using the exact current release build; record new evidence |
 
 ## Release build parity
