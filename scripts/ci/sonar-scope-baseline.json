@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "derivedFrom": "0a7dc9e522a8ee7eea218560231b090adc7d8cdc",
+  "derivedFrom": "5a941c82aee3d51613c9bbe3985113d0b8f19a7f",
   "entries": [
     [
       ".claude/settings.json",
@@ -8413,6 +8413,12 @@
       "100644",
       "javascript",
       "TEST"
+    ],
+    [
+      "scripts/ci/sonar_master_evidence_zip.py",
+      "100644",
+      "python",
+      "MAIN"
     ],
     [
       "scripts/ci/sonar_source_audit.py",

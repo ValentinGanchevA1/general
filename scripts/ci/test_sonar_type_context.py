@@ -1,5 +1,9 @@
 """Disposable fixtures for the data-only context boundary."""
 import contextlib
+import hashlib
+import stat
+import warnings
+import zipfile
 import io
 import json
 import tarfile
@@ -7,6 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+from sonar_master_evidence_zip import prepare_evidence, validate_digests, validate_member
 
 from sonar_type_context import (
     compare_configs, compare_from_descriptors, pack, record, restore, safe_name, safe_target,
@@ -160,6 +166,141 @@ class ContextTests(unittest.TestCase):
                 io.StringIO(json.dumps(before)), io.StringIO(json.dumps(after)),
             ]), self.assertRaises(ValueError):
                 compare_from_descriptors()
+
+
+
+
+# CONFIG-11B.2-A: outer GitHub artifact ZIPs; inner context tar is still data-only.
+LCOV_BACKEND = "backend/coverage/lcov.sonar.info"
+LCOV_MOBILE = "mobile/coverage/lcov.sonar.info"
+CONTEXT_TAR = "nexus-sonar-context.tar.gz"
+ZIP_LCOV = "lcov.zip"
+ZIP_CONTEXT = "context.zip"
+
+
+def sha256_bytes(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+def write_zip(path, members):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, value in members:
+                archive.writestr(name, value)
+
+
+def zip_fixture(root, lcov=None, context=None):
+    backend = b"SF:apps/backend/src/a.ts\nDA:1,1\nend_of_record\n"
+    mobile = b"SF:apps/mobile/src/a.tsx\nDA:1,1\nend_of_record\n"
+    tar = b"opaque compressed context fixture"
+    write_zip(root / ZIP_LCOV, lcov if lcov is not None else [
+        (LCOV_BACKEND, backend), (LCOV_MOBILE, mobile),
+    ])
+    write_zip(root / ZIP_CONTEXT, context if context is not None else [(CONTEXT_TAR, tar)])
+    return {
+        "lcovArchive": sha256_bytes((root / ZIP_LCOV).read_bytes()),
+        "contextArchive": sha256_bytes((root / ZIP_CONTEXT).read_bytes()),
+        "backend": sha256_bytes(backend), "mobile": sha256_bytes(mobile),
+        "context": sha256_bytes(tar),
+    }
+
+
+class MasterEvidenceZipTests(unittest.TestCase):
+    def assert_blocked(self, root, digests):
+        with self.assertRaises((ValueError, OSError, RuntimeError, zipfile.BadZipFile)):
+            prepare_evidence(root, digests)
+        self.assertEqual(list(root.glob("master-evidence-*")), [])
+
+    def test_extracts_only_five_verified_files_into_new_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            digests = zip_fixture(root)
+            output = prepare_evidence(root, digests)
+            expected = {
+                ZIP_LCOV: "lcovArchive", ZIP_CONTEXT: "contextArchive",
+                LCOV_BACKEND: "backend", LCOV_MOBILE: "mobile", CONTEXT_TAR: "context",
+            }
+            actual = {str(p.relative_to(output)) for p in output.rglob("*") if p.is_file()}
+            self.assertEqual(actual, set(expected))
+            for filename, key in expected.items():
+                self.assertEqual(sha256_bytes((output / filename).read_bytes()), digests[key])
+            self.assertFalse((root / LCOV_BACKEND).exists())
+            self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
+
+    def test_rejects_archive_digest_and_inner_digest_tampering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            expected = zip_fixture(root)
+            for key in expected:
+                with self.subTest(key=key):
+                    self.assert_blocked(root, {**expected, key: "0" * 64})
+
+    def test_rejects_traversal_absolute_extra_duplicate_and_missing_members(self):
+        backend = (LCOV_BACKEND, b"a")
+        mobile = (LCOV_MOBILE, b"b")
+        for members in (
+            [backend, mobile, ("../escape", b"x")],
+            [backend, ("/absolute", b"x")],
+            [backend, mobile, ("extra.txt", b"x")],
+            [backend, backend], [backend], [],
+        ):
+            with self.subTest(members=members), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.assert_blocked(root, zip_fixture(root, lcov=members))
+                self.assertFalse((root / "escape").exists())
+
+    def test_rejects_symlink_and_nonregular_member_types(self):
+        for kind in (stat.S_IFLNK, stat.S_IFIFO, stat.S_IFDIR, stat.S_IFBLK):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                member = zipfile.ZipInfo(CONTEXT_TAR)
+                member.create_system = 3
+                member.external_attr = (kind | 0o600) << 16
+                self.assert_blocked(root, zip_fixture(root, context=[(member, b"x")]))
+
+    def test_rejects_missing_empty_symlink_and_fifo_archives(self):
+        for kind in ("missing", "empty", "symlink", "fifo"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                digests = zip_fixture(root)
+                source = root / ZIP_LCOV
+                source.unlink()
+                if kind == "empty":
+                    source.touch()
+                if kind == "symlink":
+                    source.symlink_to(root / ZIP_CONTEXT)
+                if kind == "fifo":
+                    import os
+                    os.mkfifo(source)
+                self.assert_blocked(root, digests)
+
+    def test_rejects_invalid_size_encryption_and_compression_metadata(self):
+        allowed = {CONTEXT_TAR: ("context", 8)}
+        member = zipfile.ZipInfo(CONTEXT_TAR)
+        for size in (0, 9):
+            member.file_size = size
+            with self.subTest(size=size), self.assertRaises(ValueError):
+                validate_member(member, allowed)
+        member.file_size = 1
+        member.flag_bits = 1
+        with self.assertRaises(ValueError):
+            validate_member(member, allowed)
+        member.flag_bits = 0
+        member.compress_type = zipfile.ZIP_BZIP2
+        with self.assertRaises(ValueError):
+            validate_member(member, allowed)
+
+    def test_rejects_bad_digest_shape_before_touching_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            expected = zip_fixture(root)
+            for value in (None, {}, {**expected, "extra": "a" * 64},
+                          {**expected, "mobile": "A" * 64},
+                          {**expected, "context": "a" * 64 + "\n"}):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    validate_digests(value)
+            self.assertEqual(list(root.glob("master-evidence-*")), [])
 
 
 if __name__ == "__main__":
