@@ -7,7 +7,7 @@ const role = 'nexus_staging_analytics_privacy';
 const keys = ['NODE_ENV', 'GITHUB_ACTIONS', 'NEXUS_GATE_23D_DISPOSABLE',
   'NODE_TLS_REJECT_UNAUTHORIZED', 'DATABASE_SSL_CA_PEM',
   'ACCOUNT_DELETION_DATABASE_URL', 'ACCOUNT_CLEANUP_DATABASE_URL',
-  'MODERATION_DATABASE_URL', 'ANALYTICS_PRIVACY_DATABASE_URL'] as const;
+  'MODERATION_DATABASE_URL', 'ANALYTICS_PRIVACY_DATABASE_URL', 'STORY_STORAGE_CLEANUP_DATABASE_URL'] as const;
 
 const validIdentity = {
   login: role, effective: role, database_name: 'nexa_qa_bootstrap',

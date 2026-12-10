@@ -1,5 +1,4 @@
 import type { DataSource } from 'typeorm';
-import type { S3Service } from '../../common/s3.service';
 import { StoriesCleanupService } from './stories-cleanup.service';
 
 describe('StoriesCleanupService lifecycle', () => {
@@ -10,8 +9,7 @@ describe('StoriesCleanupService lifecycle', () => {
     jest.useFakeTimers();
     query = jest.fn().mockResolvedValue([]);
     const db = { query } as unknown as DataSource;
-    const s3 = { deleteObjectsByKeys: jest.fn().mockResolvedValue(undefined) } as unknown as S3Service;
-    service = new StoriesCleanupService(db, s3);
+    service = new StoriesCleanupService(db);
   });
 
   afterEach(() => {
@@ -42,42 +40,24 @@ describe('StoriesCleanupService lifecycle', () => {
   });
 });
 
-describe('StoriesCleanupService storage boundary', () => {
-  const author = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-  const url = 'https://fixture.invalid/stories/' + author + '/clip.mp4';
-  const key = 'stories/' + author + '/clip.mp4';
-  const row = { id: 'synthetic-story', author_id: author, media_url: url, has_active_reference: false };
-
-  it('passes persisted author identity to storage validation', async () => {
-    const query = jest.fn().mockResolvedValue([row]);
-    const storyCleanupKey = jest.fn().mockReturnValue(key);
-    const deleteObjectsByKeys = jest.fn().mockResolvedValue(1);
-    const service = new StoriesCleanupService({ query } as unknown as DataSource,
-      { storyCleanupKey, deleteObjectsByKeys } as unknown as S3Service);
+describe('StoriesCleanupService durable expiry boundary', () => {
+  it('only marks a bounded, locked batch; no direct storage operation', async () => {
+    const query = jest.fn().mockResolvedValue([]);
+    const service = new StoriesCleanupService({ query } as unknown as DataSource);
     await service.sweep();
-    expect(storyCleanupKey).toHaveBeenCalledWith(author, url);
-    expect(deleteObjectsByKeys).toHaveBeenCalledWith([key]);
-    expect(query.mock.calls[0][0]).toContain('active.media_url = expired.media_url');
-    expect(query.mock.calls[0][0]).toContain('AS has_active_reference');
+    expect(query).toHaveBeenCalledTimes(1);
+    const sql = String(query.mock.calls[0][0]);
+    expect(sql).toContain('LIMIT 200 FOR UPDATE SKIP LOCKED');
+    expect(sql).toContain('UPDATE public.stories');
+    expect(sql).not.toContain('media_url');
+    expect(sql).not.toContain('story_storage_cleanup_outbox');
   });
 
-  it.each([true, null, undefined])('defers deletion when reference state is %s', async state => {
-    const storyCleanupKey = jest.fn().mockReturnValue(key);
-    const deleteObjectsByKeys = jest.fn();
-    const service = new StoriesCleanupService({
-      query: jest.fn().mockResolvedValue([{ ...row, has_active_reference: state }]),
-    } as unknown as DataSource, { storyCleanupKey, deleteObjectsByKeys } as unknown as S3Service);
-    await service.sweep();
-    expect(storyCleanupKey).not.toHaveBeenCalled();
-    expect(deleteObjectsByKeys).not.toHaveBeenCalled();
-  });
-
-  it('never sends rejected references to storage deletion', async () => {
-    const storyCleanupKey = jest.fn().mockReturnValue(null);
-    const deleteObjectsByKeys = jest.fn();
-    const service = new StoriesCleanupService({ query: jest.fn().mockResolvedValue([row]) } as unknown as DataSource,
-      { storyCleanupKey, deleteObjectsByKeys } as unknown as S3Service);
-    await service.sweep();
-    expect(deleteObjectsByKeys).not.toHaveBeenCalled();
+  it('keeps the expiry scheduler retryable after a rejected transaction', async () => {
+    const query = jest.fn().mockRejectedValueOnce(new Error('synthetic-private-marker')).mockResolvedValueOnce([]);
+    const service = new StoriesCleanupService({ query } as unknown as DataSource);
+    await expect(service.sweep()).resolves.toBeUndefined();
+    await expect(service.sweep()).resolves.toBeUndefined();
+    expect(query).toHaveBeenCalledTimes(2);
   });
 });

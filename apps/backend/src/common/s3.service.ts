@@ -127,8 +127,12 @@ export class S3Service {
   }
 
   /** Only a canonical story object belonging to the persisted author is eligible. */
+  assertStoryCleanupConfigured(): void {
+    if (!this.bucket || !this.region) throw new Error('Story cleanup storage is not configured');
+  }
+
   storyCleanupKey(userId: string, publicUrl: string): string | null {
-    if (!this.bucket) throw new Error('Story cleanup storage is not configured');
+    this.assertStoryCleanupConfigured();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) return null;
     try {
       const url = new URL(publicUrl);
