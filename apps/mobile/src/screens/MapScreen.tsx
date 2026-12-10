@@ -80,6 +80,12 @@ import {
 	entityPointKey,
 } from '@/features/map/mapNovelty';
 import { clearMapNewCount, setMapNewCount } from '@/features/map/mapNoveltySlice';
+import { WORLD_MODES_ENABLED } from '@/features/worldModes/worldModes';
+import { nexaMapFilterIntentStore } from '@/features/map/nexaMapFilterIntent.store';
+import { hasManualMapFilterChanges } from '@/features/map/nexaMapFilterIntent';
+import { marketplaceKindMapFilterStore } from '@/features/map/marketplaceKindMapFilter.store';
+import { publicPlacesMapLayerStore } from '@/features/places/publicPlacesMapLayer.store';
+import { savedPlacesMapLayerStore } from '@/features/places/savedPlacesMapLayer.store';
 import { nexaSpatialLensStore, type NexaSpatialLens } from '@/features/map/nexaSpatialLens.store';
 import { MapCreateNudgeBanner } from '@/features/map/MapCreateNudgeBanner';
 import { useSheetChrome, useSheetBackdrop } from '@/components/sheets';
@@ -174,6 +180,22 @@ export function MapScreen(): React.JSX.Element {
 	const effectiveDatingOnly = DATING_ENABLED && datingOnly;
 	const [rankBy, setRankBy] = useState<DiscoveryRankBy>('relevance');
 	const [searchQuery, setSearchQuery] = useState('');
+	const fusionOwnerId = useAppSelector((s) => s.auth.user?.id ?? null);
+	const marketplaceKind = useSyncExternalStore(marketplaceKindMapFilterStore.subscribe, marketplaceKindMapFilterStore.getSnapshot);
+	const publicPlacesVisible = useSyncExternalStore(publicPlacesMapLayerStore.subscribe, publicPlacesMapLayerStore.getSnapshot);
+	const savedPlacesVisible = useSyncExternalStore(savedPlacesMapLayerStore.subscribe, savedPlacesMapLayerStore.getSnapshot);
+	const hasManualMapFilters = hasManualMapFilterChanges({
+		activeLens, customLayers, defaultLayers: DEFAULT_MAP_LAYERS,
+		listingModeFilter, friendsOnly, datingOnly, rankBy, searchQuery,
+		marketplaceKind, publicPlacesVisible, savedPlacesVisible,
+	});
+	useEffect(() => {
+		if (WORLD_MODES_ENABLED && fusionOwnerId != null) {
+			nexaMapFilterIntentStore.publish(hasManualMapFilters);
+		} else nexaMapFilterIntentStore.reset();
+	}, [fusionOwnerId, hasManualMapFilters]);
+	useEffect(() => () => nexaMapFilterIntentStore.reset(), []);
+
 	const [trendingCollapsed, setTrendingCollapsed] = useState(true);
 	const insets = useSafeAreaInsets();
 
