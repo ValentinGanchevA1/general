@@ -38,3 +38,20 @@ against the actual catalog, not silently permit extra objects. Do not edit the h
 Full disposable provisioning and execution not run. Owner privilege inventory is a review target,
 not an approved grant matrix. Historical 74-file gates still incompatible with unified catalog.
 Actual managed ledger not rechecked. Compilation/Jest/CI/SonarCloud and provider recovery pending.
+
+## Rollback-only story capability rehearsal — source implementation
+`apps/backend/scripts/qa-phase-ii8-story-acl-rehearsal.cjs` requires a fresh, already
+bootstrapped disposable PG17/PostGIS fixture at 127.0.0.1:5432/nexa_qa_bootstrap,
+admin identity nexa_qa, exactly 76 ledger entries, empty users/stories/queues, no
+preexisting fixture roles, a separately provisioned marker table
+`qa_phase_ii8.fixture_identity(token uuid,purpose text)` with a single matching token
+and purpose PHASE_II8_DISPOSABLE_ONLY, explicit opt-in and synthetic password.
+It ignores DATABASE_URL and rejects ambient PG configuration. All provisioning and
+fixture mutations use a single transaction and roll back; post-rollback checks
+must establish role/data absence and unchanged ledger timestamps. No provider calls.
+The harness checks locked owner behavior, exact story functions, scoped column grants,
+denials, duplicate and resurrection protections, rollback, claim/finish/retry,
+stale leases, exhausted attempts and account FK cascade. SET LOCAL ROLE deliberately
+does not satisfy independent login, TLS, multi-node, provider or full-schema acceptance.
+Run the pure guard test first: `node --test scripts/qa-phase-ii8-story-acl-rehearsal.test.cjs`.
+Database execution is NOT RUN. Do not execute against an existing managed or shared local DB.
