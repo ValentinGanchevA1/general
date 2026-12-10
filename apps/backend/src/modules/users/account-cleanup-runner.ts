@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { resolvePostgresConnection } from '../../config/postgres-ssl';
+import { assertStagingWorkerConfiguration } from '../../config/staging-runtime-attestation-workers';
 import { S3Service } from '../../common/s3.service';
 import { PresenceService } from '../presence/presence.service';
 import { AccountCleanupProcessor } from './account-cleanup-processor';
@@ -17,6 +18,8 @@ export class AccountCleanupRunner implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly s3: S3Service, private readonly presence: PresenceService) {}
 
   async onModuleInit(): Promise<void> {
+    // Managed staging must validate required workers even when cleanup is disabled.
+    assertStagingWorkerConfiguration(process.env);
     if (process.env.ACCOUNT_CLEANUP_ENABLED !== 'true') return;
     const raw = process.env.ACCOUNT_CLEANUP_DATABASE_URL ?? '';
     validateDeletionTarget(process.env.DATABASE_URL ?? '', raw, ROLE);
