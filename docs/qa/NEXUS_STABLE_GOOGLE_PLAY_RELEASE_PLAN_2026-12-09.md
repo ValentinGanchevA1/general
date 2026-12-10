@@ -126,3 +126,36 @@ Historical II.5/II.6 snapshots from 2026-12-07: staging 71, production 85 tracke
 4. Record exact candidate head, CI, actual LCOV import, Sonar findings and migration manifest; synchronize #1224 and #1258 acceptance references only after verified evidence. REL-07 disposable signing only; actual signing and Play publication separately approved. REL-08 Console evidence and REL-09 exact artifact/device acceptance remain open.
 
 WIP remains #1228/#1261/#1258; this documentation-only checkpoint is outside implementation WIP. MANY WORLDS deferred, Dating OFF, #1199 DO NOT MERGE. No runtime, workflow, migration, ledger, managed infrastructure, release or signing changes in this report update. New documentation head requires independent CI verification.
+
+---
+
+## 2026-12-10 afternoon checkpoint — GitHub delta (15:45 EET)
+
+**STG-05 BLOCKED / MIG-DEC-01 HOLD / production NO-GO.** Previous documentation checkpoint `b390061bfe5a21a38de350668d41efb531a1554b` completed with 15 successful / 2 skipped checks, Sonar QG PASS, 0 new issues and 0 hotspots; [exact-head checks](https://github.com/ValentinGanchevA1/general/commit/b390061bfe5a21a38de350668d41efb531a1554b/checks). Skips: public-docs and Supabase Preview. No failed/pending checks on that head. This evidence does not carry forward to the new report commit.
+
+### Master and portfolio delta
+
+Direct master ref: `224c237ecf2c706d98b33f5ce0b0fb32f7ee00cd`, 2 ahead / 0 behind the earlier `866b15ea736e6472f620be82ec02c174ad745e8a`. [Comparison](https://github.com/ValentinGanchevA1/general/compare/866b15ea736e6472f620be82ec02c174ad745e8a...224c237ecf2c706d98b33f5ce0b0fb32f7ee00cd): seven docs-only paths (README, GOOGLE_PLAY_RELEASE_2026-11-05, PLAY_CLOSED_TESTING, RELEASE_READINESS_V1, STATUS_CURRENT, play-console-launch-checklist, NEXUS_PLAY_RELEASE_GATE_2026-12-03). No runtime or migration changes in this comparison. Older PR metadata still reports earlier base SHAs; direct ref is authoritative for the next candidate, and ancestry must be refreshed before implementation. Do not retarget/rebase source PRs. Open PR list: 29, of which 27 drafts and two non-drafts; +2 since previous portfolio snapshot (#1267/#1268). No unified candidate identified in open PR list. No full fresh check audit of all 29.
+
+| PR | Exact head | Successful / total | Sonar QG / new issues | Disposition |
+|---|---|---:|---|---|
+| #1228 | `6d0ac08a333c5794ccc251da12edec190a434cc9` | 7/9 | PASS / 6 | Unmergeable; one neutral, one skipped |
+| #1243 | `4981fb18d435c7032d15e01efcfe0814ce5078f2` | 32/36 | PASS / 9 | HOLD; four skipped |
+| #1224 | `a8af100117cc4360ce46d6fcc3bab5fe95141c76` | 13/14 | PASS / 0 | Approval NO-GO |
+| #1261 | `efedbb227c8666f8f63c23661850b4aab4a89c69` | 17/19 | PASS / 0 | Synthetic subset; R02/R03 open |
+| #1258 | `2e77cc27b53fd261030043e0fd8695701101cc72` | 20/22 | PASS / 0 | Disposable signing only |
+| #1260 | `fb150a438ae1918950e3c5bd16dee2621c754883` | 16/20 | PASS / 0 | OIDC scanner skipped; actual LCOV import unverified |
+| [#1267](https://github.com/ValentinGanchevA1/general/pull/1267) | `8234dce5293be6c3dca96952f9c1267a505802c8` | 18/20 | PASS / 7 | CI PASS; device/runtime HOLD |
+| [#1268](https://github.com/ValentinGanchevA1/general/pull/1268) | `1417d84c237bc6b15264d32335d38df5bc807a01` | 17/19 | PASS / 0 | CI/Android build PASS; device/listing HOLD |
+
+All eight open drafts; no failed or pending checks returned. All eight Sonar summaries report zero hotspots and 0.0% new-code coverage; not proof of actual LCOV ingestion. #1228/#1243/#1267 individual findings require review. Existing six security/recovery/signing heads unchanged; no new managed evidence.
+
+### Core Android work
+
+- #1267: registration/recovery password parity (8 Unicode code points minimum, 72 UTF-8 bytes maximum), bcrypt truncation rejection, confirmation/local legal acknowledgement, optional onboarding interests capped at six. Local acknowledgement is not persisted version/hash consent. Eleven changed files, no migration/dependency/workflow changes in listed paths. [CI run](https://github.com/ValentinGanchevA1/general/actions/runs/48546658350) Backend and Mobile jobs independently observed successful. PR acceptance report records 1,065 backend and 797 mobile passing tests (1,862 total; 31 backend tests skipped); full logs not independently re-read this turn. [QA artifact](https://github.com/ValentinGanchevA1/general/actions/runs/48546658277/artifacts/16407842434) com.g88.qa, reported SHA-256 e89341ada24a30b4a0724bff55b653b80e8c07179a69e8def84e7810846cfd69; not downloaded/rehashed here. API_HOST=android-ci.invalid per PR; offline only, not a Play or connected QA build. Device OAuth/age/terms/interest persistence/recovery/TalkBack acceptance remains open. Review seven new Sonar issues.
+- #1268: Android normal/round/adaptive and API33 monochrome icon resources, source 512x512 artwork. 25 listed changed paths, including manifest/resources/branding script/doc. [Android build](https://github.com/ValentinGanchevA1/general/actions/runs/48549863749/job/149163670986) credential-free QA APK job SUCCESS; eight workflows completed successfully. Physical launcher masks/themed icon/splash/notifications and Google Play listing acceptance remain open. No iOS change. PR body still lists CI as pending; exact-head checks supersede that item only.
+- Proposed disposition: treat both as release-first supporting QA, not additional active implementation slots or automatic merge approval. Owner prioritization required if either becomes active WIP; maintain current WIP #1228/#1261/#1258 and feature freeze.
+
+### Next gate
+
+C3-B2 / REL-04 remains first: obtain approved secret-free runtime target binding, migration execution provenance and isolated restore evidence, then separately authorize MIG-DEC-01 and reconcile one candidate against actual current master. Local patches are still uncommitted and unified runtime acceptance NOT RUN. #1260 scanner import still unverified. Device smoke and Play Console evidence may proceed independently under existing restrictions; historical Alpha 1.0.1 (13) is not new artifact acceptance. No fresh managed SQL, runtime tests, Play Console audit, signing, deployment or merge performed in this refresh. Documentation-only update; separate CI on new head.
