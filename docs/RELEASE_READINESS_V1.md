@@ -11,8 +11,8 @@ Scope: Android closed/internal testing readiness. This document distinguishes co
 - [x] Package/namespace is `com.g88`.
 - [x] Android release workflow supports versioned bundles; Alpha 1.0.1 (13) is reported in #1242. Verify source and artifact identity for each new candidate.
 - [x] The AAB workflow accepts an explicit `versionCode` and otherwise uses `github.run_number`. Verify the selected code exceeds the highest Play upload.
-- [x] Signed AAB workflow exists for Play distribution.
-- [x] Release workflow injects the upload keystore from GitHub secrets.
+- [x] Signed AAB workflow exists for Play distribution: manual `workflow_dispatch` on `master` only, `sign_release=true`, `NEXUS_ANDROID_SIGNING_ENABLED=true`, job environment `android-release-signing`. Tags do not trigger it. `publish=false` is build-only; upload additionally requires explicit `publish=true` and Play service-account credentials.
+- [x] Release workflow injects the upload keystore from GitHub secrets. This code-level check does not verify environment protection, certificate identity, or authorization.
 - [x] Release workflow rejects a debug-signed AAB.
 - [x] Release manifest sets `usesCleartextTraffic=false`.
 - [x] Production API base URL is HTTPS.
@@ -94,7 +94,7 @@ Required cohort cuts should include verified/unverified, first interaction, firs
 
 These cannot be proven by repository code alone:
 
-- [ ] Required GitHub Actions release secrets exist and are valid. The AAB workflow now fails closed if required values are absent.
+- [ ] Required GitHub Actions release secrets exist and are valid. Independently confirm `android-release-signing` protection and approved upload certificate SHA-256; keep signing disabled until separate owner authorization. The workflow fails closed if required values are absent. Additional signing hardening in [#1258](https://github.com/ValentinGanchevA1/general/pull/1258) remains unmerged.
 - [ ] Google Maps release key restrictions include the correct package + certificate identity.
 - [ ] Firebase Android app matches `com.g88` and production `google-services.json`.
 - [ ] Google OAuth Web Client ID matches backend `GOOGLE_CLIENT_ID`.
