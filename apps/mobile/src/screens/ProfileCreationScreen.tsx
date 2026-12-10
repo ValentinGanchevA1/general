@@ -29,6 +29,7 @@ const TOTAL_STEPS = 5;
 interface OnboardingState {
   displayName: string;
   interests: string[];
+  interestCap: boolean;
   dateOfBirth: string;
   hometownCity: string;
   hometownCountry: string;
@@ -309,6 +310,7 @@ export function ProfileCreationScreen(): React.JSX.Element {
   const [form, setForm] = useState<OnboardingState>({
     displayName: authUser?.displayName ?? '',
     interests: [],
+    interestCap: false,
     dateOfBirth: '',
     hometownCity: '',
     hometownCountry: '',
@@ -319,7 +321,6 @@ export function ProfileCreationScreen(): React.JSX.Element {
   });
   const birthDateForForm = form.dateOfBirth || existingBirthDate || '';
   const [originError, setOriginError] = useState('');
-  const [interestCap, setInterestCap] = useState(false);
 
   // Reuse the DOB that the server accepted during registration, instead of
   // asking for it again in onboarding. This profile is owner-only data.
@@ -337,9 +338,10 @@ export function ProfileCreationScreen(): React.JSX.Element {
   };
 
   const toggleInterestValue = (value: string): void => {
-    const result = toggleInterest(form.interests, value);
-    setInterestCap(result.atCap);
-    setForm((current) => ({ ...current, interests: result.next }));
+    setForm((current) => {
+      const result = toggleInterest(current.interests, value);
+      return { ...current, interests: result.next, interestCap: result.atCap };
+    });
   };
 
   const canAdvance = (): boolean => {
@@ -422,7 +424,7 @@ export function ProfileCreationScreen(): React.JSX.Element {
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         {step === 1 ? <StepName value={form.displayName} onChange={(displayName) => setForm((current) => ({ ...current, displayName }))} /> : null}
-        {step === 2 ? <StepInterests selected={form.interests} atCap={interestCap} onToggle={toggleInterestValue} /> : null}
+        {step === 2 ? <StepInterests selected={form.interests} atCap={form.interestCap} onToggle={toggleInterestValue} /> : null}
         {step === 3 ? <StepOrigin dateOfBirth={birthDateForForm} hometownCity={form.hometownCity} hometownCountry={form.hometownCountry} showAge={form.showAge} showHometown={form.showHometown} error={originError} onChange={(patch) => setForm((current) => ({ ...current, ...patch }))} /> : null}
         {step === 4 ? <StepPurpose selected={form.goals} onToggle={toggleGoal} /> : null}
         {step === 5 ? <StepVisibility value={form.visibility} onChange={(visibility) => setForm((current) => ({ ...current, visibility }))} /> : null}

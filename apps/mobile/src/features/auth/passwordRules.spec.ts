@@ -1,21 +1,32 @@
 import { confirmPasswordError, passwordRuleError, passwordRuleState } from './passwordRules';
 
 describe('passwordRuleState', () => {
-  it('requires length, a digit, and an uppercase letter', () => {
-    expect(passwordRuleState('short')).toEqual({ minLength: false, number: false, uppercase: false });
-    expect(passwordRuleState('longenough')).toEqual({ minLength: true, number: false, uppercase: false });
-    expect(passwordRuleState('longenough1')).toEqual({ minLength: true, number: true, uppercase: false });
-    expect(passwordRuleState('Longenough1')).toEqual({ minLength: true, number: true, uppercase: true });
+  it('distinguishes required length and byte limits from optional composition guidance', () => {
+    expect(passwordRuleState('short')).toEqual({ minLength: false, maxBytes: true, number: false, uppercase: false });
+    expect(passwordRuleState('Longenough1')).toEqual({ minLength: true, maxBytes: true, number: true, uppercase: true });
+    expect(passwordRuleState('😀'.repeat(4)).minLength).toBe(false);
+  });
+
+  it('handles the bcrypt UTF-8 byte boundary', () => {
+    expect(passwordRuleState('😀'.repeat(18)).maxBytes).toBe(true);
+    expect(passwordRuleState('😀'.repeat(19)).maxBytes).toBe(false);
+    expect(passwordRuleState('я'.repeat(36)).maxBytes).toBe(true);
+    expect(passwordRuleState('я'.repeat(37)).maxBytes).toBe(false);
   });
 });
 
 describe('passwordRuleError', () => {
-  it('blocks empty and incomplete passwords', () => {
+  it('accepts existing-policy passwords without mandatory composition rules', () => {
+    expect(passwordRuleError('password')).toBeNull();
+    expect(passwordRuleError('😀'.repeat(8))).toBeNull();
+    expect(passwordRuleError('a'.repeat(72))).toBeNull();
+  });
+
+  it('rejects empty, short and overlong passwords', () => {
     expect(passwordRuleError('')).toBe('Password is required');
-    expect(passwordRuleError('password1')).toBe(
-      'Password needs 8 characters, a number, and an uppercase letter.',
-    );
-    expect(passwordRuleError('Password1')).toBeNull();
+    for (const password of ['1234567', '😀'.repeat(4), 'a'.repeat(73), '😀'.repeat(19)]) {
+      expect(passwordRuleError(password)).not.toBeNull();
+    }
   });
 });
 

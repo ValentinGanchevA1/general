@@ -84,7 +84,7 @@ function validate(
     const dateError = registrationBirthDateError(dateOfBirth);
     if (dateError) errors.dateOfBirth = dateError;
     if (!acceptedTerms) {
-      errors.acceptedTerms = 'Accept the Terms of Service and Privacy Policy to continue.';
+      errors.acceptedTerms = 'Acknowledge the Terms of Service and Privacy Policy to continue.';
     }
   }
   return errors;
@@ -95,14 +95,16 @@ function PasswordChecklist({ password }: { password: string }): React.JSX.Elemen
   const rules = passwordRuleState(password);
   const items = [
     { ok: rules.minLength, label: 'At least 8 characters' },
-    { ok: rules.number, label: 'One number' },
-    { ok: rules.uppercase, label: 'One uppercase letter' },
+    { ok: rules.maxBytes, label: 'At most 72 UTF-8 bytes' },
+    { ok: rules.number, label: 'One number (optional)' },
+    { ok: rules.uppercase, label: 'One uppercase letter (optional)' },
   ];
   return (
-    <View accessibilityRole="text" accessibilityLabel="Password requirements">
+    <View>
       {items.map((item) => (
         <Text
           key={item.label}
+          accessibilityLabel={`${item.label}: ${item.ok ? 'met' : 'not met'}`}
           style={[styles.ruleLine, { color: item.ok ? colors.success : colors.textTertiary }]}
         >
           {item.ok ? '✓ ' : '○ '}
@@ -134,7 +136,7 @@ function TermsConsent({
           onPress={onToggle}
           accessibilityRole="checkbox"
           accessibilityState={{ checked: accepted }}
-          accessibilityLabel="I agree to the Terms of Service and Privacy Policy"
+          accessibilityLabel="I acknowledge the Terms of Service and Privacy Policy"
           style={styles.consentBoxHit}
         >
           <Icon
@@ -144,12 +146,12 @@ function TermsConsent({
           />
         </TouchableOpacity>
         <Text style={[styles.consentText, { color: colors.textSecondary }]}>
-          I agree to the{' '}
-          <Text style={[styles.legalLink, { color: colors.actionPrimary }]} onPress={onOpenTerms}>
+          I acknowledge the{' '}
+          <Text accessibilityRole="link" style={[styles.legalLink, { color: colors.actionPrimary }]} onPress={onOpenTerms}>
             Terms of Service
           </Text>
           {' '}and{' '}
-          <Text style={[styles.legalLink, { color: colors.actionPrimary }]} onPress={onOpenPrivacy}>
+          <Text accessibilityRole="link" style={[styles.legalLink, { color: colors.actionPrimary }]} onPress={onOpenPrivacy}>
             Privacy Policy
           </Text>
         </Text>
@@ -243,9 +245,6 @@ export function AuthScreen(): React.JSX.Element {
 
   const isLogin = mode === 'login';
   const labels = MODE_LABELS[mode];
-  const registerBlocked = !isLogin && Object.keys(
-    validate('register', email, password, confirmPassword, displayName, dateOfBirth, acceptedTerms),
-  ).length > 0;
 
   if (recovering) {
     return <PasswordRecoveryScreen initialEmail={email} onClose={(recoveryEmail) => {
@@ -358,6 +357,7 @@ export function AuthScreen(): React.JSX.Element {
               onChangeText={(text) => {
                 setPassword(text);
                 clearFieldError('password');
+                clearFieldError('confirmPassword');
               }}
               leadingAccessory={<Icon name="lock-outline" size={22} color={colors.textSecondary} style={styles.fieldIcon} />}
               trailingAccessory={
@@ -416,12 +416,12 @@ export function AuthScreen(): React.JSX.Element {
             {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
 
             <TouchableOpacity
-              style={[styles.primaryButton, (loading || registerBlocked) && styles.disabled]}
+              style={[styles.primaryButton, loading && styles.disabled]}
               onPress={submit}
-              disabled={loading || registerBlocked}
+              disabled={loading}
               activeOpacity={0.82}
               accessibilityRole="button"
-              accessibilityState={{ disabled: loading || registerBlocked, busy: loading }}
+              accessibilityState={{ disabled: loading, busy: loading }}
               accessibilityLabel={labels.primary}
             >
               <LinearGradient

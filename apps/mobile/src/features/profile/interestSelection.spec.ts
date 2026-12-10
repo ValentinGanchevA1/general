@@ -12,6 +12,12 @@ describe('toggleInterest', () => {
     expect(toggleInterest(six, 'g')).toEqual({ next: six, atCap: true });
   });
 
+  it('preserves sequential selections and never exceeds the onboarding cap', () => {
+    const selected = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].reduce<string[]>((current, value) => toggleInterest(current, value).next, []);
+    expect(selected).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+    expect(toggleInterest(toggleInterest(selected, 'b').next, 'g').next).toEqual(['a', 'c', 'd', 'e', 'f', 'g']);
+  });
+
   it('still allows removing one when the cap is full', () => {
     const six = ['a', 'b', 'c', 'd', 'e', 'f'];
     expect(toggleInterest(six, 'f').next).toEqual(['a', 'b', 'c', 'd', 'e']);

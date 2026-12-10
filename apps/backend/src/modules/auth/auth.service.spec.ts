@@ -1,5 +1,7 @@
 import 'reflect-metadata';
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, UnauthorizedException } from '@nestjs/common';
+import { validate } from 'class-validator';
+import { RegisterDto } from './dto';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { getDataSourceToken } from '@nestjs/typeorm';
@@ -57,6 +59,17 @@ describe('AuthService', () => {
   });
 
   describe('register()', () => {
+    it('rejects passwords that bcrypt would truncate before a database write', async () => {
+      await expect(service.register('person@example.com', '😀'.repeat(19), 'Name', '1990-01-01')).rejects.toBeInstanceOf(BadRequestException);
+      expect(db.query).not.toHaveBeenCalled();
+    });
+
+    it('validates UTF-8 boundaries without imposing new composition rules', async () => {
+      const dto = (password: string): RegisterDto => Object.assign(new RegisterDto(), { email: 'person@example.com', displayName: 'Name', password });
+      expect(await validate(dto('😀'.repeat(18)))).toEqual([]);
+      expect(await validate(dto('password'))).toEqual([]);
+      expect((await validate(dto('😀'.repeat(19)))).map((error) => error.property)).toContain('password');
+    });
     it('throws ConflictException when email unique constraint fails (23505)', async () => {
       // register() is INSERT-only; concurrent/taken email surfaces as Postgres unique_violation.
       const err = Object.assign(
