@@ -1,0 +1,66 @@
+{
+  "status": "DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION",
+  "base": "INF-09B",
+  "runtimeRole": "nexus_staging_runtime",
+  "revocations": [
+    {
+      "relation": "user_id_verifications",
+      "privilege": "SELECT",
+      "columns": [
+        "user_id",
+        "status",
+        "selfie_url",
+        "id_front_url",
+        "id_back_url",
+        "created_at",
+        "reviewed_by",
+        "reviewed_at",
+        "rejection_reason",
+        "face_similarity",
+        "selfie_face_count",
+        "id_front_face_count",
+        "selfie_face_confidence",
+        "id_front_face_confidence",
+        "rekognition_status",
+        "rekognition_error",
+        "rekognition_at"
+      ]
+    },
+    {
+      "relation": "user_id_verifications",
+      "privilege": "UPDATE",
+      "columns": [
+        "status",
+        "reviewed_by",
+        "reviewed_at",
+        "rejection_reason"
+      ]
+    },
+    {
+      "relation": "content_abuse_reports",
+      "privilege": "SELECT",
+      "columns": [
+        "id",
+        "created_at",
+        "reviewed_at"
+      ]
+    },
+    {
+      "relation": "content_abuse_reports",
+      "privilege": "UPDATE",
+      "columns": [
+        "status",
+        "reviewed_by",
+        "reviewed_at",
+        "review_note"
+      ]
+    },
+    {
+      "relation": "users",
+      "privilege": "UPDATE",
+      "columns": [
+        "id_verified_at"
+      ]
+    }
+  ]
+}

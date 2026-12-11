@@ -46,6 +46,28 @@ describe('FriendsService', () => {
     service = mod.get(FriendsService);
   });
 
+  describe('friendsSeeOnlineStatus', () => {
+    it.each([
+      { rows: [] },
+      { rows: [{ allowed: false }] },
+      { rows: [{ allowed: null }] },
+    ])('denies absent or non-allowing rows: $rows', async ({ rows }) => {
+      query.mockResolvedValueOnce(rows);
+      await expect(service.friendsSeeOnlineStatus(A)).resolves.toBe(false);
+      expect(query).toHaveBeenCalledWith(expect.stringContaining('deleted_at IS NULL'), [A]);
+    });
+
+    it('allows only an explicit true result', async () => {
+      query.mockResolvedValueOnce([{ allowed: true }]);
+      await expect(service.friendsSeeOnlineStatus(A)).resolves.toBe(true);
+    });
+
+    it('propagates database failure to the fail-closed caller', async () => {
+      query.mockRejectedValueOnce(new Error('database unavailable'));
+      await expect(service.friendsSeeOnlineStatus(A)).rejects.toThrow('database unavailable');
+    });
+  });
+
   describe('follow', () => {
     it('rejects self-follow', async () => {
       await expect(service.follow(A, A)).rejects.toBeInstanceOf(BadRequestException);

@@ -116,4 +116,19 @@ describe('UGC Terms acceptance', () => {
     } as unknown as DataSource);
     await expect(mismatch.status(USER_ID)).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
+  it('requires current acceptance before a protected write and fails closed on DB failure', async () => {
+    process.env.NEXUS_REQUIRE_UGC_TERMS = 'true';
+    process.env.NEXUS_TERMS_VERSION = VERSION;
+    process.env.NEXUS_TERMS_SHA256 = SHA256;
+    const query = jest.fn().mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ terms_sha256: SHA256, accepted_at: new Date() }])
+      .mockRejectedValueOnce(new Error('database unavailable'));
+    const service = new UgcTermsAcceptanceService({ query } as unknown as DataSource);
+    await expect(service.assertCurrentAcceptance(USER_ID)).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'legal.terms_acceptance_required' }),
+    });
+    await expect(service.assertCurrentAcceptance(USER_ID)).resolves.toBeUndefined();
+    await expect(service.assertCurrentAcceptance(USER_ID)).rejects.toThrow('database unavailable');
+  });
+
 });

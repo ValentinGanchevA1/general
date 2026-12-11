@@ -108,6 +108,22 @@ describe('tokenStore (encrypted)', () => {
 describe('tokenStore session isolation', () => {
   const replacement: AuthTokens = { ...TOKENS, accessToken: 'acc-2', refreshToken: 'ref-2' };
 
+  it('notifies transport subscribers on replacement and clear, but not rotation', async () => {
+    const { tokenStore } = await freshModules();
+    const listener = jest.fn(() => tokenStore.getGeneration());
+    const unsubscribe = tokenStore.subscribeSessionGeneration(listener);
+    await tokenStore.set(TOKENS);
+    const generation = tokenStore.getGeneration();
+    expect(listener).toHaveBeenCalledTimes(1);
+    await expect(tokenStore.rotateIfCurrent(generation, replacement)).resolves.toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    await tokenStore.clear();
+    expect(listener).toHaveBeenCalledTimes(2);
+    unsubscribe();
+    await tokenStore.set(TOKENS);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects stale rotation and stale clearing after a new login', async () => {
     const { tokenStore, Keychain } = await freshModules();
     await tokenStore.set(TOKENS);

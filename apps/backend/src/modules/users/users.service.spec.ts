@@ -1,3 +1,4 @@
+import { SessionRevocationNotifier } from '../auth/session-revocation-notifier';
 // apps/backend/src/modules/users/users.service.spec.ts
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
@@ -263,7 +264,12 @@ describe('UsersService — public profile trust fields', () => {
     .mockResolvedValue({ matched: false, sharedInterests: [], canMessage: 'none', conversation: null });
 
   beforeEach(async () => {
-    query = jest.fn().mockResolvedValue([]);
+    query = jest.fn(async (sql: string) => {
+      if (sql.includes('SELECT id, display_name,') && sql.includes("visibility = 'public'")) {
+        return await query.mock.results[0]?.value ?? [];
+      }
+      return [];
+    });
     hasBlocked.mockClear().mockResolvedValue(false);
     isBlocked.mockClear().mockResolvedValue(false);
     whichAreOnline.mockClear().mockResolvedValue(new Set<string>());
@@ -284,6 +290,164 @@ describe('UsersService — public profile trust fields', () => {
       ],
     }).compile();
     service = mod.get(UsersService);
+  });
+
+  it('denies blocked viewers before reading profile or location data', async () => {
+    const viewer = '99999999-9999-4999-9999-999999999999';
+    isBlocked.mockResolvedValueOnce(true);
+    await expect(service.getPublicProfile(USER, viewer)).rejects.toBeInstanceOf(NotFoundException);
+    expect(query).not.toHaveBeenCalled();
+    expect(whichAreOnline).not.toHaveBeenCalled();
+    expect(permissionFor).not.toHaveBeenCalled();
+  });
+
+  it.each(['private visibility', 'bilateral block', 'deleted subject', 'deleted viewer'])(
+    'denies a profile after %s commits during pending presence lookup', async () => {
+      const viewer = '99999999-9999-4999-9999-999999999999';
+      const row = { id: USER, display_name: 'Synthetic', avatar_url: null, cover_url: null, verification_level: 'none', goals: [] };
+      let finish!: (value: Set<string>) => void;
+      let entered!: () => void;
+      const started = new Promise<void>(resolve => { entered = resolve; });
+      whichAreOnline.mockImplementationOnce(() => {
+        entered();
+        return new Promise<Set<string>>(resolve => { finish = resolve; });
+      });
+      query.mockResolvedValue([]);
+      query.mockResolvedValueOnce([row]);
+      const pending = service.getPublicProfile(USER, viewer);
+      await Promise.race([started, pending.then(() => { throw new Error('Expected presence barrier'); })]);
+      finish(new Set([USER]));
+      await expect(pending).rejects.toBeInstanceOf(NotFoundException);
+      const profileReads = query.mock.calls.filter(([sql]) => String(sql).includes('SELECT id, display_name,'));
+      expect(profileReads).toHaveLength(2);
+      expect(profileReads[1]?.[0]).toContain('user_blocks');
+      expect(profileReads[1]?.[0]).toContain('viewer.deleted_at IS NULL');
+      expect(profileReads[1]?.[1]).toEqual([USER, viewer]);
+    },
+  );
+
+  it('does not disclose stale personal fields after a profile preference changes during enrichment', async () => {
+    const row = { id: USER, display_name: 'Synthetic', avatar_url: null, cover_url: null,
+      verification_level: 'none', goals: [], show_age: true, age: 30 };
+    query.mockImplementation(async (sql: string) =>
+      sql.includes('SELECT id, display_name,') ? [{ ...row, show_age: false }] : []);
+    query.mockResolvedValueOnce([row]);
+    await expect(service.getPublicProfile(USER)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('omits all hidden personal fields even when stored values exist', async () => {
+    query.mockResolvedValueOnce([{ id: USER, display_name: 'Fixture', avatar_url: null, cover_url: null,
+      verification_level: 'none', goals: [], occupation: 'Private occupation', age: 30,
+      hometown_city: 'Private city', hometown_country: 'BG', gender: 'self_describe',
+      gender_self_describe: 'Private gender', sexual_orientation: 'self_describe',
+      orientation_self_describe: 'Private orientation', nationality: 'BG',
+      show_occupation: false, show_age: false, show_hometown: false,
+      show_gender: false, show_orientation: false, show_nationality: false }]);
+    const profile = await service.getPublicProfile(USER);
+    for (const field of ['occupation', 'age', 'hometownCity', 'hometownCountry', 'gender',
+      'genderSelfDescribe', 'sexualOrientation', 'orientationSelfDescribe', 'nationality']) {
+      expect(profile).not.toHaveProperty(field);
+    }
+  });
+
+  it('rejects public visibility with a removed date of birth without database mutation', async () => {
+    await expect(service.updateProfile(USER, { visibility: 'public', dateOfBirth: null }))
+      .rejects.toMatchObject({ response: { code: 'profile.age_required' } });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it.each([['invalid-date', 'profile.invalid_dob'], ['2099-01-01', 'profile.underage']])(
+    'rejects invalid or underage date %s before mutation', async (dateOfBirth, code) => {
+      await expect(service.updateProfile(USER, { dateOfBirth })).rejects.toMatchObject({ response: { code } });
+      expect(query).not.toHaveBeenCalled();
+    });
+
+  it('forces private visibility when date of birth is removed', async () => {
+    const read = jest.spyOn(service, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
+    try {
+      await service.updateProfile(USER, { dateOfBirth: null });
+      expect(query).toHaveBeenCalledWith(expect.stringContaining("visibility = 'private'"), [USER, null]);
+    } finally { read.mockRestore(); }
+  });
+
+  it('uses an atomic adult-age predicate when enabling public visibility', async () => {
+    await expect(service.updateProfile(USER, { visibility: 'public' }))
+      .rejects.toMatchObject({ response: { code: 'profile.age_required' } });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("date_of_birth <= (CURRENT_DATE - INTERVAL '18 years')"), [USER, 'public']);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not expose non-finite map coordinates or invalid distances', async () => {
+    const viewer = '99999999-9999-4999-9999-999999999999';
+    query.mockResolvedValueOnce([{ id: USER, display_name: 'Fixture', avatar_url: null, cover_url: null,
+      verification_level: 'none', goals: [] }])
+      .mockResolvedValueOnce([{ meters: -1 }]).mockResolvedValueOnce([{ lat: 'NaN', lng: '27.9' }]);
+    const profile = await service.getPublicProfile(USER, viewer);
+    expect(profile).not.toHaveProperty('distanceMeters');
+    expect(profile).not.toHaveProperty('mapLat');
+    expect(profile).not.toHaveProperty('mapLng');
+  });
+
+  it('publishes presence invalidation only after a successful privacy update', async () => {
+    const notify = jest.fn();
+    Object.assign(service, { presencePrivacy: { notify } });
+    const read = jest.spyOn(service, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
+    try {
+      query.mockImplementationOnce(async () => {
+        expect(notify).not.toHaveBeenCalled();
+        return [{ id: USER }];
+      });
+      await service.updateProfile(USER, { friendsSeeOnlineStatus: false });
+      expect(notify).toHaveBeenCalledWith(USER);
+      notify.mockClear();
+      query.mockResolvedValueOnce([]);
+      await service.updateProfile(USER, { friendsSeeOnlineStatus: false });
+      expect(notify).not.toHaveBeenCalled();
+      query.mockRejectedValueOnce(new Error('update failed'));
+      await expect(service.updateProfile(USER, { friendsSeeOnlineStatus: false })).rejects.toThrow('update failed');
+      expect(notify).not.toHaveBeenCalled();
+    } finally { read.mockRestore(); }
+  });
+
+  it('writes explicit privacy opt-outs without coercing false to defaults', async () => {
+    const read = jest.spyOn(service, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
+    try {
+      await service.updateProfile(USER, { showOccupation: false, showAge: false, showHometown: false,
+        showGender: false, showOrientation: false, showNationality: false, friendsSeeOnlineStatus: false });
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(query).toHaveBeenCalledWith(expect.stringContaining('show_occupation = $2'),
+        [USER, false, false, false, false, false, false, false]);
+      expect(String(query.mock.calls[0]?.[0])).toContain('friends_see_online_status = $8');
+    } finally { read.mockRestore(); }
+  });
+
+  it('clears stale self-description when gender and orientation are removed', async () => {
+    const read = jest.spyOn(service, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
+    try {
+      await service.updateProfile(USER, { gender: null, genderSelfDescribe: 'must not persist',
+        sexualOrientation: null, orientationSelfDescribe: 'must not persist' });
+      expect(query).toHaveBeenCalledWith(expect.stringContaining('gender_self_describe = $3'), [USER, null, null, null, null]);
+      expect(String(query.mock.calls[0]?.[0])).toContain('orientation_self_describe = $5');
+    } finally { read.mockRestore(); }
+  });
+
+  it('checks a replacement DOB in the same statement that enables public visibility', async () => {
+    const read = jest.spyOn(service, 'getProfile').mockResolvedValue({} as Awaited<ReturnType<UsersService['getProfile']>>);
+    query.mockResolvedValueOnce([{ id: USER }]);
+    try {
+      await service.updateProfile(USER, { visibility: 'public', dateOfBirth: '1990-01-01' });
+      expect(query).toHaveBeenCalledWith(expect.stringContaining("$3::date <= (CURRENT_DATE - INTERVAL '18 years')"), [USER, 'public', '1990-01-01']);
+    } finally { read.mockRestore(); }
+  });
+
+  it('returns only snapped pin coordinates and kilometer-bucketed distance', async () => {
+    const viewer = '99999999-9999-4999-9999-999999999999';
+    query.mockResolvedValueOnce([{ id: USER, display_name: 'Fixture', avatar_url: null, cover_url: null,
+      verification_level: 'none', goals: [] }])
+      .mockResolvedValueOnce([{ meters: '1499' }]).mockResolvedValueOnce([{ lat: '43.20', lng: '27.90' }]);
+    const profile = await service.getPublicProfile(USER, viewer);
+    expect(profile).toMatchObject({ distanceMeters: 1000, mapLat: 43.2, mapLng: 27.9 });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('ST_SnapToGrid(location::geometry, 0.02)'), [USER]);
   });
 
   it('exposes verificationScore + idVerified derived from the ladder/ID status', async () => {
@@ -511,6 +675,7 @@ describe('UsersService — deleteAccount', () => {
   let markOffline: jest.Mock;
   let deleteUserObjects: jest.Mock;
   let commitTransaction: jest.Mock;
+  let notifyRevocation: jest.Mock;
   let rollbackTransaction: jest.Mock;
   let release: jest.Mock;
 
@@ -520,6 +685,7 @@ describe('UsersService — deleteAccount', () => {
     markOffline = jest.fn().mockResolvedValue(undefined);
     deleteUserObjects = jest.fn().mockResolvedValue(0);
     commitTransaction = jest.fn().mockResolvedValue(undefined);
+    notifyRevocation = jest.fn();
     rollbackTransaction = jest.fn().mockResolvedValue(undefined);
     release = jest.fn().mockResolvedValue(undefined);
     const createQueryRunner = jest.fn().mockReturnValue({
@@ -539,6 +705,7 @@ describe('UsersService — deleteAccount', () => {
           useValue: { query, createQueryRunner } as unknown as DataSource,
         },
         { provide: PresenceService, useValue: { markOffline } },
+        { provide: SessionRevocationNotifier, useValue: { notify: notifyRevocation } },
         { provide: MessagingService, useValue: {} },
         { provide: S3Service, useValue: { deleteUserObjects } },
         { provide: BlocksService, useValue: {} },
@@ -553,16 +720,31 @@ describe('UsersService — deleteAccount', () => {
     expect(runnerQuery).not.toHaveBeenCalled();
   });
 
+  it.each([undefined, 0, 1, Number.NaN, Number.POSITIVE_INFINITY, Math.floor(Date.now()/1000)+3600])('rejects missing or invalid recent authentication: %s', async (authenticatedAt) => {
+    query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
+    await expect(service.deleteAccount(USER, 'DELETE', undefined, authenticatedAt)).rejects.toMatchObject({
+      response: { code: 'account.recent_auth_required' },
+    });
+    expect(runnerQuery).not.toHaveBeenCalled();
+    expect(markOffline).not.toHaveBeenCalled();
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+  });
+
   it('deletes an OAuth-only account (null hash) — purges external state + cascades', async () => {
     query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]); // SELECT user
-    await service.deleteAccount(USER, 'DELETE');
+    await service.deleteAccount(USER, 'DELETE', undefined, Math.floor(Date.now() / 1000));
 
     expect(markOffline).toHaveBeenCalledWith(USER);
     expect(deleteUserObjects).toHaveBeenCalledWith(USER);
     expect(commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(markOffline.mock.invocationCallOrder[0]!);
+    expect(notifyRevocation).toHaveBeenCalledWith(USER);
+    expect(commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(notifyRevocation.mock.invocationCallOrder[0]!);
     expect(commitTransaction.mock.invocationCallOrder[0]).toBeLessThan(deleteUserObjects.mock.invocationCallOrder[0]!);
     // conversations cleared (array isn't an FK) then the user row (cascades the rest).
     expect(runnerQuery.mock.calls.some((c) => /DELETE FROM conversations/.test(c[0]))).toBe(true);
+    const statements = runnerQuery.mock.calls.map((c) => String(c[0]));
+    expect(statements.findIndex(sql => sql.includes('UPDATE waves'))).toBeLessThan(statements.findIndex(sql => sql.includes('DELETE FROM conversations')));
+    expect(statements.findIndex(sql => sql.includes('UPDATE user_id_verifications'))).toBeLessThan(statements.findIndex(sql => sql.includes('DELETE FROM users')));
     expect(runnerQuery.mock.calls.some((c) => /DELETE FROM users/.test(c[0]))).toBe(true);
   });
 
@@ -570,10 +752,11 @@ describe('UsersService — deleteAccount', () => {
     query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
     const denied = new Error('permission denied');
     runnerQuery.mockResolvedValueOnce([]).mockRejectedValueOnce(denied);
-    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBe(denied);
+    await expect(service.deleteAccount(USER, 'DELETE', undefined, Math.floor(Date.now() / 1000))).rejects.toBe(denied);
     expect(rollbackTransaction).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
     expect(commitTransaction).not.toHaveBeenCalled();
+    expect(notifyRevocation).not.toHaveBeenCalled();
     expect(markOffline).not.toHaveBeenCalled();
     expect(deleteUserObjects).not.toHaveBeenCalled();
   });
@@ -582,7 +765,8 @@ describe('UsersService — deleteAccount', () => {
     query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
     const failure = new Error('commit failed');
     commitTransaction.mockRejectedValueOnce(failure);
-    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBe(failure);
+    await expect(service.deleteAccount(USER, 'DELETE', undefined, Math.floor(Date.now() / 1000))).rejects.toBe(failure);
+    expect(notifyRevocation).not.toHaveBeenCalled();
     expect(rollbackTransaction).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
     expect(markOffline).not.toHaveBeenCalled();
@@ -595,7 +779,7 @@ describe('UsersService — deleteAccount', () => {
   ])('rejects changed credentials after initial verification', async (current) => {
     query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
     runnerQuery.mockReset().mockResolvedValueOnce([current]);
-    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toMatchObject({
+    await expect(service.deleteAccount(USER, 'DELETE', undefined, Math.floor(Date.now() / 1000))).rejects.toMatchObject({
       response: { code: 'account.credentials_changed' },
     });
     expect(runnerQuery).toHaveBeenCalledTimes(1);
@@ -610,7 +794,7 @@ describe('UsersService — deleteAccount', () => {
   it('rejects an account removed before the lock is acquired', async () => {
     query.mockResolvedValueOnce([{ id: USER, password_hash: null, auth_version: 1 }]);
     runnerQuery.mockReset().mockResolvedValueOnce([]);
-    await expect(service.deleteAccount(USER, 'DELETE')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.deleteAccount(USER, 'DELETE', undefined, Math.floor(Date.now() / 1000))).rejects.toBeInstanceOf(NotFoundException);
     expect(runnerQuery).toHaveBeenCalledTimes(1);
     expect(rollbackTransaction).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
