@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { masterCandidate, matchesMasterEvidence } from './sonar-master-continuity.mjs';
 import { resolveMasterRoute } from './sonar-master-route.mjs';
+import { reconcileMasterAnalysis } from './sonar-master-reconciliation.mjs';
 import { fileURLToPath } from 'node:url';
 
 const workflow = readFileSync(new URL('../../.github/workflows/sonarcloud.yml', import.meta.url), 'utf8');
@@ -963,4 +964,106 @@ test('master route CLI fails closed without outputs for invalid runner input or 
 test('master route CLI is invoked exactly once by the reviewed routing job', () => {
   assertDormant(workflow);
   assert.equal((workflow.match(/sonar-master-route\.mjs/g) || []).length, 1);
+});
+
+
+// CONFIG-11B.5-A: normalized provider observations; no live credentials or requests.
+function reconciliationFixture() {
+  const { context, event } = masterFixture();
+  const project = 'ValentinGanchevA1_general';
+  return {
+    context: { ...context, runAttempt: 1 }, event,
+    receipt: { project, branch: 'master', revision: masterSha, runId: 123, runAttempt: 1, taskId: 'task_1' },
+    observation: {
+      timedOut: false, currentMasterSha: masterSha, latestMasterAnalysisId: 'analysis_1',
+      task: { id: 'task_1', project, branch: 'master', type: 'REPORT', status: 'SUCCESS', analysisId: 'analysis_1' },
+      analysis: { id: 'analysis_1', project, branch: 'master', revision: masterSha },
+      gate: { analysisId: 'analysis_1', status: 'OK' },
+    },
+  };
+}
+
+test('reconciliation accepts only the exact master task, analysis and gate for review', () => {
+  const input = reconciliationFixture();
+  assert.deepEqual(reconcileMasterAnalysis(input), {
+    status: 'ANALYSIS_RECONCILED_FOR_REVIEW', reason: 'EXACT_REVISION_GATE_OK',
+  });
+  input.observation.timedOut = true;
+  assert.equal(reconcileMasterAnalysis(input).status, 'ANALYSIS_RECONCILED_FOR_REVIEW');
+});
+
+test('reconciliation rejects invalid candidate and requires recovery for missing or foreign receipt', () => {
+  const input = reconciliationFixture();
+  assert.equal(reconcileMasterAnalysis({ ...input, context: { ...input.context, runAttempt: 0 } }).reason, 'INVALID_CANDIDATE');
+  assert.equal(reconcileMasterAnalysis({ ...input, receipt: null }).reason, 'SUBMISSION_RECEIPT_UNVERIFIED');
+  for (const change of [
+    { runId: 124 }, { runAttempt: 2 }, { revision: previousSha }, { project: 'foreign' },
+    { branch: 'other' }, { taskId: '../task' }, { taskId: '' },
+  ]) assert.equal(reconcileMasterAnalysis({ ...input, receipt: { ...input.receipt, ...change } }).reason, 'SUBMISSION_RECEIPT_UNVERIFIED');
+});
+
+test('reconciliation never accepts foreign or missing task observations', () => {
+  const input = reconciliationFixture();
+  for (const change of [
+    { id: 'other' }, { project: 'foreign' }, { branch: 'other' }, { type: 'OTHER' },
+  ]) {
+    const observation = { ...input.observation, task: { ...input.observation.task, ...change } };
+    assert.equal(reconcileMasterAnalysis({ ...input, observation }).reason, 'TASK_IDENTITY_UNVERIFIED');
+  }
+  assert.equal(reconcileMasterAnalysis({ ...input, observation: undefined }).status, 'RECOVERY_REQUIRED');
+  assert.equal(reconcileMasterAnalysis({ ...input, observation: { ...input.observation, timedOut: undefined } }).reason, 'TASK_IDENTITY_UNVERIFIED');
+});
+
+test('reconciliation waits on pending tasks and requires recovery after deadline', () => {
+  for (const status of ['PENDING', 'IN_PROGRESS']) {
+    const input = reconciliationFixture();
+    input.observation.task.status = status;
+    assert.equal(reconcileMasterAnalysis(input).status, 'WAIT');
+    input.observation.timedOut = true;
+    input.observation.currentMasterSha = previousSha;
+    assert.deepEqual(reconcileMasterAnalysis(input), { status: 'RECOVERY_REQUIRED', reason: 'TASK_NOT_TERMINAL_AT_DEADLINE' });
+  }
+});
+
+test('reconciliation blocks terminal unsuccessful tasks and unknown statuses', () => {
+  const input = reconciliationFixture();
+  for (const status of ['FAILED', 'CANCELED']) {
+    input.observation.task.status = status;
+    assert.equal(reconcileMasterAnalysis(input).reason, 'TASK_TERMINAL_UNSUCCESSFUL');
+  }
+  input.observation.task.status = 'UNKNOWN';
+  assert.equal(reconcileMasterAnalysis(input).status, 'RECOVERY_REQUIRED');
+});
+
+test('reconciliation rejects analysis identity drift or superseded master', () => {
+  for (const change of [
+    { id: 'other' }, { revision: previousSha }, { project: 'foreign' }, { branch: 'other' },
+  ]) {
+    const input = reconciliationFixture();
+    Object.assign(input.observation.analysis, change);
+    assert.equal(reconcileMasterAnalysis(input).reason, 'ANALYSIS_IDENTITY_UNVERIFIED');
+  }
+  for (const change of [{ currentMasterSha: previousSha }, { latestMasterAnalysisId: 'other' }]) {
+    const input = reconciliationFixture();
+    Object.assign(input.observation, change);
+    assert.equal(reconcileMasterAnalysis(input).reason, 'STALE_OR_SUPERSEDED_ANALYSIS');
+  }
+});
+
+test('reconciliation requires gate bound to the exact analysis and explicit OK', () => {
+  const input = reconciliationFixture();
+  for (const [gate, reason] of [
+    [{ analysisId: 'other', status: 'OK' }, 'QUALITY_GATE_IDENTITY_UNVERIFIED'],
+    [{ analysisId: 'analysis_1', status: 'ERROR' }, 'QUALITY_GATE_FAILED'],
+    [{ analysisId: 'analysis_1', status: 'NONE' }, 'QUALITY_GATE_UNVERIFIED'],
+    [undefined, 'QUALITY_GATE_IDENTITY_UNVERIFIED'],
+  ]) {
+    input.observation.gate = gate;
+    assert.equal(reconcileMasterAnalysis(input).reason, reason);
+  }
+});
+
+test('reconciliation model cannot activate the scanner or submit another analysis', () => {
+  assertDormant(workflow);
+  assert.doesNotMatch(workflow, /sonar-master-reconciliation\.mjs/);
 });
