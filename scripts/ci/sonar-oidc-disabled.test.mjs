@@ -80,6 +80,12 @@ test('credential is project-scoped, not globally exported, and only passed to sc
   assert.ok(scanner.indexOf('id: sonar-auth') < scanner.indexOf('SONAR_TOKEN:'));
 });
 
+function namedStep(job, name) {
+  const parts = job.split('\n      - name: ' + name + '\n');
+  assert.equal(parts.length, 2, 'expected exactly one named step: ' + name);
+  return parts[1].split(/\n      - (?:name:|uses:)/u)[0];
+}
+
 function assertLcovHandoff(preflight) {
   const [producers, consumer] = preflight.split('\n  evidence-verification:\n');
   assert.ok(consumer);
@@ -93,11 +99,12 @@ function assertLcovHandoff(preflight) {
   assert.ok(producer.indexOf('id: lcov-digests') < producer.indexOf('Retain normalized coverage evidence'));
   assert.doesNotMatch(producer, /Download same-run LCOV evidence/);
   assert.ok(consumer.includes('Download same-run LCOV evidence for handoff test'));
-  assert.ok(consumer.includes('BACKEND_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.backend-lcov-sha256 }}'));
-  assert.ok(consumer.includes('MOBILE_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.mobile-lcov-sha256 }}'));
-  assert.ok(consumer.includes('[[ "$BACKEND_LCOV_SHA256" =~ ^[0-9a-f]{64}$ ]]'));
-  assert.ok(consumer.includes('[[ "$MOBILE_LCOV_SHA256" =~ ^[0-9a-f]{64}$ ]]'));
-  assert.ok(consumer.includes('"$BACKEND_LCOV_SHA256" "$backend" "$MOBILE_LCOV_SHA256" "$mobile" | /usr/bin/sha256sum --check --strict'));
+  const verification = namedStep(consumer, 'Verify LCOV artifact round-trip');
+  assert.ok(verification.includes('BACKEND_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.backend-lcov-sha256 }}'));
+  assert.ok(verification.includes('MOBILE_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.mobile-lcov-sha256 }}'));
+  assert.ok(verification.includes('[[ "$BACKEND_LCOV_SHA256" =~ ^[0-9a-f]{64}$ ]]'));
+  assert.ok(verification.includes('[[ "$MOBILE_LCOV_SHA256" =~ ^[0-9a-f]{64}$ ]]'));
+  assert.ok(verification.includes('"$BACKEND_LCOV_SHA256" "$backend" "$MOBILE_LCOV_SHA256" "$mobile" | /usr/bin/sha256sum --check --strict'));
 }
 
 test('LCOV handoff rejects removal of dependency or either digest binding', () => {
@@ -126,10 +133,11 @@ function assertRawZipHandoff(preflight) {
     'artifact-ids: ' + binding('needs.analysis-preparation.outputs.context-artifact-id'),
   ]);
   assert.equal((consumer.match(/skip-decompress: true/g) || []).length, 2);
-  assert.ok(consumer.includes('LCOV_ARCHIVE_SHA256: ' + binding('needs.analysis-preflight.outputs.lcov-archive-sha256')));
-  assert.ok(consumer.includes('CONTEXT_ARCHIVE_SHA256: ' + binding('needs.analysis-preparation.outputs.context-archive-sha256')));
-  const raw = consumer.split('      - name: Validate actual GitHub ZIPs with strict extractor')[1];
-  assert.ok(raw);
+
+
+  const raw = namedStep(consumer, 'Validate actual GitHub ZIPs with strict extractor');
+  assert.ok(raw.includes('CONTEXT_ARCHIVE_SHA256: ' + binding('needs.analysis-preparation.outputs.context-archive-sha256')));
+  assert.ok(raw.includes('LCOV_ARCHIVE_SHA256: ' + binding('needs.analysis-preflight.outputs.lcov-archive-sha256')));
   assert.ok(raw.includes('BACKEND_LCOV_SHA256: ' + binding('needs.analysis-preflight.outputs.backend-lcov-sha256')));
   assert.ok(raw.includes('MOBILE_LCOV_SHA256: ' + binding('needs.analysis-preflight.outputs.mobile-lcov-sha256')));
   assert.ok(raw.includes('EXPECTED_CONTEXT_SHA256: ' + binding('needs.analysis-preparation.outputs.context-sha256')));
@@ -155,6 +163,21 @@ test('actual ZIP handoff rejects lost upload identity, raw mode and extractor', 
     'test -f "${context[0]}" && test ! -L "${context[0]}" || exit 1',
     '/usr/bin/python3 -I -B "$GITHUB_WORKSPACE/scripts/ci/sonar_master_evidence_zip.py"',
   ]) assert.throws(() => assertRawZipHandoff(preflight.replace(fragment, '')));
+});
+
+test('raw ZIP digest bindings cannot be masked by decompressed handoff bindings', () => {
+  const { preflight } = splitWorkflow(workflow);
+  const marker = '\n      - name: Validate actual GitHub ZIPs with strict extractor\n';
+  const [before, raw] = preflight.split(marker);
+  assert.ok(raw);
+  for (const binding of [
+    'LCOV_ARCHIVE_SHA256:', 'CONTEXT_ARCHIVE_SHA256:', 'BACKEND_LCOV_SHA256:',
+    'MOBILE_LCOV_SHA256:', 'EXPECTED_CONTEXT_SHA256:',
+  ]) {
+    assert.ok(raw.includes(binding));
+    const mutated = before + marker + raw.replace(binding, 'REMOVED_BINDING:');
+    assert.throws(() => assertRawZipHandoff(mutated), binding);
+  }
 });
 
 test('coverage handoff is same-run exact-head with digest verification', () => {
@@ -254,10 +277,11 @@ function assertContextHandoff(preflight) {
   assert.ok(producers.includes('context-sha256: ' + '$' + '{{ steps.context-digest.outputs.sha256 }}'));
   assert.doesNotMatch(producers, /Download same-run data-only context/);
   assert.ok(consumer.includes('Download same-run data-only context for handoff test'));
-  assert.ok(consumer.includes('EXPECTED_CONTEXT_SHA256: ' + '$' + '{{ needs.analysis-preparation.outputs.context-sha256 }}'));
-  assert.ok(consumer.includes('[[ "$EXPECTED_CONTEXT_SHA256" =~ ^[0-9a-f]{64}$ ]]'));
-  assert.ok(consumer.includes('test -f "$context" && test ! -L "$context" && test -s "$context"'));
-  assert.ok(consumer.includes('"$EXPECTED_CONTEXT_SHA256" "$context" | /usr/bin/sha256sum --check --strict'));
+  const verification = namedStep(consumer, 'Verify context artifact round-trip');
+  assert.ok(verification.includes('EXPECTED_CONTEXT_SHA256: ' + '$' + '{{ needs.analysis-preparation.outputs.context-sha256 }}'));
+  assert.ok(verification.includes('[[ "$EXPECTED_CONTEXT_SHA256" =~ ^[0-9a-f]{64}$ ]]'));
+  assert.ok(verification.includes('test -f "$context" && test ! -L "$context" && test -s "$context"'));
+  assert.ok(verification.includes('"$EXPECTED_CONTEXT_SHA256" "$context" | /usr/bin/sha256sum --check --strict'));
 }
 
 test('preparation retains config parity and verifies context after both producers complete', () => {
@@ -563,6 +587,22 @@ test('master metadata rejects invalid inputs before any network request', async 
   }
   const { requests, fetcher } = metadataTransport(fixture);
   assert.equal((await acquireMasterMetadata(fixture.input, 'bad\nvalue', fetcher)).reason, 'INVALID_AUTH_INPUT');
+  assert.equal(requests.length, 0);
+});
+
+test('master metadata rejects ASCII controls, whitespace and Unicode whitespace before fetch', async () => {
+  const fixture = metadataFixture();
+  const { fetcher, requests } = metadataTransport(fixture);
+  const forbidden = [
+    ...Array.from({ length: 33 }, (_, code) => String.fromCodePoint(code)),
+    String.fromCodePoint(127),
+    ...[0x00a0, 0x1680, 0x2000, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff]
+      .map(code => String.fromCodePoint(code)),
+  ];
+  for (const character of forbidden) {
+    const result = await acquireMasterMetadata(fixture.input, 'synthetic' + character + 'token', fetcher);
+    assert.equal(result.reason, 'INVALID_AUTH_INPUT', 'code point ' + character.codePointAt(0));
+  }
   assert.equal(requests.length, 0);
 });
 

@@ -91,7 +91,7 @@ export async function acquireMasterMetadata(input, token, fetcher = fetch) {
   const attempt = input?.context?.runAttempt;
   if (!candidate || !isId(attempt) || !validProducer(producer)
       || input.checkoutSha !== candidate.revision) return blocked('INVALID_CANDIDATE');
-  if (typeof token !== 'string' || !token || /[\s\u0000-\u001f\u007f]/u.test(token)) {
+  if (typeof token !== 'string' || !token || /[\s\u0000-\u0008\u000e-\u001f\u007f]/u.test(token)) {
     return blocked('INVALID_AUTH_INPUT');
   }
   try {
