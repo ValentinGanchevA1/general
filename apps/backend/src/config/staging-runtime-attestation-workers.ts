@@ -1,4 +1,5 @@
 import type { ProbeDependencies } from './staging-runtime-attestation';
+import { capabilityOwnerRelationAclSql } from './capability-owner-acl';
 
 type Environment = Readonly<Record<string, string | undefined>>;
 type Role = 'nexus_staging_api_login' | 'nexus_staging_deletion_worker' | 'nexus_staging_cleanup_worker';
@@ -71,6 +72,7 @@ const routines = {
 export function workerMetadataSql(role: WorkerRole, readOnly = true): string {
   const expected = routines[role].map(name => `to_regprocedure('public.${name}')`).join(', ');
   const path = role === DELETION ? 'pg_catalog,public,extensions,pg_temp' : 'pg_catalog,pg_temp';
+  const kind = role === DELETION ? 'deletion' : 'cleanup';
   const owner = role === DELETION ? 'nexus_account_deletion_owner' : 'nexus_account_cleanup_owner';
   const ownerPredicate = `AND o.rolname='${owner}'
     AND NOT (o.rolcanlogin OR o.rolinherit OR o.rolsuper OR o.rolcreatedb OR o.rolcreaterole OR o.rolbypassrls OR o.rolreplication)
@@ -98,7 +100,8 @@ export function workerMetadataSql(role: WorkerRole, readOnly = true): string {
       AND NOT pg_has_role(current_user,p.proowner,'MEMBER')
       AND EXISTS (SELECT 1 FROM unnest(p.proconfig) AS setting(value)
         WHERE replace(setting.value,' ','')='search_path=${path}')
-      ${ownerPredicate})=${routines[role].length}
+      ${ownerPredicate}
+      ${capabilityOwnerRelationAclSql(kind)})=${routines[role].length}
     AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
       WHERE n.nspname='public' AND p.prokind IN ('f','p') AND has_function_privilege(current_user,p.oid,'EXECUTE')
       AND p.oid NOT IN (${expected}))
