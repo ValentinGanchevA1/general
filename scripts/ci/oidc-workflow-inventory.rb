@@ -5,13 +5,14 @@ require 'digest'
 
 module OidcWorkflowInventory
   WORKFLOW_PATH = %r{\A\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml\z}
+  SONAR_WORKFLOW = '.github/workflows/sonarcloud.yml'.freeze
   DORMANT = {
     '.github/workflows/policy-validator-cfn.yml' => 'policy-validator',
-    '.github/workflows/sonarcloud.yml' => 'sonarqube-scanner'
+    SONAR_WORKFLOW => 'sonarqube-scanner'
   }.freeze
   EVENTS = {
     '.github/workflows/policy-validator-cfn.yml' => %w[pull_request push workflow_dispatch],
-    '.github/workflows/sonarcloud.yml' => %w[pull_request push]
+    SONAR_WORKFLOW => %w[pull_request push]
   }.freeze
   FALSE_GUARD = '${{ false }}'.freeze
   class Invalid < StandardError; end
@@ -96,7 +97,7 @@ module OidcWorkflowInventory
   def self.audit(path, source)
     root = document(source)
     triggers = events(root.fetch('on'))
-    validate_sonar_events(root.fetch('on')) if path == '.github/workflows/sonarcloud.yml'
+    validate_sonar_events(root.fetch('on')) if path == SONAR_WORKFLOW
     global = grant(root['permissions'])
     raise Invalid, 'global OIDC write is forbidden' if global == 'write'
     jobs = mapping(root.fetch('jobs'))
