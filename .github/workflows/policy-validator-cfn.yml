@@ -28,6 +28,8 @@ env:
   REFERENCE_POLICY_TYPE: ${{ vars.REFERENCE_POLICY_TYPE || 'TYPE_OF_REFERENCE_POLICY' }}
 jobs:
   policy-validator:
+    # Dormant until a separately approved AWS/OIDC integration.
+    if: ${{ false }}
     runs-on: ubuntu-latest # Virtual machine to run the workflow (configurable)
     # https://docs.github.com/en/actions/deployment/security-hardening-your-deployments/configuring-openid-connect-in-amazon-web-services#updating-your-github-actions-workflow
     # https://aws.amazon.com/blogs/security/use-iam-roles-to-connect-github-actions-to-actions-in-aws/
