@@ -113,12 +113,57 @@ test('LCOV handoff rejects removal of dependency or either digest binding', () =
   }
 });
 
+function assertRawZipHandoff(preflight) {
+  const [producers, consumer] = preflight.split('\n  evidence-verification:\n');
+  assert.ok(consumer);
+  const binding = (value) => '$' + '{{ ' + value + ' }}';
+  for (const [prefix, upload] of [['lcov', 'lcov-upload'], ['context', 'context-upload']]) {
+    assert.ok(producers.includes(prefix + '-artifact-id: ' + binding('steps.' + upload + '.outputs.artifact-id')));
+    assert.ok(producers.includes(prefix + '-archive-sha256: ' + binding('steps.' + upload + '.outputs.artifact-digest')));
+  }
+  assert.deepEqual(preflight.match(/^\s+artifact-ids:.*$/gm)?.map(line => line.trim()), [
+    'artifact-ids: ' + binding('needs.analysis-preflight.outputs.lcov-artifact-id'),
+    'artifact-ids: ' + binding('needs.analysis-preparation.outputs.context-artifact-id'),
+  ]);
+  assert.equal((consumer.match(/skip-decompress: true/g) || []).length, 2);
+  assert.ok(consumer.includes('LCOV_ARCHIVE_SHA256: ' + binding('needs.analysis-preflight.outputs.lcov-archive-sha256')));
+  assert.ok(consumer.includes('CONTEXT_ARCHIVE_SHA256: ' + binding('needs.analysis-preparation.outputs.context-archive-sha256')));
+  const raw = consumer.split('      - name: Validate actual GitHub ZIPs with strict extractor')[1];
+  assert.ok(raw);
+  assert.ok(raw.includes('BACKEND_LCOV_SHA256: ' + binding('needs.analysis-preflight.outputs.backend-lcov-sha256')));
+  assert.ok(raw.includes('MOBILE_LCOV_SHA256: ' + binding('needs.analysis-preflight.outputs.mobile-lcov-sha256')));
+  assert.ok(raw.includes('EXPECTED_CONTEXT_SHA256: ' + binding('needs.analysis-preparation.outputs.context-sha256')));
+  assert.ok(consumer.includes('test "$LCOV_ID" != "$CONTEXT_ID"'));
+  assert.ok(consumer.includes('test "$(/usr/bin/git rev-parse HEAD)" = "$EXPECTED_HEAD"'));
+  assert.ok(consumer.includes('test "${#lcov[@]}" -eq 1 && test "${#context[@]}" -eq 1 || exit 1'));
+  assert.ok(consumer.includes('test -f "${lcov[0]}" && test ! -L "${lcov[0]}" || exit 1'));
+  assert.ok(consumer.includes('test -f "${context[0]}" && test ! -L "${context[0]}" || exit 1'));
+  assert.ok(consumer.includes('/usr/bin/python3 -I -B "$GITHUB_WORKSPACE/scripts/ci/sonar_master_evidence_zip.py"'));
+  assert.ok(consumer.indexOf('Download original context ZIP by producer ID') < consumer.indexOf('Validate actual GitHub ZIPs with strict extractor'));
+}
+
+test('actual ZIP handoff rejects lost upload identity, raw mode and extractor', () => {
+  const { preflight } = splitWorkflow(workflow);
+  assertRawZipHandoff(preflight);
+  for (const fragment of [
+    'lcov-artifact-id: ' + '$' + '{{ steps.lcov-upload.outputs.artifact-id }}',
+    'context-archive-sha256: ' + '$' + '{{ steps.context-upload.outputs.artifact-digest }}',
+    'skip-decompress: true',
+    'test "$LCOV_ID" != "$CONTEXT_ID"',
+    'test "${#lcov[@]}" -eq 1 && test "${#context[@]}" -eq 1 || exit 1',
+    'test -f "${lcov[0]}" && test ! -L "${lcov[0]}" || exit 1',
+    'test -f "${context[0]}" && test ! -L "${context[0]}" || exit 1',
+    '/usr/bin/python3 -I -B "$GITHUB_WORKSPACE/scripts/ci/sonar_master_evidence_zip.py"',
+  ]) assert.throws(() => assertRawZipHandoff(preflight.replace(fragment, '')));
+});
+
 test('coverage handoff is same-run exact-head with digest verification', () => {
   const { preflight, scanner } = splitWorkflow(workflow);
   assert.equal(preflight.split(reportName).length - 1, 2);
   assert.equal(scanner.split(reportName).length - 1, 1);
-  assert.equal((workflow.match(/digest-mismatch: error/g) || []).length, 4);
-  assert.doesNotMatch(workflow, /^\s+(run-id|github-token|artifact-ids|pattern):/m);
+  assert.equal((workflow.match(/digest-mismatch: error/g) || []).length, 6);
+  assert.doesNotMatch(workflow, /^\s+(run-id|github-token|pattern):/m);
+  assertRawZipHandoff(preflight);
   assertLcovHandoff(preflight);
   assert.ok(scanner.includes('-Dsonar.javascript.lcov.reportPaths=apps/backend/coverage/lcov.sonar.info,apps/mobile/coverage/lcov.sonar.info'));
 });
@@ -136,9 +181,9 @@ test('scanner keeps root scope and exact existing CPD policy without narrowing a
 
 test('all checkouts use exact PR head with full history and no persisted credentials', () => {
   const ref = 'ref: ' + '$' + '{{ github.event.pull_request.head.sha }}';
-  assert.equal(workflow.split(ref).length - 1, 3);
-  assert.equal((workflow.match(/fetch-depth: 0/g) || []).length, 3);
-  assert.equal((workflow.match(/persist-credentials: false/g) || []).length, 3);
+  assert.equal(workflow.split(ref).length - 1, 4);
+  assert.equal((workflow.match(/fetch-depth: 0/g) || []).length, 4);
+  assert.equal((workflow.match(/persist-credentials: false/g) || []).length, 4);
 });
 
 test('guard rejects unexpected trigger and job keys, including underscore names', () => {

@@ -18,6 +18,8 @@ jobs:
     outputs:
       backend-lcov-sha256: ${{ steps.lcov-digests.outputs.backend }}
       mobile-lcov-sha256: ${{ steps.lcov-digests.outputs.mobile }}
+      lcov-artifact-id: ${{ steps.lcov-upload.outputs.artifact-id }}
+      lcov-archive-sha256: ${{ steps.lcov-upload.outputs.artifact-digest }}
     services:
       postgres:
         image: postgres:16
@@ -123,6 +125,7 @@ jobs:
             printf '%s=%s\n' "$package" "${digest%% *}" >> "$GITHUB_OUTPUT"
           done
       - name: Retain normalized coverage evidence
+        id: lcov-upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: nexus-sonar-preflight-lcov-${{ github.event.pull_request.head.sha }}
@@ -140,6 +143,8 @@ jobs:
     timeout-minutes: 30
     outputs:
       context-sha256: ${{ steps.context-digest.outputs.sha256 }}
+      context-artifact-id: ${{ steps.context-upload.outputs.artifact-id }}
+      context-archive-sha256: ${{ steps.context-upload.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -196,6 +201,7 @@ jobs:
           digest="$(/usr/bin/sha256sum "$RUNNER_TEMP/nexus-sonar-context.tar.gz")"
           printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
       - name: Retain exact-head data-only analysis context
+        id: context-upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: nexus-sonar-context-${{ github.event.pull_request.head.sha }}
@@ -249,6 +255,63 @@ jobs:
           context="$RUNNER_TEMP/nexus-sonar-context-roundtrip/nexus-sonar-context.tar.gz"
           test -f "$context" && test ! -L "$context" && test -s "$context"
           printf '%s  %s\n' "$EXPECTED_CONTEXT_SHA256" "$context" | /usr/bin/sha256sum --check --strict
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Confirm exact evidence verifier revision and upload identity
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          LCOV_ID: ${{ needs.analysis-preflight.outputs.lcov-artifact-id }}
+          CONTEXT_ID: ${{ needs.analysis-preparation.outputs.context-artifact-id }}
+        run: |
+          set -euo pipefail
+          test "$(/usr/bin/git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          [[ "$LCOV_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+          [[ "$CONTEXT_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+          test "$LCOV_ID" != "$CONTEXT_ID"
+          mkdir -m 700 "$RUNNER_TEMP/nexus-sonar-raw-lcov" "$RUNNER_TEMP/nexus-sonar-raw-context"
+      - name: Download original LCOV ZIP by producer ID
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.analysis-preflight.outputs.lcov-artifact-id }}
+          path: ${{ runner.temp }}/nexus-sonar-raw-lcov
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Download original context ZIP by producer ID
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.analysis-preparation.outputs.context-artifact-id }}
+          path: ${{ runner.temp }}/nexus-sonar-raw-context
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Validate actual GitHub ZIPs with strict extractor
+        shell: bash
+        env:
+          LCOV_ARCHIVE_SHA256: ${{ needs.analysis-preflight.outputs.lcov-archive-sha256 }}
+          CONTEXT_ARCHIVE_SHA256: ${{ needs.analysis-preparation.outputs.context-archive-sha256 }}
+          BACKEND_LCOV_SHA256: ${{ needs.analysis-preflight.outputs.backend-lcov-sha256 }}
+          MOBILE_LCOV_SHA256: ${{ needs.analysis-preflight.outputs.mobile-lcov-sha256 }}
+          EXPECTED_CONTEXT_SHA256: ${{ needs.analysis-preparation.outputs.context-sha256 }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob dotglob
+          lcov=("$RUNNER_TEMP/nexus-sonar-raw-lcov/"*)
+          context=("$RUNNER_TEMP/nexus-sonar-raw-context/"*)
+          test "${#lcov[@]}" -eq 1 && test "${#context[@]}" -eq 1 || exit 1
+          test -f "${lcov[0]}" && test ! -L "${lcov[0]}" || exit 1
+          test -f "${context[0]}" && test ! -L "${context[0]}" || exit 1
+          root="$(mktemp -d "$RUNNER_TEMP/nexus-sonar-raw-verify.XXXXXXXX")"
+          trap 'rm -rf -- "$root"' EXIT
+          mv -- "${lcov[0]}" "$root/lcov.zip"
+          mv -- "${context[0]}" "$root/context.zip"
+          cd "$root"
+          /usr/bin/python3 -I -B -c 'import json, os; print(json.dumps({key: os.environ[value] for key, value in (("lcovArchive", "LCOV_ARCHIVE_SHA256"), ("contextArchive", "CONTEXT_ARCHIVE_SHA256"), ("backend", "BACKEND_LCOV_SHA256"), ("mobile", "MOBILE_LCOV_SHA256"), ("context", "EXPECTED_CONTEXT_SHA256"))}))' \
+            | /usr/bin/python3 -I -B "$GITHUB_WORKSPACE/scripts/ci/sonar_master_evidence_zip.py"
+          echo "Actual GitHub ZIP verification: 5/5 PASS"
 
   sonarqube-scanner:
     name: SonarCloud OIDC Scanner (disabled)
