@@ -10,6 +10,8 @@ import { prepareMasterEvidence } from './sonar-master-evidence.mjs';
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { masterCandidate, matchesMasterEvidence } from './sonar-master-continuity.mjs';
+import { resolveMasterRoute } from './sonar-master-route.mjs';
+import { fileURLToPath } from 'node:url';
 
 const workflow = readFileSync(new URL('../../.github/workflows/sonarcloud.yml', import.meta.url), 'utf8');
 const autoProperties = readFileSync(new URL('../../.sonarcloud.properties', import.meta.url), 'utf8');
@@ -764,4 +766,93 @@ test('master integration detects staged content changes before final admission',
 test('master integration remains outside active workflow routing', () => {
   assertDormant(workflow);
   assert.doesNotMatch(workflow, /sonar-master-evidence\.mjs/);
+});
+
+
+// CONFIG-11B.3-A: runner-format master route entrypoint, no active push trigger.
+function routeEnvironment() {
+  return {
+    GITHUB_EVENT_NAME: 'push', GITHUB_REPOSITORY: expectedRepo,
+    GITHUB_REPOSITORY_ID: String(expectedRepoId), GITHUB_REF: 'refs/heads/master',
+    GITHUB_SHA: masterSha, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1',
+  };
+}
+
+test('master route binds runner environment and exact event revision', () => {
+  const { event } = masterFixture();
+  const route = resolveMasterRoute(routeEnvironment(), event);
+  assert.deepEqual(route, {
+    revision: masterSha, runId: 123, runAttempt: 1, branch: 'master',
+    contextName: 'nexus-sonar-context-' + masterSha,
+    lcovName: 'nexus-sonar-preflight-lcov-' + masterSha,
+  });
+});
+
+test('master route rejects foreign, stale, malformed and non-push runner environments', () => {
+  const { event } = masterFixture();
+  const env = routeEnvironment();
+  for (const change of [
+    { GITHUB_EVENT_NAME: 'pull_request' }, { GITHUB_REF: 'refs/tags/master' },
+    { GITHUB_REPOSITORY: 'foreign/general' }, { GITHUB_REPOSITORY_ID: '42' },
+    { GITHUB_SHA: previousSha }, { GITHUB_SHA: masterSha + '\n' },
+    { GITHUB_RUN_ID: '1e3' }, { GITHUB_RUN_ID: '9007199254740992' },
+    { GITHUB_RUN_ATTEMPT: '0' }, { GITHUB_RUN_ATTEMPT: '01' },
+    { GITHUB_RUN_ATTEMPT: undefined },
+  ]) assert.equal(resolveMasterRoute({ ...env, ...change }, event), null);
+  for (const change of [
+    { forced: true }, { created: true }, { deleted: true },
+    { after: previousSha }, { head_commit: { id: previousSha } },
+  ]) assert.equal(resolveMasterRoute(env, { ...event, ...change }), null);
+});
+
+function routeCliFixture(t) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'nexus-master-route-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const eventPath = path.join(root, 'event.json');
+  writeFileSync(eventPath, JSON.stringify(masterFixture().event));
+  const script = fileURLToPath(new URL('./sonar-master-route.mjs', import.meta.url));
+  const run = (change = {}, args = []) => spawnSync(process.execPath, [script, ...args], {
+    cwd: root, env: { ...routeEnvironment(), GITHUB_EVENT_PATH: eventPath, ...change },
+    encoding: 'utf8', timeout: 10000, maxBuffer: 8192,
+  });
+  return { root, eventPath, run };
+}
+
+test('master route CLI emits only validated fixed GitHub output bindings', (t) => {
+  const { run } = routeCliFixture(t);
+  const result = run();
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr, '');
+  assert.equal(result.stdout, [
+    'revision=' + masterSha, 'run-id=123', 'run-attempt=1',
+    'context-name=nexus-sonar-context-' + masterSha,
+    'lcov-name=nexus-sonar-preflight-lcov-' + masterSha,
+    '',
+  ].join('\n'));
+});
+
+test('master route CLI fails closed without outputs for invalid runner input or event file', (t) => {
+  const { root, eventPath, run } = routeCliFixture(t);
+  const assertBlocked = result => {
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, 'MASTER_ROUTE_BLOCKED\n');
+  };
+  assertBlocked(run({ GITHUB_EVENT_NAME: 'pull_request' }));
+  assertBlocked(run({ GITHUB_EVENT_PATH: 'event.json' }));
+  assertBlocked(run({}, ['unexpected']));
+  const link = path.join(root, 'link.json');
+  symlinkSync(eventPath, link);
+  assertBlocked(run({ GITHUB_EVENT_PATH: link }));
+  writeFileSync(eventPath, 'invalid JSON');
+  assertBlocked(run());
+  writeFileSync(eventPath, Buffer.alloc(25 * 1024 * 1024 + 1));
+  assertBlocked(run());
+  rmSync(eventPath);
+  assertBlocked(run());
+});
+
+test('master route CLI remains unreferenced by the active workflow', () => {
+  assertDormant(workflow);
+  assert.doesNotMatch(workflow, /sonar-master-route\.mjs/);
 });

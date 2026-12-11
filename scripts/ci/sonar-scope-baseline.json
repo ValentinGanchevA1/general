@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "derivedFrom": "b10e2bd75d4e31941d7254814025a3bedae4d0ae",
+  "derivedFrom": "9b4407180566c1cefae7b9327ce1e800768ef8d3",
   "entries": [
     [
       ".claude/settings.json",
@@ -8398,6 +8398,12 @@
     ],
     [
       "scripts/ci/sonar-master-metadata.mjs",
+      "100644",
+      "javascript",
+      "MAIN"
+    ],
+    [
+      "scripts/ci/sonar-master-route.mjs",
       "100644",
       "javascript",
       "MAIN"
