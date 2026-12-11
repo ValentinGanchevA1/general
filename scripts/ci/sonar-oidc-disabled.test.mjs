@@ -33,6 +33,32 @@ function splitWorkflow(input) {
   return { preflight: parts[0], scanner: parts[1] };
 }
 
+function assertSubmissionSerialization(input) {
+  const { preflight, scanner } = splitWorkflow(input);
+  assert.doesNotMatch(preflight, /^\s*concurrency:/m);
+  assert.deepEqual(scanner.match(/^    concurrency:.*$/gm), ['    concurrency:']);
+  assert.deepEqual(scanner.match(/^\s+group:.*$/gm), [
+    '      group: nexus-sonar-valentingancheva1-general-submission',
+  ]);
+  assert.deepEqual(scanner.match(/^\s+cancel-in-progress:.*$/gm), ['      cancel-in-progress: false']);
+  assert.match(scanner, /^    concurrency:\n      group: nexus-sonar-valentingancheva1-general-submission\n      cancel-in-progress: false\n    runs-on:/m);
+  assert.doesNotMatch(scanner, /^\s+queue:/m);
+}
+
+test('disabled scanner uses one project-wide non-cancelling submission group', () => {
+  assertSubmissionSerialization(workflow);
+  const lock = '    concurrency:\n      group: nexus-sonar-valentingancheva1-general-submission\n      cancel-in-progress: false\n';
+  assert.ok(workflow.includes(lock));
+  for (const mutation of [
+    workflow.replace(lock, ''),
+    workflow.replace('nexus-sonar-valentingancheva1-general-submission', 'per-revision-' + '$' + '{{ github.sha }}'),
+    workflow.replace('cancel-in-progress: false', 'cancel-in-progress: true'),
+    workflow.replace('cancel-in-progress: false', 'cancel-in-progress: false\n      queue: max'),
+    workflow.replace('\njobs:\n', '\nconcurrency: shared\njobs:\n'),
+    workflow.replace('  analysis-preflight:\n', '  analysis-preflight:\n    concurrency: shared\n'),
+  ]) assert.throws(() => assertSubmissionSerialization(mutation));
+});
+
 function assertDormant(input) {
   const { preflight, scanner } = splitWorkflow(input);
   assert.deepEqual(scanner.match(/^    if:.*$/gm), [gate], 'scanner interlock must remain literal false');
@@ -43,6 +69,7 @@ function assertDormant(input) {
   assert.match(scanner, /^    permissions:\n      contents: read\n      id-token: write\n    steps:$/m);
   assert.doesNotMatch(input, /secrets\.|pull_request_target:|workflow_dispatch:|workflow_call:|continue-on-error:/m);
   assertRouting(input);
+  assertSubmissionSerialization(input);
 }
 
 function assertRouting(input) {

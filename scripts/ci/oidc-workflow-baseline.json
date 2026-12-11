@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "derivedFrom": "f66fb7b7f7594356388c3119e1957fd5002b41b7",
+  "derivedFrom": "b8ef4191e4085680227de528bc98bfc61da5382e",
   "workflows": {
     ".github/workflows/android-apk.yml": "8fbeba7c72d35066c41d064339da94ce12584113",
     ".github/workflows/android-build.yml": "4bf800fc806afe1352800afb5fafd12dfbb6928f",
@@ -31,7 +31,7 @@
     ".github/workflows/semgrep-ce.yml": "a81dc77e2f89a679ba9de702f099a03cc27011ce",
     ".github/workflows/sonar-vii-admin-verification.yml": "470cef7a0a0e0ea62714d5c5680fa992f6e49228",
     ".github/workflows/sonar-vii-numeric-regression.yml": "edc9f766160a2c4287b1628b358eb5a7a5ec8d78",
-    ".github/workflows/sonarcloud.yml": "d8ff087cf724c38f22e4ad9cb67bc9a5306befb0",
+    ".github/workflows/sonarcloud.yml": "c6b73724be3ac752a92dbe0088b1f2b829298490",
     ".github/workflows/staging-isolation-offline.yml": "0669baa96b13a883973baae1b6e5e7b91629afac",
     ".github/workflows/staging-role-rehearsal.yml": "fc81704795dabdd2d80e98f4755ccdd5a8bfd7c3",
     ".github/workflows/summary.yml": "9f0f439677cb9f142bed392fd5a123835b04ed00",

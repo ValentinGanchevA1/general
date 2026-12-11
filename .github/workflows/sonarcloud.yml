@@ -396,6 +396,9 @@ jobs:
     # Hard interlock. No input, repository variable, event or preflight result can enable this job.
     if: ${{ false }}
     needs: [candidate-routing, analysis-preflight, analysis-preparation, evidence-verification]
+    concurrency:
+      group: nexus-sonar-valentingancheva1-general-submission
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
