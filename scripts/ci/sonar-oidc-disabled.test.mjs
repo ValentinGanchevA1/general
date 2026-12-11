@@ -6,6 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { masterEvidenceAdmission } from './sonar-master-admission.mjs';
 import { acquireMasterMetadata } from './sonar-master-metadata.mjs';
+import { prepareMasterEvidence } from './sonar-master-evidence.mjs';
+import { spawnSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 import { masterCandidate, matchesMasterEvidence } from './sonar-master-continuity.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/sonarcloud.yml', import.meta.url), 'utf8');
@@ -575,4 +578,105 @@ test('master metadata fails closed on HTTP errors, malformed and oversized JSON'
 test('master metadata remains outside active workflow routing', () => {
   assertDormant(workflow);
   assert.doesNotMatch(workflow, /sonar-master-metadata\.mjs/);
+});
+
+
+// CONFIG-11B.2-C: actual Python ZIP extraction, synthetic GitHub transport.
+function integrationFixture(t) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'nexus-master-integration-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const python = [
+    'import zipfile',
+    'with zipfile.ZipFile("lcov.zip", "w", compression=zipfile.ZIP_DEFLATED) as z:',
+    '    z.writestr("backend/coverage/lcov.sonar.info", b"backend-fixture")',
+    '    z.writestr("mobile/coverage/lcov.sonar.info", b"mobile-fixture")',
+    'with zipfile.ZipFile("context.zip", "w", compression=zipfile.ZIP_DEFLATED) as z:',
+    '    z.writestr("nexus-sonar-context.tar.gz", b"context-fixture")',
+  ].join('\n');
+  const result = spawnSync('/usr/bin/python3', ['-I', '-B', '-c', python], {
+    cwd: root, env: {}, encoding: 'utf8', timeout: 10000, maxBuffer: 8192,
+  });
+  assert.equal(result.status, 0, 'synthetic ZIP creation failed');
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+  const fixture = metadataFixture();
+  const producer = fixture.input.producer;
+  producer.lcovArchive = hash(readFileSync(path.join(root, 'lcov.zip')));
+  producer.contextArchive = hash(readFileSync(path.join(root, 'context.zip')));
+  producer.backend = hash('backend-fixture');
+  producer.mobile = hash('mobile-fixture');
+  producer.context = hash('context-fixture');
+  fixture.list.artifacts.find(x => x.id === producer.lcovId).digest = 'sha256:' + producer.lcovArchive;
+  fixture.list.artifacts.find(x => x.id === producer.contextId).digest = 'sha256:' + producer.contextArchive;
+  return { root, fixture };
+}
+
+function stagedDirectories(root) {
+  return readdirSync(root).filter(name => name.startsWith('master-evidence-'));
+}
+
+test('master integration verifies real ZIP extraction and five file digests with two metadata reads', async (t) => {
+  const { root, fixture } = integrationFixture(t);
+  const { fetcher, requests } = metadataTransport(fixture);
+  const result = await prepareMasterEvidence(fixture.input, 'synthetic-token', root, fetcher);
+  assert.equal(result.status, 'EVIDENCE_READY_FOR_REVIEW');
+  assert.equal(result.verifiedFiles, 5);
+  assert.equal(result.revision, masterSha);
+  assert.equal(requests.length, 6);
+  assert.deepEqual(stagedDirectories(root), [path.basename(result.directory)]);
+  assert.equal(readFileSync(path.join(result.directory, evidencePaths.backend), 'utf8'), 'backend-fixture');
+});
+
+test('master integration rejects stale initial metadata without extracting archives', async (t) => {
+  const { root, fixture } = integrationFixture(t);
+  fixture.tip.commit.sha = previousSha;
+  const { fetcher } = metadataTransport(fixture);
+  const result = await prepareMasterEvidence(fixture.input, 'synthetic-token', root, fetcher);
+  assert.equal(result.reason, 'REVISION_OR_ARTIFACT_IDENTITY');
+  assert.deepEqual(stagedDirectories(root), []);
+});
+
+test('master integration rejects altered ZIP and mismatching producer inner digest', async (t) => {
+  for (const kind of ['archive', 'inner']) {
+    const { root, fixture } = integrationFixture(t);
+    if (kind === 'archive') writeFileSync(path.join(root, 'lcov.zip'), 'tampered');
+    else fixture.input.producer.mobile = '0'.repeat(64);
+    const { fetcher, requests } = metadataTransport(fixture);
+    const result = await prepareMasterEvidence(fixture.input, 'synthetic-token', root, fetcher);
+    assert.equal(result.reason, 'ZIP_VERIFICATION_FAILED');
+    assert.equal(requests.length, 3);
+    assert.deepEqual(stagedDirectories(root), []);
+  }
+});
+
+test('master integration rechecks metadata after extraction and removes stale evidence', async (t) => {
+  const { root, fixture } = integrationFixture(t);
+  const { fetcher, requests } = metadataTransport(fixture);
+  const transport = (url, options) => {
+    if (requests.length === 5) fixture.tip.commit.sha = previousSha;
+    return fetcher(url, options);
+  };
+  const result = await prepareMasterEvidence(fixture.input, 'synthetic-token', root, transport);
+  assert.equal(result.reason, 'REVISION_OR_ARTIFACT_IDENTITY');
+  assert.equal(requests.length, 6);
+  assert.deepEqual(stagedDirectories(root), []);
+});
+
+test('master integration detects staged content changes before final admission', async (t) => {
+  const { root, fixture } = integrationFixture(t);
+  const { fetcher, requests } = metadataTransport(fixture);
+  const transport = (url, options) => {
+    if (requests.length === 3) {
+      const [directory] = stagedDirectories(root);
+      writeFileSync(path.join(root, directory, evidencePaths.mobile), 'tampered after extraction');
+    }
+    return fetcher(url, options);
+  };
+  const result = await prepareMasterEvidence(fixture.input, 'synthetic-token', root, transport);
+  assert.equal(result.reason, 'CONTENT_DIGEST_MISMATCH');
+  assert.deepEqual(stagedDirectories(root), []);
+});
+
+test('master integration remains outside active workflow routing', () => {
+  assertDormant(workflow);
+  assert.doesNotMatch(workflow, /sonar-master-evidence\.mjs/);
 });
