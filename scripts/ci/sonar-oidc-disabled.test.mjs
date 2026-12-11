@@ -17,7 +17,7 @@ const workflow = readFileSync(new URL('../../.github/workflows/sonarcloud.yml', 
 const autoProperties = readFileSync(new URL('../../.sonarcloud.properties', import.meta.url), 'utf8');
 const marker = '\n  sonarqube-scanner:\n';
 const gate = '    if: ' + '$' + '{{ false }}';
-const reportName = 'nexus-sonar-preflight-lcov-' + '$' + '{{ github.event.pull_request.head.sha }}';
+const reportName = '$' + '{{ needs.candidate-routing.outputs.lcov-name }}';
 
 function splitWorkflow(input) {
   const parts = input.split(marker);
@@ -25,10 +25,10 @@ function splitWorkflow(input) {
   const sections = input.split('\njobs:\n');
   assert.equal(sections.length, 2, 'expected exactly one jobs section');
   assert.deepEqual(sections[0].match(/^  [a-z][a-z0-9_-]*:$/gm), [
-    '  pull_request:',
+    '  push:', '  pull_request:',
   ], 'unexpected trigger section');
   assert.deepEqual(sections[1].match(/^  [a-z][a-z0-9_-]*:$/gm), [
-    '  analysis-preflight:', '  analysis-preparation:', '  evidence-verification:', '  sonarqube-scanner:',
+    '  candidate-routing:', '  analysis-preflight:', '  analysis-preparation:', '  evidence-verification:', '  sonarqube-scanner:',
   ], 'unexpected job section');
   return { preflight: parts[0], scanner: parts[1] };
 }
@@ -36,14 +36,77 @@ function splitWorkflow(input) {
 function assertDormant(input) {
   const { preflight, scanner } = splitWorkflow(input);
   assert.deepEqual(scanner.match(/^    if:.*$/gm), [gate], 'scanner interlock must remain literal false');
-  assert.match(scanner, /^    needs: \[analysis-preflight, analysis-preparation, evidence-verification\]$/m);
+  assert.match(scanner, /^    needs: \[candidate-routing, analysis-preflight, analysis-preparation, evidence-verification\]$/m);
   assert.match(input, /^permissions:\n  contents: read\n\njobs:/m, 'global permissions must remain read-only');
   assert.doesNotMatch(preflight, /id-token:|SonarSource\/sonarqube-|SONAR_TOKEN:/, 'preflight must not authenticate');
   assert.deepEqual(input.match(/^\s+id-token:.*$/gm), ['      id-token: write']);
   assert.match(scanner, /^    permissions:\n      contents: read\n      id-token: write\n    steps:$/m);
-  assert.doesNotMatch(input, /secrets\.|pull_request_target:|workflow_dispatch:|workflow_call:|^  push:|continue-on-error:/m);
-  assert.match(preflight, /^    if: github\.event\.pull_request\.head\.repo\.full_name == github\.repository && github\.head_ref == 'ci\/sonar-vii-analysis-preflight'$/m);
+  assert.doesNotMatch(input, /secrets\.|pull_request_target:|workflow_dispatch:|workflow_call:|continue-on-error:/m);
+  assertRouting(input);
 }
+
+function assertRouting(input) {
+  const trigger = 'on:\n  push:\n    branches: [master]\n  pull_request:\n    branches: [master]\n    types: [opened, synchronize, reopened, ready_for_review]\n\npermissions:';
+  assert.ok(input.includes(trigger), 'unexpected trigger scope');
+  const jobs = input.split('\njobs:\n')[1];
+  assert.ok(jobs);
+  const chunks = jobs.split(/\n  (?=[a-z][a-z0-9_-]*:\n)/u);
+  const job = name => {
+    const matches = chunks.filter(chunk => chunk.trimStart().startsWith(name + ':\n'));
+    assert.equal(matches.length, 1, 'expected one job ' + name);
+    return matches[0];
+  };
+  const routing = job('candidate-routing');
+  assert.ok(routing.includes("    if: github.repository == 'ValentinGanchevA1/general' && github.repository_id == '1238636759' && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'pull_request' && github.base_ref == 'master' && github.event.pull_request.head.repo.id == 1238636759 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'ci/sonar-vii-analysis-preflight'))"));
+  const select = namedStep(routing, 'Validate selected event revision');
+  assert.ok(select.includes('push) revision="$GITHUB_SHA" ;;'));
+  assert.ok(select.includes('pull_request) revision="$PR_HEAD" ;;'));
+  assert.ok(select.includes('PR_HEAD: ' + '$' + '{{ github.event.pull_request.head.sha }}'));
+  assert.ok(select.includes('[[ "$revision" =~ ^[0-9a-f]{40}$ ]]'));
+  assert.ok(select.includes('test "$revision" != 0000000000000000000000000000000000000000'));
+  assert.ok(routing.includes('ref: ' + '$' + '{{ steps.candidate.outputs.revision }}'));
+  const publish = namedStep(routing, 'Publish validated candidate route');
+  assert.ok(publish.includes('test "$(/usr/bin/git rev-parse HEAD)" = "$EXPECTED_HEAD"'));
+  assert.ok(publish.includes('route="$(node scripts/ci/sonar-master-route.mjs)"'));
+  assert.ok(publish.includes('grep -Fxq "revision=$EXPECTED_HEAD" <<< "$route"'));
+  for (const name of ['revision', 'run-id', 'run-attempt', 'lcov-name', 'context-name']) {
+    assert.ok(routing.includes(name + ': ' + '$' + '{{ steps.route.outputs.' + name + ' }}'));
+  }
+  for (const name of ['analysis-preflight', 'analysis-preparation', 'evidence-verification', 'sonarqube-scanner']) {
+    const downstream = job(name);
+    assert.ok(downstream.includes('ref: ' + '$' + '{{ needs.candidate-routing.outputs.revision }}'));
+    assert.ok(downstream.includes('EXPECTED_HEAD: ' + '$' + '{{ needs.candidate-routing.outputs.revision }}'));
+    assert.ok(downstream.includes('ROUTE_RUN_ID: ' + '$' + '{{ needs.candidate-routing.outputs.run-id }}'));
+    assert.ok(downstream.includes('ROUTE_RUN_ATTEMPT: ' + '$' + '{{ needs.candidate-routing.outputs.run-attempt }}'));
+    assert.ok(downstream.includes('test "$ROUTE_RUN_ID" = "$GITHUB_RUN_ID"'));
+    assert.ok(downstream.includes('test "$ROUTE_RUN_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"'));
+    if (name === 'analysis-preflight' || name === 'analysis-preparation') {
+      assert.match(downstream, /^    needs: candidate-routing$/m);
+      assert.doesNotMatch(downstream, /^    if:/m);
+    }
+    if (name === 'evidence-verification') {
+      assert.match(downstream, /^    needs: \[candidate-routing, analysis-preflight, analysis-preparation\]$/m);
+      assert.doesNotMatch(downstream, /^    if:/m);
+      assert.ok(downstream.indexOf('Confirm exact evidence verifier revision and upload identity') < downstream.indexOf('Download same-run LCOV evidence'));
+    }
+  }
+}
+
+test('routing rejects broadened push scope and loss of exact candidate or attempt binding', () => {
+  assertDormant(workflow);
+  for (const [before, after] of [
+    ['  push:\n    branches: [master]', '  push:\n    branches: ["**"]'],
+    ["github.repository_id == '1238636759'", "github.repository_id != '1238636759'"],
+    ['push) revision="$GITHUB_SHA" ;;', 'push) revision=master ;;'],
+    ['ref: ' + '$' + '{{ steps.candidate.outputs.revision }}', 'ref: master'],
+    ['    needs: candidate-routing', '    needs: []'],
+    ['test "$ROUTE_RUN_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"', 'true'],
+    ['route="$(node scripts/ci/sonar-master-route.mjs)"', 'route=""'],
+  ]) {
+    assert.ok(workflow.includes(before));
+    assert.throws(() => assertDormant(workflow.replace(before, after)));
+  }
+});
 
 test('scanner has an unconditional false interlock and isolated OIDC permissions', () => {
   assertDormant(workflow);
@@ -93,7 +156,7 @@ function assertLcovHandoff(preflight) {
   assert.ok(consumer);
   const [producer, preparation] = producers.split('\n  analysis-preparation:\n');
   assert.ok(preparation);
-  assert.match(consumer, /^    needs: \[analysis-preflight, analysis-preparation\]$/m);
+  assert.match(consumer, /^    needs: \[candidate-routing, analysis-preflight, analysis-preparation\]$/m);
   assert.doesNotMatch(producers, /Download same-run (?:LCOV|data-only context) evidence|Download same-run data-only context/);
   assert.doesNotMatch(consumer, /actions\/upload-artifact|pnpm|SONAR_TOKEN:|id-token:/);
   assert.ok(producer.includes('backend-lcov-sha256: ' + '$' + '{{ steps.lcov-digests.outputs.backend }}'));
@@ -113,7 +176,7 @@ test('LCOV handoff rejects removal of dependency or either digest binding', () =
   const { preflight } = splitWorkflow(workflow);
   assertLcovHandoff(preflight);
   for (const fragment of [
-    '    needs: [analysis-preflight, analysis-preparation]\n',
+    '    needs: [candidate-routing, analysis-preflight, analysis-preparation]\n',
     'BACKEND_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.backend-lcov-sha256 }}',
     'MOBILE_LCOV_SHA256: ' + '$' + '{{ needs.analysis-preflight.outputs.mobile-lcov-sha256 }}',
     '"$BACKEND_LCOV_SHA256" "$backend" "$MOBILE_LCOV_SHA256" "$mobile" | /usr/bin/sha256sum --check --strict',
@@ -204,11 +267,12 @@ test('scanner keeps root scope and exact existing CPD policy without narrowing a
   assert.match(scanner, /-Dsonar\.qualitygate\.wait=true/);
 });
 
-test('all checkouts use exact PR head with full history and no persisted credentials', () => {
-  const ref = 'ref: ' + '$' + '{{ github.event.pull_request.head.sha }}';
+test('all checkouts use validated route revisions with full history and no persisted credentials', () => {
+  const ref = 'ref: ' + '$' + '{{ needs.candidate-routing.outputs.revision }}';
   assert.equal(workflow.split(ref).length - 1, 4);
-  assert.equal((workflow.match(/fetch-depth: 0/g) || []).length, 4);
-  assert.equal((workflow.match(/persist-credentials: false/g) || []).length, 4);
+  assert.equal(workflow.split('ref: ' + '$' + '{{ steps.candidate.outputs.revision }}').length - 1, 1);
+  assert.equal((workflow.match(/fetch-depth: 0/g) || []).length, 5);
+  assert.equal((workflow.match(/persist-credentials: false/g) || []).length, 5);
 });
 
 test('guard rejects unexpected trigger and job keys, including underscore names', () => {
@@ -239,7 +303,7 @@ test('preparation is credential-free and scanner cannot install or compile depen
 
 test('scanner requires same-head data context, digest and strict archive restore', () => {
   const { preflight, scanner } = splitWorkflow(workflow);
-  const contextName = 'nexus-sonar-context-' + '$' + '{{ github.event.pull_request.head.sha }}';
+  const contextName = '$' + '{{ needs.candidate-routing.outputs.context-name }}';
   assert.equal(preflight.split(contextName).length - 1, 2);
   assert.equal(scanner.split(contextName).length - 1, 1);
   assert.ok(scanner.includes('EXPECTED_CONTEXT_SHA256: ' + '$' + '{{ needs.analysis-preparation.outputs.context-sha256 }}'));
@@ -518,7 +582,7 @@ test('master admission rejects missing, empty, directory and symlink evidence', 
   }
 });
 
-test('master admission cannot create an active scanner or push trigger', () => {
+test('master admission cannot enable a scanner or bypass reviewed routing', () => {
   assertDormant(workflow);
   assert.doesNotMatch(workflow, /sonar-master-admission\.mjs/);
 });
@@ -852,7 +916,7 @@ test('master route CLI fails closed without outputs for invalid runner input or 
   assertBlocked(run());
 });
 
-test('master route CLI remains unreferenced by the active workflow', () => {
+test('master route CLI is invoked exactly once by the reviewed routing job', () => {
   assertDormant(workflow);
-  assert.doesNotMatch(workflow, /sonar-master-route\.mjs/);
+  assert.equal((workflow.match(/sonar-master-route\.mjs/g) || []).length, 1);
 });

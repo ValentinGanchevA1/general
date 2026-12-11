@@ -8,14 +8,14 @@ module OidcWorkflowInventoryTest
   PLAIN = '.github/workflows/plain.yml'.freeze
   SHA = 'a' * 40
   GUARD = AUDIT::FALSE_GUARD
-  PULL_REQUEST_EVENTS = '[pull_request]'.freeze
+  SONAR_EVENTS = "on:\n  push:\n    branches: [master]\n  pull_request:\n    branches: [master]\n    types: [opened, synchronize, reopened, ready_for_review]\n".freeze
   READ_PERMISSIONS = '{contents: read}'.freeze
   OIDC_WRITE = 'id-token: write'.freeze
   OIDC_PERMISSIONS = "{#{OIDC_WRITE}}".freeze
 
   class AssertionFailure < StandardError; end
 
-  BASE = "on: #{PULL_REQUEST_EVENTS}\npermissions: #{READ_PERMISSIONS}\njobs:\n  sonarqube-scanner:\n    if: #{GUARD}\n    permissions: #{OIDC_PERMISSIONS}\n    runs-on: ubuntu-latest\n".freeze
+  BASE = "#{SONAR_EVENTS}permissions: #{READ_PERMISSIONS}\njobs:\n  sonarqube-scanner:\n    if: #{GUARD}\n    permissions: #{OIDC_PERMISSIONS}\n    runs-on: ubuntu-latest\n".freeze
 
   def self.check(condition)
     raise AssertionFailure, 'assertion failed' unless condition
@@ -30,7 +30,7 @@ module OidcWorkflowInventoryTest
 
   def self.run
     check(AUDIT.audit(SONAR, BASE).fetch('dormant') == ['sonarqube-scanner'])
-    aws = BASE.sub(PULL_REQUEST_EVENTS, '[pull_request, push, workflow_dispatch]').sub('sonarqube-scanner:', 'policy-validator:')
+    aws = BASE.sub(SONAR_EVENTS, "on: [pull_request, push, workflow_dispatch]\n").sub('sonarqube-scanner:', 'policy-validator:')
     check(AUDIT.audit(AWS, aws).fetch('dormant') == ['policy-validator'])
     ordinary = "on: push\njobs: {build: {runs-on: ubuntu-latest}}\n"
     check(AUDIT.audit(PLAIN, ordinary).fetch('dormant').empty?)
@@ -41,9 +41,12 @@ module OidcWorkflowInventoryTest
     reject { AUDIT.audit(SONAR, BASE.sub(READ_PERMISSIONS, OIDC_PERMISSIONS)) }
     reject { AUDIT.audit(SONAR, BASE.sub(READ_PERMISSIONS, 'write-all')) }
     reject { AUDIT.audit(SONAR, BASE.sub(OIDC_PERMISSIONS, 'write-all')) }
-    reject { AUDIT.audit(SONAR, BASE.sub(PULL_REQUEST_EVENTS, '[pull_request, push]')) }
-    reject { AUDIT.audit(SONAR, BASE.sub(PULL_REQUEST_EVENTS, '[pull_request, pull_request_target]')) }
-    reject { AUDIT.audit(SONAR, BASE.sub(PULL_REQUEST_EVENTS, '[pull_request, workflow_call]')) }
+    reject { AUDIT.audit(SONAR, BASE.sub(SONAR_EVENTS, "on: [pull_request, push]\n")) }
+    reject { AUDIT.audit(SONAR, BASE.sub(SONAR_EVENTS, "on: [pull_request, pull_request_target]\n")) }
+    reject { AUDIT.audit(SONAR, BASE.sub(SONAR_EVENTS, "on: [pull_request, workflow_call]\n")) }
+    reject { AUDIT.audit(SONAR, BASE.sub('branches: [master]', 'branches: ["**"]')) }
+    reject { AUDIT.audit(SONAR, BASE.sub("  push:\n    branches: [master]\n", "  push:\n    branches: [master]\n    tags: ['*']\n")) }
+    reject { AUDIT.audit(SONAR, BASE.sub('types: [opened, synchronize, reopened, ready_for_review]', 'types: [opened]')) }
     reject { AUDIT.audit(SONAR, BASE.sub(OIDC_WRITE, 'id-token: none')) }
     reject { AUDIT.audit(SONAR, BASE.sub(OIDC_WRITE, 'id-token: read, id-token: write')) }
     reject { AUDIT.audit(SONAR, BASE.sub(OIDC_WRITE, 'id-token: ${{ vars.GRANT }}')) }
@@ -60,7 +63,7 @@ module OidcWorkflowInventoryTest
     reject { AUDIT.verify_snapshot({}, { PLAIN => SHA }) }
     reject { AUDIT.verify_snapshot({ PLAIN => SHA }, { PLAIN => 'b' * 40 }) }
     check(AUDIT.blob_id('') == 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391')
-    puts 'OIDC inventory: 28 synthetic assertions passed'
+    puts 'OIDC inventory: 31 synthetic assertions passed'
   end
 end
 

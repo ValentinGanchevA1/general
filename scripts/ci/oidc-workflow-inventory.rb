@@ -11,7 +11,7 @@ module OidcWorkflowInventory
   }.freeze
   EVENTS = {
     '.github/workflows/policy-validator-cfn.yml' => %w[pull_request push workflow_dispatch],
-    '.github/workflows/sonarcloud.yml' => %w[pull_request]
+    '.github/workflows/sonarcloud.yml' => %w[pull_request push]
   }.freeze
   FALSE_GUARD = '${{ false }}'.freeze
   class Invalid < StandardError; end
@@ -77,9 +77,26 @@ module OidcWorkflowInventory
     token
   end
 
+  def self.sequence(node)
+    raise Invalid, 'expected YAML sequence' unless node.is_a?(Psych::Nodes::Sequence)
+    node.children.map { |child| scalar(child) }
+  end
+
+  def self.validate_sonar_events(node)
+    triggers = mapping(node)
+    push = mapping(triggers.fetch('push'))
+    pr = mapping(triggers.fetch('pull_request'))
+    unless push.keys == ['branches'] && sequence(push.fetch('branches')) == ['master'] &&
+           pr.keys.sort == %w[branches types] && sequence(pr.fetch('branches')) == ['master'] &&
+           sequence(pr.fetch('types')) == %w[opened synchronize reopened ready_for_review]
+      raise Invalid, 'unexpected Sonar event scope'
+    end
+  end
+
   def self.audit(path, source)
     root = document(source)
     triggers = events(root.fetch('on'))
+    validate_sonar_events(root.fetch('on')) if path == '.github/workflows/sonarcloud.yml'
     global = grant(root['permissions'])
     raise Invalid, 'global OIDC write is forbidden' if global == 'write'
     jobs = mapping(root.fetch('jobs'))
