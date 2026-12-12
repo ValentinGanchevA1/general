@@ -136,30 +136,39 @@ describe('RealtimeGateway Socket.IO location revocation integration', () => {
 
     const getRecipientIds = jest.fn(async () => authorizedRecipientIds);
     const update = jest.fn().mockResolvedValue({ conversationId, updatedAt });
-    const verify = jest.fn((token: string) => ({ sub: token, exp: Math.floor(Date.now() / 1000) + 3600 }));
+    const verify = jest.fn((token: string) => ({ sub: token, exp: Math.floor(Date.now() / 1000) + 60 }));
 
     Object.assign(gateway, {
       chatRealtimeAccess: { getRecipientIds },
       jwt: { verify },
-      sessionDb: { query: jest.fn(async (_sql: string, params: [string | string[], number?]) => {
-        const ids = Array.isArray(params[0]) ? params[0] : [params[0]];
-        return ids.map(id => ({ id, auth_version: 0 }));
-      }) },
-      locationShare: { update },
+      db: { query: jest.fn(async (_sql: string, params: string[]) => [{ id: params[0] }]) },
+      adultEligibility: { assertEligible: jest.fn(async () => undefined) },
+      sessionSweepTimer: null,
+      sessionSweepWatchdog: null,
+      sessionSweepRunning: false,
+      ageSweepTimer: null,
+      ageSweepRunning: false,
+      locationDeliveryStopped: false,
+      locationDeliveriesInFlight: 0,
+      locationShare: { update, findUpdateForDelivery: jest.fn(async (_conversationId: string, _sessionId: string, viewerId: string) =>
+        authorizedRecipientIds.includes(viewerId) ? {
+          event: { conversationId, sessionId, location, updatedAt }, credentialVersion: 0,
+        } : null,
+      ) },
       server: realtime,
-      logger: { log: jest.fn(), error: jest.fn() },
+      logger: { log: jest.fn(), error: jest.fn(), warn: jest.fn() },
     });
 
+    gateway.afterInit();
     realtime.on('connection', (socket) => {
-      const ready = gateway.handleConnection(socket as never).then(() => {
-        if (socket.connected) serverSockets.set(socket.data.userId, socket);
-      });
+      gateway.handleConnection(socket as never);
+      serverSockets.set(socket.data.userId, socket);
 
       socket.on('conversation:join', (payload, ack) => {
-        void ready.then(() => gateway.onConversationJoin(socket as never, payload)).then(ack);
+        void gateway.onConversationJoin(socket as never, payload).then(ack);
       });
       socket.on('location:share:update', (payload, ack) => {
-        void ready.then(() => gateway.onLocationShareUpdate(socket as never, payload)).then(ack);
+        void gateway.onLocationShareUpdate(socket as never, payload).then(ack);
       });
     });
 
@@ -213,6 +222,7 @@ describe('RealtimeGateway Socket.IO location revocation integration', () => {
       expect(update).toHaveBeenCalledWith(sharerId, sessionId, location);
       expect(getRecipientIds).toHaveBeenLastCalledWith(conversationId, true);
     } finally {
+      gateway.onModuleDestroy();
       for (const client of clients) client.close();
       await closeServer(io, httpServer);
     }

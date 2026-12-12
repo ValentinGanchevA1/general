@@ -1,10 +1,11 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { Injectable, Logger, BadRequestException, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, Optional, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import type { ForgotPasswordResponse, ResetPasswordRequest, ResetPasswordResponse } from '@g88/shared';
 import { PasswordResetDeliveryError, PasswordResetMailer } from './password-reset-mailer';
+import { SessionRevocationNotifier } from './session-revocation-notifier';
 
 const GENERIC_RESPONSE: ForgotPasswordResponse = {
   message: 'If this email has a password account, you will receive a reset code shortly. Check your spam folder too.',
@@ -31,6 +32,7 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly mailer: PasswordResetMailer,
+    @Optional() private readonly sessionRevocations?: SessionRevocationNotifier,
   ) {}
 
   onModuleInit(): void {
@@ -85,7 +87,7 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
     this.mailer.assertConfigured();
     const normalized = email.trim().toLowerCase();
     // HMAC keys hide email addresses in durable abuse-control state. Limits apply to unknown accounts too.
-    const key = this.mailer.digest(`rate:${normalized}`);
+    const key = this.mailer.rateDigest(normalized);
     if (!(await this.consumeRequestAllowance(key))) return { ...GENERIC_RESPONSE };
     const id = randomUUID();
     const resetCode = String(randomInt(0, 100_000_000)).padStart(8, '0');
@@ -99,7 +101,7 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
          expires_at = EXCLUDED.expires_at, requested_at = NOW(), attempts = 0,
          delivery_ciphertext = EXCLUDED.delivery_ciphertext, delivery_attempts = 0,
          next_delivery_at = NOW(), delivery_claim = NULL, delivery_lease_until = NULL`,
-      [normalized, id, this.mailer.digest(`code:${id}:${resetCode}`), this.mailer.encrypt(resetCode, id)],
+      [normalized, id, await this.mailer.challengeDigest(`code:${id}`, resetCode), this.mailer.encrypt(resetCode, id)],
     );
     return { ...GENERIC_RESPONSE };
   }
@@ -107,7 +109,7 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
   async reset(input: ResetPasswordRequest): Promise<ResetPasswordResponse> {
     this.mailer.assertConfigured();
     // Use the user lock before the challenge lock consistently with issuance/reset.
-    const outcome = await this.db.transaction(async (tx): Promise<boolean> => {
+    const outcome = await this.db.transaction(async (tx): Promise<string | false> => {
       const users = await tx.query<Array<{ id: string }>>(
         `SELECT id FROM users WHERE email = $1 AND deleted_at IS NULL AND password_hash IS NOT NULL FOR UPDATE`,
         [input.email.trim().toLowerCase()],
@@ -120,7 +122,7 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
       const row = rows[0];
       if (!row) return false;
       const expected = Buffer.from(row.code_hash, 'hex');
-      const provided = Buffer.from(this.mailer.digest(`code:${row.id}:${input.resetCode}`), 'hex');
+      const provided = Buffer.from(await this.mailer.challengeDigest(`code:${row.id}`, input.resetCode), 'hex');
       if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
         await tx.query('UPDATE password_reset_requests SET attempts = attempts + 1 WHERE id = $1', [row.id]);
         return false; // Commit the failed attempt; throwing here would roll it back.
@@ -129,9 +131,11 @@ export class PasswordResetService implements OnModuleInit, OnModuleDestroy {
       await tx.query('UPDATE users SET password_hash = $2, auth_version = auth_version + 1, updated_at = NOW() WHERE id = $1', [row.user_id, hash]);
       await tx.query('UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL', [row.user_id]);
       await tx.query('DELETE FROM password_reset_requests WHERE id = $1', [row.id]);
-      return true;
+      return row.user_id;
     });
     if (!outcome) throw new BadRequestException({ code: 'auth.invalid_reset_code', message: 'The code is invalid or expired. Request a new code and try again.' });
+    // Only the successfully committed reset may trigger session invalidation.
+    this.sessionRevocations?.notify(outcome);
     return { message: 'Password updated. Sign in with your new password.' };
   }
 

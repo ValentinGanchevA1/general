@@ -25,6 +25,7 @@ export class RedisIoAdapter extends IoAdapter {
   private publisher: Redis | null = null;
   private subscriber: Redis | null = null;
   private isolated = false;
+  private closing = false;
   private readonly transports = new Set<LocalTransport>();
 
   private isolate(): void {
@@ -71,7 +72,7 @@ export class RedisIoAdapter extends IoAdapter {
           return result;
         };
       }
-      const factory = createAdapter(publisher, subscriber, {
+      const factory = createAdapter(publisher, this.socketIoSubscriber(subscriber), {
         key: channelKey,
         publishOnSpecificResponseChannel: true,
       });
@@ -135,6 +136,7 @@ export class RedisIoAdapter extends IoAdapter {
 
   override async close(server: Parameters<IoAdapter['close']>[0]): Promise<void> {
     try {
+      this.closing = true;
       this.isolated = true;
       this.transports.clear();
       await super.close(server);
@@ -146,6 +148,21 @@ export class RedisIoAdapter extends IoAdapter {
   async disconnectRedis(): Promise<void> {
     this.isolate();
     await this.closeRedisConnections();
+  }
+
+  private socketIoSubscriber(subscriber: Redis) {
+    return {
+      on: subscriber.on.bind(subscriber),
+      off: subscriber.off.bind(subscriber),
+      subscribe: subscriber.subscribe.bind(subscriber),
+      psubscribe: subscriber.psubscribe.bind(subscriber),
+      unsubscribe: (channels: string[]) => {
+        if (!this.closing) void subscriber.unsubscribe(...channels).catch(() => this.isolate());
+      },
+      punsubscribe: (pattern: string) => {
+        if (!this.closing) void subscriber.punsubscribe(pattern).catch(() => this.isolate());
+      },
+    };
   }
 
   private async closeRedisConnections(): Promise<void> {

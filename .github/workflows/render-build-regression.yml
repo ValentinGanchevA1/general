@@ -1,6 +1,9 @@
 name: Render Build Supply Chain Regression
 
 on:
+  # Isolated branch validation is independent of GitHub's PR test merge.
+  push:
+    branches: [qa/stg-04j-c2-security-hardening]
   pull_request:
     paths:
       - 'scripts/render/build-backend.sh'

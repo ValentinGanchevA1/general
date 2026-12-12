@@ -7,6 +7,7 @@
  * migration-history reconciliation.
  */
 const fs = require('node:fs');
+const assert = require('node:assert/strict');
 const path = require('node:path');
 const { Client } = require('pg');
 const { run } = require('./migrate.js');
@@ -53,7 +54,36 @@ async function main() {
 
   try {
     await client.connect();
+    const inf10 = process.env.NEXUS_INF10_CLEAN_BOOTSTRAP === '1';
+    if (inf10) {
+      assert.equal(process.env.GITHUB_ACTIONS,'true');
+      assert.equal(expected.length,74);
+      const {rows:[fresh]}=await client.query(
+        "SELECT current_database() AS db,session_user::text AS login,current_setting('server_version_num')::int/10000 AS major," +
+        "to_regclass('public.schema_migrations') IS NULL AND to_regclass('public.users') IS NULL AS empty");
+      assert.deepEqual(fresh,{db:'nexa_qa_bootstrap',login:'nexa_qa',major:17,empty:true});
+    }
     await run(client);
+    if (inf10) {
+      const tracker = async()=> (await client.query('SELECT filename,applied_at::text FROM public.schema_migrations ORDER BY filename')).rows;
+      const before = await tracker();
+      assert.deepEqual(before.map(r=>r.filename),expected);
+      const inventory = async()=> (await client.query(
+        "SELECT p.oid::text AS oid,p.proname AS name,p.proconfig AS config,p.prosecdef AS definer,pg_get_functiondef(p.oid) AS definition " +
+        "FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN " +
+        "('clear_event_attendee_pulse_share_on_non_going','enforce_event_review_update','g88_slugify','queue_posthog_subject_deletion','sync_dm_conversation_members') ORDER BY p.proname")).rows;
+      const functions = await inventory();
+      assert.equal(functions.length,5);
+      assert.ok(functions.every(r=>!r.definer&&JSON.stringify(r.config)===JSON.stringify(['search_path=pg_catalog, pg_temp'])));
+      const {rows:[trigger]}=await client.query(
+        "SELECT count(*)::int AS n FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('clear_event_attendee_pulse_share_on_non_going','enforce_event_review_update','queue_posthog_subject_deletion','sync_dm_conversation_members') AND NOT t.tgisinternal");
+      assert.equal(trigger.n,4);
+      const {rows:[slug]}=await client.query("SELECT public.g88_slugify('  QA -- Test! ') AS slug");
+      assert.equal(slug.slug,'qa-test');
+      await run(client);
+      assert.deepEqual(await tracker(),before);
+      assert.deepEqual(await inventory(),functions);
+    }
 
     await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try {
@@ -111,6 +141,7 @@ async function main() {
         requiredCoreSchemaObjects: true,
         requiredExtensionsPresent: true,
         disposableTargetOnly: true,
+        ...(inf10 ? { gate:'INF-10',path:'clean-0-to-74',functionsPinned:5,triggerBindingsVerified:4,rerunTrackerAndDefinitionsUnchanged:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION' } : {}),
       }, null, 2) + '\n');
     } finally {
       await client.query('ROLLBACK');

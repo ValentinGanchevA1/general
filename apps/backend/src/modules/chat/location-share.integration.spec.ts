@@ -1,20 +1,44 @@
+import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 
 import type { ChatService } from './chat.service';
 import { LocationShareService } from './location-share.service';
 
-const url = process.env.EVENT_REVIEWS_TEST_DATABASE_URL;
-const suite = url ? describe : describe.skip;
+const disposable = process.env.NEXUS_DISPOSABLE_FRIENDS_PRESENCE === '1';
+const suite = disposable || process.env.EVENT_REVIEWS_TEST_DATABASE_URL ? describe : describe.skip;
+
+function testDatabaseUrl(): string {
+  const value = disposable ? process.env.NEXUS_DISPOSABLE_DATABASE_URL : process.env.EVENT_REVIEWS_TEST_DATABASE_URL;
+  if (!value) throw new Error('Missing isolated location sweep test database');
+  const url = new URL(value);
+  if (!['postgresql:', 'postgres:'].includes(url.protocol) || !['127.0.0.1', 'localhost'].includes(url.hostname)) {
+    throw new Error('Location sweep regression requires a local test database');
+  }
+  if (disposable && (process.env.GITHUB_ACTIONS !== 'true'
+      || process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL !== '1'
+      || url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1' || url.port !== '5432'
+      || url.username !== 'nexa_qa' || url.pathname !== '/nexa_qa_bootstrap'
+      || !url.password || url.search || url.hash)) {
+    throw new Error('Unexpected disposable CI database target');
+  }
+  return value;
+}
 
 suite('LocationShareService sweepExpired — PostgreSQL', () => {
+  const schema = 'qa_location_sweep_' + randomUUID().replaceAll('-', '');
   let db: DataSource;
   let service: LocationShareService;
+  let created = false;
+  const newDatabase = () => new DataSource({
+    type: 'postgres', url: testDatabaseUrl(), synchronize: false, entities: [],
+    extra: { options: '-c search_path=' + schema + ' -c statement_timeout=5000' },
+  });
 
   beforeAll(async () => {
-    db = new DataSource({ type: 'postgres', url: url!, synchronize: false, entities: [] });
-    await db.initialize();
+    db = await newDatabase().initialize();
+    await db.query('CREATE SCHEMA ' + schema);
+    created = true;
     await db.query(`
-      DROP TABLE IF EXISTS chat_location_sessions;
       CREATE TABLE chat_location_sessions (
         id text PRIMARY KEY,
         conversation_id text NOT NULL,
@@ -34,8 +58,9 @@ suite('LocationShareService sweepExpired — PostgreSQL', () => {
 
   afterAll(async () => {
     if (db?.isInitialized) {
-      await db.query('DROP TABLE IF EXISTS chat_location_sessions');
-      await db.destroy();
+      try {
+        if (created) await db.query('DROP SCHEMA ' + schema + ' CASCADE');
+      } finally { await db.destroy(); }
     }
   });
 
@@ -85,8 +110,7 @@ suite('LocationShareService sweepExpired — PostgreSQL', () => {
          FROM generate_series(1, 250) AS n`,
     );
 
-    const secondDb = new DataSource({ type: 'postgres', url: url!, synchronize: false, entities: [] });
-    await secondDb.initialize();
+    const secondDb = await newDatabase().initialize();
     const secondService = new LocationShareService(secondDb, {} as ChatService);
 
     try {
