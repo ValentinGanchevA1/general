@@ -58,6 +58,11 @@ export class EventPulseShareService {
            AND e.deleted_at IS NULL
            AND e.visibility = 'public'
            AND e.starts_at > NOW()
+           AND NOT EXISTS (
+                 SELECT 1 FROM user_blocks ub
+                  WHERE (ub.blocker_id = $2 AND ub.blocked_id = e.host_id)
+                     OR (ub.blocker_id = e.host_id AND ub.blocked_id = $2)
+               )
       RETURNING e.id AS event_id,
                 e.title,
                 e.host_id,
@@ -106,7 +111,14 @@ export class EventPulseShareService {
          LEFT JOIN event_attendees a
            ON a.event_id = e.id
           AND a.user_id = $2
-        WHERE e.id = $1`,
+        WHERE e.id = $1
+          AND e.deleted_at IS NULL
+          AND (e.visibility = 'public' OR e.host_id = $2)
+          AND NOT EXISTS (
+                 SELECT 1 FROM user_blocks ub
+                  WHERE (ub.blocker_id = $2 AND ub.blocked_id = e.host_id)
+                     OR (ub.blocker_id = e.host_id AND ub.blocked_id = $2)
+               )`,
       [eventId, userId],
     );
 

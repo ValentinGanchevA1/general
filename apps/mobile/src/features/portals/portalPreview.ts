@@ -1,10 +1,10 @@
 import type { EventMeta } from '@g88/shared';
 
 /**
- * Dev-only rollout. Portal previews must not change the initial Play release.
+ * Development / isolated Worlds QA only. Normal Play builds remain disabled.
  * Launch requires a reviewed runtime flag and device QA in a later PR.
  */
-export const PORTAL_EVENT_PREVIEW_ENABLED = __DEV__;
+export const PORTAL_EVENT_PREVIEW_ENABLED = __DEV__ || process.env.NEXUS_WORLDS_QA === '1';
 
 export type PortalPreviewStatus =
   | 'upcoming'

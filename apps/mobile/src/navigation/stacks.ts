@@ -26,6 +26,7 @@ export type CommerceStackParamList = {
 export type AccountStackParamList = {
   Settings: undefined;
   WorldModes: undefined;
+  WorldFusion: undefined;
   Privacy: undefined;
   Help: undefined;
   About: undefined;
@@ -49,7 +50,7 @@ export type SocialStackParamList = {
 };
 
 export type EventsStackParamList = {
-  EventDetail: { eventId: string };
+  EventDetail: { eventId: string; entry?: 'portal' };
   EventCreate: { initialLocation?: LatLng } | undefined;
 };
 
