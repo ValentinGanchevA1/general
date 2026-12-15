@@ -1,5 +1,6 @@
 import type { ProbeDependencies } from './staging-runtime-attestation';
 import { capabilityOwnerRelationAclSql } from './capability-owner-acl';
+import { infWorkerEvidence, inspectInfWorker } from './inf-worker-probe';
 
 type Environment = Readonly<Record<string, string | undefined>>;
 type Role = 'nexus_staging_api_login' | 'nexus_staging_deletion_worker' | 'nexus_staging_cleanup_worker';
@@ -193,5 +194,31 @@ export async function attestStagingWorkers(env: Environment, dependencies: Worke
       report.disposition = 'PROBE_CHECKS_PASS_REVIEW_REQUIRED';
     }
   } catch { /* redacted resolver/factory failure */ }
+  return report;
+}
+
+/** Explicit candidate-model entry point. Never replace the C2 probe by default.
+ * Only caller-injected reviewed drivers can open connections. A PASS requires
+ * human review and is not authorization for managed execution or deployment.
+ */
+export async function attestInfStagingWorkers(env: Environment, dependencies: WorkerProbeDependencies) {
+  const { configuration, approved } = evaluateWorkerConfiguration(env);
+  const report = {
+    contract: 'INF_DIRECT_TRANSACTION_V1' as const,
+    configuration,
+    deletion: infWorkerEvidence(), cleanup: infWorkerEvidence(),
+    disposition: 'BLOCKED_PENDING_ATTESTATION' as 'BLOCKED_PENDING_ATTESTATION' | 'PROBE_CHECKS_PASS_REVIEW_REQUIRED',
+  };
+  if (!approved) return report;
+  try {
+    const secureEnv = { ...env, NODE_ENV: 'production' };
+    const deletionSettings = dependencies.resolvePostgres(approved.deletion.raw, secureEnv);
+    const cleanupSettings = dependencies.resolvePostgres(approved.cleanup.raw, secureEnv);
+    if (deletionSettings.ssl?.rejectUnauthorized !== true || cleanupSettings.ssl?.rejectUnauthorized !== true) return report;
+    await inspectInfWorker(dependencies.database(deletionSettings), 'deletion', 'managed-staging', report.deletion);
+    if (!Object.values(report.deletion).every(Boolean)) return report;
+    await inspectInfWorker(dependencies.database(cleanupSettings), 'cleanup', 'managed-staging', report.cleanup);
+    if (Object.values(report.cleanup).every(Boolean)) report.disposition = 'PROBE_CHECKS_PASS_REVIEW_REQUIRED';
+  } catch { /* keep evidence redacted and blocked */ }
   return report;
 }

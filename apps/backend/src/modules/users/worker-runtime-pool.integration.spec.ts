@@ -6,6 +6,7 @@ import { AccountDeletionWorker } from './account-deletion-worker';
 import { AccountCleanupRunner } from './account-cleanup-runner';
 import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './worker-session-tls';
 import { infWorkerMetadataSql, type InfWorkerKind } from '../../config/inf-worker-metadata';
+import { infWorkerEvidence, inspectInfWorker } from '../../config/inf-worker-probe';
 import type { S3Service } from '../../common/s3.service';
 import type { PresenceService } from '../presence/presence.service';
 
@@ -571,6 +572,54 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     await assertUntouched(subject);
     expect(purge).not.toHaveBeenCalled();
     expect(presence).not.toHaveBeenCalled();
+  }, 20000);
+
+  it.each(['deletion', 'cleanup'] as const)('executes the INF %s probe protocol on one authenticated TLS session', async kind => {
+    const raw = kind === 'deletion' ? process.env.ACCOUNT_DELETION_DATABASE_URL : process.env.ACCOUNT_CLEANUP_DATABASE_URL;
+    if (!raw) throw new Error('Missing fixture URL');
+    const configuration = { raw, strict: true, nodeEnv: 'test', ca: trustedCa(), tlsOverride: undefined };
+    const db = new DataSource({ type: 'postgres', ...resolveWorkerPostgresConnection(configuration),
+      entities: [], synchronize: false, extra: { max: 1, connectionTimeoutMillis: 5000 } });
+    let runner: import('typeorm').QueryRunner | undefined;
+    let verified = false;
+    let pid: number | undefined;
+    const queries: string[] = [];
+    const subject = await seed();
+    const result = infWorkerEvidence();
+    try {
+      await inspectInfWorker({
+        connect: async () => {
+          await db.initialize();
+          runner = db.createQueryRunner();
+          await runner.connect();
+          await assertWorkerSessionTls(runner, configuration);
+          const rows = await runner.query('SELECT pg_backend_pid() AS pid') as Array<{ pid: number }>;
+          pid = rows[0]?.pid;
+          if (!pid) throw new Error('Missing probe backend');
+          verified = true;
+        },
+        verifiedTls: () => verified,
+        query: async sql => {
+          if (!runner) throw new Error('Missing probe session');
+          queries.push(sql);
+          expect(await runner.query('SELECT pg_backend_pid() AS pid')).toEqual([{ pid }]);
+          const rows = await runner.query(sql) as Array<Record<string, unknown>>;
+          return { rows };
+        },
+        end: async () => {
+          try { if (runner) await runner.release(); }
+          finally { if (db.isInitialized) await db.destroy(); }
+        },
+      }, kind, 'disposable-ci', result);
+      expect(result).toEqual({ clientTlsVerified: true, metadataVerified: true, rollbackCompleted: true, connectionClosed: true });
+      expect(queries).toEqual(['BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY',
+        infWorkerMetadataSql(kind, 'disposable-ci'), 'ROLLBACK']);
+      expect(db.isInitialized).toBe(false);
+      await waitFor(async () => !(await backends(kind === 'deletion' ? DELETION : CLEANUP)).length);
+      await assertUntouched(subject);
+      expect(purge).not.toHaveBeenCalled();
+      expect(presence).not.toHaveBeenCalled();
+    } finally { if (db.isInitialized) await db.destroy(); }
   }, 20000);
 
   it('shutdown closes both actual pools and rejects subsequent operations', async () => {
