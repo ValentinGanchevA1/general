@@ -2,15 +2,46 @@ import { Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableExcep
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { resolvePostgresConnection } from '../../config/postgres-ssl';
+import { requiresStagingWorkerIsolation } from '../../config/staging-runtime-attestation-workers';
 
 type CredentialSnapshot = { password_hash: string | null; auth_version: number };
 const ROLE = 'nexus_staging_deletion_worker';
 
+type WorkerConfiguration = Readonly<{
+  raw: string;
+  runtime: string;
+  required: boolean;
+  strict: boolean;
+  nodeEnv: string | undefined;
+  ca: string | undefined;
+  tlsOverride: string | undefined;
+}>;
+
+function currentWorkerConfiguration(): WorkerConfiguration {
+  return {
+    raw: process.env.ACCOUNT_DELETION_DATABASE_URL?.trim() ?? '',
+    runtime: process.env.DATABASE_URL ?? '',
+    required: process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true',
+    strict: requiresStagingWorkerIsolation(process.env),
+    nodeEnv: process.env.NODE_ENV,
+    ca: process.env.DATABASE_SSL_CA_PEM,
+    tlsOverride: process.env.NODE_TLS_REJECT_UNAUTHORIZED,
+  };
+}
+
+function sameConfiguration(a: WorkerConfiguration, b: WorkerConfiguration): boolean {
+  return a.raw === b.raw && a.runtime === b.runtime && a.required === b.required &&
+    a.strict === b.strict && a.nodeEnv === b.nodeEnv && a.ca === b.ca &&
+    a.tlsOverride === b.tlsOverride;
+}
+
 /** One DB transaction; external cleanup belongs after the commit. */
-export async function deleteAccountTransaction(db: DataSource, userId: string, snapshot: CredentialSnapshot): Promise<void> {
+export async function deleteAccountTransaction(db: DataSource, userId: string, snapshot: CredentialSnapshot,
+  verifyConfiguration?: () => void): Promise<void> {
   const runner = db.createQueryRunner();
   try {
     await runner.connect();
+    verifyConfiguration?.();
     await runner.startTransaction();
     const [current] = await runner.manager.query<CredentialSnapshot[]>(
       'SELECT password_hash, auth_version FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [userId]);
@@ -64,10 +95,12 @@ export function validateDeletionTarget(runtimeRaw: string, workerRaw: string, ex
     if (!['postgres:', 'postgresql:'].includes(worker.protocol) ||
         worker.protocol !== runtime.protocol || worker.hostname !== runtime.hostname ||
         (worker.port || '5432') !== (runtime.port || '5432') || worker.pathname !== runtime.pathname ||
-        worker.hash || runtime.hash || !worker.password || worker.password === runtime.password ||
+        worker.hash || runtime.hash || !worker.password ||
+        decodeURIComponent(worker.password) === decodeURIComponent(runtime.password) ||
         user !== expectedRole + suffix || user === runtimeUser ||
         (pooler && !/^[a-z0-9]{20}$/.test(suffix.slice(1))) ||
-        [...worker.searchParams.keys()].some(key => key !== 'sslmode')) throw unavailable();
+        ([...worker.searchParams.keys()].some(key => key !== 'sslmode') ||
+          worker.searchParams.getAll('sslmode').length > 1)) throw unavailable();
     return expectedRole;
   } catch { throw unavailable(); }
 }
@@ -80,22 +113,41 @@ export function validateDeletionTarget(runtimeRaw: string, workerRaw: string, ex
 @Injectable()
 export class AccountDeletionWorker implements OnModuleDestroy {
   private connection?: Promise<DataSource>;
+  private boundConfiguration?: WorkerConfiguration;
+  private stopping = false;
 
   constructor(@InjectDataSource() private readonly runtime: DataSource) {}
 
   async delete(userId: string, snapshot: CredentialSnapshot): Promise<void> {
-    const raw = process.env.ACCOUNT_DELETION_DATABASE_URL?.trim();
-    if (!raw) {
-      if (process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true') throw unavailable();
-      return deleteAccountTransaction(this.runtime, userId, snapshot);
+    if (this.stopping) throw unavailable();
+    const configuration = currentWorkerConfiguration();
+    if (!configuration.raw) {
+      if (this.boundConfiguration || configuration.required || configuration.strict) throw unavailable();
+      return deleteAccountTransaction(this.runtime, userId, snapshot, () => {
+        if (this.stopping || this.boundConfiguration ||
+            !sameConfiguration(configuration, currentWorkerConfiguration())) throw unavailable();
+      });
     }
-    const expected = validateDeletionTarget(process.env.DATABASE_URL ?? '', raw);
-    this.connection ??= this.connect(raw, expected).catch(() => {
+    // Bind before validation/initialization, including failed attempts. A selected
+    // worker must never fall back to the API pool during this process lifetime.
+    this.boundConfiguration ??= configuration;
+    this.assertBoundConfiguration(configuration);
+    const expected = validateDeletionTarget(configuration.runtime, configuration.raw);
+    this.connection ??= this.connect(configuration.raw, expected).catch(() => {
       this.connection = undefined;
       throw unavailable();
     });
     const worker = await this.connection;
-    await deleteAccountTransaction(worker, userId, snapshot);
+    this.assertBoundConfiguration(configuration);
+    // The INF transaction remains until the separately held capability migration
+    // is approved. Per-session identity/ACL attestation is a separate gate.
+    await deleteAccountTransaction(worker, userId, snapshot, () => this.assertBoundConfiguration(configuration));
+  }
+
+  private assertBoundConfiguration(configuration: WorkerConfiguration): void {
+    if (this.stopping || !this.boundConfiguration ||
+        !sameConfiguration(this.boundConfiguration, configuration) ||
+        !sameConfiguration(configuration, currentWorkerConfiguration())) throw unavailable();
   }
 
   private async connect(raw: string, expected: string): Promise<DataSource> {
@@ -114,6 +166,7 @@ export class AccountDeletionWorker implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
     const db = await this.connection?.catch(() => undefined);
     if (db?.isInitialized) await db.destroy();
   }
