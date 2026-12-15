@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DataSource } from 'typeorm';
 import { AccountDeletionWorker } from './account-deletion-worker';
@@ -7,6 +8,7 @@ import { AccountCleanupRunner } from './account-cleanup-runner';
 import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './worker-session-tls';
 import { infWorkerMetadataSql, type InfWorkerKind } from '../../config/inf-worker-metadata';
 import { infWorkerEvidence, inspectInfWorker } from '../../config/inf-worker-probe';
+import type { ProbeDependencies } from '../../config/staging-runtime-attestation';
 import type { S3Service } from '../../common/s3.service';
 import type { PresenceService } from '../presence/presence.service';
 
@@ -620,6 +622,129 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
       expect(purge).not.toHaveBeenCalled();
       expect(presence).not.toHaveBeenCalled();
     } finally { if (db.isInitialized) await db.destroy(); }
+  }, 20000);
+
+  type DisposablePgFactory = (
+    settings: ReturnType<typeof resolveWorkerPostgresConnection>,
+    kind: InfWorkerKind, metadataSql: string,
+  ) => ReturnType<ProbeDependencies['database']>;
+
+  function standaloneFactory(): DisposablePgFactory {
+    const load = createRequire(__filename);
+    const module = load('../../../scripts/inf-worker-disposable-pg-probe.cjs') as {
+      createDisposableInfDatabaseProbe: DisposablePgFactory;
+    };
+    return module.createDisposableInfDatabaseProbe;
+  }
+
+  function standaloneSettings(kind: InfWorkerKind, ca = trustedCa(), wrongHostname = false) {
+    const raw = kind === 'deletion' ? process.env.ACCOUNT_DELETION_DATABASE_URL : process.env.ACCOUNT_CLEANUP_DATABASE_URL;
+    if (!raw) throw new Error('Missing fixture URL');
+    return resolveWorkerPostgresConnection({
+      raw: wrongHostname ? raw.replace('127.0.0.1', 'localhost') : raw,
+      strict: true, nodeEnv: 'test', ca, tlsOverride: undefined,
+    });
+  }
+
+  it.each(['deletion', 'cleanup'] as const)('standalone pg %s probe verifies TLS, read-only startup, protocol and socket closure', async kind => {
+    const subject = await seed();
+    const role = kind === 'deletion' ? DELETION : CLEANUP;
+    const metadata = infWorkerMetadataSql(kind, 'disposable-ci');
+    const driver = standaloneFactory()(standaloneSettings(kind), kind, metadata);
+    const result = infWorkerEvidence();
+    const queries: string[] = [];
+    let pid: number | undefined;
+    try {
+      await inspectInfWorker({
+        connect: async () => {
+          await driver.connect();
+          const active = await admin.query<Array<{ pid: number; ssl: boolean }>>(
+            'SELECT a.pid,s.ssl FROM pg_stat_activity a JOIN pg_stat_ssl s USING(pid) WHERE a.usename=$1 AND a.application_name=$2',
+            [role, 'nexus-rem02-disposable-inf-probe']);
+          expect(active).toHaveLength(1);
+          expect(active[0]?.ssl).toBe(true);
+          pid = active[0]?.pid;
+          expect(pid).toBeDefined();
+          await expect(driver.query('DELETE FROM public.users')).rejects.toThrow('Disposable INF database probe unavailable');
+          await expect(driver.query(metadata)).rejects.toThrow('Disposable INF database probe unavailable');
+        },
+        verifiedTls: () => driver.verifiedTls(),
+        query: async sql => {
+          queries.push(sql);
+          expect(await backends(role)).toEqual([{ pid }]);
+          return driver.query(sql);
+        },
+        end: () => driver.end(),
+      }, kind, 'disposable-ci', result);
+      expect(result).toEqual({ clientTlsVerified: true, metadataVerified: true, rollbackCompleted: true, connectionClosed: true });
+      expect(queries).toEqual(['BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY', metadata, 'ROLLBACK']);
+      expect(driver.verifiedTls()).toBe(false);
+      await expect(driver.query(metadata)).rejects.toThrow('Disposable INF database probe unavailable');
+      await waitFor(async () => !(await backends(role)).length);
+      await assertUntouched(subject);
+      expect(purge).not.toHaveBeenCalled();
+      expect(presence).not.toHaveBeenCalled();
+    } finally { await driver.end(); }
+  }, 20000);
+
+  it.each(['untrusted CA', 'hostname mismatch'] as const)('standalone pg rejects %s without entering metadata protocol', async mode => {
+    const otherCa = process.env.NEXUS_QA_TLS_OTHER_CA_PEM;
+    if (!otherCa) throw new Error('Missing unrelated fixture CA');
+    const subject = await seed();
+    const metadata = infWorkerMetadataSql('deletion', 'disposable-ci');
+    const driver = standaloneFactory()(standaloneSettings('deletion',
+      mode === 'untrusted CA' ? otherCa : trustedCa(), mode === 'hostname mismatch'), 'deletion', metadata);
+    const result = infWorkerEvidence();
+    const query = jest.fn((sql: string) => driver.query(sql));
+    try {
+      await inspectInfWorker({
+        connect: () => driver.connect(), verifiedTls: () => driver.verifiedTls(),
+        query, end: () => driver.end(),
+      }, 'deletion', 'disposable-ci', result);
+      expect(result).toEqual({ clientTlsVerified: false, metadataVerified: false, rollbackCompleted: false, connectionClosed: true });
+      expect(query).not.toHaveBeenCalled();
+      expect(driver.verifiedTls()).toBe(false);
+      await waitFor(async () => !(await backends(DELETION)).length);
+      await assertUntouched(subject);
+    } finally { await driver.end(); }
+  }, 20000);
+
+  it('standalone pg factory rejects non-disposable targets, wrong roles, options and missing TLS', () => {
+    const factory = standaloneFactory();
+    const settings = standaloneSettings('deletion');
+    const metadata = infWorkerMetadataSql('deletion', 'disposable-ci');
+    for (const url of [
+      settings.url.replace('127.0.0.1', 'example.invalid'),
+      settings.url.replace(':5432/', ':6432/'),
+      settings.url.replace('/nexa_qa_bootstrap', '/postgres'),
+      settings.url.replace(DELETION, CLEANUP),
+      settings.url + '?sslmode=disable',
+    ]) {
+      expect(() => factory({ ...settings, url }, 'deletion', metadata))
+        .toThrow('Disposable INF database probe unavailable');
+    }
+    expect(() => factory({ url: settings.url }, 'deletion', metadata)).toThrow('Disposable INF database probe unavailable');
+    expect(() => factory(settings, 'deletion', infWorkerMetadataSql('deletion', 'managed-staging')))
+      .toThrow('Disposable INF database probe unavailable');
+  });
+
+  it('standalone pg detects cleanup owner drift and closes after rollback', async () => {
+    const subject = await seed();
+    const metadata = infWorkerMetadataSql('cleanup', 'disposable-ci');
+    const driver = standaloneFactory()(standaloneSettings('cleanup'), 'cleanup', metadata);
+    const result = infWorkerEvidence();
+    await admin.query('ALTER ROLE nexus_account_cleanup_owner LOGIN');
+    try {
+      await inspectInfWorker(driver, 'cleanup', 'disposable-ci', result);
+      expect(result).toEqual({ clientTlsVerified: true, metadataVerified: false, rollbackCompleted: true, connectionClosed: true });
+      await waitFor(async () => !(await backends(CLEANUP)).length);
+      await assertUntouched(subject);
+      expect(purge).not.toHaveBeenCalled();
+      expect(presence).not.toHaveBeenCalled();
+    } finally {
+      try { await driver.end(); }
+      finally { await admin.query('ALTER ROLE nexus_account_cleanup_owner NOLOGIN'); }
+    }
   }, 20000);
 
   it('shutdown closes both actual pools and rejects subsequent operations', async () => {

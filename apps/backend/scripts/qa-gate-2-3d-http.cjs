@@ -111,5 +111,6 @@ async function verifyGate23d(admin,owner,runtimePassword,cleanupFixturePassword)
   if(poolResult.error||poolResult.status!==0) throw new Error('REM-02B.2-D disposable worker pool rehearsal failed');
   process.stdout.write(JSON.stringify({gate:'REM-02B.2-D',workerPoolRehearsalPassed:true,transport:'disposable-loopback-plaintext-and-verified-tls',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
   process.stdout.write(JSON.stringify({gate:'REM-02B.2-C.2-C',actualWorkerTlsPoolRehearsalPassed:true,certificateChainAndHostnameFailureDenied:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
+  process.stdout.write(JSON.stringify({gate:'REM-02B.3-C1',standalonePgProbeRehearsalPassed:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
 }
 module.exports={verifyGate23d};
