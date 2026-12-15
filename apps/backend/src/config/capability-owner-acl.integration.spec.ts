@@ -81,4 +81,27 @@ suite('disposable PostgreSQL capability owner relation ACL', () => {
     expect(await check('cleanup')).toBe(true);
     expect(await check('deletion')).toBe(true);
   });
+
+  it.each([
+    ['missing SELECT', 'REVOKE SELECT(password_hash) ON public.users FROM nexus_qa_acl_deletion', 'GRANT SELECT(password_hash) ON public.users TO nexus_qa_acl_deletion'],
+    ['missing UPDATE', 'REVOKE UPDATE(role) ON public.conversation_members FROM nexus_qa_acl_deletion', 'GRANT UPDATE(role) ON public.conversation_members TO nexus_qa_acl_deletion'],
+    ['missing INSERT', 'REVOKE INSERT(user_id) ON public.account_cleanup_outbox FROM nexus_qa_acl_deletion', 'GRANT INSERT(user_id) ON public.account_cleanup_outbox TO nexus_qa_acl_deletion'],
+    ['missing DELETE', 'REVOKE DELETE ON public.users FROM nexus_qa_acl_deletion', 'GRANT DELETE ON public.users TO nexus_qa_acl_deletion'],
+    ['excess table SELECT', 'GRANT SELECT ON public.acl_extra TO nexus_qa_acl_deletion', 'REVOKE SELECT ON public.acl_extra FROM nexus_qa_acl_deletion'],
+    ['excess column SELECT', 'GRANT SELECT(marker) ON public.acl_extra TO nexus_qa_acl_deletion', 'REVOKE SELECT(marker) ON public.acl_extra FROM nexus_qa_acl_deletion'],
+    ['grant option', 'GRANT SELECT(id) ON public.users TO nexus_qa_acl_deletion WITH GRANT OPTION', 'REVOKE GRANT OPTION FOR SELECT(id) ON public.users FROM nexus_qa_acl_deletion'],
+    ['sequence privilege', 'GRANT USAGE ON SEQUENCE public.acl_extra_seq TO nexus_qa_acl_deletion', 'REVOKE USAGE ON SEQUENCE public.acl_extra_seq FROM nexus_qa_acl_deletion'],
+    ['relation ownership', 'ALTER TABLE public.acl_extra OWNER TO nexus_qa_acl_deletion', 'ALTER TABLE public.acl_extra OWNER TO nexus_acl_admin'],
+  ])('deletion owner rejects %s and accepts restored contract', async (_label, apply, restore) => {
+    expect(await check('deletion')).toBe(true);
+    expect(await check('cleanup')).toBe(true);
+    await db.query(apply);
+    try {
+      expect(await check('deletion')).toBe(false);
+      expect(await check('cleanup')).toBe(true);
+    } finally { await db.query(restore); }
+    expect(await check('deletion')).toBe(true);
+    expect(await check('cleanup')).toBe(true);
+  });
+
 });
