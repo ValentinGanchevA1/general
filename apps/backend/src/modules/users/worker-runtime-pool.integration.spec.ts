@@ -575,6 +575,69 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     expect(presence).not.toHaveBeenCalled();
   }, 20000);
 
+  it.each([
+    ['deletion', 'nexus_staging_deletion_worker'],
+    ['cleanup', 'nexus_staging_cleanup_worker'],
+    ['cleanup', 'nexus_account_cleanup_owner'],
+  ] as const)('rejects scoped non-public ACL drift for %s / %s on actual TLS', async (kind, grantee) => {
+    const subject = await seed();
+    const login = kind === 'deletion' ? DELETION : CLEANUP;
+    const schema = 'nexus_rem02_acl_fixture';
+    const relation = schema + '.restricted_data';
+    const sequence = schema + '.restricted_sequence';
+    const routine = schema + '.restricted_function()';
+    const extensionRelation = 'extensions.nexus_rem02_acl_fixture_data';
+    const extensionRoutine = 'extensions.nexus_rem02_acl_fixture_function()';
+    let schemaCreated = false;
+    let extensionRelationCreated = false;
+    let extensionRoutineCreated = false;
+    try {
+      await admin.query('CREATE SCHEMA ' + schema);
+      schemaCreated = true;
+      await admin.query('CREATE TABLE ' + relation + '(id integer, secret text)');
+      await admin.query('CREATE SEQUENCE ' + sequence);
+      await admin.query("CREATE FUNCTION " + routine + " RETURNS integer LANGUAGE sql AS 'SELECT 1'");
+      await admin.query('REVOKE ALL ON FUNCTION ' + routine + ' FROM PUBLIC');
+      await admin.query('CREATE TABLE ' + extensionRelation + '(id integer)');
+      extensionRelationCreated = true;
+      await admin.query("CREATE FUNCTION " + extensionRoutine + " RETURNS integer LANGUAGE sql AS 'SELECT 1'");
+      extensionRoutineCreated = true;
+      await admin.query('REVOKE ALL ON FUNCTION ' + extensionRoutine + ' FROM PUBLIC');
+      await admin.query('GRANT USAGE ON SCHEMA ' + schema + ' TO ' + grantee);
+      await withMetadataConnection(kind, async runner => {
+        await readOnlyMetadata(runner, kind);
+        const pid = await onlyBackend(login);
+        const changes = [
+          ['GRANT CREATE ON SCHEMA ' + schema + ' TO ' + grantee, 'REVOKE CREATE ON SCHEMA ' + schema + ' FROM ' + grantee],
+          ['GRANT SELECT(secret) ON ' + relation + ' TO ' + grantee, 'REVOKE SELECT(secret) ON ' + relation + ' FROM ' + grantee],
+          ['GRANT USAGE ON SEQUENCE ' + sequence + ' TO ' + grantee, 'REVOKE USAGE ON SEQUENCE ' + sequence + ' FROM ' + grantee],
+          ['GRANT EXECUTE ON FUNCTION ' + routine + ' TO ' + grantee, 'REVOKE EXECUTE ON FUNCTION ' + routine + ' FROM ' + grantee],
+          ['GRANT SELECT ON ' + extensionRelation + ' TO ' + grantee, 'REVOKE SELECT ON ' + extensionRelation + ' FROM ' + grantee],
+          ['GRANT EXECUTE ON FUNCTION ' + extensionRoutine + ' TO ' + grantee, 'REVOKE EXECUTE ON FUNCTION ' + extensionRoutine + ' FROM ' + grantee],
+          ['GRANT EXECUTE ON FUNCTION ' + routine + ' TO PUBLIC', 'REVOKE EXECUTE ON FUNCTION ' + routine + ' FROM PUBLIC'],
+        ] as const;
+        for (const [apply, restore] of changes) {
+          await admin.query(apply);
+          try {
+            await runner.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+            try {
+              expect(await runner.query(infWorkerMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
+            } finally { await runner.query('ROLLBACK'); }
+          } finally { await admin.query(restore); }
+          expect(await onlyBackend(login)).toBe(pid);
+          await readOnlyMetadata(runner, kind);
+        }
+      });
+      await assertUntouched(subject);
+      expect(purge).not.toHaveBeenCalled();
+      expect(presence).not.toHaveBeenCalled();
+    } finally {
+      if (extensionRoutineCreated) await admin.query('DROP FUNCTION ' + extensionRoutine);
+      if (extensionRelationCreated) await admin.query('DROP TABLE ' + extensionRelation);
+      if (schemaCreated) await admin.query('DROP SCHEMA ' + schema + ' CASCADE');
+    }
+  }, 20000);
+
   it.each(['deletion', 'cleanup'] as const)('executes the INF %s probe protocol on one authenticated TLS session', async kind => {
     const raw = kind === 'deletion' ? process.env.ACCOUNT_DELETION_DATABASE_URL : process.env.ACCOUNT_CLEANUP_DATABASE_URL;
     if (!raw) throw new Error('Missing fixture URL');

@@ -2,6 +2,7 @@ import { workerDirectRelationAclSql } from './capability-owner-acl';
 import { infWorkerMetadataSql, type InfMetadataScope, type InfWorkerKind } from './inf-worker-metadata';
 import { workerMetadataSql } from './staging-runtime-attestation-workers';
 import { workerRoutineAclSql } from './worker-routine-acl';
+import { nonPublicWorkerAclSql } from './non-public-worker-acl';
 
 describe('explicit INF worker read-only metadata contract', () => {
   it.each(['deletion', 'cleanup'] as const)('uses the exact runtime ACL contracts for %s', kind => {
@@ -14,6 +15,28 @@ describe('explicit INF worker read-only metadata contract', () => {
     expect(sql).toContain(workerRoutineAclSql(kind));
     expect(sql).not.toContain('delete_account_atomic');
     expect(sql).toContain("session_user='nexus_staging_" + kind + "_worker'");
+  });
+
+  it('limits non-public exceptions to actual membership in approved extensions', () => {
+    const sql = nonPublicWorkerAclSql();
+    expect(sql).toContain("d.deptype='e'");
+    expect(sql).toContain("n.nspname='extensions' AND e.extnamespace=n.oid");
+    expect(sql).toContain("e.extname IN ('postgis','pgcrypto','citext')");
+    expect(sql).toContain("n.nspowner=o.oid OR pg_catalog.has_schema_privilege(o.oid,n.oid,'CREATE')");
+    expect(sql).toContain('c.relowner=o.oid OR');
+    expect(sql).toContain('p.proowner=o.oid OR');
+    expect(sql).toContain('has_any_column_privilege');
+    expect(sql).toContain('has_sequence_privilege');
+    expect(sql).toContain('has_function_privilege');
+  });
+
+  it('includes scoped non-public checks for both logins and separately for the cleanup owner', () => {
+    const sql = nonPublicWorkerAclSql();
+    expect(infWorkerMetadataSql('deletion', 'disposable-ci').split(sql)).toHaveLength(2);
+    expect(infWorkerMetadataSql('cleanup', 'disposable-ci').split(sql)).toHaveLength(3);
+    expect(infWorkerMetadataSql('cleanup', 'managed-staging')).toContain(
+      "SELECT 1 FROM pg_catalog.pg_roles o WHERE o.rolname='nexus_account_cleanup_owner'\n      " + sql);
+    expect(workerMetadataSql('nexus_staging_cleanup_worker')).not.toContain(sql);
   });
 
   it('distinguishes disposable scope from managed staging and retains the original held C2 predicate', () => {
