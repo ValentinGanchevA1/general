@@ -3,7 +3,8 @@
 // No production/staging URL, credentials, or persistent infrastructure are accepted.
 const assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
-const {mkdtempSync,readFileSync,writeFileSync,rmSync,lstatSync,realpathSync,chmodSync}=require('node:fs');
+const {mkdirSync,readFileSync,writeFileSync,rmSync,lstatSync,realpathSync}=require('node:fs');
+const {randomUUID}=require('node:crypto');
 const {join,isAbsolute}=require('node:path');
 const {setTimeout:sleep}=require('node:timers/promises');
 
@@ -34,9 +35,23 @@ async function prepareWorkerTlsFixture(admin) {
   if(!runnerTemp||!isAbsolute(runnerTemp)||realpathSync(runnerTemp)!==runnerTemp)throw new Error('Invalid runner temporary workspace');
   const workspace=lstatSync(runnerTemp);
   if(!workspace.isDirectory()||workspace.uid!==process.getuid()||(workspace.mode&0o022)!==0)throw new Error('Unsafe runner temporary workspace');
-  const root=mkdtempSync(join(runnerTemp,'nexus-rem02-tls-'));
-  chmodSync(root,0o700);
-  const dest='/tmp/nexus-rem02-worker-tls';
+  // Atomic exclusive directory creation: permissions are private from the first
+  // filesystem operation, with no chmod window and no reuse of existing paths.
+  const root=join(runnerTemp,'nexus-rem02-tls-'+randomUUID());
+  mkdirSync(root,{mode:0o700,recursive:false});
+  const allocated=lstatSync(root);
+  if(!allocated.isDirectory()||allocated.uid!==process.getuid()||(allocated.mode&0o077)!==0){
+    rmSync(root,{recursive:true,force:true});
+    throw new Error('Invalid private TLS workspace');
+  }
+  // The target directory resides within the identified PostgreSQL data directory,
+  // owned by postgres and private, rather than a predictable shared /tmp path.
+  const pgdata=(await admin.query('SHOW data_directory')).rows[0].data_directory;
+  if(typeof pgdata!=='string'||!/^\/var\/lib\/postgresql\/data(?:\/[a-zA-Z0-9_-]+)*$/.test(pgdata)){
+    rmSync(root,{recursive:true,force:true});
+    throw new Error('Unexpected disposable data directory');
+  }
+  const dest=pgdata+'/nexus-rem02-tls-'+randomUUID();
   const openssl=(...args)=>execFileSync('/usr/bin/openssl',args,{cwd:root,env,stdio:['ignore','pipe','pipe'],timeout:15000});
   try {
     for(const name of ['ca','other']){
@@ -45,10 +60,10 @@ async function prepareWorkerTlsFixture(admin) {
         '-keyout',name+'.key','-out',name+'.crt');
     }
     openssl('req','-new','-newkey','rsa:2048','-nodes','-subj','/CN=127.0.0.1','-keyout','server.key','-out','server.csr');
-    writeFileSync(join(root,'leaf.ext'),'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n');
+    writeFileSync(join(root,'leaf.ext'),'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n',{mode:0o600,flag:'wx'});
     openssl('x509','-req','-in','server.csr','-CA','ca.crt','-CAkey','ca.key','-CAcreateserial','-days','1','-extfile','leaf.ext','-out','server.crt');
     openssl('verify','-CAfile','ca.crt','-verify_ip','127.0.0.1','server.crt');
-    docker('exec','-u','0',id,'install','-d','-m','700','-o','postgres','-g','postgres',dest);
+    docker('exec','-u','postgres',id,'mkdir','-m','700','--',dest);
     for(const name of ['server.key','server.crt'])docker('cp',join(root,name),id+':'+dest+'/'+name);
     docker('exec','-u','0',id,'chown','postgres:postgres',dest+'/server.key',dest+'/server.crt');
     docker('exec','-u','0',id,'chmod','600',dest+'/server.key');
