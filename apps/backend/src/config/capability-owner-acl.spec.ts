@@ -5,7 +5,7 @@ import { workerMetadataSql } from './staging-runtime-attestation-workers';
 describe('capability owner ACL SQL generation', () => {
   it.each([['deletion', 25], ['cleanup', 13]] as const)('emits the %s contract with %i unique entries', (kind, count) => {
     const sql = capabilityOwnerRelationAclSql(kind);
-    const values = /WITH expected\(rel, col, op\) AS \(VALUES (.*?)\),/s.exec(sql)?.[1];
+    const values = /WITH expected\(rel, col, op\) AS \(VALUES (.*?)\),\s*relations AS \(/s.exec(sql)?.[1];
     expect(values).toBeDefined();
     const entries = values?.match(/\('[^']*','[^']*','[^']*'\)/g) ?? [];
     expect(entries).toHaveLength(count);
