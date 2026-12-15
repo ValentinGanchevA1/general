@@ -1,6 +1,5 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DataSource } from 'typeorm';
 import { AccountDeletionWorker } from './account-deletion-worker';
@@ -8,7 +7,7 @@ import { AccountCleanupRunner } from './account-cleanup-runner';
 import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './worker-session-tls';
 import { infWorkerMetadataSql, type InfWorkerKind } from '../../config/inf-worker-metadata';
 import { infWorkerEvidence, inspectInfWorker } from '../../config/inf-worker-probe';
-import type { ProbeDependencies } from '../../config/staging-runtime-attestation';
+import { createDisposableInfDatabaseProbe } from '../../config/inf-worker-disposable-pg-probe';
 import type { S3Service } from '../../common/s3.service';
 import type { PresenceService } from '../presence/presence.service';
 
@@ -624,19 +623,6 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     } finally { if (db.isInitialized) await db.destroy(); }
   }, 20000);
 
-  type DisposablePgFactory = (
-    settings: ReturnType<typeof resolveWorkerPostgresConnection>,
-    kind: InfWorkerKind, metadataSql: string,
-  ) => ReturnType<ProbeDependencies['database']>;
-
-  function standaloneFactory(): DisposablePgFactory {
-    const load = createRequire(__filename);
-    const module = load('../../../scripts/inf-worker-disposable-pg-probe.cjs') as {
-      createDisposableInfDatabaseProbe: DisposablePgFactory;
-    };
-    return module.createDisposableInfDatabaseProbe;
-  }
-
   function standaloneSettings(kind: InfWorkerKind, ca = trustedCa(), wrongHostname = false) {
     const raw = kind === 'deletion' ? process.env.ACCOUNT_DELETION_DATABASE_URL : process.env.ACCOUNT_CLEANUP_DATABASE_URL;
     if (!raw) throw new Error('Missing fixture URL');
@@ -650,7 +636,7 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     const subject = await seed();
     const role = kind === 'deletion' ? DELETION : CLEANUP;
     const metadata = infWorkerMetadataSql(kind, 'disposable-ci');
-    const driver = standaloneFactory()(standaloneSettings(kind), kind, metadata);
+    const driver = createDisposableInfDatabaseProbe(standaloneSettings(kind), kind);
     const result = infWorkerEvidence();
     const queries: string[] = [];
     let pid: number | undefined;
@@ -691,9 +677,8 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     const otherCa = process.env.NEXUS_QA_TLS_OTHER_CA_PEM;
     if (!otherCa) throw new Error('Missing unrelated fixture CA');
     const subject = await seed();
-    const metadata = infWorkerMetadataSql('deletion', 'disposable-ci');
-    const driver = standaloneFactory()(standaloneSettings('deletion',
-      mode === 'untrusted CA' ? otherCa : trustedCa(), mode === 'hostname mismatch'), 'deletion', metadata);
+    const driver = createDisposableInfDatabaseProbe(standaloneSettings('deletion',
+      mode === 'untrusted CA' ? otherCa : trustedCa(), mode === 'hostname mismatch'), 'deletion');
     const result = infWorkerEvidence();
     const query = jest.fn((sql: string) => driver.query(sql));
     try {
@@ -710,9 +695,8 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
   }, 20000);
 
   it('standalone pg factory rejects non-disposable targets, wrong roles, options and missing TLS', () => {
-    const factory = standaloneFactory();
+    const factory = createDisposableInfDatabaseProbe;
     const settings = standaloneSettings('deletion');
-    const metadata = infWorkerMetadataSql('deletion', 'disposable-ci');
     for (const url of [
       settings.url.replace('127.0.0.1', 'example.invalid'),
       settings.url.replace(':5432/', ':6432/'),
@@ -720,18 +704,50 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
       settings.url.replace(DELETION, CLEANUP),
       settings.url + '?sslmode=disable',
     ]) {
-      expect(() => factory({ ...settings, url }, 'deletion', metadata))
+      expect(() => factory({ ...settings, url }, 'deletion'))
         .toThrow('Disposable INF database probe unavailable');
     }
-    expect(() => factory({ url: settings.url }, 'deletion', metadata)).toThrow('Disposable INF database probe unavailable');
-    expect(() => factory(settings, 'deletion', infWorkerMetadataSql('deletion', 'managed-staging')))
-      .toThrow('Disposable INF database probe unavailable');
+    expect(() => factory({ url: settings.url }, 'deletion')).toThrow('Disposable INF database probe unavailable');
+
   });
+
+  it.each(['deletion', 'cleanup'] as const)('standalone pg %s accepts only internally bound canonical metadata in a read-only transaction', async kind => {
+    const subject = await seed();
+    const role = kind === 'deletion' ? DELETION : CLEANUP;
+    const metadata = infWorkerMetadataSql(kind, 'disposable-ci');
+    const driver = createDisposableInfDatabaseProbe(standaloneSettings(kind), kind);
+    try {
+      await driver.connect();
+      const pid = await onlyBackend(role);
+      await driver.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      // These probes are rejected while the metadata phase is available.
+      // No matching prefix, alternate role/scope or trailing statement
+      // may replace the canonical contract or consume its protocol phase.
+      for (const candidate of [
+        "SELECT pg_catalog.current_database()='nexa_qa_bootstrap' AS ok",
+        infWorkerMetadataSql(kind, 'managed-staging'),
+        infWorkerMetadataSql(kind === 'deletion' ? 'cleanup' : 'deletion', 'disposable-ci'),
+        metadata + '; SELECT true AS ok',
+        metadata + ' ',
+      ]) {
+        await expect(driver.query(candidate)).rejects.toThrow('Disposable INF database probe unavailable');
+        expect(await onlyBackend(role)).toBe(pid);
+      }
+      expect(await driver.query(metadata)).toEqual({ rows: [{ ok: true }] });
+      await expect(driver.query(metadata)).rejects.toThrow('Disposable INF database probe unavailable');
+      await driver.query('ROLLBACK');
+      await expect(driver.query(metadata)).rejects.toThrow('Disposable INF database probe unavailable');
+      await driver.end();
+      await waitFor(async () => !(await backends(role)).length);
+      await assertUntouched(subject);
+      expect(purge).not.toHaveBeenCalled();
+      expect(presence).not.toHaveBeenCalled();
+    } finally { await driver.end(); }
+  }, 20000);
 
   it('standalone pg detects cleanup owner drift and closes after rollback', async () => {
     const subject = await seed();
-    const metadata = infWorkerMetadataSql('cleanup', 'disposable-ci');
-    const driver = standaloneFactory()(standaloneSettings('cleanup'), 'cleanup', metadata);
+    const driver = createDisposableInfDatabaseProbe(standaloneSettings('cleanup'), 'cleanup');
     const result = infWorkerEvidence();
     await admin.query('ALTER ROLE nexus_account_cleanup_owner LOGIN');
     try {
