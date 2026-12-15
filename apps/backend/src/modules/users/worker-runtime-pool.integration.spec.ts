@@ -285,6 +285,61 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     expect(presence).toHaveBeenCalledTimes(1);
   }, 20000);
 
+  it('deletion denies excess and missing effective relation grants on the already bound session', async () => {
+    const first = await seed();
+    await deletion.delete(first.id, first);
+    const pid = await onlyBackend(DELETION);
+    const subject = await seed();
+    const changes = [
+      ['GRANT SELECT ON public.events TO nexus_staging_deletion_worker',
+        'REVOKE SELECT ON public.events FROM nexus_staging_deletion_worker'],
+      ['GRANT SELECT(email) ON public.users TO nexus_staging_deletion_worker',
+        'REVOKE SELECT(email) ON public.users FROM nexus_staging_deletion_worker'],
+      ['REVOKE SELECT(password_hash) ON public.users FROM nexus_staging_deletion_worker',
+        'GRANT SELECT(password_hash) ON public.users TO nexus_staging_deletion_worker'],
+      ['GRANT SELECT(id) ON public.users TO nexus_staging_deletion_worker WITH GRANT OPTION',
+        'REVOKE GRANT OPTION FOR SELECT(id) ON public.users FROM nexus_staging_deletion_worker'],
+      ['GRANT USAGE ON SEQUENCE public.analytics_events_id_seq TO nexus_staging_deletion_worker',
+        'REVOKE USAGE ON SEQUENCE public.analytics_events_id_seq FROM nexus_staging_deletion_worker'],
+    ] as const;
+    for (const [apply, restore] of changes) {
+      await admin.query(apply);
+      try {
+        await expect(deletion.delete(subject.id, subject)).rejects.toMatchObject({ status: 503 });
+        await assertUntouched(subject);
+        expect(await onlyBackend(DELETION)).toBe(pid);
+      } finally { await admin.query(restore); }
+    }
+    await deletion.delete(subject.id, subject);
+    await assertDeleted(subject);
+  }, 20000);
+
+  it('cleanup rejects direct column/table and sequence ACL drift before claiming or calling providers', async () => {
+    await startCleanup();
+    const id = await dueJob();
+    const pid = await onlyBackend(CLEANUP);
+    const changes = [
+      ['GRANT SELECT ON public.events TO nexus_staging_cleanup_worker',
+        'REVOKE SELECT ON public.events FROM nexus_staging_cleanup_worker'],
+      ['GRANT SELECT(user_id) ON public.account_cleanup_outbox TO nexus_staging_cleanup_worker',
+        'REVOKE SELECT(user_id) ON public.account_cleanup_outbox FROM nexus_staging_cleanup_worker'],
+      ['GRANT USAGE ON SEQUENCE public.analytics_events_id_seq TO nexus_staging_cleanup_worker',
+        'REVOKE USAGE ON SEQUENCE public.analytics_events_id_seq FROM nexus_staging_cleanup_worker'],
+    ] as const;
+    for (const [apply, restore] of changes) {
+      await admin.query(apply);
+      try {
+        await expect(cleanup.runOnce()).rejects.toThrow('Invalid cleanup role');
+        expect(await status(id)).toEqual([{ status: 'queued', attempts: 0 }]);
+        expect(purge).not.toHaveBeenCalled();
+        expect(presence).not.toHaveBeenCalled();
+        expect(await onlyBackend(CLEANUP)).toBe(pid);
+      } finally { await admin.query(restore); }
+    }
+    expect(await cleanup.runOnce()).toBe(true);
+    expect(await status(id)).toEqual([{ status: 'completed', attempts: 1 }]);
+  }, 20000);
+
   it('shutdown closes both actual pools and rejects subsequent operations', async () => {
     const first = await seed();
     await deletion.delete(first.id, first);

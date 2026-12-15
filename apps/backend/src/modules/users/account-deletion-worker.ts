@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableExcep
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type QueryRunner } from 'typeorm';
 import { resolvePostgresConnection } from '../../config/postgres-ssl';
+import { workerDirectRelationAclSql } from '../../config/capability-owner-acl';
 import { requiresStagingWorkerIsolation } from '../../config/staging-runtime-attestation-workers';
 import { withVerifiedWorkerSession } from './worker-pool-session';
 
@@ -160,11 +161,17 @@ export class AccountDeletionWorker implements OnModuleDestroy {
   private async verifyIdentity(runner: QueryRunner, expected: string): Promise<void> {
     try {
       const rows = await runner.query(
-        'SELECT session_user::text AS login, current_user::text AS effective, rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication) AS restricted, NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid OR roleid=pg_roles.oid) AS no_memberships FROM pg_roles WHERE rolname=current_user'
-      ) as Array<{ login: string; effective: string; restricted: boolean; no_memberships: boolean }>;
+        `SELECT session_user::text AS login, current_user::text AS effective,
+          rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication OR rolinherit) AS restricted,
+          NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=o.oid OR roleid=o.oid) AS no_memberships,
+          (NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','extensions')
+            AND pg_catalog.has_schema_privilege(o.oid,n.oid,'CREATE'))
+            ${workerDirectRelationAclSql('deletion')}) AS direct_acl
+          FROM pg_catalog.pg_roles o WHERE rolname=current_user`
+      ) as Array<{ login: string; effective: string; restricted: boolean; no_memberships: boolean; direct_acl: boolean }>;
       const row = rows[0];
       if (rows.length !== 1 || row?.login !== expected || row.effective !== expected ||
-          row.restricted !== true || row.no_memberships !== true) throw unavailable();
+          row.restricted !== true || row.no_memberships !== true || row.direct_acl !== true) throw unavailable();
     } catch { throw unavailable(); }
   }
 

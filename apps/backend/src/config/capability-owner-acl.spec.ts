@@ -1,4 +1,4 @@
-import { capabilityOwnerRelationAclSql } from './capability-owner-acl';
+import { capabilityOwnerRelationAclSql, workerDirectRelationAclSql } from './capability-owner-acl';
 import { workerMetadataSql } from './staging-runtime-attestation-workers';
 
 // Static regression checks only: these do not substitute for PostgreSQL execution.
@@ -21,6 +21,19 @@ describe('capability owner ACL SQL generation', () => {
     expect(sql).toContain('WITH GRANT OPTION');
     expect(sql).toContain('has_sequence_privilege');
     expect(sql).toContain('c.relowner=o.oid');
+  });
+
+  it('uses the exact INF deletion grants for the direct worker without changing the owner predicate', () => {
+    expect(workerDirectRelationAclSql('deletion')).toBe(capabilityOwnerRelationAclSql('deletion'));
+  });
+
+  it('requires an empty direct relation ACL for the cleanup login, not its routine owner', () => {
+    const sql = workerDirectRelationAclSql('cleanup');
+    expect(sql).toContain('SELECT NULL::text, NULL::text, NULL::text WHERE false');
+    expect(sql).toContain('SELECT * FROM actual EXCEPT SELECT * FROM expected');
+    expect(sql).toContain('WITH GRANT OPTION');
+    expect(sql).toContain('has_sequence_privilege');
+    expect(sql).not.toContain("('users','id','SELECT')");
   });
 
   it('keeps owner contracts distinct', () => {

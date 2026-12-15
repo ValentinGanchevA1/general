@@ -32,9 +32,22 @@ const contracts: Record<OwnerKind, readonly Entry[]> = {
  * Schema, routine, database and non-public ACLs require separate checks.
  */
 export function capabilityOwnerRelationAclSql(kind: OwnerKind): string {
-  const values = contracts[kind].map(entry => '(' + entry.map(value => "'" + value + "'").join(',') + ')').join(',');
+  return relationAclSql(contracts[kind]);
+}
+
+/** INF direct transaction: deletion login has the exact deletion relation ACL.
+ * Cleanup login must have no direct public relation privileges (routines only).
+ * The separate capability-owner predicates above remain unchanged in meaning.
+ */
+export function workerDirectRelationAclSql(kind: OwnerKind): string {
+  return relationAclSql(kind === 'deletion' ? contracts.deletion : []);
+}
+
+function relationAclSql(entries: readonly Entry[]): string {
+  const values = entries.map(entry => '(' + entry.map(value => "'" + value + "'").join(',') + ')').join(',');
+  const expected = values ? 'VALUES ' + values : 'SELECT NULL::text, NULL::text, NULL::text WHERE false';
   return `AND NOT EXISTS (
-    WITH expected(rel, col, op) AS (VALUES ${values}),
+    WITH expected(rel, col, op) AS (${expected}),
     relations AS (
       SELECT c.oid, c.relname::text AS rel FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace

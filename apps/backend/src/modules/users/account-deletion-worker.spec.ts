@@ -6,7 +6,7 @@ const runtimeUrl = 'postgresql://api:api-fixture@127.0.0.1:5432/fixture';
 const workerUrl = 'postgresql://nexus_staging_deletion_worker:worker-fixture@127.0.0.1:5432/fixture';
 const snapshot = { password_hash: 'synthetic-hash', auth_version: 1 };
 const identity = { login: 'nexus_staging_deletion_worker', effective: 'nexus_staging_deletion_worker',
-  restricted: true, no_memberships: true };
+  restricted: true, no_memberships: true, direct_acl: true };
 
 function fakePool() {
   const runner = {
@@ -100,6 +100,7 @@ describe('AccountDeletionWorker configuration binding (no database)', () => {
     ['wrong effective role', [{ ...identity, effective: 'unexpected' }]],
     ['elevated role', [{ ...identity, restricted: false }]],
     ['role membership drift', [{ ...identity, no_memberships: false }]],
+    ['effective ACL drift', [{ ...identity, direct_acl: false }]],
     ['missing catalog row', []],
     ['ambiguous catalog rows', [identity, identity]],
   ])('rejects %s before transaction and releases the session', async (_label, rows) => {
