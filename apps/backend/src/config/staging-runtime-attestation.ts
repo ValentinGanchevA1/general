@@ -75,6 +75,17 @@ function approvedRedis(env: Environment): RedisSettings | null {
   }
 }
 
+/** Offline view of the existing runtime target guards. No driver is constructed. */
+export function reviewStagingRuntimeConfiguration(env: Environment) {
+  const redis = approvedRedis(env);
+  return {
+    serviceApproved: env.RENDER_SERVICE_ID === STAGING_SERVICE && env.NODE_TLS_REJECT_UNAUTHORIZED !== '0',
+    databaseTargetApproved: approvedDatabase(env) !== null,
+    redisTargetApproved: redis !== null,
+    redisHostsDistinct: redis !== null,
+  };
+}
+
 const BEGIN = 'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY';
 const METADATA = `SELECT
   current_database() = 'postgres' AS database_matches,

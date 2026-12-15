@@ -165,6 +165,11 @@ function evaluateWorkerConfiguration(env: Environment) {
   return { configuration, approved };
 }
 
+/** Offline review of the same target guards; never return target URLs or passwords. */
+export function reviewInfWorkerConfiguration(env: Environment) {
+  return evaluateWorkerConfiguration(env).configuration;
+}
+
 async function probeApprovedWorkers(
   env: Environment, targets: WorkerTargets, dependencies: WorkerProbeDependencies,
   deletion: ReturnType<typeof workerEvidence>, cleanup: ReturnType<typeof workerEvidence>,
