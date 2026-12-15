@@ -1,0 +1,300 @@
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { DataSource } from 'typeorm';
+import { AccountDeletionWorker } from './account-deletion-worker';
+import { AccountCleanupRunner } from './account-cleanup-runner';
+import type { S3Service } from '../../common/s3.service';
+import type { PresenceService } from '../presence/presence.service';
+
+const DELETION = 'nexus_staging_deletion_worker';
+const CLEANUP = 'nexus_staging_cleanup_worker';
+const optedIn = process.env.NEXUS_DISPOSABLE_WORKER_POOL_REHEARSAL === '1';
+
+function fixtureUrl(raw: string | undefined, role: string): boolean {
+  try {
+    const url = new URL(raw ?? '');
+    return ['postgresql:', 'postgres:'].includes(url.protocol) &&
+      url.hostname === '127.0.0.1' && (url.port || '5432') === '5432' &&
+      url.pathname === '/nexa_qa_bootstrap' && url.username === role &&
+      Boolean(url.password) && !url.search && !url.hash;
+  } catch { return false; }
+}
+
+const safe = process.env.GITHUB_ACTIONS === 'true' && optedIn &&
+  fixtureUrl(process.env.NEXUS_WORKER_POOL_ADMIN_URL, 'nexa_qa') &&
+  fixtureUrl(process.env.DATABASE_URL, 'nexus_staging_runtime') &&
+  fixtureUrl(process.env.ACCOUNT_DELETION_DATABASE_URL, DELETION) &&
+  fixtureUrl(process.env.ACCOUNT_CLEANUP_DATABASE_URL, CLEANUP) &&
+  process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true' &&
+  process.env.ACCOUNT_CLEANUP_ENABLED === 'true' &&
+  process.env.NODE_ENV === 'test' && !process.env.DATABASE_SSL_CA_PEM &&
+  !process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+if (optedIn && !safe) throw new Error('REM-02 worker pool test refuses non-disposable configuration');
+const suite = safe ? describe : describe.skip;
+
+type Subject = { id: string; password_hash: string | null; auth_version: number };
+type Backend = { pid: number };
+const membershipRole = 'nexus_rem02_pool_fixture_member';
+
+suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () => {
+  let admin: DataSource;
+  let deletion: AccountDeletionWorker;
+  let cleanup: AccountCleanupRunner;
+  let membershipCreated = false;
+  const apiFallback = jest.fn();
+  const purge = jest.fn(async (_id: string): Promise<void> => undefined);
+  const presence = jest.fn(async (_id: string): Promise<void> => undefined);
+
+  beforeAll(async () => {
+    admin = new DataSource({ type: 'postgres', url: process.env.NEXUS_WORKER_POOL_ADMIN_URL,
+      entities: [], synchronize: false, extra: { max: 2, connectionTimeoutMillis: 5000 } });
+    await admin.initialize();
+    expect(await admin.query("SELECT current_database() AS db, session_user::text AS login, current_user::text AS role"))
+      .toEqual([{ db: 'nexa_qa_bootstrap', login: 'nexa_qa', role: 'nexa_qa' }]);
+    // The existing rehearsal must have applied the real migration ledger and
+    // created exactly its four queued Gate 2.3D jobs before this child starts.
+    expect(await admin.query("SELECT count(*)::int AS n FROM public.schema_migrations")).toEqual([{ n: 74 }]);
+    expect(await admin.query("SELECT count(*)::int AS n FROM public.account_cleanup_outbox WHERE status='queued'"))
+      .toEqual([{ n: 4 }]);
+    expect(await admin.query('SELECT to_regrole($1)::text AS role', [membershipRole])).toEqual([{ role: null }]);
+    await admin.query('CREATE ROLE nexus_rem02_pool_fixture_member NOLOGIN NOINHERIT');
+    membershipCreated = true;
+  }, 20000);
+
+  beforeEach(() => {
+    apiFallback.mockClear();
+    purge.mockReset().mockResolvedValue(undefined);
+    presence.mockReset().mockResolvedValue(undefined);
+    deletion = new AccountDeletionWorker({ createQueryRunner: apiFallback } as unknown as DataSource);
+    cleanup = new AccountCleanupRunner({ deleteUserObjects: purge } as unknown as S3Service,
+      { purgeDeletedUser: presence } as unknown as PresenceService);
+  });
+
+  afterEach(async () => {
+    await Promise.all([deletion?.onModuleDestroy(), cleanup?.onModuleDestroy()]);
+    expect(apiFallback).not.toHaveBeenCalled();
+    if (membershipCreated) await waitFor(async () =>
+      !(await backends(DELETION)).length && !(await backends(CLEANUP)).length);
+  });
+
+  afterAll(async () => {
+    if (admin?.isInitialized) {
+      try { if (membershipCreated) await admin.query('DROP ROLE nexus_rem02_pool_fixture_member'); }
+      finally { await admin.destroy(); }
+    }
+  });
+
+  async function seed(): Promise<Subject> {
+    const rows = await admin.query<Subject[]>(
+      "INSERT INTO public.users(email,password_hash,display_name,visibility,date_of_birth) VALUES($1,'disposable-fixture','QA worker pool','private','1990-01-01') RETURNING id,password_hash,auth_version",
+      ['qa-pool-' + randomUUID() + '@example.invalid']);
+    const subject = rows[0];
+    if (!subject) throw new Error('Missing fixture subject');
+    return subject;
+  }
+
+  async function assertDeleted(subject: Subject): Promise<void> {
+    expect(await admin.query('SELECT id FROM public.users WHERE id=$1', [subject.id])).toEqual([]);
+    expect(await admin.query('SELECT status FROM public.account_cleanup_outbox WHERE user_id=$1', [subject.id]))
+      .toEqual([{ status: 'queued' }]);
+  }
+
+  async function assertUntouched(subject: Subject): Promise<void> {
+    expect(await admin.query('SELECT id FROM public.users WHERE id=$1', [subject.id])).toEqual([{ id: subject.id }]);
+    expect(await admin.query('SELECT user_id FROM public.account_cleanup_outbox WHERE user_id=$1', [subject.id])).toEqual([]);
+  }
+
+  function backends(role: string): Promise<Backend[]> {
+    return admin.query('SELECT pid FROM pg_stat_activity WHERE usename=$1 AND datname=current_database() ORDER BY pid', [role]);
+  }
+
+  async function waitFor(test: () => Promise<boolean>): Promise<void> {
+    const until = Date.now() + 5000;
+    while (Date.now() < until) {
+      if (await test()) return;
+      await sleep(25);
+    }
+    throw new Error('Disposable worker observation timed out');
+  }
+
+  async function onlyBackend(role: string): Promise<number> {
+    const rows = await backends(role);
+    expect(rows).toHaveLength(1);
+    const first = rows[0];
+    if (!first) throw new Error('Missing worker backend');
+    return first.pid;
+  }
+
+  async function terminate(pid: number): Promise<void> {
+    expect(await admin.query('SELECT pg_terminate_backend($1) AS ok', [pid])).toEqual([{ ok: true }]);
+    await waitFor(async () => !(await admin.query<Backend[]>('SELECT pid FROM pg_stat_activity WHERE pid=$1', [pid])).length);
+    // Allow the idle pg pool client to consume the termination event.
+    await sleep(100);
+  }
+
+  async function startCleanup(): Promise<void> {
+    await cleanup.onModuleInit();
+    // Disable only the background schedule; all explicit iterations use the
+    // actual processor, DataSource, QueryRunner and migrated SQL functions.
+    const { timer } = cleanup as unknown as { timer?: ReturnType<typeof setInterval> };
+    if (!timer) throw new Error('Expected cleanup schedule');
+    clearInterval(timer);
+  }
+
+  async function dueJob(): Promise<string> {
+    const id = randomUUID();
+    await admin.query("INSERT INTO public.account_cleanup_outbox(user_id,next_attempt_at) VALUES($1,clock_timestamp()-interval '1 second')", [id]);
+    expect(await admin.query("SELECT user_id FROM public.account_cleanup_outbox WHERE status='queued' AND next_attempt_at<=clock_timestamp()"))
+      .toEqual([{ user_id: id }]);
+    return id;
+  }
+
+  function status(id: string): Promise<Array<{ status: string; attempts: number }>> {
+    return admin.query('SELECT status,attempts FROM public.account_cleanup_outbox WHERE user_id=$1', [id]);
+  }
+
+  it('deletion reuses a physical connection and rejects role drift before any destructive transaction', async () => {
+    const first = await seed();
+    await deletion.delete(first.id, first);
+    await assertDeleted(first);
+    const pid = await onlyBackend(DELETION);
+    const second = await seed();
+    await deletion.delete(second.id, second);
+    await assertDeleted(second);
+    expect(await onlyBackend(DELETION)).toBe(pid);
+    const blocked = await seed();
+    await admin.query('ALTER ROLE nexus_staging_deletion_worker BYPASSRLS');
+    try {
+      await expect(deletion.delete(blocked.id, blocked)).rejects.toMatchObject({ status: 503 });
+      await assertUntouched(blocked);
+    } finally { await admin.query('ALTER ROLE nexus_staging_deletion_worker NOBYPASSRLS'); }
+    await deletion.delete(blocked.id, blocked);
+    await assertDeleted(blocked);
+  }, 20000);
+
+  it('deletion checks the replacement backend after idle termination and denies incoming membership drift', async () => {
+    const first = await seed();
+    await deletion.delete(first.id, first);
+    const pid = await onlyBackend(DELETION);
+    await terminate(pid);
+    const blocked = await seed();
+    await admin.query('GRANT nexus_staging_deletion_worker TO nexus_rem02_pool_fixture_member');
+    try {
+      await expect(deletion.delete(blocked.id, blocked)).rejects.toMatchObject({ status: 503 });
+      await assertUntouched(blocked);
+    } finally { await admin.query('REVOKE nexus_staging_deletion_worker FROM nexus_rem02_pool_fixture_member'); }
+    await deletion.delete(blocked.id, blocked);
+    await assertDeleted(blocked);
+    expect(await onlyBackend(DELETION)).not.toBe(pid);
+  }, 20000);
+
+  it('deletion acquires two distinct physical sessions under concurrent row-lock contention', async () => {
+    const first = await seed();
+    const second = await seed();
+    const lock = admin.createQueryRunner();
+    await lock.connect();
+    let pending: Promise<PromiseSettledResult<void>[]> | undefined;
+    try {
+      await lock.startTransaction();
+      await lock.query('SELECT id FROM public.users WHERE id IN ($1,$2) ORDER BY id FOR UPDATE', [first.id, second.id]);
+      pending = Promise.allSettled([deletion.delete(first.id, first), deletion.delete(second.id, second)]);
+      await waitFor(async () => {
+        const rows = await admin.query<Backend[]>(
+          "SELECT pid FROM pg_stat_activity WHERE usename=$1 AND datname=current_database() AND wait_event_type='Lock'", [DELETION]);
+        return new Set(rows.map(row => row.pid)).size === 2;
+      });
+      expect(await backends(DELETION)).toHaveLength(2);
+      await lock.commitTransaction();
+    } finally {
+      if (lock.isTransactionActive) await lock.rollbackTransaction();
+      await lock.release();
+      if (pending) expect((await pending).map(result => result.status)).toEqual(['fulfilled', 'fulfilled']);
+    }
+    await assertDeleted(first);
+    await assertDeleted(second);
+  }, 25000);
+
+  it('deletion rejects configuration drift on the bound pool without falling back', async () => {
+    const first = await seed();
+    await deletion.delete(first.id, first);
+    const blocked = await seed();
+    const raw = process.env.ACCOUNT_DELETION_DATABASE_URL;
+    if (!raw) throw new Error('Missing fixture worker URL');
+    try {
+      delete process.env.ACCOUNT_DELETION_DATABASE_URL;
+      await expect(deletion.delete(blocked.id, blocked)).rejects.toMatchObject({ status: 503 });
+      await assertUntouched(blocked);
+    } finally { process.env.ACCOUNT_DELETION_DATABASE_URL = raw; }
+    await deletion.delete(blocked.id, blocked);
+    await assertDeleted(blocked);
+  }, 20000);
+
+  it('cleanup reuses one physical connection, shares concurrent calls and rejects role drift', async () => {
+    await startCleanup();
+    const pid = await onlyBackend(CLEANUP);
+    const id = await dueJob();
+    expect(await Promise.all([cleanup.runOnce(), cleanup.runOnce()])).toEqual([true, true]);
+    expect(purge).toHaveBeenCalledTimes(1);
+    expect(purge).toHaveBeenCalledWith(id);
+    expect(presence).toHaveBeenCalledWith(id);
+    expect(await status(id)).toEqual([{ status: 'completed', attempts: 1 }]);
+    expect(await onlyBackend(CLEANUP)).toBe(pid);
+    const blocked = await dueJob();
+    await admin.query('ALTER ROLE nexus_staging_cleanup_worker NOLOGIN');
+    try {
+      await expect(cleanup.runOnce()).rejects.toThrow('Invalid cleanup role');
+      expect(await status(blocked)).toEqual([{ status: 'queued', attempts: 0 }]);
+      expect(purge).toHaveBeenCalledTimes(1);
+    } finally { await admin.query('ALTER ROLE nexus_staging_cleanup_worker LOGIN'); }
+    expect(await cleanup.runOnce()).toBe(true);
+    expect(await status(blocked)).toEqual([{ status: 'completed', attempts: 1 }]);
+  }, 20000);
+
+  it('cleanup rejects incoming membership on the replacement connection before claiming a job', async () => {
+    await startCleanup();
+    const pid = await onlyBackend(CLEANUP);
+    await terminate(pid);
+    const id = await dueJob();
+    await admin.query('GRANT nexus_staging_cleanup_worker TO nexus_rem02_pool_fixture_member');
+    try {
+      await expect(cleanup.runOnce()).rejects.toThrow('Invalid cleanup role');
+      expect(await status(id)).toEqual([{ status: 'queued', attempts: 0 }]);
+      expect(purge).not.toHaveBeenCalled();
+    } finally { await admin.query('REVOKE nexus_staging_cleanup_worker FROM nexus_rem02_pool_fixture_member'); }
+    expect(await cleanup.runOnce()).toBe(true);
+    expect(await status(id)).toEqual([{ status: 'completed', attempts: 1 }]);
+    expect(await onlyBackend(CLEANUP)).not.toBe(pid);
+  }, 20000);
+
+  it('cleanup drift during provider callback blocks presence and finish, leaving a recoverable lease', async () => {
+    await startCleanup();
+    const id = await dueJob();
+    purge.mockImplementationOnce(async () => {
+      await admin.query('ALTER ROLE nexus_staging_cleanup_worker BYPASSRLS');
+    });
+    try {
+      await expect(cleanup.runOnce()).rejects.toThrow('Invalid cleanup role');
+      expect(purge).toHaveBeenCalledWith(id);
+      expect(presence).not.toHaveBeenCalled();
+      expect(await status(id)).toEqual([{ status: 'leased', attempts: 1 }]);
+    } finally { await admin.query('ALTER ROLE nexus_staging_cleanup_worker NOBYPASSRLS'); }
+    await admin.query("UPDATE public.account_cleanup_outbox SET lease_until=clock_timestamp()-interval '1 second' WHERE user_id=$1", [id]);
+    expect(await cleanup.runOnce()).toBe(true);
+    expect(await status(id)).toEqual([{ status: 'completed', attempts: 2 }]);
+    expect(presence).toHaveBeenCalledTimes(1);
+  }, 20000);
+
+  it('shutdown closes both actual pools and rejects subsequent operations', async () => {
+    const first = await seed();
+    await deletion.delete(first.id, first);
+    await startCleanup();
+    const blocked = await seed();
+    await deletion.onModuleDestroy();
+    await cleanup.onModuleDestroy();
+    await waitFor(async () => !(await backends(DELETION)).length && !(await backends(CLEANUP)).length);
+    await expect(deletion.delete(blocked.id, blocked)).rejects.toMatchObject({ status: 503 });
+    await assertUntouched(blocked);
+    expect(await cleanup.runOnce()).toBe(false);
+  }, 20000);
+});

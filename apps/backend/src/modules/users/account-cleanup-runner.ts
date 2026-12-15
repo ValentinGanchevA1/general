@@ -85,8 +85,8 @@ export class AccountCleanupRunner implements OnModuleInit, OnModuleDestroy {
   private async verify(runner: QueryRunner, configuration: CleanupConfiguration): Promise<void> {
     this.assertBoundConfiguration(configuration);
     const [row] = await runner.query(`SELECT session_user=$1 AND current_user=$1
-      AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication)
-      AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid)
+      AND rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication)
+      AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid OR roleid=pg_roles.oid)
       AS ok FROM pg_roles WHERE rolname=current_user`, [ROLE]);
     if (row?.ok !== true) throw new Error('Invalid cleanup role');
     this.assertBoundConfiguration(configuration);

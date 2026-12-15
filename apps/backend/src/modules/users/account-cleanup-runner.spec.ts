@@ -64,6 +64,9 @@ describe('AccountCleanupRunner binding and session guards (no database or provid
     expect(createConnection).toHaveBeenCalledTimes(1);
     expect(pool.createQueryRunner).toHaveBeenCalledTimes(6);
     expect(executed(pool.runner, 'session_user=')).toHaveLength(6);
+    expect(executed(pool.runner, 'session_user=').every(([sql]) =>
+      typeof sql === 'string' && sql.includes('rolcanlogin') &&
+      sql.includes('member=pg_roles.oid OR roleid=pg_roles.oid'))).toBe(true);
     expect(pool.runner.release).toHaveBeenCalledTimes(6);
     expect(deleteUserObjects).toHaveBeenCalledWith(job.user_id);
     expect(purgeDeletedUser).toHaveBeenCalledWith(job.user_id);

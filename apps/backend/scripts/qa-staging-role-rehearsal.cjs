@@ -440,6 +440,7 @@ async function verifyIndependentLogins(admin) {
     await verifyRuntimeMatrix(migrator, runtime);
     await verifyRuntimeExtension(migrator, runtime);
     await rehearseDeletionQueue(admin, migrator, runtime);
+    let cleanupFixturePassword;
     // Exercise baseline ACL candidates before Gate 2.3C replaces them with its narrower manifest.
     for (const [label, verify] of [
       ['runtime ACL expansion', () => verifyRuntimeAclExpansion(migrator, runtime)],
@@ -455,8 +456,8 @@ async function verifyIndependentLogins(admin) {
           disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',
         })+'\n');
       }],
-      ['Application cleanup recovery', () => verifyAccountCleanup(admin, migrator, runtime)],
-      ['Gate 2.3D restricted HTTP and Socket.IO', () => verifyGate23d(admin, migrator, runtimePassword)],
+      ['Application cleanup recovery', async () => { cleanupFixturePassword = await verifyAccountCleanup(admin, migrator, runtime); }],
+      ['Gate 2.3D restricted HTTP and Socket.IO', () => verifyGate23d(admin, migrator, runtimePassword, cleanupFixturePassword)],
     ]) {
       try {
         await verify();

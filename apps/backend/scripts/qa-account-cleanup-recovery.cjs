@@ -64,5 +64,7 @@ async function verifyAccountCleanup(admin, owner, runtime) {
     assert.deepEqual((await owner.query('SELECT status,attempts FROM public.account_cleanup_outbox WHERE user_id=$1',[exhausted])).rows,[{status:'failed',attempts:8}]);
     process.stdout.write(JSON.stringify({applicationOutboxRecovery:true,exclusiveClaims:true,staleTokenDenied:true,retryDelay:true,exhaustedCrashReaped:true,enqueueRollbackAndDedup:true,cleanupRoleDirectAccessDenied:true})+'\n');
   } finally { await first.end(); await second.end(); }
+  // Ephemeral fixture credential is returned only to the same guarded rehearsal.
+  return password;
 }
 module.exports={verifyAccountCleanup};

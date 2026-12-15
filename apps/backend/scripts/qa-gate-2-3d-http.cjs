@@ -5,9 +5,10 @@ const {spawnSync}=require('node:child_process');
 const {join}=require('node:path');
 const {verifyInf09c}=require('./qa-inf-09c-privileged.cjs');
 const {verifyFinalC2Acl}=require('./qa-c2-final-acl-overlay.cjs');
-async function verifyGate23d(admin,owner,runtimePassword) {
+async function verifyGate23d(admin,owner,runtimePassword,cleanupFixturePassword) {
   assert.equal(process.env.GITHUB_ACTIONS,'true');
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL,'1');
+  if(typeof cleanupFixturePassword!=='string'||!/^[0-9a-f]{64}$/.test(cleanupFixturePassword)) throw new Error('Missing disposable cleanup role credential');
   for(const [client,role] of [[admin,'nexa_qa'],[owner,'nexus_staging_migrator']]){
     const {rows:[r]}=await client.query("SELECT current_database() AS db,session_user::text AS role,current_user::text AS effective,inet_server_addr() IS NOT NULL AS tcp");
     assert.deepEqual(r,{db:'nexa_qa_bootstrap',role,effective:role,tcp:true});
@@ -82,5 +83,16 @@ async function verifyGate23d(admin,owner,runtimePassword) {
   process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true,linkedWaveRollbackAndDeletionVerified:true})
     +'\n'+JSON.stringify({gate:'INF-09C.4-5',analyticsApplicationRoutingVerified:true,eventModerationHttpRoutingVerified:true,missingAndMismatchedCredentialsDenied:true,externalProviderNetworkCalls:0,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})
     +'\n'+JSON.stringify({gate:'INF-09C.6',idVerificationModerationRoutingVerified:true,contentReportModerationRoutingVerified:true,noLegacyModerationOverride:true,missingRuntimeAndCrossRoleCredentialsDenied:true,publicFlowsRemainAvailable:true,privilegedStateUnchangedOnFailure:true,idempotentRetryFailsClosed:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n'+JSON.stringify({gate:'INF-09C.7',independentSessionsVerified:true,bothLockOrdersVerified:true,linkedWaveOrphanChecksPassed:true,concurrentRollbackRetryVerified:true,durableOutboxVerified:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
+  // Separate child preserves the original 99-test gate and its outbox assertions.
+  // Only the already-created disposable roles are used; no managed credentials.
+  const poolEnv={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
+    NEXUS_DISPOSABLE_WORKER_POOL_REHEARSAL:'1',
+    NEXUS_WORKER_POOL_ADMIN_URL:process.env.NEXUS_DISPOSABLE_DATABASE_URL,
+    DATABASE_URL:db('nexus_staging_runtime',runtimePassword),
+    ACCOUNT_DELETION_DATABASE_URL:db('nexus_staging_deletion_worker',pw),ACCOUNT_DELETION_REQUIRE_WORKER:'true',
+    ACCOUNT_CLEANUP_DATABASE_URL:db('nexus_staging_cleanup_worker',cleanupFixturePassword),ACCOUNT_CLEANUP_ENABLED:'true'};
+  const poolResult=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/modules/users/worker-runtime-pool.integration.spec.ts'],{cwd:join(__dirname,'..'),env:poolEnv,stdio:'inherit',timeout:120000});
+  if(poolResult.error||poolResult.status!==0) throw new Error('REM-02B.2-D disposable worker pool rehearsal failed');
+  process.stdout.write(JSON.stringify({gate:'REM-02B.2-D',workerPoolRehearsalPassed:true,transport:'disposable-loopback-only',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
 }
 module.exports={verifyGate23d};
