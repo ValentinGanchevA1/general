@@ -5,6 +5,7 @@ const {spawnSync}=require('node:child_process');
 const {join}=require('node:path');
 const {verifyInf09c}=require('./qa-inf-09c-privileged.cjs');
 const {verifyFinalC2Acl}=require('./qa-c2-final-acl-overlay.cjs');
+const {prepareWorkerTlsFixture}=require('./qa-worker-tls-fixture.cjs');
 async function verifyGate23d(admin,owner,runtimePassword,cleanupFixturePassword) {
   assert.equal(process.env.GITHUB_ACTIONS,'true');
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL,'1');
@@ -98,7 +99,9 @@ async function verifyGate23d(admin,owner,runtimePassword,cleanupFixturePassword)
   `);
   // Separate child preserves the original 99-test gate and its outbox assertions.
   // Only the already-created disposable roles are used; no managed credentials.
+  const tls=await prepareWorkerTlsFixture(admin);
   const poolEnv={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
+    NODE_OPTIONS:'--dns-result-order=ipv4first',NEXUS_QA_TLS_CA_PEM:tls.trusted,NEXUS_QA_TLS_OTHER_CA_PEM:tls.untrusted,
     NEXUS_DISPOSABLE_WORKER_POOL_REHEARSAL:'1',
     NEXUS_WORKER_POOL_ADMIN_URL:process.env.NEXUS_DISPOSABLE_DATABASE_URL,
     DATABASE_URL:db('nexus_staging_runtime',runtimePassword),
@@ -106,6 +109,7 @@ async function verifyGate23d(admin,owner,runtimePassword,cleanupFixturePassword)
     ACCOUNT_CLEANUP_DATABASE_URL:db('nexus_staging_cleanup_worker',cleanupFixturePassword),ACCOUNT_CLEANUP_ENABLED:'true'};
   const poolResult=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/modules/users/worker-runtime-pool.integration.spec.ts'],{cwd:join(__dirname,'..'),env:poolEnv,stdio:'inherit',timeout:120000});
   if(poolResult.error||poolResult.status!==0) throw new Error('REM-02B.2-D disposable worker pool rehearsal failed');
-  process.stdout.write(JSON.stringify({gate:'REM-02B.2-D',workerPoolRehearsalPassed:true,transport:'disposable-loopback-only',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
+  process.stdout.write(JSON.stringify({gate:'REM-02B.2-D',workerPoolRehearsalPassed:true,transport:'disposable-loopback-plaintext-and-verified-tls',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
+  process.stdout.write(JSON.stringify({gate:'REM-02B.2-C.2-C',actualWorkerTlsPoolRehearsalPassed:true,certificateChainAndHostnameFailureDenied:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
 }
 module.exports={verifyGate23d};

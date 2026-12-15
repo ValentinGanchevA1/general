@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { DataSource } from 'typeorm';
 import { AccountDeletionWorker } from './account-deletion-worker';
 import { AccountCleanupRunner } from './account-cleanup-runner';
+import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './worker-session-tls';
 import type { S3Service } from '../../common/s3.service';
 import type { PresenceService } from '../presence/presence.service';
 
@@ -29,7 +30,8 @@ const safe = process.env.GITHUB_ACTIONS === 'true' && optedIn &&
   process.env.ACCOUNT_DELETION_REQUIRE_WORKER === 'true' &&
   process.env.ACCOUNT_CLEANUP_ENABLED === 'true' &&
   process.env.NODE_ENV === 'test' && !process.env.DATABASE_SSL_CA_PEM &&
-  !process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+  !process.env.NODE_TLS_REJECT_UNAUTHORIZED &&
+  Boolean(process.env.NEXUS_QA_TLS_CA_PEM) && Boolean(process.env.NEXUS_QA_TLS_OTHER_CA_PEM);
 if (optedIn && !safe) throw new Error('REM-02 worker pool test refuses non-disposable configuration');
 const suite = safe ? describe : describe.skip;
 
@@ -394,6 +396,113 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     }
     expect(await cleanup.runOnce()).toBe(true);
     expect(await status(id)).toEqual([{ status: 'completed', attempts: 1 }]);
+  }, 20000);
+
+  function trustedCa(): string {
+    const ca = process.env.NEXUS_QA_TLS_CA_PEM;
+    if (!ca) throw new Error('Missing disposable CA');
+    return ca;
+  }
+
+  async function expectBackendTls(role: string): Promise<number> {
+    const pid = await onlyBackend(role);
+    expect(await admin.query('SELECT ssl FROM pg_stat_ssl WHERE pid=$1', [pid])).toEqual([{ ssl: true }]);
+    return pid;
+  }
+
+  it('uses verified TLS on both actual pools across reuse and idle reconnect', async () => {
+    process.env.DATABASE_SSL_CA_PEM = trustedCa();
+    try {
+      const first = await seed();
+      await deletion.delete(first.id, first);
+      await assertDeleted(first);
+      const deletionPid = await expectBackendTls(DELETION);
+      await startCleanup();
+      const cleanupPid = await expectBackendTls(CLEANUP);
+      const id = await dueJob();
+      expect(await cleanup.runOnce()).toBe(true);
+      expect(await status(id)).toEqual([{ status: 'completed', attempts: 1 }]);
+      const second = await seed();
+      await deletion.delete(second.id, second);
+      await assertDeleted(second);
+      expect(await expectBackendTls(DELETION)).toBe(deletionPid);
+      expect(await expectBackendTls(CLEANUP)).toBe(cleanupPid);
+      await terminate(deletionPid);
+      await terminate(cleanupPid);
+      const third = await seed();
+      await deletion.delete(third.id, third);
+      await assertDeleted(third);
+      const replacement = await dueJob();
+      expect(await cleanup.runOnce()).toBe(true);
+      expect(await status(replacement)).toEqual([{ status: 'completed', attempts: 1 }]);
+      expect(await expectBackendTls(DELETION)).not.toBe(deletionPid);
+      expect(await expectBackendTls(CLEANUP)).not.toBe(cleanupPid);
+    } finally { delete process.env.DATABASE_SSL_CA_PEM; }
+  }, 30000);
+
+  it.each(['untrusted CA', 'hostname mismatch'] as const)('rejects %s on both actual worker connections without writes or fallback', async mode => {
+    const keys = ['DATABASE_URL', 'ACCOUNT_DELETION_DATABASE_URL', 'ACCOUNT_CLEANUP_DATABASE_URL'] as const;
+    const saved = keys.map(key => process.env[key]);
+    const subject = await seed();
+    const id = await dueJob();
+    try {
+      process.env.DATABASE_SSL_CA_PEM = mode === 'untrusted CA' ? process.env.NEXUS_QA_TLS_OTHER_CA_PEM : trustedCa();
+      if (mode === 'hostname mismatch') {
+        keys.forEach((key, index) => {
+          const raw = saved[index];
+          if (!raw) throw new Error('Missing fixture URL');
+          process.env[key] = raw.replace('127.0.0.1', 'localhost');
+        });
+      }
+      // Prove the driver failure is TLS-specific, not an unavailable endpoint
+      // or a broken password. The actual workers must redact that detail.
+      const raw = process.env.ACCOUNT_DELETION_DATABASE_URL;
+      if (!raw) throw new Error('Missing deletion fixture URL');
+      const probe = new DataSource({ type: 'postgres',
+        ...resolveWorkerPostgresConnection({ raw, strict: false, nodeEnv: 'test',
+          ca: process.env.DATABASE_SSL_CA_PEM, tlsOverride: undefined }),
+        entities: [], synchronize: false, extra: { connectionTimeoutMillis: 5000 } });
+      try {
+        await expect(probe.initialize()).rejects.toMatchObject({
+          code: mode === 'hostname mismatch' ? 'ERR_TLS_CERT_ALTNAME_INVALID' :
+            expect.stringMatching(/^(UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT)$/),
+        });
+      } finally { if (probe.isInitialized) await probe.destroy(); }
+      await expect(deletion.delete(subject.id, subject)).rejects.toMatchObject({ status: 503,
+        message: 'Account deletion is temporarily unavailable.' });
+      await expect(cleanup.onModuleInit()).rejects.toThrow('Restricted cleanup connection unavailable');
+      expect(await cleanup.runOnce()).toBe(false);
+      await assertUntouched(subject);
+      expect(await status(id)).toEqual([{ status: 'queued', attempts: 0 }]);
+      expect(purge).not.toHaveBeenCalled();
+      expect(presence).not.toHaveBeenCalled();
+      expect(await backends(DELETION)).toEqual([]);
+      expect(await backends(CLEANUP)).toEqual([]);
+    } finally {
+      keys.forEach((key, index) => {
+        const value = saved[index];
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      });
+      delete process.env.DATABASE_SSL_CA_PEM;
+      await admin.query("UPDATE public.account_cleanup_outbox SET next_attempt_at=clock_timestamp()+interval '1 hour' WHERE user_id=$1", [id]);
+    }
+  }, 30000);
+
+  it('rejects a real plaintext pg client when the policy requires TLS', async () => {
+    const raw = process.env.ACCOUNT_DELETION_DATABASE_URL;
+    if (!raw) throw new Error('Missing fixture URL');
+    const plain = new DataSource({ type: 'postgres', url: raw, entities: [], synchronize: false,
+      extra: { connectionTimeoutMillis: 5000 } });
+    try {
+      await plain.initialize();
+      const runner = plain.createQueryRunner();
+      try {
+        await runner.connect();
+        expect(await runner.query('SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()')).toEqual([{ ssl: false }]);
+        await expect(assertWorkerSessionTls(runner, { raw, strict: true, nodeEnv: 'test',
+          ca: trustedCa(), tlsOverride: undefined })).rejects.toThrow('Restricted worker TLS unavailable');
+      } finally { await runner.release(); }
+    } finally { if (plain.isInitialized) await plain.destroy(); }
   }, 20000);
 
   it('shutdown closes both actual pools and rejects subsequent operations', async () => {

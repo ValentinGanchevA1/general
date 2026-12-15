@@ -138,6 +138,23 @@ describe('AccountDeletionWorker configuration binding (no database)', () => {
     expect(runtime.createQueryRunner).not.toHaveBeenCalled();
   });
 
+  it('denies initially unsafe TLS override without connecting or falling back', async () => {
+    const connect = mockConnect();
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+    await expect(worker.delete('subject', snapshot)).rejects.toMatchObject({ status: 503 });
+    expect(connect).not.toHaveBeenCalled();
+    expect(runtime.createQueryRunner).not.toHaveBeenCalled();
+  });
+
+  it('denies a plaintext acquired client in production before any destructive transaction', async () => {
+    process.env.NODE_ENV = 'production';
+    mockConnect();
+    await expect(worker.delete('subject', snapshot)).rejects.toMatchObject({ status: 503 });
+    expect(pool.runner.startTransaction).not.toHaveBeenCalled();
+    expect(pool.runner.release).toHaveBeenCalledTimes(1);
+    expect(runtime.createQueryRunner).not.toHaveBeenCalled();
+  });
+
   it('retains the binding after failed initialization and rejects fallback', async () => {
     const connect = mockConnect().mockRejectedValueOnce(new Error('synthetic initialization failure'));
     await expect(worker.delete('subject', snapshot)).rejects.toBeInstanceOf(ServiceUnavailableException);

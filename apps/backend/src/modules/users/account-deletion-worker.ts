@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type QueryRunner } from 'typeorm';
-import { resolvePostgresConnection } from '../../config/postgres-ssl';
+import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './worker-session-tls';
 import { workerDirectRelationAclSql } from '../../config/capability-owner-acl';
 import { workerRoutineAclSql } from '../../config/worker-routine-acl';
 import { requiresStagingWorkerIsolation } from '../../config/staging-runtime-attestation-workers';
@@ -18,6 +18,7 @@ type WorkerConfiguration = Readonly<{
   nodeEnv: string | undefined;
   ca: string | undefined;
   tlsOverride: string | undefined;
+  renderServiceId: string | undefined;
 }>;
 
 function currentWorkerConfiguration(): WorkerConfiguration {
@@ -29,13 +30,14 @@ function currentWorkerConfiguration(): WorkerConfiguration {
     nodeEnv: process.env.NODE_ENV,
     ca: process.env.DATABASE_SSL_CA_PEM,
     tlsOverride: process.env.NODE_TLS_REJECT_UNAUTHORIZED,
+    renderServiceId: process.env.RENDER_SERVICE_ID,
   };
 }
 
 function sameConfiguration(a: WorkerConfiguration, b: WorkerConfiguration): boolean {
   return a.raw === b.raw && a.runtime === b.runtime && a.required === b.required &&
     a.strict === b.strict && a.nodeEnv === b.nodeEnv && a.ca === b.ca &&
-    a.tlsOverride === b.tlsOverride;
+    a.tlsOverride === b.tlsOverride && a.renderServiceId === b.renderServiceId;
 }
 
 /** One DB transaction; external cleanup belongs after the commit. */
@@ -138,7 +140,8 @@ export class AccountDeletionWorker implements OnModuleDestroy {
     const expected = validateDeletionTarget(configuration.runtime, configuration.raw);
     this.boundConfiguration ??= configuration;
     this.assertBoundConfiguration(configuration);
-    this.connection ??= this.connect(configuration.raw, expected).catch(() => {
+    try { resolveWorkerPostgresConnection(configuration); } catch { throw unavailable(); }
+    this.connection ??= this.connect(configuration.raw, expected, configuration).catch(() => {
       this.connection = undefined;
       throw unavailable();
     });
@@ -148,7 +151,7 @@ export class AccountDeletionWorker implements OnModuleDestroy {
     // Validate the very same checked-out session before any destructive SQL.
     await deleteAccountTransaction(worker, userId, snapshot, async runner => {
       this.assertBoundConfiguration(configuration);
-      await this.verifyIdentity(runner, expected);
+      await this.verifyIdentity(runner, expected, configuration);
       this.assertBoundConfiguration(configuration);
     });
   }
@@ -159,8 +162,9 @@ export class AccountDeletionWorker implements OnModuleDestroy {
         !sameConfiguration(configuration, currentWorkerConfiguration())) throw unavailable();
   }
 
-  private async verifyIdentity(runner: QueryRunner, expected: string): Promise<void> {
+  private async verifyIdentity(runner: QueryRunner, expected: string, configuration: WorkerConfiguration): Promise<void> {
     try {
+      await assertWorkerSessionTls(runner, configuration);
       const rows = await runner.query(
         `SELECT session_user::text AS login, current_user::text AS effective,
           rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication OR rolinherit) AS restricted,
@@ -177,12 +181,12 @@ export class AccountDeletionWorker implements OnModuleDestroy {
     } catch { throw unavailable(); }
   }
 
-  private async connect(raw: string, expected: string): Promise<DataSource> {
-    const db = new DataSource({ type: 'postgres', ...resolvePostgresConnection(raw, process.env),
+  private async connect(_raw: string, expected: string, configuration: WorkerConfiguration): Promise<DataSource> {
+    const db = new DataSource({ type: 'postgres', ...resolveWorkerPostgresConnection(configuration),
       entities: [], synchronize: false, extra: { max: 2, connectionTimeoutMillis: 5000 } });
     try {
       await db.initialize();
-      await withVerifiedWorkerSession(db, runner => this.verifyIdentity(runner, expected), async () => undefined);
+      await withVerifiedWorkerSession(db, runner => this.verifyIdentity(runner, expected, configuration), async () => undefined);
       return db;
     } catch (error) {
       if (db.isInitialized) await db.destroy();

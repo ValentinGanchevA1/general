@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { DataSource, type QueryRunner } from 'typeorm';
-import { resolvePostgresConnection } from '../../config/postgres-ssl';
+import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './worker-session-tls';
 import { workerDirectRelationAclSql } from '../../config/capability-owner-acl';
 import { workerRoutineAclSql } from '../../config/worker-routine-acl';
 import { requiresStagingWorkerIsolation } from '../../config/staging-runtime-attestation-workers';
@@ -78,14 +78,13 @@ export class AccountCleanupRunner implements OnModuleInit, OnModuleDestroy {
 
   private createConnection(configuration: CleanupConfiguration): DataSource {
     return new DataSource({ type: 'postgres',
-      ...resolvePostgresConnection(configuration.raw, {
-        NODE_ENV: configuration.nodeEnv, DATABASE_SSL_CA_PEM: configuration.ca,
-      }),
+      ...resolveWorkerPostgresConnection(configuration),
       entities: [], synchronize: false, extra: { max: 1, connectionTimeoutMillis: 5000 } });
   }
 
   private async verify(runner: QueryRunner, configuration: CleanupConfiguration): Promise<void> {
     this.assertBoundConfiguration(configuration);
+    await assertWorkerSessionTls(runner, configuration);
     const rows = await runner.query(`SELECT session_user=$1 AND current_user=$1
       AND rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication OR rolinherit)
       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=o.oid OR roleid=o.oid)
@@ -100,6 +99,8 @@ export class AccountCleanupRunner implements OnModuleInit, OnModuleDestroy {
 
   private async initialize(configuration: CleanupConfiguration): Promise<void> {
     validateDeletionTarget(configuration.runtime, configuration.raw, ROLE);
+    // Validate even before acquiring a pool; configuration is sticky and fail-closed.
+    resolveWorkerPostgresConnection(configuration);
     const db = this.createConnection(configuration);
     try {
       await db.initialize();

@@ -162,6 +162,23 @@ describe('AccountCleanupRunner binding and session guards (no database or provid
     expect(executed(pool.runner, 'finish')).toHaveLength(0);
   });
 
+  it('denies initially unsafe TLS override before pool initialization', async () => {
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+    await expect(worker.onModuleInit()).rejects.toThrow('Restricted worker TLS unavailable');
+    expect(createConnection).not.toHaveBeenCalled();
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+    expect(purgeDeletedUser).not.toHaveBeenCalled();
+  });
+
+  it('denies an acquired plaintext client when production requires TLS', async () => {
+    process.env.NODE_ENV = 'production';
+    await expect(worker.onModuleInit()).rejects.toThrow('Restricted cleanup connection unavailable');
+    expect(pool.runner.query).not.toHaveBeenCalled();
+    expect(pool.runner.release).toHaveBeenCalledTimes(1);
+    expect(pool.destroy).toHaveBeenCalledTimes(1);
+    expect(await worker.runOnce()).toBe(false);
+  });
+
   it('retains the initial binding after failed initialization', async () => {
     pool.initialize.mockRejectedValueOnce(new Error('synthetic initialization error'));
     await expect(worker.onModuleInit()).rejects.toThrow('Restricted cleanup connection unavailable');
