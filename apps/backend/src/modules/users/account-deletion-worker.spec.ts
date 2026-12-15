@@ -109,13 +109,20 @@ describe('AccountDeletionWorker configuration binding (no database)', () => {
     expect(runtime.createQueryRunner).not.toHaveBeenCalled();
   });
 
-  it('retains explicitly selected binding after invalid configuration', async () => {
+  it('denies fallback after invalid initial configuration but accepts a corrected valid target', async () => {
     const connect = mockConnect();
     process.env.ACCOUNT_DELETION_DATABASE_URL = 'invalid';
     await expect(worker.delete('subject', snapshot)).rejects.toBeInstanceOf(ServiceUnavailableException);
     delete process.env.ACCOUNT_DELETION_DATABASE_URL;
     await expect(worker.delete('subject', snapshot)).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(connect).not.toHaveBeenCalled();
+    expect(runtime.createQueryRunner).not.toHaveBeenCalled();
+    process.env.ACCOUNT_DELETION_DATABASE_URL = runtimeUrl;
+    await expect(worker.delete('subject', snapshot)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    process.env.ACCOUNT_DELETION_DATABASE_URL = workerUrl;
+    await worker.delete('subject', snapshot);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(pool.runner.commitTransaction).toHaveBeenCalledTimes(1);
     expect(runtime.createQueryRunner).not.toHaveBeenCalled();
   });
 

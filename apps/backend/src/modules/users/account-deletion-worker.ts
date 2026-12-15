@@ -114,6 +114,7 @@ export function validateDeletionTarget(runtimeRaw: string, workerRaw: string, ex
 export class AccountDeletionWorker implements OnModuleDestroy {
   private connection?: Promise<DataSource>;
   private boundConfiguration?: WorkerConfiguration;
+  private workerSelected = false;
   private stopping = false;
 
   constructor(@InjectDataSource() private readonly runtime: DataSource) {}
@@ -122,17 +123,18 @@ export class AccountDeletionWorker implements OnModuleDestroy {
     if (this.stopping) throw unavailable();
     const configuration = currentWorkerConfiguration();
     if (!configuration.raw) {
-      if (this.boundConfiguration || configuration.required || configuration.strict) throw unavailable();
+      if (this.workerSelected || configuration.required || configuration.strict) throw unavailable();
       return deleteAccountTransaction(this.runtime, userId, snapshot, () => {
-        if (this.stopping || this.boundConfiguration ||
+        if (this.stopping || this.workerSelected ||
             !sameConfiguration(configuration, currentWorkerConfiguration())) throw unavailable();
       });
     }
-    // Bind before validation/initialization, including failed attempts. A selected
-    // worker must never fall back to the API pool during this process lifetime.
+    // Selection is sticky even if the first URL is invalid. Only a validated
+    // target may bind the pool; a corrected first configuration can then recover.
+    this.workerSelected = true;
+    const expected = validateDeletionTarget(configuration.runtime, configuration.raw);
     this.boundConfiguration ??= configuration;
     this.assertBoundConfiguration(configuration);
-    const expected = validateDeletionTarget(configuration.runtime, configuration.raw);
     this.connection ??= this.connect(configuration.raw, expected).catch(() => {
       this.connection = undefined;
       throw unavailable();
