@@ -340,6 +340,62 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     expect(await status(id)).toEqual([{ status: 'completed', attempts: 1 }]);
   }, 20000);
 
+  it('deletion denies unexpected public routine execution on the bound session', async () => {
+    const first = await seed();
+    await deletion.delete(first.id, first);
+    const pid = await onlyBackend(DELETION);
+    const subject = await seed();
+    await admin.query('GRANT EXECUTE ON FUNCTION public.reap_account_cleanup() TO nexus_staging_deletion_worker');
+    try {
+      await expect(deletion.delete(subject.id, subject)).rejects.toMatchObject({ status: 503 });
+      await assertUntouched(subject);
+      expect(await onlyBackend(DELETION)).toBe(pid);
+    } finally {
+      await admin.query('REVOKE EXECUTE ON FUNCTION public.reap_account_cleanup() FROM nexus_staging_deletion_worker');
+    }
+    await deletion.delete(subject.id, subject);
+    await assertDeleted(subject);
+  }, 20000);
+
+  it('cleanup refuses routine ACL, search path, security mode and owner drift before claiming', async () => {
+    await startCleanup();
+    const id = await dueJob();
+    const pid = await onlyBackend(CLEANUP);
+    const changes = [
+      ['REVOKE EXECUTE ON FUNCTION public.claim_account_cleanup() FROM nexus_staging_cleanup_worker',
+        'GRANT EXECUTE ON FUNCTION public.claim_account_cleanup() TO nexus_staging_cleanup_worker'],
+      ['GRANT EXECUTE ON FUNCTION public.claim_account_cleanup() TO nexus_staging_cleanup_worker WITH GRANT OPTION',
+        'REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION public.claim_account_cleanup() FROM nexus_staging_cleanup_worker'],
+      ['GRANT EXECUTE ON FUNCTION public.claim_account_cleanup() TO PUBLIC',
+        'REVOKE EXECUTE ON FUNCTION public.claim_account_cleanup() FROM PUBLIC'],
+      ['ALTER FUNCTION public.claim_account_cleanup() SECURITY INVOKER',
+        'ALTER FUNCTION public.claim_account_cleanup() SECURITY DEFINER'],
+      ['ALTER FUNCTION public.claim_account_cleanup() SET search_path=public,pg_catalog',
+        'ALTER FUNCTION public.claim_account_cleanup() SET search_path=pg_catalog,pg_temp'],
+      ['ALTER ROLE nexus_account_cleanup_owner LOGIN', 'ALTER ROLE nexus_account_cleanup_owner NOLOGIN'],
+      ['GRANT SELECT(email) ON public.users TO nexus_account_cleanup_owner',
+        'REVOKE SELECT(email) ON public.users FROM nexus_account_cleanup_owner'],
+      ['REVOKE UPDATE(status) ON public.account_cleanup_outbox FROM nexus_account_cleanup_owner',
+        'GRANT UPDATE(status) ON public.account_cleanup_outbox TO nexus_account_cleanup_owner'],
+      ['GRANT nexus_account_cleanup_owner TO nexus_rem02_pool_fixture_member',
+        'REVOKE nexus_account_cleanup_owner FROM nexus_rem02_pool_fixture_member'],
+      ['ALTER FUNCTION public.claim_account_cleanup() OWNER TO nexus_staging_migrator',
+        'ALTER FUNCTION public.claim_account_cleanup() OWNER TO nexus_account_cleanup_owner'],
+    ] as const;
+    for (const [apply, restore] of changes) {
+      await admin.query(apply);
+      try {
+        await expect(cleanup.runOnce()).rejects.toThrow('Invalid cleanup role');
+        expect(await status(id)).toEqual([{ status: 'queued', attempts: 0 }]);
+        expect(purge).not.toHaveBeenCalled();
+        expect(presence).not.toHaveBeenCalled();
+        expect(await onlyBackend(CLEANUP)).toBe(pid);
+      } finally { await admin.query(restore); }
+    }
+    expect(await cleanup.runOnce()).toBe(true);
+    expect(await status(id)).toEqual([{ status: 'completed', attempts: 1 }]);
+  }, 20000);
+
   it('shutdown closes both actual pools and rejects subsequent operations', async () => {
     const first = await seed();
     await deletion.delete(first.id, first);

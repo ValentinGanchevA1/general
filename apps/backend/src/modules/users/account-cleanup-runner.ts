@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { DataSource, type QueryRunner } from 'typeorm';
 import { resolvePostgresConnection } from '../../config/postgres-ssl';
 import { workerDirectRelationAclSql } from '../../config/capability-owner-acl';
+import { workerRoutineAclSql } from '../../config/worker-routine-acl';
 import { requiresStagingWorkerIsolation } from '../../config/staging-runtime-attestation-workers';
 import { S3Service } from '../../common/s3.service';
 import { PresenceService } from '../presence/presence.service';
@@ -91,6 +92,7 @@ export class AccountCleanupRunner implements OnModuleInit, OnModuleDestroy {
       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','extensions')
         AND pg_catalog.has_schema_privilege(o.oid,n.oid,'CREATE'))
       ${workerDirectRelationAclSql('cleanup')}
+      ${workerRoutineAclSql('cleanup')}
       AS ok FROM pg_catalog.pg_roles o WHERE rolname=current_user`, [ROLE]) as Array<{ ok: boolean }>;
     if (rows.length !== 1 || rows[0]?.ok !== true) throw new Error('Invalid cleanup role');
     this.assertBoundConfiguration(configuration);

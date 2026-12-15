@@ -67,7 +67,8 @@ describe('AccountCleanupRunner binding and session guards (no database or provid
     expect(executed(pool.runner, 'session_user=').every(([sql]) =>
       typeof sql === 'string' && sql.includes('rolcanlogin') &&
       sql.includes('member=o.oid OR roleid=o.oid') && sql.includes('rolinherit') &&
-      sql.includes('SELECT * FROM actual EXCEPT SELECT * FROM expected'))).toBe(true);
+      sql.includes('SELECT * FROM actual EXCEPT SELECT * FROM expected') &&
+      sql.includes("o.rolname='nexus_account_cleanup_owner'") && sql.includes('EXECUTE WITH GRANT OPTION'))).toBe(true);
     expect(pool.runner.release).toHaveBeenCalledTimes(6);
     expect(deleteUserObjects).toHaveBeenCalledWith(job.user_id);
     expect(purgeDeletedUser).toHaveBeenCalledWith(job.user_id);

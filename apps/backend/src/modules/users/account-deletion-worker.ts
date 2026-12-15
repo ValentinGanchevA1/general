@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type QueryRunner } from 'typeorm';
 import { resolvePostgresConnection } from '../../config/postgres-ssl';
 import { workerDirectRelationAclSql } from '../../config/capability-owner-acl';
+import { workerRoutineAclSql } from '../../config/worker-routine-acl';
 import { requiresStagingWorkerIsolation } from '../../config/staging-runtime-attestation-workers';
 import { withVerifiedWorkerSession } from './worker-pool-session';
 
@@ -166,12 +167,13 @@ export class AccountDeletionWorker implements OnModuleDestroy {
           NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=o.oid OR roleid=o.oid) AS no_memberships,
           (NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','extensions')
             AND pg_catalog.has_schema_privilege(o.oid,n.oid,'CREATE'))
-            ${workerDirectRelationAclSql('deletion')}) AS direct_acl
+            ${workerDirectRelationAclSql('deletion')}) AS direct_acl,
+          (true ${workerRoutineAclSql('deletion')}) AS routine_acl
           FROM pg_catalog.pg_roles o WHERE rolname=current_user`
-      ) as Array<{ login: string; effective: string; restricted: boolean; no_memberships: boolean; direct_acl: boolean }>;
+      ) as Array<{ login: string; effective: string; restricted: boolean; no_memberships: boolean; direct_acl: boolean; routine_acl: boolean }>;
       const row = rows[0];
       if (rows.length !== 1 || row?.login !== expected || row.effective !== expected ||
-          row.restricted !== true || row.no_memberships !== true || row.direct_acl !== true) throw unavailable();
+          row.restricted !== true || row.no_memberships !== true || row.direct_acl !== true || row.routine_acl !== true) throw unavailable();
     } catch { throw unavailable(); }
   }
 

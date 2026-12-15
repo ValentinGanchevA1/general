@@ -83,6 +83,19 @@ async function verifyGate23d(admin,owner,runtimePassword,cleanupFixturePassword)
   process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true,linkedWaveRollbackAndDeletionVerified:true})
     +'\n'+JSON.stringify({gate:'INF-09C.4-5',analyticsApplicationRoutingVerified:true,eventModerationHttpRoutingVerified:true,missingAndMismatchedCredentialsDenied:true,externalProviderNetworkCalls:0,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})
     +'\n'+JSON.stringify({gate:'INF-09C.6',idVerificationModerationRoutingVerified:true,contentReportModerationRoutingVerified:true,noLegacyModerationOverride:true,missingRuntimeAndCrossRoleCredentialsDenied:true,publicFlowsRemainAvailable:true,privilegedStateUnchangedOnFailure:true,idempotentRetryFailsClosed:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n'+JSON.stringify({gate:'INF-09C.7',independentSessionsVerified:true,bothLockOrdersVerified:true,linkedWaveOrphanChecksPassed:true,concurrentRollbackRetryVerified:true,durableOutboxVerified:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
+  // Disposable-only owner separation, after original INF recovery/HTTP assertions.
+  // Keep the 0077 function bodies and all committed migrations unchanged.
+  await admin.query(`
+    CREATE ROLE nexus_account_cleanup_owner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    GRANT USAGE ON SCHEMA public TO nexus_account_cleanup_owner;
+    GRANT SELECT(id) ON public.users TO nexus_account_cleanup_owner;
+    GRANT SELECT(user_id,status,attempts,next_attempt_at,lease_token,lease_until),
+      UPDATE(status,attempts,next_attempt_at,lease_token,lease_until,completed_at)
+      ON public.account_cleanup_outbox TO nexus_account_cleanup_owner;
+    ALTER FUNCTION public.claim_account_cleanup() OWNER TO nexus_account_cleanup_owner;
+    ALTER FUNCTION public.finish_account_cleanup(uuid,uuid,boolean) OWNER TO nexus_account_cleanup_owner;
+    ALTER FUNCTION public.reap_account_cleanup() OWNER TO nexus_account_cleanup_owner;
+  `);
   // Separate child preserves the original 99-test gate and its outbox assertions.
   // Only the already-created disposable roles are used; no managed credentials.
   const poolEnv={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
