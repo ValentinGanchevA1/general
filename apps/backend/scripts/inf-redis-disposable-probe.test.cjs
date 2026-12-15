@@ -38,6 +38,7 @@ async function until(predicate, timeout = 2000) {
 async function tunnel(forward = true) {
   const sockets = new Set();
   let accepted = 0;
+  let received = 0;
   function track(socket) {
     sockets.add(socket);
     socket.on('error', () => socket.destroy());
@@ -46,7 +47,14 @@ async function tunnel(forward = true) {
   const server = net.createServer(downstream => {
     accepted += 1;
     track(downstream);
-    if (!forward) return;
+    if (!forward) {
+      // Consume ClientHello bytes without sending a TLS response. A paused
+      // socket with unread data can defer FIN/end/close even after the client
+      // has destroyed its transport. Never destroy the peer here: the
+      // deadline test must observe closure initiated by the driver.
+      downstream.on('data', chunk => { received += chunk.length; });
+      return;
+    }
     const upstream = net.createConnection({ host: '127.0.0.1', port: serverPort });
     track(upstream);
     downstream.pipe(upstream);
@@ -62,6 +70,7 @@ async function tunnel(forward = true) {
   return {
     port,
     accepted: () => accepted,
+    received: () => received,
     drop: () => { for (const socket of sockets) socket.destroy(); },
     async assertClosed() { await until(() => sockets.size === 0); },
     async close() {
@@ -138,6 +147,25 @@ for (const mode of ['certificate', 'hostname']) {
   });
 }
 
+test('stalled relay drains incoming bytes and observes peer-initiated TCP closure', { timeout: 10000 }, async () => {
+  await withTunnel(false, async relay => {
+    const peer = net.createConnection({ host: '127.0.0.1', port: relay.port });
+    const data = Buffer.alloc(512, 42);
+    try {
+      await new Promise((resolve, reject) => {
+        peer.once('error', reject);
+        peer.once('connect', resolve);
+      });
+      peer.write(data);
+      await until(() => relay.received() === data.length);
+      peer.destroy();
+      // No server-side destroy or relay cleanup before this assertion.
+      await relay.assertClosed();
+      assert.equal(relay.accepted(), 1);
+    } finally { peer.destroy(); }
+  });
+});
+
 test('Redis TLS negotiation deadline fails closed and leaves no TCP session', { timeout: 10000 }, async () => {
   await withTunnel(false, async relay => {
     const probe = createDisposableInfRedisProbe(settings(relay.port));
@@ -146,6 +174,7 @@ test('Redis TLS negotiation deadline fails closed and leaves no TCP session', { 
       await assert.rejects(probe.connect(), /Disposable INF Redis probe unavailable/);
       assert.ok(Date.now() - started < 6000, 'TLS deadline exceeded');
       assert.equal(probe.failureKind(), 'timeout');
+      assert.ok(relay.received() > 0, 'expected actual TLS handshake bytes');
       assert.equal(probe.verifiedTls(), false);
       await assert.rejects(probe.ping(), /Disposable INF Redis probe unavailable/);
       await relay.assertClosed();
