@@ -138,9 +138,10 @@ describe('AccountDeletionWorker configuration binding (no database)', () => {
     expect(runtime.createQueryRunner).not.toHaveBeenCalled();
   });
 
-  it('denies initially unsafe TLS override without connecting or falling back', async () => {
+  it('denies initially insecure sslmode without connecting or falling back', async () => {
     const connect = mockConnect();
-    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+    process.env.NODE_ENV = 'production';
+    process.env.ACCOUNT_DELETION_DATABASE_URL = workerUrl + '?sslmode=disable';
     await expect(worker.delete('subject', snapshot)).rejects.toMatchObject({ status: 503 });
     expect(connect).not.toHaveBeenCalled();
     expect(runtime.createQueryRunner).not.toHaveBeenCalled();

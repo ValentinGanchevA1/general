@@ -162,8 +162,9 @@ describe('AccountCleanupRunner binding and session guards (no database or provid
     expect(executed(pool.runner, 'finish')).toHaveLength(0);
   });
 
-  it('denies initially unsafe TLS override before pool initialization', async () => {
-    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+  it('denies initially insecure sslmode before pool initialization', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.ACCOUNT_CLEANUP_DATABASE_URL = workerUrl + '?sslmode=disable';
     await expect(worker.onModuleInit()).rejects.toThrow('Restricted worker TLS unavailable');
     expect(createConnection).not.toHaveBeenCalled();
     expect(deleteUserObjects).not.toHaveBeenCalled();

@@ -3,9 +3,8 @@
 // No production/staging URL, credentials, or persistent infrastructure are accepted.
 const assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
-const {mkdtempSync,readFileSync,writeFileSync,rmSync}=require('node:fs');
-const {tmpdir}=require('node:os');
-const {join}=require('node:path');
+const {mkdtempSync,readFileSync,writeFileSync,rmSync,lstatSync,realpathSync,chmodSync}=require('node:fs');
+const {join,isAbsolute}=require('node:path');
 const {setTimeout:sleep}=require('node:timers/promises');
 
 async function prepareWorkerTlsFixture(admin) {
@@ -17,8 +16,9 @@ async function prepareWorkerTlsFixture(admin) {
     [{db:'nexa_qa_bootstrap',login:'nexa_qa',role:'nexa_qa'}]);
   const id=process.env.NEXUS_QA_POSTGRES_CONTAINER;
   if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))throw new Error('Missing isolated PostgreSQL service identifier');
-  const env={PATH:process.env.PATH,HOME:process.env.HOME};
-  const docker=(...args)=>execFileSync('docker',['--host','unix:///var/run/docker.sock',...args],{env,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000});
+  // Do not execute binaries resolved through the repository or inherited PATH.
+  const env={PATH:'/usr/bin:/bin',LANG:'C',HOME:process.env.HOME};
+  const docker=(...args)=>execFileSync('/usr/bin/docker',['--host','unix:///var/run/docker.sock',...args],{env,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000});
   const [service]=JSON.parse(docker('inspect',id));
   assert.equal(service.Id,id);
   assert.equal(service.Config.Image,'postgis/postgis:17-3.7');
@@ -29,9 +29,15 @@ async function prepareWorkerTlsFixture(admin) {
   const inside=docker('exec',id,'psql','-X','-At','-U','nexa_qa','-d','nexa_qa_bootstrap','-c','SELECT system_identifier FROM pg_control_system()').trim();
   const actual=(await admin.query('SELECT system_identifier::text AS id FROM pg_control_system()')).rows[0].id;
   assert.ok(/^\d+$/.test(inside)&&inside===actual,'Disposable database identity mismatch');
-  const root=mkdtempSync(join(tmpdir(),'nexus-rem02-tls-'));
+  // Use only the runner-owned private workspace, never the shared OS temp directory.
+  const runnerTemp=process.env.RUNNER_TEMP;
+  if(!runnerTemp||!isAbsolute(runnerTemp)||realpathSync(runnerTemp)!==runnerTemp)throw new Error('Invalid runner temporary workspace');
+  const workspace=lstatSync(runnerTemp);
+  if(!workspace.isDirectory()||workspace.uid!==process.getuid()||(workspace.mode&0o022)!==0)throw new Error('Unsafe runner temporary workspace');
+  const root=mkdtempSync(join(runnerTemp,'nexus-rem02-tls-'));
+  chmodSync(root,0o700);
   const dest='/tmp/nexus-rem02-worker-tls';
-  const openssl=(...args)=>execFileSync('openssl',args,{cwd:root,env,stdio:['ignore','pipe','pipe'],timeout:15000});
+  const openssl=(...args)=>execFileSync('/usr/bin/openssl',args,{cwd:root,env,stdio:['ignore','pipe','pipe'],timeout:15000});
   try {
     for(const name of ['ca','other']){
       openssl('req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=Nexus ephemeral '+name,
