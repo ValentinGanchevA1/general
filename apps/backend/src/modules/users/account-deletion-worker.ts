@@ -1,8 +1,9 @@
 import { Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, type QueryRunner } from 'typeorm';
 import { resolvePostgresConnection } from '../../config/postgres-ssl';
 import { requiresStagingWorkerIsolation } from '../../config/staging-runtime-attestation-workers';
+import { withVerifiedWorkerSession } from './worker-pool-session';
 
 type CredentialSnapshot = { password_hash: string | null; auth_version: number };
 const ROLE = 'nexus_staging_deletion_worker';
@@ -37,11 +38,11 @@ function sameConfiguration(a: WorkerConfiguration, b: WorkerConfiguration): bool
 
 /** One DB transaction; external cleanup belongs after the commit. */
 export async function deleteAccountTransaction(db: DataSource, userId: string, snapshot: CredentialSnapshot,
-  verifyConfiguration?: () => void): Promise<void> {
+  verifySession?: (runner: QueryRunner) => void | Promise<void>): Promise<void> {
   const runner = db.createQueryRunner();
   try {
     await runner.connect();
-    verifyConfiguration?.();
+    if (verifySession) await verifySession(runner);
     await runner.startTransaction();
     const [current] = await runner.manager.query<CredentialSnapshot[]>(
       'SELECT password_hash, auth_version FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE', [userId]);
@@ -141,9 +142,13 @@ export class AccountDeletionWorker implements OnModuleDestroy {
     });
     const worker = await this.connection;
     this.assertBoundConfiguration(configuration);
-    // The INF transaction remains until the separately held capability migration
-    // is approved. Per-session identity/ACL attestation is a separate gate.
-    await deleteAccountTransaction(worker, userId, snapshot, () => this.assertBoundConfiguration(configuration));
+    // Keep the INF transaction until the capability migration is approved.
+    // Validate the very same checked-out session before any destructive SQL.
+    await deleteAccountTransaction(worker, userId, snapshot, async runner => {
+      this.assertBoundConfiguration(configuration);
+      await this.verifyIdentity(runner, expected);
+      this.assertBoundConfiguration(configuration);
+    });
   }
 
   private assertBoundConfiguration(configuration: WorkerConfiguration): void {
@@ -152,14 +157,23 @@ export class AccountDeletionWorker implements OnModuleDestroy {
         !sameConfiguration(configuration, currentWorkerConfiguration())) throw unavailable();
   }
 
+  private async verifyIdentity(runner: QueryRunner, expected: string): Promise<void> {
+    try {
+      const rows = await runner.query(
+        'SELECT session_user::text AS login, current_user::text AS effective, rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication) AS restricted, NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid OR roleid=pg_roles.oid) AS no_memberships FROM pg_roles WHERE rolname=current_user'
+      ) as Array<{ login: string; effective: string; restricted: boolean; no_memberships: boolean }>;
+      const row = rows[0];
+      if (rows.length !== 1 || row?.login !== expected || row.effective !== expected ||
+          row.restricted !== true || row.no_memberships !== true) throw unavailable();
+    } catch { throw unavailable(); }
+  }
+
   private async connect(raw: string, expected: string): Promise<DataSource> {
     const db = new DataSource({ type: 'postgres', ...resolvePostgresConnection(raw, process.env),
       entities: [], synchronize: false, extra: { max: 2, connectionTimeoutMillis: 5000 } });
     try {
       await db.initialize();
-      const [row] = await db.query<Array<{ login: string; effective: string; restricted: boolean; no_memberships: boolean }>>(
-        'SELECT session_user::text AS login, current_user::text AS effective, NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication) AS restricted, NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid) AS no_memberships FROM pg_roles WHERE rolname=current_user');
-      if (row?.login !== expected || row.effective !== expected || !row.restricted || !row.no_memberships) throw unavailable();
+      await withVerifiedWorkerSession(db, runner => this.verifyIdentity(runner, expected), async () => undefined);
       return db;
     } catch (error) {
       if (db.isInitialized) await db.destroy();

@@ -5,13 +5,16 @@ import { AccountDeletionWorker, validateDeletionTarget } from './account-deletio
 const runtimeUrl = 'postgresql://api:api-fixture@127.0.0.1:5432/fixture';
 const workerUrl = 'postgresql://nexus_staging_deletion_worker:worker-fixture@127.0.0.1:5432/fixture';
 const snapshot = { password_hash: 'synthetic-hash', auth_version: 1 };
+const identity = { login: 'nexus_staging_deletion_worker', effective: 'nexus_staging_deletion_worker',
+  restricted: true, no_memberships: true };
 
 function fakePool() {
   const runner = {
     connect: jest.fn().mockResolvedValue(undefined),
     startTransaction: jest.fn().mockResolvedValue(undefined),
     manager: { query: jest.fn().mockResolvedValue([snapshot]) },
-    query: jest.fn().mockResolvedValue([]),
+    query: jest.fn().mockImplementation(async (sql: string) =>
+      sql.includes('session_user::text') ? [identity] : []),
     commitTransaction: jest.fn().mockResolvedValue(undefined),
     rollbackTransaction: jest.fn().mockResolvedValue(undefined),
     release: jest.fn().mockResolvedValue(undefined),
@@ -74,6 +77,62 @@ describe('AccountDeletionWorker configuration binding (no database)', () => {
     await expect(worker.delete('subject', snapshot)).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(connect).toHaveBeenCalledTimes(1);
     expect(pool.createQueryRunner).toHaveBeenCalledTimes(1);
+    expect(runtime.createQueryRunner).not.toHaveBeenCalled();
+  });
+
+  it('verifies identity on every checked-out session before starting its transaction', async () => {
+    mockConnect();
+    const replacement = fakePool();
+    pool.createQueryRunner.mockReturnValueOnce(pool.runner).mockReturnValueOnce(replacement.runner);
+    await worker.delete('subject', snapshot);
+    await worker.delete('subject', snapshot);
+    for (const runner of [pool.runner, replacement.runner]) {
+      expect(runner.query).toHaveBeenNthCalledWith(1, expect.stringContaining('session_user::text'));
+      expect(runner.query.mock.invocationCallOrder[0]).toBeLessThan(runner.startTransaction.mock.invocationCallOrder[0]!);
+      expect(runner.commitTransaction).toHaveBeenCalledTimes(1);
+      expect(runner.release).toHaveBeenCalledTimes(1);
+    }
+    expect(runtime.createQueryRunner).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['wrong login', [{ ...identity, login: 'unexpected' }]],
+    ['wrong effective role', [{ ...identity, effective: 'unexpected' }]],
+    ['elevated role', [{ ...identity, restricted: false }]],
+    ['role membership drift', [{ ...identity, no_memberships: false }]],
+    ['missing catalog row', []],
+    ['ambiguous catalog rows', [identity, identity]],
+  ])('rejects %s before transaction and releases the session', async (_label, rows) => {
+    mockConnect();
+    pool.runner.query.mockResolvedValueOnce(rows);
+    await expect(worker.delete('subject', snapshot)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(pool.runner.startTransaction).not.toHaveBeenCalled();
+    expect(pool.runner.manager.query).not.toHaveBeenCalled();
+    expect(pool.runner.release).toHaveBeenCalledTimes(1);
+    expect(runtime.createQueryRunner).not.toHaveBeenCalled();
+    await worker.delete('subject', snapshot);
+    expect(pool.runner.commitTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('redacts catalog failures without starting destructive SQL', async () => {
+    mockConnect();
+    pool.runner.query.mockRejectedValueOnce(new Error('synthetic sensitive driver detail'));
+    await expect(worker.delete('subject', snapshot)).rejects.toMatchObject({
+      status: 503, message: 'Account deletion is temporarily unavailable.',
+    });
+    expect(pool.runner.startTransaction).not.toHaveBeenCalled();
+    expect(pool.runner.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects configuration drift during the asynchronous identity probe', async () => {
+    mockConnect();
+    pool.runner.query.mockImplementationOnce(async () => {
+      delete process.env.ACCOUNT_DELETION_DATABASE_URL;
+      return [identity];
+    });
+    await expect(worker.delete('subject', snapshot)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(pool.runner.startTransaction).not.toHaveBeenCalled();
+    expect(pool.runner.release).toHaveBeenCalledTimes(1);
     expect(runtime.createQueryRunner).not.toHaveBeenCalled();
   });
 
