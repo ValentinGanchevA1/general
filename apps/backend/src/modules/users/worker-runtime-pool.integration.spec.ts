@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { AccountDeletionWorker } from './account-deletion-worker';
 import { AccountCleanupRunner } from './account-cleanup-runner';
 import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './worker-session-tls';
+import { infWorkerMetadataSql, type InfWorkerKind } from '../../config/inf-worker-metadata';
 import type { S3Service } from '../../common/s3.service';
 import type { PresenceService } from '../presence/presence.service';
 
@@ -503,6 +504,73 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
           ca: trustedCa(), tlsOverride: undefined })).rejects.toThrow('Restricted worker TLS unavailable');
       } finally { await runner.release(); }
     } finally { if (plain.isInitialized) await plain.destroy(); }
+  }, 20000);
+
+  async function withMetadataConnection(kind: InfWorkerKind,
+    operation: (runner: import('typeorm').QueryRunner) => Promise<void>): Promise<void> {
+    const raw = kind === 'deletion' ? process.env.ACCOUNT_DELETION_DATABASE_URL : process.env.ACCOUNT_CLEANUP_DATABASE_URL;
+    if (!raw) throw new Error('Missing fixture URL');
+    const configuration = { raw, strict: true, nodeEnv: 'test', ca: trustedCa(), tlsOverride: undefined };
+    const db = new DataSource({ type: 'postgres', ...resolveWorkerPostgresConnection(configuration),
+      entities: [], synchronize: false, extra: { max: 1, connectionTimeoutMillis: 5000 } });
+    try {
+      await db.initialize();
+      const runner = db.createQueryRunner();
+      try {
+        await runner.connect();
+        await assertWorkerSessionTls(runner, configuration);
+        await operation(runner);
+      } finally { await runner.release(); }
+    } finally { if (db.isInitialized) await db.destroy(); }
+  }
+
+  async function readOnlyMetadata(runner: import('typeorm').QueryRunner, kind: InfWorkerKind): Promise<void> {
+    await runner.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    try {
+      expect(await runner.query(infWorkerMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: true }]);
+      expect(await runner.query(infWorkerMetadataSql(kind, 'managed-staging'))).toEqual([{ ok: false }]);
+      expect(await runner.query(infWorkerMetadataSql(kind === 'deletion' ? 'cleanup' : 'deletion', 'disposable-ci')))
+        .toEqual([{ ok: false }]);
+    } finally { await runner.query('ROLLBACK'); }
+  }
+
+  it.each(['deletion', 'cleanup'] as const)('attests the INF %s metadata only on the correct read-only TLS session', async kind => {
+    const subject = await seed();
+    await withMetadataConnection(kind, async runner => {
+      // Autocommit and a read-only transaction with weaker isolation both fail.
+      expect(await runner.query(infWorkerMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
+      await runner.query('BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY');
+      try {
+        expect(await runner.query(infWorkerMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
+      } finally { await runner.query('ROLLBACK'); }
+      await readOnlyMetadata(runner, kind);
+      expect(await runner.query("SELECT current_setting('transaction_read_only') AS read_only")).toEqual([{ read_only: 'off' }]);
+    });
+    await assertUntouched(subject);
+    expect(purge).not.toHaveBeenCalled();
+    expect(presence).not.toHaveBeenCalled();
+  }, 20000);
+
+  it.each([
+    ['deletion', 'GRANT SELECT(email) ON public.users TO nexus_staging_deletion_worker',
+      'REVOKE SELECT(email) ON public.users FROM nexus_staging_deletion_worker'],
+    ['cleanup', 'ALTER ROLE nexus_account_cleanup_owner LOGIN', 'ALTER ROLE nexus_account_cleanup_owner NOLOGIN'],
+  ] as const)('rejects fresh %s metadata drift on the same TLS connection', async (kind, apply, restore) => {
+    const subject = await seed();
+    await withMetadataConnection(kind, async runner => {
+      await readOnlyMetadata(runner, kind);
+      await admin.query(apply);
+      try {
+        await runner.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        try {
+          expect(await runner.query(infWorkerMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
+        } finally { await runner.query('ROLLBACK'); }
+      } finally { await admin.query(restore); }
+      await readOnlyMetadata(runner, kind);
+    });
+    await assertUntouched(subject);
+    expect(purge).not.toHaveBeenCalled();
+    expect(presence).not.toHaveBeenCalled();
   }, 20000);
 
   it('shutdown closes both actual pools and rejects subsequent operations', async () => {
