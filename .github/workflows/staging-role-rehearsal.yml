@@ -66,6 +66,7 @@ on:
       - 'apps/backend/migrations/**'
       - 'apps/backend/scripts/validate-security-lcov*'
       - 'apps/backend/jest.config.js'
+      - 'apps/backend/src/config/capability-owner-acl*.ts'
       - 'pnpm-lock.yaml'
       - 'packages/shared/**'
       - '.github/workflows/staging-role-rehearsal.yml'
@@ -218,6 +219,58 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Verify clean PostgreSQL 17 bootstrap and idempotent rerun
         run: node apps/backend/scripts/qa-empty-db-bootstrap.cjs
+
+
+  capability-owner-acl:
+    # Separate empty PostgreSQL service; no application migrations or managed targets.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: nexus_acl_admin
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: nexus_owner_acl_fixture
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nexus_acl_admin -d nexus_owner_acl_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Confirm exact source checkout
+        env:
+          EXPECTED_CHECKOUT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_CHECKOUT"
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Execute isolated owner relation ACL contract
+        env:
+          NEXUS_DISPOSABLE_OWNER_ACL: '1'
+          NEXUS_OWNER_ACL_FIXTURE_URL: postgresql://nexus_acl_admin:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexus_owner_acl_fixture
+        run: |
+          pnpm --filter @g88/backend exec jest --ci --runInBand --runTestsByPath src/config/capability-owner-acl.integration.spec.ts --json --outputFile="$RUNNER_TEMP/owner-acl-jest.json"
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const report = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'owner-acl-jest.json'), 'utf8'));
+          assert.equal(report.success, true);
+          assert.equal(report.numTotalTestSuites, 1);
+          assert.equal(report.numPassedTestSuites, 1);
+          assert.equal(report.numTotalTests, 9);
+          assert.equal(report.numPassedTests, 9);
+          assert.equal(report.numPendingTests, 0);
+          assert.equal(report.numFailedTests, 0);
+          console.log(JSON.stringify({ gate: 'REM-02B-owner-relation-acl', testsPassed: 9, testsSkipped: 0, disposition: 'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION' }));
+          NODE
 
   security-coverage:
     runs-on: ubuntu-24.04
