@@ -6,15 +6,36 @@ import { AccountCleanupRunner } from './account-cleanup-runner';
 const runtimeUrl = 'postgresql://api:api-fixture@127.0.0.1:5432/fixture';
 const workerUrl = 'postgresql://nexus_staging_cleanup_worker:cleanup-fixture@127.0.0.1:5432/fixture';
 const job = { user_id: 'synthetic-user', lease_token: 'synthetic-token' };
+const routineSql = {
+  reap: 'SELECT public.reap_account_cleanup()',
+  claim: 'SELECT * FROM public.claim_account_cleanup()',
+  finish: 'SELECT public.finish_account_cleanup($1,$2,$3) AS changed',
+} as const;
+
+type QueryKind = 'catalog' | keyof typeof routineSql | 'unknown';
+
+// The catalog probe contains routine names as SQL literals, not invocations.
+// Match actual processor statements exactly, never by a routine-name substring.
+function classifyQuery(sql: unknown): QueryKind {
+  if (typeof sql !== 'string') return 'unknown';
+  if (sql.startsWith('SELECT session_user=$1 AND current_user=$1')) return 'catalog';
+  if (sql === routineSql.reap) return 'reap';
+  if (sql === routineSql.claim) return 'claim';
+  if (sql === routineSql.finish) return 'finish';
+  return 'unknown';
+}
 
 function fakePool() {
   const runner = {
     connect: jest.fn().mockResolvedValue(undefined),
     query: jest.fn().mockImplementation(async (sql: string) => {
-      if (sql.includes('session_user=')) return [{ ok: true }];
-      if (sql.includes('claim_account_cleanup')) return [job];
-      if (sql.includes('finish_account_cleanup')) return [{ changed: true }];
-      return [];
+      switch (classifyQuery(sql)) {
+        case 'catalog': return [{ ok: true }];
+        case 'reap': return [{ reap_account_cleanup: 0 }];
+        case 'claim': return [job];
+        case 'finish': return [{ changed: true }];
+        default: throw new Error('Unexpected cleanup SQL in unit fixture');
+      }
     }),
     release: jest.fn().mockResolvedValue(undefined),
   };
@@ -55,16 +76,28 @@ describe('AccountCleanupRunner binding and session guards (no database or provid
     jest.restoreAllMocks();
   });
 
-  const executed = (runner: ReturnType<typeof fakePool>['runner'], fragment: string) =>
-    runner.query.mock.calls.filter(([sql]) => typeof sql === 'string' && sql.includes(fragment));
+  const executed = (runner: ReturnType<typeof fakePool>['runner'], kind: QueryKind) =>
+    runner.query.mock.calls.filter(([sql]) => classifyQuery(sql) === kind);
+
+  it('distinguishes catalog references from actual routine execution', async () => {
+    await worker.onModuleInit();
+    expect(executed(pool.runner, 'catalog')).toHaveLength(1);
+    const [probe] = executed(pool.runner, 'catalog');
+    for (const name of ['reap_account_cleanup', 'claim_account_cleanup', 'finish_account_cleanup']) {
+      expect(probe?.[0]).toContain(name);
+    }
+    for (const kind of ['reap', 'claim', 'finish', 'unknown'] as const) {
+      expect(executed(pool.runner, kind)).toHaveLength(0);
+    }
+  });
 
   it('initializes once and rechecks the same session before every SQL or provider boundary', async () => {
     await Promise.all([worker.onModuleInit(), worker.onModuleInit()]);
     await expect(worker.runOnce()).resolves.toBe(true);
     expect(createConnection).toHaveBeenCalledTimes(1);
     expect(pool.createQueryRunner).toHaveBeenCalledTimes(6);
-    expect(executed(pool.runner, 'session_user=')).toHaveLength(6);
-    expect(executed(pool.runner, 'session_user=').every(([sql]) =>
+    expect(executed(pool.runner, 'catalog')).toHaveLength(6);
+    expect(executed(pool.runner, 'catalog').every(([sql]) =>
       typeof sql === 'string' && sql.includes('rolcanlogin') &&
       sql.includes('member=o.oid OR roleid=o.oid') && sql.includes('rolinherit') &&
       sql.includes('SELECT * FROM actual EXCEPT SELECT * FROM expected') &&
@@ -72,7 +105,11 @@ describe('AccountCleanupRunner binding and session guards (no database or provid
     expect(pool.runner.release).toHaveBeenCalledTimes(6);
     expect(deleteUserObjects).toHaveBeenCalledWith(job.user_id);
     expect(purgeDeletedUser).toHaveBeenCalledWith(job.user_id);
-    expect(executed(pool.runner, 'finish_account_cleanup')).toHaveLength(1);
+    expect(executed(pool.runner, 'finish')).toHaveLength(1);
+    expect(pool.runner.query.mock.calls.map(([sql]) => classifyQuery(sql))).toEqual([
+      'catalog', 'catalog', 'reap', 'catalog', 'claim', 'catalog', 'catalog', 'catalog', 'finish',
+    ]);
+    expect(pool.runner.query).toHaveBeenLastCalledWith(routineSql.finish, [job.user_id, job.lease_token, true]);
   });
 
   it.each([
@@ -96,7 +133,11 @@ describe('AccountCleanupRunner binding and session guards (no database or provid
     await worker.onModuleInit();
     pool.runner.connect.mockImplementationOnce(async () => { delete process.env.ACCOUNT_CLEANUP_DATABASE_URL; });
     await expect(worker.runOnce()).rejects.toThrow('Restricted cleanup configuration unavailable');
-    expect(executed(pool.runner, 'reap_account_cleanup')).toHaveLength(0);
+    for (const kind of ['reap', 'claim', 'finish', 'unknown'] as const) {
+      expect(executed(pool.runner, kind)).toHaveLength(0);
+    }
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+    expect(purgeDeletedUser).not.toHaveBeenCalled();
     expect(pool.runner.release).toHaveBeenCalledTimes(2);
   });
 
@@ -104,7 +145,11 @@ describe('AccountCleanupRunner binding and session guards (no database or provid
     await worker.onModuleInit();
     pool.runner.query.mockResolvedValueOnce([{ ok: false }]);
     await expect(worker.runOnce()).rejects.toThrow('Invalid cleanup role');
-    expect(executed(pool.runner, 'reap_account_cleanup')).toHaveLength(0);
+    for (const kind of ['reap', 'claim', 'finish', 'unknown'] as const) {
+      expect(executed(pool.runner, kind)).toHaveLength(0);
+    }
+    expect(deleteUserObjects).not.toHaveBeenCalled();
+    expect(purgeDeletedUser).not.toHaveBeenCalled();
     expect(pool.runner.release).toHaveBeenCalledTimes(2);
   });
 
@@ -114,7 +159,7 @@ describe('AccountCleanupRunner binding and session guards (no database or provid
     await expect(worker.runOnce()).rejects.toThrow('Restricted cleanup configuration unavailable');
     expect(deleteUserObjects).toHaveBeenCalledTimes(1);
     expect(purgeDeletedUser).not.toHaveBeenCalled();
-    expect(executed(pool.runner, 'finish_account_cleanup')).toHaveLength(0);
+    expect(executed(pool.runner, 'finish')).toHaveLength(0);
   });
 
   it('retains the initial binding after failed initialization', async () => {
@@ -136,7 +181,7 @@ describe('AccountCleanupRunner binding and session guards (no database or provid
     await worker.onModuleInit();
     await expect(Promise.all([worker.runOnce(), worker.runOnce()])).resolves.toEqual([true, true]);
     expect(deleteUserObjects).toHaveBeenCalledTimes(1);
-    expect(executed(pool.runner, 'claim_account_cleanup')).toHaveLength(1);
+    expect(executed(pool.runner, 'claim')).toHaveLength(1);
   });
 
   it('does not start while disabled', async () => {
