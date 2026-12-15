@@ -27,6 +27,9 @@ on:
       - 'apps/backend/scripts/inf-08-function-hardening.sql'
       - 'apps/backend/scripts/qa-staging-outbox-upgrade.cjs'
       - 'apps/backend/scripts/qa-gate-2-3d-http.cjs'
+      - 'apps/backend/scripts/inf-redis-disposable-probe.cjs'
+      - 'apps/backend/scripts/inf-redis-disposable-probe.test.cjs'
+      - 'apps/backend/scripts/qa-inf-redis-tls.cjs'
       - 'apps/backend/scripts/qa-socket-sigterm.cjs'
       - 'apps/backend/scripts/qa-staging-runtime-acl-expansion.cjs'
       - 'apps/backend/scripts/staging-migration-manifest.cjs'
@@ -170,6 +173,12 @@ jobs:
         env:
           NEXUS_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: node apps/backend/scripts/qa-staging-role-rehearsal.cjs
+      - name: Rehearse standalone Redis TLS attestation on separate disposable service
+        env:
+          NEXUS_QA_REDIS_CONTAINER: ${{ job.services.redis.id }}
+          NEXUS_DISPOSABLE_REDIS_TLS_REHEARSAL: '1'
+          NODE_ENV: test
+        run: node apps/backend/scripts/qa-inf-redis-tls.cjs
       - name: Run standalone and Redis-backed realtime socket regressions
         env:
           NEXUS_DISPOSABLE_SOCKET_REHEARSAL: '1'
