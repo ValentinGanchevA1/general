@@ -12,6 +12,7 @@ import { readdirSync } from 'node:fs';
 import { masterCandidate, matchesMasterEvidence } from './sonar-master-continuity.mjs';
 import { resolveMasterRoute } from './sonar-master-route.mjs';
 import { reconcileMasterAnalysis } from './sonar-master-reconciliation.mjs';
+import { inspectMasterJournal, recordMasterIntent, recordMasterReceipt, reviewMasterJournal } from './sonar-master-journal.mjs';
 import { fileURLToPath } from 'node:url';
 
 const workflow = readFileSync(new URL('../../.github/workflows/sonarcloud.yml', import.meta.url), 'utf8');
@@ -1066,4 +1067,109 @@ test('reconciliation requires gate bound to the exact analysis and explicit OK',
 test('reconciliation model cannot activate the scanner or submit another analysis', () => {
   assertDormant(workflow);
   assert.doesNotMatch(workflow, /sonar-master-reconciliation\.mjs/);
+});
+
+
+// CONFIG-11B.5-B1: local persistent-journal reference, no remote storage or scanner wiring.
+function journalFixture(t) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'nexus-sonar-journal-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const input = reconciliationFixture();
+  input.admission = { status: 'EVIDENCE_READY_FOR_REVIEW', revision: masterSha, runId: 123, verifiedFiles: 5 };
+  input.digests = Object.fromEntries(['lcovArchive', 'contextArchive', 'backend', 'mobile', 'context']
+    .map(key => [key, hash(key)]));
+  return { root, input };
+}
+
+test('journal persists one intent and bound receipt across independent reads', t => {
+  const { root, input } = journalFixture(t);
+  assert.equal(inspectMasterJournal(root).status, 'EMPTY_FOR_REVIEW');
+  assert.equal(recordMasterIntent(root, input).status, 'INTENT_RECORDED_FOR_REVIEW');
+  const pending = inspectMasterJournal(root);
+  assert.equal(pending.reason, 'RECEIPT_MISSING');
+  assert.deepEqual(pending.intent.digests, input.digests);
+  assert.equal(recordMasterReceipt(root, input.receipt).status, 'RECEIPT_RECORDED_FOR_REVIEW');
+  const persisted = inspectMasterJournal(root);
+  assert.equal(persisted.receipt.taskId, input.receipt.taskId);
+  assert.equal(persisted.status, 'RECEIPT_RECORDED_FOR_REVIEW');
+});
+
+test('journal blocks repeat attempts and never clears after a successful review', t => {
+  const { root, input } = journalFixture(t);
+  recordMasterIntent(root, input);
+  assert.equal(recordMasterIntent(root, input).status, 'RECOVERY_REQUIRED');
+  assert.equal(recordMasterIntent(root, { ...input, context: { ...input.context, runAttempt: 2 } }).status, 'RECOVERY_REQUIRED');
+  recordMasterReceipt(root, input.receipt);
+  assert.equal(reviewMasterJournal(root, input).status, 'ANALYSIS_RECONCILED_FOR_REVIEW');
+  assert.equal(recordMasterIntent(root, input).status, 'RECOVERY_REQUIRED');
+  assert.equal(recordMasterReceipt(root, input.receipt).status, 'RECOVERY_REQUIRED');
+});
+
+test('journal requires exact admitted evidence and five digests before writing', t => {
+  const { root, input } = journalFixture(t);
+  for (const change of [
+    { admission: null }, { admission: { ...input.admission, runId: 999 } },
+    { admission: { ...input.admission, verifiedFiles: 4 } },
+    { digests: { ...input.digests, mobile: 'invalid' } },
+    { digests: { ...input.digests, mobile: hash('mobile') + '\n' } },
+    { digests: { ...input.digests, extra: hash('extra') } },
+    { context: { ...input.context, runAttempt: 0 } },
+  ]) assert.equal(recordMasterIntent(root, { ...input, ...change }).status, 'BLOCKED');
+  assert.deepEqual(readdirSync(root), []);
+});
+
+test('journal rejects foreign task receipts without replacing original intent', t => {
+  const { root, input } = journalFixture(t);
+  recordMasterIntent(root, input);
+  for (const change of [{ runAttempt: 2 }, { runId: 124 }, { revision: previousSha },
+    { project: 'foreign' }, { branch: 'other' }, { taskId: '../task' }, { taskId: 'task_1\n' }, { schema: 2 }, { unexpected: true }]) {
+    assert.equal(recordMasterReceipt(root, { ...input.receipt, ...change }).reason, 'RECEIPT_INVALID_OR_FOREIGN');
+  }
+  assert.equal(inspectMasterJournal(root).reason, 'RECEIPT_MISSING');
+  assert.equal(recordMasterReceipt(root, input.receipt).status, 'RECEIPT_RECORDED_FOR_REVIEW');
+});
+
+test('journal never adopts orphan, partial or malformed records', t => {
+  for (const [name, content] of [
+    ['submission-receipt.json', '{}'], ['submission-intent.json', '{'], ['submission-intent.json', 'null'],
+    ['submission-intent.json', 'x'.repeat(4097)], ['submission-intent.json', '{}'],
+  ]) {
+    const { root, input } = journalFixture(t);
+    writeFileSync(path.join(root, name), content, { mode: 0o600 });
+    assert.equal(inspectMasterJournal(root).status, 'RECOVERY_REQUIRED');
+    assert.equal(recordMasterIntent(root, input).status, 'RECOVERY_REQUIRED');
+    assert.equal(readFileSync(path.join(root, name), 'utf8'), content);
+  }
+});
+
+test('journal rejects symlink records, symlink directories and missing directories', t => {
+  const { root, input } = journalFixture(t);
+  const alias = path.join(root, 'alias');
+  symlinkSync(root, alias);
+  assert.equal(recordMasterIntent(alias, input).status, 'RECOVERY_REQUIRED');
+  assert.equal(inspectMasterJournal(path.join(root, 'missing')).status, 'RECOVERY_REQUIRED');
+  const target = path.join(root, 'target');
+  writeFileSync(target, '{}', { mode: 0o600 });
+  symlinkSync(target, path.join(root, 'submission-intent.json'));
+  assert.equal(recordMasterIntent(root, input).status, 'RECOVERY_REQUIRED');
+  assert.equal(readFileSync(target, 'utf8'), '{}');
+});
+
+test('journal recovery ignores caller replacement receipts and rejects mismatched candidate', t => {
+  const { root, input } = journalFixture(t);
+  recordMasterIntent(root, input);
+  assert.equal(reviewMasterJournal(root, input).reason, 'BOUND_RECEIPT_UNAVAILABLE');
+  recordMasterReceipt(root, input.receipt);
+  assert.equal(reviewMasterJournal(root, { ...input, receipt: { ...input.receipt, taskId: 'foreign' } }).status,
+    'ANALYSIS_RECONCILED_FOR_REVIEW');
+  assert.equal(reviewMasterJournal(root, { ...input, context: { ...input.context, runAttempt: 2 } }).reason,
+    'JOURNAL_CANDIDATE_MISMATCH');
+  input.observation.task.status = 'PENDING';
+  input.observation.timedOut = true;
+  assert.equal(reviewMasterJournal(root, input).reason, 'TASK_NOT_TERMINAL_AT_DEADLINE');
+});
+
+test('journal preserves the dormant scanner interlock and remains outside workflows', () => {
+  assertDormant(workflow);
+  assert.doesNotMatch(workflow, /sonar-master-journal\.mjs/);
 });
