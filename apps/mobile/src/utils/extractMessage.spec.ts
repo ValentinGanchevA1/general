@@ -45,9 +45,9 @@ describe('extractMessage', () => {
     );
   });
 
-  it('keeps cold-start 503 transport failures on the existing transient-server copy', () => {
+  it('reports 503 without inferring a server cold start', () => {
     expect(extractMessage(new Error('Request failed with status code 503'), 'Failed to load')).toBe(
-      'Server is waking up — try again in a few seconds',
+      'Service temporarily unavailable — try again shortly',
     );
   });
 
@@ -64,9 +64,40 @@ describe('extractMessage', () => {
     ).toBe('You must be 18+ to use NEXUS.');
   });
 
-  it('keeps the existing transient-network copy', () => {
+  it('reports an unreachable endpoint without assuming a cold start', () => {
     expect(extractMessage(new Error('Network request failed'), 'Failed to load')).toBe(
-      'Server is waking up — try again in a few seconds',
+      'Unable to reach the server — check your connection and try again',
     );
+  });
+
+  it.each([502, 503, 504])('maps generic HTTP %s independently of network failures', statusCode => {
+    expect(extractMessage({ statusCode, code: 'unknown', message: 'Request failed with status code ' + statusCode }, 'Login failed'))
+      .toBe('Service temporarily unavailable — try again shortly');
+  });
+
+  it.each([
+    { statusCode: 0, code: 'network', message: 'Network Error' },
+    { statusCode: 0, code: 'network', message: 'DNS lookup failed for android-ci.invalid' },
+    { statusCode: 0, code: 'network', message: 'socket hang up' },
+    new Error('Failed to fetch'),
+  ])('redacts network transport details: %#', error => {
+    expect(extractMessage(error, 'Login failed')).toBe('Unable to reach the server — check your connection and try again');
+  });
+
+  it.each([
+    { statusCode: 0, code: 'timeout', message: 'transport details withheld' },
+    new Error('timeout of 15000ms exceeded'),
+    new Error('ETIMEDOUT'),
+  ])('distinguishes timeout from network unavailability: %#', error => {
+    expect(extractMessage(error, 'Login failed')).toBe('Connection timed out — try again');
+  });
+
+  it('does not interpret digits or timeout words in authored HTTP errors as transport failures', () => {
+    expect(extractMessage({ statusCode: 400, code: 'validation', message: 'Reference 503 is invalid' }, 'Login failed'))
+      .toBe('Reference 503 is invalid');
+    expect(extractMessage({ statusCode: 409, code: 'conflict', message: 'Change the timeout preference' }, 'Login failed'))
+      .toBe('Change the timeout preference');
+    expect(extractMessage({ statusCode: 503, code: 'account.unavailable', message: 'Account deletion is temporarily unavailable.' }, 'Failed'))
+      .toBe('Account deletion is temporarily unavailable.');
   });
 });
