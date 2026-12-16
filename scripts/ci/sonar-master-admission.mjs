@@ -64,21 +64,27 @@ async function verifyFiles(root, expected) {
  */
 export async function masterEvidenceAdmission(input, root) {
   const candidate = masterCandidate(input?.context, input?.event);
-  if (!candidate) return blocked('EVENT_IDENTITY');
+  const runAttempt = input?.context?.runAttempt;
+  if (!candidate || !Number.isSafeInteger(runAttempt) || runAttempt <= 0) return blocked('EVENT_IDENTITY');
   if (!matchesMasterEvidence(candidate, input.evidence)) return blocked('REVISION_OR_ARTIFACT_IDENTITY');
-  const expected = expectedDigests(input.evidence, input.producerDigests);
+  // Snapshot the exact five expected values before any asynchronous file reads.
+  const expected = Object.freeze(expectedDigests(input.evidence, input.producerDigests));
   if (!Object.values(expected).every(isSha256)) return blocked('INVALID_PRODUCER_DIGEST');
   try {
     if (!(await verifyFiles(root, expected))) return blocked('CONTENT_DIGEST_MISMATCH');
   } catch {
     return blocked('EVIDENCE_UNAVAILABLE_OR_UNSAFE');
   }
-  return {
+  // All five local files were compared to this same snapshot. This is a
+  // trusted-caller evidence contract, not provider authentication or a scan permit.
+  return Object.freeze({
     status: 'EVIDENCE_READY_FOR_REVIEW',
     revision: candidate.revision,
     runId: candidate.runId,
+    runAttempt,
     verifiedFiles: files.length,
-  };
+    digests: expected,
+  });
 }
 
 async function main() {

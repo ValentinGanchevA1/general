@@ -144,13 +144,18 @@ export function recordMasterIntent(root, input) {
   const admission = input?.admission;
   if (!candidate || !positiveId(attempt) || !validDigests(input?.digests)
       || admission?.status !== 'EVIDENCE_READY_FOR_REVIEW' || admission.revision !== candidate.revision
-      || admission.runId !== candidate.runId || admission.verifiedFiles !== DIGEST_KEYS.length) {
+      || admission.runId !== candidate.runId || admission.runAttempt !== attempt
+      || admission.verifiedFiles !== DIGEST_KEYS.length || !validDigests(admission.digests)) {
     return decision('BLOCKED', 'INVALID_INTENT_INPUT');
+  }
+  const admittedDigests = Object.fromEntries(DIGEST_KEYS.map(key => [key, admission.digests[key]]));
+  if (!validDigests(admittedDigests) || !DIGEST_KEYS.every(key => input.digests[key] === admittedDigests[key])) {
+    return decision('BLOCKED', 'ADMITTED_DIGEST_MISMATCH');
   }
   if (inspectMasterJournal(root).status !== 'EMPTY_FOR_REVIEW') return recovery('JOURNAL_NOT_EMPTY');
   try {
-    const intent = { ...binding(candidate, attempt),
-      digests: Object.fromEntries(DIGEST_KEYS.map(key => [key, input.digests[key]])) };
+    // Persist the admitted snapshot, not an independently supplied digest map.
+    const intent = { ...binding(candidate, attempt), digests: admittedDigests };
     writeRecord(checkedDirectory(root), INTENT, intent);
     return decision('INTENT_RECORDED_FOR_REVIEW', 'DURABLE_LOCAL_INTENT');
   } catch {

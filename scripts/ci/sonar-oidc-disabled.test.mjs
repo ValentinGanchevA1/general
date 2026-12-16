@@ -564,6 +564,7 @@ function admissionFixture(t) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'nexus-master-admission-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const { context, event } = masterFixture();
+  context.runAttempt = 1;
   const evidence = evidenceFixture(masterCandidate(context, event));
   const digests = {};
   for (const [key, relative] of Object.entries(evidencePaths)) {
@@ -583,7 +584,9 @@ function admissionFixture(t) {
 test('master admission verifies all five artifact and inner file digests', async (t) => {
   const { root, input } = admissionFixture(t);
   assert.deepEqual(await masterEvidenceAdmission(input, root), {
-    status: 'EVIDENCE_READY_FOR_REVIEW', revision: masterSha, runId: 123, verifiedFiles: 5,
+    status: 'EVIDENCE_READY_FOR_REVIEW', revision: masterSha, runId: 123, runAttempt: 1, verifiedFiles: 5,
+    digests: { lcovArchive: input.evidence.lcov.digest.slice(7),
+      contextArchive: input.evidence.context.digest.slice(7), ...input.producerDigests },
   });
 });
 
@@ -1079,9 +1082,10 @@ function journalFixture(t) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'nexus-sonar-journal-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const input = reconciliationFixture();
-  input.admission = { status: 'EVIDENCE_READY_FOR_REVIEW', revision: masterSha, runId: 123, verifiedFiles: 5 };
   input.digests = Object.fromEntries(['lcovArchive', 'contextArchive', 'backend', 'mobile', 'context']
     .map(key => [key, journalDigest(key)]));
+  input.admission = { status: 'EVIDENCE_READY_FOR_REVIEW', revision: masterSha, runId: 123,
+    runAttempt: 1, verifiedFiles: 5, digests: { ...input.digests } };
   return { root, input };
 }
 
@@ -1102,7 +1106,8 @@ test('journal blocks repeat attempts and never clears after a successful review'
   const { root, input } = journalFixture(t);
   recordMasterIntent(root, input);
   assert.equal(recordMasterIntent(root, input).status, 'RECOVERY_REQUIRED');
-  assert.equal(recordMasterIntent(root, { ...input, context: { ...input.context, runAttempt: 2 } }).status, 'RECOVERY_REQUIRED');
+  assert.equal(recordMasterIntent(root, { ...input, context: { ...input.context, runAttempt: 2 },
+    admission: { ...input.admission, runAttempt: 2 } }).status, 'RECOVERY_REQUIRED');
   recordMasterReceipt(root, input.receipt);
   assert.equal(reviewMasterJournal(root, input).status, 'ANALYSIS_RECONCILED_FOR_REVIEW');
   assert.equal(recordMasterIntent(root, input).status, 'RECOVERY_REQUIRED');
@@ -1120,6 +1125,25 @@ test('journal requires exact admitted evidence and five digests before writing',
     { context: { ...input.context, runAttempt: 0 } },
   ]) assert.equal(recordMasterIntent(root, { ...input, ...change }).status, 'BLOCKED');
   assert.deepEqual(readdirSync(root), []);
+});
+
+test('journal refuses digest substitution across all five verified files', async t => {
+  const fixture = admissionFixture(t);
+  const admission = await masterEvidenceAdmission(fixture.input, fixture.root);
+  assert.equal(admission.status, 'EVIDENCE_READY_FOR_REVIEW');
+  const { root } = journalFixture(t);
+  const input = { ...fixture.input, admission, digests: { ...admission.digests } };
+  for (const key of Object.keys(admission.digests)) {
+    const digests = { ...input.digests, [key]: journalDigest('different-' + key) };
+    assert.deepEqual(recordMasterIntent(root, { ...input, digests }),
+      { status: 'BLOCKED', reason: 'ADMITTED_DIGEST_MISMATCH' });
+    assert.deepEqual(readdirSync(root), []);
+  }
+  for (const runAttempt of [undefined, 0, 2]) {
+    assert.equal(recordMasterIntent(root, { ...input, admission: { ...admission, runAttempt } }).status, 'BLOCKED');
+  }
+  assert.equal(recordMasterIntent(root, input).status, 'INTENT_RECORDED_FOR_REVIEW');
+  assert.deepEqual(inspectMasterJournal(root).intent.digests, admission.digests);
 });
 
 test('journal rejects foreign task receipts without replacing original intent', t => {
