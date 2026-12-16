@@ -1071,13 +1071,17 @@ test('reconciliation model cannot activate the scanner or submit another analysi
 
 
 // CONFIG-11B.5-B1: local persistent-journal reference, no remote storage or scanner wiring.
+function journalDigest(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
 function journalFixture(t) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'nexus-sonar-journal-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const input = reconciliationFixture();
   input.admission = { status: 'EVIDENCE_READY_FOR_REVIEW', revision: masterSha, runId: 123, verifiedFiles: 5 };
   input.digests = Object.fromEntries(['lcovArchive', 'contextArchive', 'backend', 'mobile', 'context']
-    .map(key => [key, hash(key)]));
+    .map(key => [key, journalDigest(key)]));
   return { root, input };
 }
 
@@ -1111,8 +1115,8 @@ test('journal requires exact admitted evidence and five digests before writing',
     { admission: null }, { admission: { ...input.admission, runId: 999 } },
     { admission: { ...input.admission, verifiedFiles: 4 } },
     { digests: { ...input.digests, mobile: 'invalid' } },
-    { digests: { ...input.digests, mobile: hash('mobile') + '\n' } },
-    { digests: { ...input.digests, extra: hash('extra') } },
+    { digests: { ...input.digests, mobile: journalDigest('mobile') + '\n' } },
+    { digests: { ...input.digests, extra: journalDigest('extra') } },
     { context: { ...input.context, runAttempt: 0 } },
   ]) assert.equal(recordMasterIntent(root, { ...input, ...change }).status, 'BLOCKED');
   assert.deepEqual(readdirSync(root), []);
