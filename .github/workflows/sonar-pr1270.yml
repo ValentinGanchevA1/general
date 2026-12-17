@@ -1,107 +1,218 @@
-name: SONAR-10 PR 1270 coverage
+name: PR 1270 isolated release AAB
 on:
   push:
     branches: [qa/sonar-lcov-1270-20261217]
 permissions:
   contents: read
-  actions: read
-  pull-requests: read
 jobs:
-  scan:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      HEAD_SHA: 79f51f37f4d79e9426c11a5e704ce19f1453e299
-      BASELINE_SHA: aaf09f5ec1f3d5e4d58070350b0a35a97ec4b938
-      BASE_SHA: fb8bb2ad65154ad7e159ebc602f503c709138c34
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: apps/mobile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 79f51f37f4d79e9426c11a5e704ce19f1453e299
-          fetch-depth: 0
           persist-credentials: false
-      - name: Verify PR and CI provenance
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: .
+
+      - name: Ensure Hermes hermesc is executable
+        working-directory: .
+        run: |
+          # liberate every ELF hermesc under node_modules (pnpm may ship
+          # multiple platform folders; Gradle picks one at build time).
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libz3-4
+          CANDIDATES=$(find node_modules -type f -name "hermesc" 2>/dev/null || true)
+          if [ -z "$CANDIDATES" ]; then
+            echo "::error::No hermesc binary found under node_modules ??? run pnpm install"
+            exit 1
+          fi
+          ELF_COUNT=0
+          while IFS= read -r candidate; do
+            [ -z "$candidate" ] && continue
+            if file "$candidate" | grep -q "ELF"; then
+              chmod +x "$candidate"
+              ELF_COUNT=$((ELF_COUNT + 1))
+              "$candidate" -version || {
+                echo "::error::$candidate is not runnable"
+                exit 1
+              }
+            fi
+          done <<< "$CANDIDATES"
+          if [ "$ELF_COUNT" -eq 0 ]; then
+            echo "::error::No ELF hermesc found on this runner"
+            exit 1
+          fi
+          echo "hermesc ready ($ELF_COUNT ELF binary/ies)"
+
+      - name: Configure isolated QA placeholders
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          test "$(git rev-parse origin/master)" = "$BASE_SHA"
-          test "$(git diff --name-only "$BASELINE_SHA" HEAD | wc -l)" -eq 3
-          test -z "$(git diff --name-only "$BASELINE_SHA" HEAD | grep -v -E '^apps/backend/src/(config/(staging-runtime-attestation|inf-worker-disposable-pg-probe)|common/privileged-db-connections[.]lifecycle)[.]spec[.]ts$' || true)"
-          gh api repos/$GITHUB_REPOSITORY/pulls/1270 | jq -e '.head.sha==env.HEAD_SHA and .base.sha==env.BASE_SHA and .state=="open"'
-          gh api repos/$GITHUB_REPOSITORY/actions/runs/49657035179 | jq -e '.head_sha==env.BASELINE_SHA and .conclusion=="success" and .run_attempt==1'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+          test ! -f android/app/upload.keystore
+          test ! -f .env
+          cat > android/local.properties <<'PROPERTIES'
+          GOOGLE_MAPS_API_KEY_DEBUG=qa-ci-placeholder
+          GOOGLE_MAPS_API_KEY_RELEASE=qa-ci-placeholder
+          PROPERTIES
+          cat > android/app/google-services.json <<'JSON'
+          {
+            "project_info": { "project_number": "100000000000", "project_id": "nexus-android-ci" },
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:100000000000:android:qa00000000000000",
+                "android_client_info": { "package_name": "com.g88.qa" }
+              },
+              "api_key": [{ "current_key": "qa-ci-placeholder" }]
+            }],
+            "configuration_version": "1"
+          }
+          JSON
+
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          github-token: ${{ github.token }}
-          run-id: 49657035179
-          artifact-ids: '16934901628'
-          merge-multiple: true
-          path: coverage-evidence
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50080949025
-          artifact-ids: '17129338303'
-          path: v8-import
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50095491978
-          artifact-ids: '17136321583'
-          path: backend-import
-      - name: Verify backend source tree
-        run: |
-          cd backend-import
-          sha256sum -c SHA256SUMS
-          test "$(git rev-parse HEAD^{tree})" = "$(cat source-tree.txt)"
-          mv backend.lcov ../coverage-evidence/
-      - name: Verify V8 provenance
-        run: |
-          cd v8-import
-          sha256sum -c SHA256SUMS
-          jq -e '.sha==env.BASELINE_SHA and .run=="50080949025"' provenance.json
-          mv lcov.info ../coverage-evidence/scripts.lcov
-      - name: Check three normalized LCOV files
-        run: |
-          sha256sum -c <<'HASHES'
-          2b9695975721e0abe2dffbea77e33f47525c0e405de3116de98e0e2db6a9c268  coverage-evidence/backend.lcov
-          4b48c6f712de46793d469bc43260d987ecf37e579a043eea344b776377af45c4  coverage-evidence/mobile.lcov
-          afa999a888a208258eae1863d96b36ad2027e205b89f0a380fb716ce36309c70  coverage-evidence/scripts.lcov
-          HASHES
-          test -z "$(sed -n 's/^SF://p' coverage-evidence/*.lcov | sort | uniq -d)"
-          for report in coverage-evidence/*.lcov; do
-            while read -r source; do test -f "$source"; done < <(sed -n 's/^SF://p' "$report")
-          done
-      - name: Validate Sonar credential
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-credential-free-qa-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-credential-free-qa-
+
+
+      - name: Build isolated AAB with release feature defaults
         env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          NEXUS_WORLDS_QA: '0'
+          NEXA_MAP_RENDERER: legacy
+          NEXA_MAP_CHROME_PROTOTYPE: '0'
+          NEXA_E2E_DEVICE_PROBE: '0'
+          API_HOST: android-ci.invalid
+          GOOGLE_WEB_CLIENT_ID: ''
+          SENTRY_DSN: ''
+          NEXA_MAPTILER_API_KEY: ''
         run: |
-          set +x
-          test -n "$SONAR_TOKEN"
-          curl -fsS -H "Authorization: Bearer $SONAR_TOKEN" https://sonarcloud.io/api/authentication/validate | jq -e '.valid == true'
-      - name: Coordinated analysis method switch window
-        run: sleep 150
-      - name: Import PR coverage
-        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: https://sonarcloud.io
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 79f51f37f4d79e9426c11a5e704ce19f1453e299
+          test ! -f .env
+          cd android
+          ./gradlew bundleRelease --no-daemon --init-script ci-init.gradle -PversionCodeOverride=${{ github.run_number }} -PnexusWorldsQaApplicationId=true -PreactNativeArchitectures=x86_64
+      - name: Record provenance and build universal APK from AAB
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          mkdir -p "$RUNNER_TEMP/aab"
+          cp android/app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/aab/"
+          cd "$RUNNER_TEMP/aab"
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar -o "$RUNNER_TEMP/bundletool.jar"
+          tool="$RUNNER_TEMP/bundletool.jar"
+          java -jar "$tool" validate --bundle=app-release.aab
+          java -jar "$tool" dump manifest --bundle=app-release.aab --module=base > manifest.xml
+          grep -q 'package="com.g88.qa"' manifest.xml
+          if grep -Eq 'android.permission.READ_MEDIA_(IMAGES|VIDEO)' manifest.xml; then exit 1; fi
+          jarsigner -verify app-release.aab | tee signing.txt | grep -q 'jar verified'
+          keytool -printcert -jarfile app-release.aab >> signing.txt
+          grep -q 'CN=Android Debug' signing.txt
+          java -jar "$tool" build-apks --bundle=app-release.aab --output=release.apks --mode=universal
+          unzip -p release.apks universal.apk > universal.apk
+          unzip -p app-release.aab base/assets/index.android.bundle | sha256sum > hermes.sha256
+          unzip -p universal.apk assets/index.android.bundle | sha256sum | diff - hermes.sha256
+          sha256sum app-release.aab universal.apk manifest.xml signing.txt hermes.sha256 > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          args: >
-            -Dsonar.organization=valentingancheva1
-            -Dsonar.projectKey=ValentinGanchevA1_general
-            -Dsonar.pullrequest.key=1270
-            -Dsonar.pullrequest.branch=qa/rem-02-unified-security-reconciliation
-            -Dsonar.pullrequest.base=master
-            -Dsonar.scm.revision=79f51f37f4d79e9426c11a5e704ce19f1453e299
-            -Dsonar.sources=.
-            -Dsonar.tests=.
-            -Dsonar.test.inclusions=**/*.spec.ts,**/*.spec.tsx,**/*.test.ts,**/*.test.cjs,**/*.test.mjs,apps/admin/e2e/*.e2e.mjs,web/e2e/*.e2e.mjs
-            -Dsonar.cpd.exclusions=tools/figma/nexa-library/code.js,tools/figma/nexa-library/plugin.template.js
-            -Dsonar.javascript.lcov.reportPaths=coverage-evidence/backend.lcov,coverage-evidence/mobile.lcov,coverage-evidence/scripts.lcov
-            -Dsonar.qualitygate.wait=true
-            -Dsonar.qualitygate.timeout=600
+          name: pr1270-qa-aab
+          path: ${{ runner.temp }}/aab/
+          if-no-files-found: error
+          retention-days: 7
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: pr1270-qa-aab
+          path: aab
+      - name: Install and boot disposable emulator
+        run: |
+          set -euo pipefail
+          sudo chmod 666 /dev/kvm
+          sdkmanager "platform-tools" "emulator" "system-images;android-31;google_apis;x86_64"
+          echo no | avdmanager create avd --force --name release1270 --package "system-images;android-31;google_apis;x86_64" --device pixel_4
+          nohup "$ANDROID_HOME/emulator/emulator" -avd release1270 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 180 adb wait-for-device
+          timeout 180 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          adb root
+          timeout 45 adb wait-for-device
+      - name: Install the AAB-derived APK and exercise offline cold start
+        run: |
+          set -euo pipefail
+          cd aab
+          sha256sum -c SHA256SUMS
+          mkdir -p ../smoke
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb install universal.apk
+          test -z "$(adb shell pm list packages com.g88 | tr -d '\r' | grep -x 'package:com.g88' || true)"
+          uid="$(adb shell cmd package list packages -U com.g88.qa | tr -d '\r' | sed -n 's/^package:com.g88.qa uid:\([0-9][0-9]*\)$/\1/p')"
+          test -n "$uid"
+          adb shell iptables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
+          adb shell ip6tables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
+          adb shell iptables -C OUTPUT -m owner --uid-owner "$uid" -j REJECT
+          adb shell ip6tables -C OUTPUT -m owner --uid-owner "$uid" -j REJECT
+          adb shell input keyevent 82
+          adb logcat -c
+          adb shell am start -W -n com.g88.qa/com.g88.MainActivity | tee ../smoke/activity.txt
+          grep -q 'Status: ok' ../smoke/activity.txt
+          sleep 12
+          adb shell pidof com.g88.qa > ../smoke/pid.txt
+          adb shell uiautomator dump /sdcard/pr1270.xml
+          adb pull /sdcard/pr1270.xml ../smoke/window.xml
+          grep -q 'Sign in' ../smoke/window.xml
+          grep -q 'Create account' ../smoke/window.xml
+          adb shell dumpsys activity activities | grep 'mResumedActivity' > ../smoke/resumed.txt
+          grep -q 'com.g88.qa' ../smoke/resumed.txt
+          adb exec-out screencap -p > ../smoke/screen.png
+          adb logcat -d -b crash > ../smoke/crash.txt
+          if grep -q 'Process: com.g88.qa' ../smoke/crash.txt; then exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && !cancelled()
+        with:
+          name: pr1270-emulator-smoke
+          path: smoke/
+          if-no-files-found: warn
 
-
-
+  flags:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 79f51f37f4d79e9426c11a5e704ce19f1453e299
+          persist-credentials: false
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @g88/shared build
+      - name: Check release navigation and map flags
+        run: pnpm --filter @g88/mobile exec jest --ci --runInBand --runTestsByPath src/navigation/AppNavigator.spec.tsx src/features/worldModes/worldModes.spec.ts src/features/portals/portalPreview.spec.ts src/features/map/__tests__/mapRenderer.test.ts src/features/map/__tests__/mapRendererRollout.test.ts src/features/map/__tests__/mapRendererRuntime.test.ts
+      - name: Check checkout, Dating, map policy and analytics guards with synthetic inputs
+        run: pnpm --filter @g88/backend exec jest --ci --runInBand --runTestsByPath src/modules/subscriptions/subscriptions.play-release.spec.ts src/modules/dating/dating.service.spec.ts src/modules/runtime-config/runtime-config.controller.spec.ts src/modules/analytics/posthog-analytics.sink.spec.ts
