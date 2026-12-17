@@ -21,6 +21,20 @@ Canonical primary surfaces for mobile v3 are **Map / Experiences / Opportunities
 
 Public product identity is **NEXUS**. Compatibility identifiers such as `@g88/*`, Android package/application ID `com.g88`, storage keys and legacy infrastructure hostnames remain intentionally unchanged unless a separate compatibility migration is approved.
 
+### Distribution channels and version identity — 2026-12-17
+
+| Channel / source | Version identity | Meaning |
+|---|---|---|
+| Google Play — Closed testing (Alpha), release 2 | `1.0.1 (13)`, `com.g88` | Last documented Play artifact (2026-12-04); not a public Production release. See the [Play release gate](qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md). |
+| GitHub Releases — Android sideload | [G88 v1.0 (build 998)](https://github.com/ValentinGanchevA1/general/releases/tag/apk-v1.0.998), published 2026-11-24 | Historical standalone APK distribution, separate from Play. Release label is `1.0 (998)`; the tagged Gradle source declares `1.0.0` for the standard variant. The installed binary manifest has not been reverified. |
+| Android standard build on `master` | `versionName 1.0.1`, `com.g88` | [Gradle source](../apps/mobile/android/app/build.gradle); `versionCode` is set by the build override (local default 1), not evidence of an uploaded Play version. |
+| Many Worlds QA variant | `1.0.0-qa`, `com.g88.qa` | Separate QA app identity; offline-only/frozen scope; not a Play candidate. |
+| Mobile workspace package | `0.1.0` | [Internal package version](../apps/mobile/package.json) for `@g88/mobile`; not the public Android release version. |
+
+GitHub release publication, a CI build or a source version does not prove availability on Google Play Production, Play signing/update delivery or current tester eligibility. The 2026-12-10 screenshot does not establish a newer Play artifact. STG-05 remains BLOCKED; production remains NO-GO.
+
+**Historical APK distribution review (2026-12-17):** the public [GitHub Releases index](https://github.com/ValentinGanchevA1/general/releases) lists build 998 as Latest and older sideload releases (including build 336). APK assets for 998 and 336 were visible without sign-in; the release notes identify the production backend and upload-key signing. Asset metadata was inspected, not the APK bytes, signer, installed manifest or live backend. The old CI run does not currently list artifacts; that is separate from Release assets. **Recommendation, pending a separate owner decision:** retain historical artifacts and provenance as controlled archive/diagnostic evidence, not as the active tester installation channel. Direct routine testers to the approved Play closed track. Before any exceptional sideload use, verify exact artifact hash, package/signing identity, versionCode and approved backend target; do not assume upgrade compatibility with Play (the historical build number is higher than the last documented Play code, and signing identities may differ). Do not remove or alter release assets or access without separate approval.
+
 ---
 
 ## 2. Shipped foundations on `master`
