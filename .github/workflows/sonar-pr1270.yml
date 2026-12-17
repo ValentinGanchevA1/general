@@ -66,7 +66,11 @@ jobs:
             -Dsonar.pullrequest.branch=qa/rem-02-unified-security-reconciliation
             -Dsonar.pullrequest.base=master
             -Dsonar.scm.revision=aaf09f5ec1f3d5e4d58070350b0a35a97ec4b938
+            -Dsonar.sources=.
+            -Dsonar.tests=.
+            -Dsonar.test.inclusions=**/*.spec.ts,**/*.spec.tsx,**/*.test.ts,**/*.test.cjs,**/*.test.mjs,apps/admin/e2e/*.e2e.mjs,web/e2e/*.e2e.mjs
             -Dsonar.cpd.exclusions=tools/figma/nexa-library/code.js,tools/figma/nexa-library/plugin.template.js
             -Dsonar.javascript.lcov.reportPaths=coverage-evidence/backend.lcov,coverage-evidence/mobile.lcov
             -Dsonar.qualitygate.wait=true
             -Dsonar.qualitygate.timeout=600
+
