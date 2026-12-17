@@ -19,7 +19,7 @@ const unavailable = 'Disposable INF database probe unavailable';
 const begin = 'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY';
 const role = 'nexus_staging_deletion_worker';
 const url = `postgresql://${role}:fixture@127.0.0.1:5432/nexa_qa_bootstrap`;
-const settings = { url, ssl: { rejectUnauthorized: true, ca: '-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----' } };
+const settings = { url, ssl: { rejectUnauthorized: true as const, ca: '-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----' } };
 const identity = { pid: 321, db: true, login: role, effective: role, read_only: true, tls: true };
 
 function clientFixture() {
@@ -74,7 +74,7 @@ describe('disposable worker database adapter with a mocked driver and socket', (
     { ...settings, url: settings.url.replace('5432', '5433') },
     { ...settings, url: settings.url.replace('/nexa_qa_bootstrap', '/other') },
   ])('rejects invalid driver settings %#', target => {
-    expect(() => createDisposableInfDatabaseProbe(target, 'deletion')).toThrow(unavailable);
+    expect(() => createDisposableInfDatabaseProbe(target as typeof settings, 'deletion')).toThrow(unavailable);
     expect(mockClientFactory).not.toHaveBeenCalled();
   });
 
@@ -125,11 +125,12 @@ describe('disposable worker database adapter with a mocked driver and socket', (
     client.query.mockResolvedValueOnce({ rows: [{ pid: 999 }] });
     await expect(probe.query(begin)).rejects.toThrow(unavailable);
     expect(client.query).not.toHaveBeenCalledWith(begin);
-    const [, socketError] = client.on.mock.calls[0];
+    const [, socketError] = client.on.mock.calls[0]!;
     socketError(new Error('private socket details'));
     expect(probe.verifiedTls()).toBe(false);
     await expect(probe.query('ROLLBACK')).rejects.toThrow(unavailable);
     await probe.end();
   });
 });
+
 

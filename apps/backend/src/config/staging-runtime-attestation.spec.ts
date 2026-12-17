@@ -29,11 +29,11 @@ function fixture() {
     disconnect: jest.fn(),
   };
   const dependencies: jest.Mocked<ProbeDependencies> = {
-    resolvePostgres: jest.fn(url => ({
+    resolvePostgres: jest.fn((url, _env) => ({
       url, ssl: { rejectUnauthorized: true, ca: 'fixture' },
     })),
-    database: jest.fn(() => db),
-    redis: jest.fn(() => redis),
+    database: jest.fn(_settings => db),
+    redis: jest.fn(_settings => redis),
   };
   return { db, redis, dependencies };
 }
@@ -165,4 +165,5 @@ describe('staging runtime attestation with in-memory probes', () => {
     }
   });
 });
+
 
