@@ -1,0 +1,72 @@
+name: SonarCloud PR 1270 LCOV
+on:
+  push:
+    branches: [qa/sonar-lcov-1270-20261217]
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HEAD_SHA: aaf09f5ec1f3d5e4d58070350b0a35a97ec4b938
+      BASE_SHA: fb8bb2ad65154ad7e159ebc602f503c709138c34
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: aaf09f5ec1f3d5e4d58070350b0a35a97ec4b938
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify PR and CI provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse origin/master)" = "$BASE_SHA"
+          gh api repos/$GITHUB_REPOSITORY/pulls/1270 | jq -e '.head.sha==env.HEAD_SHA and .base.sha==env.BASE_SHA and .state=="open"'
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/49657035179 | jq -e '.head_sha==env.HEAD_SHA and .conclusion=="success" and .run_attempt==1'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49657035179
+          artifact-ids: '16934409043,16934901628'
+          merge-multiple: true
+          path: coverage-evidence
+      - name: Check both normalized LCOV files
+        run: |
+          sha256sum -c <<'HASHES'
+          7187c38d1864d0d478938772e3f70040f5a21f0f4a465f22cc86f019c0372643  coverage-evidence/backend.lcov
+          4b48c6f712de46793d469bc43260d987ecf37e579a043eea344b776377af45c4  coverage-evidence/mobile.lcov
+          HASHES
+          for report in coverage-evidence/*.lcov; do
+            while read -r source; do test -f "$source"; done < <(sed -n 's/^SF://p' "$report")
+          done
+      - name: Validate Sonar credential
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          set +x
+          test -n "$SONAR_TOKEN"
+          curl -fsS -H "Authorization: Bearer $SONAR_TOKEN" https://sonarcloud.io/api/authentication/validate | jq -e '.valid == true'
+      - name: Coordinated analysis method switch window
+        run: sleep 150
+      - name: Import PR coverage
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: >
+            -Dsonar.organization=valentingancheva1
+            -Dsonar.projectKey=ValentinGanchevA1_general
+            -Dsonar.pullrequest.key=1270
+            -Dsonar.pullrequest.branch=qa/rem-02-unified-security-reconciliation
+            -Dsonar.pullrequest.base=master
+            -Dsonar.scm.revision=aaf09f5ec1f3d5e4d58070350b0a35a97ec4b938
+            -Dsonar.cpd.exclusions=tools/figma/nexa-library/code.js,tools/figma/nexa-library/plugin.template.js
+            -Dsonar.javascript.lcov.reportPaths=coverage-evidence/backend.lcov,coverage-evidence/mobile.lcov
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=600
