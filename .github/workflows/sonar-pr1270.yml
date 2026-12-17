@@ -1,179 +1,92 @@
-name: SONAR-08 disposable V8 PR 1270
+name: SONAR-09 PR 1270 combined coverage
 on:
   push:
     branches: [qa/sonar-lcov-1270-20261217]
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 jobs:
-  disposable-roles:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgis/postgis:17-3.7
-        env:
-          POSTGRES_USER: nexa_qa
-          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
-          POSTGRES_DB: nexa_qa_bootstrap
-        ports: ['127.0.0.1:5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U nexa_qa -d nexa_qa_bootstrap"
-          --health-interval 5s --health-timeout 5s --health-retries 15
-      redis:
-        image: redis:7-alpine
-        ports: ['127.0.0.1:6379:6379']
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s --health-timeout 5s --health-retries 15
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
-      NEXUS_DISPOSABLE_ROLE_REHEARSAL: '1'
-      NEXUS_DISPOSABLE_DATABASE_URL: postgresql://nexa_qa:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_qa_bootstrap
+      HEAD_SHA: aaf09f5ec1f3d5e4d58070350b0a35a97ec4b938
+      BASE_SHA: fb8bb2ad65154ad7e159ebc602f503c709138c34
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: aaf09f5ec1f3d5e4d58070350b0a35a97ec4b938
+          fetch-depth: 0
           persist-credentials: false
-      - name: Confirm exact checkout for branch validation
-        if: github.event_name == 'push'
-        run: test "$(git rev-parse HEAD)" = aaf09f5ec1f3d5e4d58070350b0a35a97ec4b938
-      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - name: Verify PR and CI provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse origin/master)" = "$BASE_SHA"
+          gh api repos/$GITHUB_REPOSITORY/pulls/1270 | jq -e '.head.sha==env.HEAD_SHA and .base.sha==env.BASE_SHA and .state=="open"'
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/49657035179 | jq -e '.head_sha==env.HEAD_SHA and .conclusion=="success" and .run_attempt==1'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          node-version-file: '.nvmrc'
-          cache: pnpm
-      - name: Audit legacy moderation consumers in checked-out source
+          github-token: ${{ github.token }}
+          run-id: 49657035179
+          artifact-ids: '16934409043,16934901628'
+          merge-multiple: true
+          path: coverage-evidence
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50080949025
+          artifact-ids: '17129338303'
+          path: v8-import
+      - name: Verify V8 provenance
         run: |
-          python3 - <<'PY'
-          import json, subprocess
-          pattern = 'MODERATION_DATA_SOURCE|moderation-data-source|QaModerationModule|QA_MODERATION_DATABASE_URL'
-          result = subprocess.run(['git','grep','-n','-I','-E',pattern,'HEAD','--','apps','packages',':(exclude)apps/backend/src/common/moderation-data-source.ts'],capture_output=True,text=True)
-          if result.returncode != 1:
-              print(result.stdout)
-              raise SystemExit('Legacy moderation consumer found or git grep failed')
-          print(json.dumps({'gate':'INF-09C.6-legacy-consumers','checkout':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'legacyConsumers':0,'scope':'apps and packages excluding token declaration','disposition':'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'}))
-          PY
-      - name: Independently verify committed migration SHA-256
+          cd v8-import
+          sha256sum -c SHA256SUMS
+          jq -e '.sha==env.HEAD_SHA and .run=="50080949025"' provenance.json
+          mv lcov.info ../coverage-evidence/scripts.lcov
+      - name: Check three normalized LCOV files
         run: |
-          node apps/backend/scripts/staging-migration-manifest.cjs HEAD > "$RUNNER_TEMP/staging-manifest.json"
-          python3 - <<'PY'
-          import hashlib, json, os, subprocess
-          def git(*args):
-              return subprocess.check_output(['/usr/bin/git', *args], env={'PATH':'/usr/bin:/bin','LANG':'C','GIT_NO_REPLACE_OBJECTS':'1'})
-          manifest = json.load(open(os.path.join(os.environ['RUNNER_TEMP'], 'staging-manifest.json')))
-          entries = []
-          for item in git('ls-tree','-z','HEAD:apps/backend/migrations').split(b'\0'):
-              if not item:
-                  continue
-              metadata, name = item.split(b'\t', 1)
-              if not name.endswith(b'.sql'):
-                  continue
-              mode, kind, blob = metadata.decode().split()
-              assert kind == 'blob' and mode in ('100644','100755')
-              data = git('cat-file','blob',blob)
-              entries.append({'filename':name.decode(),'gitBlob':blob,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()})
-          entries.sort(key=lambda item:item['filename'])
-          digest = hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries).encode()).hexdigest()
-          assert len(entries) == 74 and manifest['files'] == entries
-          assert entries[71]['filename'] == '0077_account_cleanup_outbox.sql'
-          assert entries[71]['gitBlob'] == 'a9163f2746ada5664663c5a6939e4d1efd53031f'
-          assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:71]).encode()).hexdigest() == 'b9e946810c86b0ae9809b09732d8a5079904f405ff58ef7f24a9f6ab3f16c5a1'
-          assert manifest['commit'] == git('rev-parse','HEAD').decode().strip()
-          assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:72]).encode()).hexdigest() == '20de67e99801d0e95091eb704555238d16ae5a10279d121cb36ed0a88a1d9f2a'
-          assert entries[72]['filename'] == '0079_user_ugc_terms_acceptances.sql' and entries[72]['gitBlob'] == '1145b9490b1bfa7b6f80d64996ca977c57f16601' and entries[72]['sha256'] == 'ce208f190495900173af036da760c239bf93191b1490563ea63f9d9840e95ddd'
-          assert hashlib.sha256(''.join(item['sha256']+'  '+item['filename']+'\n' for item in entries[:73]).encode()).hexdigest() == 'b4bb70e68b1267efa3b3b91f44b152e94767dbed75cc45ed85cfe5f57720f626'
-          assert entries[73]['filename'] == '0080_function_search_path_hardening.sql' and entries[73]['gitBlob'] == '6178ccf19d13de02a550f73569f47afbd1b43115' and entries[73]['sha256'] == '0b32f1cb0175ae28f2ea845427440a52d5f58267287000e091fbcd22624d751d'
-          assert manifest['manifestSha256'] == digest
-          print(json.dumps({'independentManifestVerified':True,'commit':manifest['commit'],'migrationCount':len(entries),'manifestSha256':digest}))
-          PY
-      - name: Enable V8 for disposable tests
-        run: |
-          mkdir -p "$RUNNER_TEMP/v8-08"
-          echo "NODE_V8_COVERAGE=$RUNNER_TEMP/v8-08" >> "$GITHUB_ENV"
-      - name: Verify final C2 ACL overlay offline
-        run: node --test apps/backend/scripts/qa-c2-final-acl-overlay.test.cjs
-      - name: Verify offline provider evidence cannot authorize remote actions
-        run: node --test apps/backend/scripts/gate-2-3e-provider-preflight.test.cjs
-      - name: Test staging archive capture guards
-        run: NEXUS_ARCHIVE_TEST_MANIFEST="$RUNNER_TEMP/staging-manifest.json" node --test apps/backend/scripts/staging-logical-archive.test.cjs
-      - name: Install dependencies
-        run: env -u NODE_V8_COVERAGE pnpm install --frozen-lockfile
-      - name: Node script tests
-        run: |
-          node --test scripts/ci/normalize-lcov.test.mjs scripts/ci/gradle-provenance.test.cjs scripts/qa-safe-log.test.cjs scripts/synthetic-monitor-security.test.mjs apps/backend/scripts/validate-security-lcov.test.cjs
-      - name: Build shared contracts
-        run: pnpm --filter @g88/shared build
-      - name: Verify UGC Terms service contract
-        run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/ugc-terms-acceptance.service.spec.ts src/modules/auth/ugc-terms-acceptance.guard.spec.ts src/modules/auth/ugc-terms.controller.spec.ts
-      - name: Rehearse restricted owner and runtime on disposable PostgreSQL
+          sha256sum -c <<'HASHES'
+          7187c38d1864d0d478938772e3f70040f5a21f0f4a465f22cc86f019c0372643  coverage-evidence/backend.lcov
+          4b48c6f712de46793d469bc43260d987ecf37e579a043eea344b776377af45c4  coverage-evidence/mobile.lcov
+          afa999a888a208258eae1863d96b36ad2027e205b89f0a380fb716ce36309c70  coverage-evidence/scripts.lcov
+          HASHES
+          test -z "$(sed -n 's/^SF://p' coverage-evidence/*.lcov | sort | uniq -d)"
+          for report in coverage-evidence/*.lcov; do
+            while read -r source; do test -f "$source"; done < <(sed -n 's/^SF://p' "$report")
+          done
+      - name: Validate Sonar credential
         env:
-          NEXUS_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: node apps/backend/scripts/qa-staging-role-rehearsal.cjs
-      - name: Verify offline managed attestation review CLI with synthetic configuration
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
-          pnpm --filter @g88/backend exec tsc -p tsconfig.attestation-review.json
-          node --test apps/backend/scripts/staging-attestation-review-cli.test.cjs
-      - name: Rehearse standalone Redis TLS attestation on separate disposable service
+          set +x
+          test -n "$SONAR_TOKEN"
+          curl -fsS -H "Authorization: Bearer $SONAR_TOKEN" https://sonarcloud.io/api/authentication/validate | jq -e '.valid == true'
+      - name: Coordinated analysis method switch window
+        run: sleep 150
+      - name: Import PR coverage
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079
         env:
-          NEXUS_QA_REDIS_CONTAINER: ${{ job.services.redis.id }}
-          NEXUS_DISPOSABLE_REDIS_TLS_REHEARSAL: '1'
-          NODE_ENV: test
-        run: |
-          node apps/backend/scripts/qa-inf-redis-tls.cjs
-          # The harness passes an explicit environment to its test subprocess.
-          # Repeat with only the V8 output path added in an untracked harness.
-          cd apps/backend/scripts
-          trap 'rm -f -- .v8-redis-harness.cjs' EXIT
-          sed 's/\.\.\.systemEnv, CI:/...systemEnv, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE, CI:/' qa-inf-redis-tls.cjs > .v8-redis-harness.cjs
-          node .v8-redis-harness.cjs
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: >
+            -Dsonar.organization=valentingancheva1
+            -Dsonar.projectKey=ValentinGanchevA1_general
+            -Dsonar.pullrequest.key=1270
+            -Dsonar.pullrequest.branch=qa/rem-02-unified-security-reconciliation
+            -Dsonar.pullrequest.base=master
+            -Dsonar.scm.revision=aaf09f5ec1f3d5e4d58070350b0a35a97ec4b938
+            -Dsonar.sources=.
+            -Dsonar.tests=.
+            -Dsonar.test.inclusions=**/*.spec.ts,**/*.spec.tsx,**/*.test.ts,**/*.test.cjs,**/*.test.mjs,apps/admin/e2e/*.e2e.mjs,web/e2e/*.e2e.mjs
+            -Dsonar.cpd.exclusions=tools/figma/nexa-library/code.js,tools/figma/nexa-library/plugin.template.js
+            -Dsonar.javascript.lcov.reportPaths=coverage-evidence/backend.lcov,coverage-evidence/mobile.lcov,coverage-evidence/scripts.lcov
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=600
 
-      - name: Run standalone and Redis-backed realtime socket regressions
-        env:
-          NEXUS_DISPOSABLE_SOCKET_REHEARSAL: '1'
-        run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.gateway.socket-integration.spec.ts src/realtime/realtime.socketio-location-revocation.integration.spec.ts src/modules/id-verification/gateways/id-verification.gateway.socket-integration.spec.ts
-      - name: Merge V8 by source using locked dependencies
-        if: always() && !cancelled()
-        run: |
-          unset NODE_V8_COVERAGE
-          git diff --exit-code HEAD -- apps/backend/scripts scripts
-          node <<'JS'
-          const fs=require('node:fs'),path=require('node:path'),{fileURLToPath}=require('node:url');
-          const lib=(n,v)=>require(path.resolve('node_modules/.pnpm',n.replace('/','+')+'@'+v,'node_modules',n));
-          const {mergeProcessCovs}=lib('@bcoe/v8-coverage','0.2.3');
-          const convert=lib('v8-to-istanbul','9.3.0');
-          const coverageMap=lib('istanbul-lib-coverage','3.2.2').createCoverageMap({});
-          const files=new Set(require('node:child_process').execFileSync('git',['ls-files','apps/backend/scripts','scripts'],{encoding:'utf8'}).trim().split('\n').filter(f=>/\.[cm]?js$/.test(f)&&! /\.(test|spec|e2e)\./.test(f)));
-          const dir=process.env.RUNNER_TEMP+'/v8-08';
-          const profiles=fs.readdirSync(dir).filter(f=>/^coverage-.*\.json$/.test(f)).map(f=>{
-            const {result}=JSON.parse(fs.readFileSync(path.join(dir,f)));
-            return {result:result.filter(x=>x.url.startsWith('file:///') && files.has(path.relative(process.cwd(),fileURLToPath(x.url))))};
-          }).filter(x=>x.result.length);
-          (async()=>{
-            if(!profiles.length)throw Error('No matching V8 data');
-            for(const x of mergeProcessCovs(profiles).result){
-              const filename=fileURLToPath(x.url);
-              const c=convert(filename,0,{source:fs.readFileSync(filename,'utf8')});
-              await c.load(); c.applyCoverage(x.functions);
-              coverageMap.merge(c.toIstanbul()); c.destroy();
-            }
-            const context=lib('istanbul-lib-report','3.0.1').createContext({dir:'v8-report',coverageMap});
-            const reports=lib('istanbul-reports','3.2.0');
-            reports.create('lcovonly',{projectRoot:process.cwd()}).execute(context);
-            const lcov=fs.readFileSync('v8-report/lcov.info','utf8');
-            const sources=lcov.split('\n').filter(l=>l.startsWith('SF:')).map(l=>l.slice(3));
-            if(!sources.length||sources.length!==new Set(sources).size||sources.some(f=>!files.has(f))||!/^DA:\d+,[1-9]/m.test(lcov)) throw Error('Invalid LCOV');
-            const meta={sha:require('node:child_process').execSync('git rev-parse HEAD').toString().trim(),run:process.env.GITHUB_RUN_ID,node:process.version,profiles:profiles.length,sources,summary:coverageMap.getCoverageSummary().toJSON()};
-            fs.writeFileSync('v8-report/provenance.json',JSON.stringify(meta,null,2));
-            console.log(meta);
-          })().catch(e=>{console.error(e);process.exitCode=1});
-          JS
-          cd v8-report
-          sha256sum lcov.info provenance.json > SHA256SUMS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && !cancelled() && hashFiles('v8-report/SHA256SUMS') != ''
-        with:
-          name: v8-1270
-          path: v8-report/
-          if-no-files-found: error
-          retention-days: 7
 
 
