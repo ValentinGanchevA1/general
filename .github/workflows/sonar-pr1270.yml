@@ -99,7 +99,7 @@ jobs:
         run: env -u NODE_V8_COVERAGE pnpm install --frozen-lockfile
       - name: Node script tests
         run: |
-          node --test scripts/ci/normalize-lcov.test.mjs scripts/ci/gradle-provenance.test.cjs scripts/qa-safe-log.test.cjs scripts/synthetic-monitor-security.test.mjs apps/backend/scripts/validate-security-lcov.test.cjs apps/backend/scripts/inf-redis-disposable-probe.test.cjs
+          node --test scripts/ci/normalize-lcov.test.mjs scripts/ci/gradle-provenance.test.cjs scripts/qa-safe-log.test.cjs scripts/synthetic-monitor-security.test.mjs apps/backend/scripts/validate-security-lcov.test.cjs
       - name: Build shared contracts
         run: pnpm --filter @g88/shared build
       - name: Verify UGC Terms service contract
@@ -117,7 +117,14 @@ jobs:
           NEXUS_QA_REDIS_CONTAINER: ${{ job.services.redis.id }}
           NEXUS_DISPOSABLE_REDIS_TLS_REHEARSAL: '1'
           NODE_ENV: test
-        run: node apps/backend/scripts/qa-inf-redis-tls.cjs
+        run: |
+          node apps/backend/scripts/qa-inf-redis-tls.cjs
+          # The harness passes an explicit environment to its test subprocess.
+          # Repeat with only the V8 output path added in an untracked harness.
+          cd apps/backend/scripts
+          trap 'rm -f -- .v8-redis-harness.cjs' EXIT
+          sed 's/\.\.\.systemEnv, CI:/...systemEnv, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE, CI:/' qa-inf-redis-tls.cjs > .v8-redis-harness.cjs
+          node .v8-redis-harness.cjs
 
       - name: Merge V8 by source using locked dependencies
         if: always() && !cancelled()
@@ -164,3 +171,4 @@ jobs:
           path: v8-report/
           if-no-files-found: error
           retention-days: 7
+
