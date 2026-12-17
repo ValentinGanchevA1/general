@@ -126,6 +126,10 @@ jobs:
           sed 's/\.\.\.systemEnv, CI:/...systemEnv, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE, CI:/' qa-inf-redis-tls.cjs > .v8-redis-harness.cjs
           node .v8-redis-harness.cjs
 
+      - name: Run standalone and Redis-backed realtime socket regressions
+        env:
+          NEXUS_DISPOSABLE_SOCKET_REHEARSAL: '1'
+        run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.gateway.socket-integration.spec.ts src/realtime/realtime.socketio-location-revocation.integration.spec.ts src/modules/id-verification/gateways/id-verification.gateway.socket-integration.spec.ts
       - name: Merge V8 by source using locked dependencies
         if: always() && !cancelled()
         run: |
@@ -171,4 +175,5 @@ jobs:
           path: v8-report/
           if-no-files-found: error
           retention-days: 7
+
 
