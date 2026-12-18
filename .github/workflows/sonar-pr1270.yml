@@ -53,7 +53,14 @@ jobs:
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell svc data disable
-          adb install universal.apk
+          signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$signer"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/emulator-test.jks" -storepass android -keypass android -alias emulatorqa -dname "CN=PR 1270 Offline QA" -keyalg RSA -keysize 2048 -validity 7
+          "$signer" sign --ks "$RUNNER_TEMP/emulator-test.jks" --ks-pass pass:android --out "$RUNNER_TEMP/smoke.apk" universal.apk
+          "$signer" verify --print-certs "$RUNNER_TEMP/smoke.apk" > ../smoke/apk-signing.txt
+          unzip -p "$RUNNER_TEMP/smoke.apk" assets/index.android.bundle | sha256sum | diff - hermes.sha256
+          sha256sum "$RUNNER_TEMP/smoke.apk" > ../smoke/installed-apk.sha256
+          adb install "$RUNNER_TEMP/smoke.apk"
           test -z "$(adb shell pm list packages com.g88 | tr -d '\r' | grep -x 'package:com.g88' || true)"
           uid="$(adb shell cmd package list packages -U com.g88.qa | tr -d '\r' | sed -n 's/^package:com.g88.qa uid:\([0-9][0-9]*\)$/\1/p')"
           test -n "$uid"
