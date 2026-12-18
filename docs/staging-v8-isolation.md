@@ -1,6 +1,10 @@
 # NEXUS v8 — staging isolation gate (draft, no deployment authorization)
 
-## Current decision — 2026-12-04
+## Current decision — 2026-12-18
+
+**STG-05 BLOCKED / production NO-GO.** [#1270](https://github.com/ValentinGanchevA1/general/pull/1270) is the unified disposable security candidate, still draft/HOLD; #1228 and #1224 remain open drafts. The [December 18 release checkpoint](qa/NEXUS_STABLE_GOOGLE_PLAY_RELEASE_PLAN_2026-12-09.md#2026-12-18--github-release-evidence-reconciliation) distinguishes historical native acceptance from current exact-head CI and managed acceptance. Reported staging deployment is older than the candidate; no fresh managed identity, TLS, ACL, recovery or connected-device proof in this GitHub audit. No managed connection, remote SQL or deployment authorized.
+
+## Historical decision — 2026-12-04
 
 **STG-04J-C2 OPEN / STG-05 NO-GO.** Dedicated Render staging API and staging database resources now exist; their existence does not prove the actual runtime target. [#1228](https://github.com/ValentinGanchevA1/general/pull/1228) reports distinct Redis configuration and operator-confirmed staging Data API Off, but live TLS, effective runtime grants, provider acceptance and physical Android remain open. [#1224](https://github.com/ValentinGanchevA1/general/pull/1224) is the draft approval package. Follow the [bootstrap gate](qa/NEXUS_STAGING_FRESH_BOOTSTRAP_GATE.md); do not execute remote migrations or deploy.
 
