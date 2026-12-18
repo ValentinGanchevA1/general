@@ -170,6 +170,10 @@ jobs:
         run: bash apps/backend/scripts/qa-staging-runtime-tls.sh
       - name: Verify UGC Terms service contract
         run: pnpm --filter @g88/backend exec jest --runInBand --runTestsByPath src/modules/auth/ugc-terms-acceptance.service.spec.ts src/modules/auth/ugc-terms-acceptance.guard.spec.ts src/modules/auth/ugc-terms.controller.spec.ts
+      - name: Run REM-02.1-A disposable deletion challenge regressions
+        env:
+          NEXUS_DISPOSABLE_DELETION_CHALLENGE: '1'
+        run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --detectOpenHandles --runTestsByPath src/modules/users/deletion-challenge.service.integration.spec.ts
       - name: Verify deletion evidence disposition fails closed
         run: node --test apps/backend/scripts/qa-account-deletion-evidence.test.cjs
       - name: Rehearse restricted owner and runtime on disposable PostgreSQL
