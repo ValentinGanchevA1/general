@@ -1,145 +1,149 @@
-name: PR 1270 isolated session and link checks
+name: PR 1270 loopback session AAB
 on:
   push:
     branches: [qa/sonar-lcov-1270-20261217]
 permissions:
   contents: read
-  actions: read
 jobs:
-  emulator:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50097950743
-          artifact-ids: '17136319545' 
-          path: aab
-      - name: Install and boot disposable emulator
-        run: |
-          set -euo pipefail
-          sudo chmod 666 /dev/kvm
-          sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
-          test -x "$sdkmanager"
-          yes | "$sdkmanager" --licenses > /dev/null || true
-          "$sdkmanager" "platform-tools" "emulator" "system-images;android-31;google_apis;x86_64"
-          export PATH="$ANDROID_HOME/platform-tools:$(dirname "$sdkmanager"):$PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
-          mkdir -p "$ANDROID_AVD_HOME" smoke
-          echo no | avdmanager create avd --force --name release1270 --package "system-images;android-31;google_apis;x86_64" --device pixel_4
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x release1270
-          "$ANDROID_HOME/emulator/emulator" -accel-check
-          adb start-server
-          nohup "$ANDROID_HOME/emulator/emulator" -avd release1270 -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -feature -Vulkan -memory 2048 -cores 2 > smoke/emulator.log 2>&1 </dev/null &
-          pid=$!
-          trap 'tail -n 100 smoke/emulator.log; adb devices -l' ERR
-          for i in $(seq 1 90); do
-            kill -0 "$pid"
-            if adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; then break; fi
-            sleep 3
-          done
-          adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r' | grep -qx 1
-          adb -s emulator-5554 root
-          timeout 45 adb -s emulator-5554 wait-for-device
-          echo "ANDROID_SERIAL=emulator-5554" >> "$GITHUB_ENV"
-      - name: Install the AAB-derived APK and exercise offline cold start
-        run: |
-          set -euo pipefail
-          cd aab
-          sha256sum -c SHA256SUMS
-          mkdir -p ../smoke
-          adb shell cmd connectivity airplane-mode enable
-          adb shell svc wifi disable
-          adb shell svc data disable
-          signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          test -x "$signer"
-          keytool -genkeypair -keystore "$RUNNER_TEMP/emulator-test.jks" -storepass android -keypass android -alias emulatorqa -dname "CN=PR 1270 Offline QA" -keyalg RSA -keysize 2048 -validity 7
-          "$signer" sign --ks "$RUNNER_TEMP/emulator-test.jks" --ks-pass pass:android --out "$RUNNER_TEMP/smoke.apk" universal.apk
-          "$signer" verify --print-certs "$RUNNER_TEMP/smoke.apk" > ../smoke/apk-signing.txt
-          unzip -p "$RUNNER_TEMP/smoke.apk" assets/index.android.bundle | sha256sum | diff - hermes.sha256
-          sha256sum "$RUNNER_TEMP/smoke.apk" > ../smoke/installed-apk.sha256
-          adb install "$RUNNER_TEMP/smoke.apk"
-          test -z "$(adb shell pm list packages com.g88 | tr -d '\r' | grep -x 'package:com.g88' || true)"
-          uid="$(adb shell cmd package list packages -U com.g88.qa | tr -d '\r' | sed -n 's/^package:com.g88.qa uid:\([0-9][0-9]*\)$/\1/p')"
-          test -n "$uid"
-          adb shell iptables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
-          adb shell ip6tables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
-          adb shell iptables -C OUTPUT -m owner --uid-owner "$uid" -j REJECT
-          adb shell ip6tables -C OUTPUT -m owner --uid-owner "$uid" -j REJECT
-          adb shell input keyevent 82
-          adb logcat -c
-          adb shell am start -W -n com.g88.qa/com.g88.MainActivity | tee ../smoke/activity.txt
-          grep -q 'Status: ok' ../smoke/activity.txt
-          sleep 12
-          adb shell pidof com.g88.qa > ../smoke/pid.txt
-          adb shell uiautomator dump /sdcard/pr1270.xml
-          adb pull /sdcard/pr1270.xml ../smoke/window.xml
-          grep -q 'Sign in' ../smoke/window.xml
-          grep -q 'Create account' ../smoke/window.xml
-          adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' > ../smoke/resumed.txt
-          grep -q 'com.g88.qa' ../smoke/resumed.txt
-          adb exec-out screencap -p > ../smoke/screen.png
-          adb logcat -d -b crash > ../smoke/crash.txt
-          if grep -q 'Process: com.g88.qa' ../smoke/crash.txt; then exit 1; fi
-      - name: Verify native QA deep-link dispatch in offline emulator
-        run: |
-          set -euo pipefail
-          qa_uri=nexa-qa://place/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
-          release_uri=nexa://place/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
-          adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW -d "$qa_uri" com.g88.qa | tee smoke/qa-resolution.txt
-          grep -q 'com.g88.qa/com.g88.MainActivity' smoke/qa-resolution.txt
-          adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW -d "$release_uri" com.g88.qa | tee smoke/release-resolution.txt
-          if grep -q 'com.g88.qa/com.g88.MainActivity' smoke/release-resolution.txt; then exit 1; fi
-          adb shell am start -W -a android.intent.action.VIEW -d "$qa_uri" -p com.g88.qa | tee smoke/qa-dispatch.txt
-          grep -q 'Status: ok' smoke/qa-dispatch.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && !cancelled()
-        with:
-          name: pr1270-emulator-smoke
-          path: smoke/
-          if-no-files-found: warn
-  contracts:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      ENABLE_PAID_SUBSCRIPTIONS: 'false'
-      NEXUS_DATING_ENABLED: 'false'
-      NEXUS_DATING_RC1_APPROVED: 'false'
-      NEXA_MAPLIBRE_REMOTE_ENABLED: 'false'
-      POSTHOG_ENABLED: 'false'
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: apps/mobile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 79f51f37f4d79e9426c11a5e704ce19f1453e299
           persist-credentials: false
-      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @g88/shared build
-      - name: Record isolated backend flag values
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: .
+
+      - name: Ensure Hermes hermesc is executable
+        working-directory: .
         run: |
-          printenv ENABLE_PAID_SUBSCRIPTIONS NEXUS_DATING_ENABLED NEXUS_DATING_RC1_APPROVED NEXA_MAPLIBRE_REMOTE_ENABLED POSTHOG_ENABLED
-          test -z "${STRIPE_SECRET_KEY:-}"
-      - name: Verify socket sessions, Billing Portal and backend flag policies
+          # liberate every ELF hermesc under node_modules (pnpm may ship
+          # multiple platform folders; Gradle picks one at build time).
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libz3-4
+          CANDIDATES=$(find node_modules -type f -name "hermesc" 2>/dev/null || true)
+          if [ -z "$CANDIDATES" ]; then
+            echo "::error::No hermesc binary found under node_modules ??? run pnpm install"
+            exit 1
+          fi
+          ELF_COUNT=0
+          while IFS= read -r candidate; do
+            [ -z "$candidate" ] && continue
+            if file "$candidate" | grep -q "ELF"; then
+              chmod +x "$candidate"
+              ELF_COUNT=$((ELF_COUNT + 1))
+              "$candidate" -version || {
+                echo "::error::$candidate is not runnable"
+                exit 1
+              }
+            fi
+          done <<< "$CANDIDATES"
+          if [ "$ELF_COUNT" -eq 0 ]; then
+            echo "::error::No ELF hermesc found on this runner"
+            exit 1
+          fi
+          echo "hermesc ready ($ELF_COUNT ELF binary/ies)"
+
+      - name: Configure isolated QA placeholders
         run: |
-          pnpm --filter @g88/backend exec jest --ci --runInBand --verbose --runTestsByPath \
-            src/realtime/realtime.socketio-location-revocation.integration.spec.ts \
-            src/realtime/realtime.location-revocation.spec.ts \
-            src/modules/chat/location-share.service.spec.ts \
-            src/modules/chat/location-share.privacy.spec.ts \
-            src/modules/subscriptions/subscriptions.play-release.spec.ts \
-            src/modules/subscriptions/subscriptions.service.spec.ts \
-            src/modules/dating/dating.service.spec.ts \
-            src/modules/runtime-config/runtime-config.controller.spec.ts \
-            src/modules/analytics/posthog-analytics.sink.spec.ts
-      - name: Verify mobile lease and authenticated navigation behavior
+          set -euo pipefail
+          test ! -f android/app/upload.keystore
+          test ! -f .env
+          cat > android/local.properties <<'PROPERTIES'
+          GOOGLE_MAPS_API_KEY_DEBUG=qa-ci-placeholder
+          GOOGLE_MAPS_API_KEY_RELEASE=qa-ci-placeholder
+          PROPERTIES
+          cat > android/app/google-services.json <<'JSON'
+          {
+            "project_info": { "project_number": "100000000000", "project_id": "nexus-android-ci" },
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:100000000000:android:qa00000000000000",
+                "android_client_info": { "package_name": "com.g88.qa" }
+              },
+              "api_key": [{ "current_key": "qa-ci-placeholder" }]
+            }],
+            "configuration_version": "1"
+          }
+          JSON
+
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-credential-free-qa-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-credential-free-qa-
+
+
+      - name: Build isolated AAB with release feature defaults
+        env:
+          NEXUS_WORLDS_QA: '0'
+          NEXA_MAP_RENDERER: legacy
+          NEXA_MAP_CHROME_PROTOTYPE: '0'
+          NEXA_E2E_DEVICE_PROBE: '0'
+          API_HOST: 127.0.0.1
+          GOOGLE_WEB_CLIENT_ID: ''
+          SENTRY_DSN: ''
+          NEXA_MAPTILER_API_KEY: ''
         run: |
-          pnpm --filter @g88/mobile exec jest --ci --runInBand --verbose --runTestsByPath \
-            src/features/chat/usePeerLocationLease.spec.tsx \
-            src/features/places/placeDeepLink.spec.ts \
-            src/navigation/AppNavigator.spec.tsx
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 79f51f37f4d79e9426c11a5e704ce19f1453e299
+          test ! -f .env
+          sed -i "s|https://g88-api.onrender.com|http://127.0.0.1:3001|" src/config.ts
+          sed -i "s/process.env.NEXUS_WORLDS_QA === '1' ? 'nexa-qa' : 'nexa'/'nexa-qa'/" src/features/places/placeDeepLink.ts
+          grep -q "  'nexa-qa'," src/features/places/placeDeepLink.ts
+          grep -q 'http://127.0.0.1:3001' src/config.ts
+          mkdir -p android/app/src/main/res/xml
+          echo '<network-security-config><base-config cleartextTrafficPermitted="false"/><domain-config cleartextTrafficPermitted="true"><domain>127.0.0.1</domain></domain-config></network-security-config>' > android/app/src/main/res/xml/qa_network.xml
+          sed -i '/android:usesCleartextTraffic/i\      android:networkSecurityConfig="@xml/qa_network"' android/app/src/main/AndroidManifest.xml
+          git diff -- src android/app/src/main/AndroidManifest.xml
+          cd android
+          ./gradlew bundleRelease --no-daemon --init-script ci-init.gradle -PversionCodeOverride=${{ github.run_number }} -PnexusWorldsQaApplicationId=true -PreactNativeArchitectures=x86_64
+      - name: Record provenance and build universal APK from AAB
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          mkdir -p "$RUNNER_TEMP/aab"
+          cp android/app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/aab/"
+          cd "$RUNNER_TEMP/aab"
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar -o "$RUNNER_TEMP/bundletool.jar"
+          tool="$RUNNER_TEMP/bundletool.jar"
+          java -jar "$tool" validate --bundle=app-release.aab
+          java -jar "$tool" dump manifest --bundle=app-release.aab --module=base > manifest.xml
+          grep -q 'android:scheme="nexa-qa"' manifest.xml
+          grep -q 'package="com.g88.qa"' manifest.xml
+          if grep -Eq 'android.permission.READ_MEDIA_(IMAGES|VIDEO)' manifest.xml; then exit 1; fi
+          jarsigner -verify app-release.aab | tee signing.txt | grep -q 'jar verified'
+          keytool -printcert -jarfile app-release.aab >> signing.txt
+          grep -q 'CN=Android Debug' signing.txt
+          java -jar "$tool" build-apks --bundle=app-release.aab --output=release.apks --mode=universal
+          unzip -p release.apks universal.apk > universal.apk
+          unzip -p app-release.aab base/assets/index.android.bundle | sha256sum > hermes.sha256
+          unzip -p universal.apk assets/index.android.bundle | sha256sum | diff - hermes.sha256
+          sha256sum app-release.aab universal.apk manifest.xml signing.txt hermes.sha256 > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pr1270-qa-aab
+          path: ${{ runner.temp }}/aab/
+          if-no-files-found: error
+          retention-days: 7
