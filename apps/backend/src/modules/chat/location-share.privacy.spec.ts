@@ -51,9 +51,9 @@ function makeHarness(options: { participant?: boolean; blocked?: boolean } = {})
       return [{ exists: blocked }];
     }
     if (sql.includes('UPDATE chat_location_sessions')) {
-      return [];
+      return [[{ id: sessionId }], 1];
     }
-    if (sql.includes('SELECT * FROM chat_location_sessions')) {
+    if (sql.includes('SELECT s.* FROM chat_location_sessions')) {
       return [activeSessionRow()];
     }
     throw new Error(`Unexpected query: ${sql}`);

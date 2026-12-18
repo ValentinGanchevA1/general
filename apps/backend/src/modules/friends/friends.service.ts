@@ -291,7 +291,7 @@ export class FriendsService {
 
   async listFriends(actorId: string, cursor?: string, limit = DEFAULT_LIMIT): Promise<FriendsPage> {
     const take = Math.min(Math.max(limit, 1), MAX_LIMIT);
-    const rows = await this.db.query<
+    const readRows = () => this.db.query<
       Array<{
         user_id: string;
         display_name: string;
@@ -311,21 +311,32 @@ export class FriendsService {
            ELSE f.user_low_id
          END AND u.deleted_at IS NULL
         WHERE (f.user_low_id = $1 OR f.user_high_id = $1)
+          AND EXISTS (SELECT 1 FROM users live WHERE live.id = $1 AND live.deleted_at IS NULL)
+          AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
+                OR (b.blocker_id = u.id AND b.blocked_id = $1)
+          )
           AND ($2::timestamptz IS NULL OR f.created_at < $2::timestamptz)
         ORDER BY f.created_at DESC
         LIMIT $3`,
       [actorId, cursor ?? null, take],
     );
 
-    const ids = rows.map((r) => r.user_id);
-    const onlineSet = await this.presence.whichAreOnline(ids);
+    let rows = await readRows();
+    const ids = rows.filter(r => r.friends_see_online === true).map(r => r.user_id);
+    const sampled = new Set(ids);
+    const onlineSet = ids.length ? await this.presence.whichAreOnline(ids) : new Set<string>();
+    // Re-read the authoritative page after asynchronous presence sampling.
+    // New rows and newly granted preferences cannot inherit unsampled presence.
+    if (ids.length) rows = await readRows();
 
     const items: FriendCard[] = rows.map((r) => ({
       userId: r.user_id,
       displayName: r.display_name,
       avatarUrl: r.avatar_url,
       // Privacy: only report online when the friend allows friends to see status.
-      online: r.friends_see_online ? onlineSet.has(r.user_id) : null,
+      online: r.friends_see_online === true && sampled.has(r.user_id) ? onlineSet.has(r.user_id) : null,
       createdAt: r.created_at.toISOString(),
     }));
 
@@ -352,7 +363,7 @@ export class FriendsService {
     await this.assertUserExists(peerId);
 
     const take = Math.min(Math.max(limit, 1), MAX_LIMIT);
-    const rows = await this.db.query<
+    const readRows = () => this.db.query<
       Array<{
         user_id: string;
         display_name: string;
@@ -376,19 +387,41 @@ export class FriendsService {
          JOIN peer_friends pf ON pf.uid = vf.uid
          JOIN users u ON u.id = vf.uid AND u.deleted_at IS NULL
         WHERE ($3::uuid IS NULL OR u.id > $3::uuid)
+          AND EXISTS (SELECT 1 FROM users live WHERE live.id = $1 AND live.deleted_at IS NULL)
+          AND EXISTS (SELECT 1 FROM users live WHERE live.id = $2 AND live.deleted_at IS NULL)
+          AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = $1 AND b.blocked_id = $2)
+                OR (b.blocker_id = $2 AND b.blocked_id = $1)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
+                OR (b.blocker_id = u.id AND b.blocked_id = $1)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = $2 AND b.blocked_id = u.id)
+                OR (b.blocker_id = u.id AND b.blocked_id = $2)
+          )
         ORDER BY u.id ASC
         LIMIT $4`,
       [viewerId, peerId, cursor ?? null, take],
     );
 
-    const ids = rows.map((r) => r.user_id);
-    const onlineSet = await this.presence.whichAreOnline(ids);
+    let rows = await readRows();
+    const ids = rows.filter(r => r.friends_see_online === true).map(r => r.user_id);
+    const sampled = new Set(ids);
+    const onlineSet = ids.length ? await this.presence.whichAreOnline(ids) : new Set<string>();
+    // Re-read the authoritative page after asynchronous presence sampling.
+    // New rows and newly granted preferences cannot inherit unsampled presence.
+    if (ids.length) rows = await readRows();
 
     const items: FriendCard[] = rows.map((r) => ({
       userId: r.user_id,
       displayName: r.display_name,
       avatarUrl: r.avatar_url,
-      online: r.friends_see_online ? onlineSet.has(r.user_id) : null,
+      online: r.friends_see_online === true && sampled.has(r.user_id) ? onlineSet.has(r.user_id) : null,
       // Mutual list has no friendship-created-at for the pair; use epoch placeholder.
       createdAt: new Date(0).toISOString(),
     }));
@@ -411,6 +444,59 @@ export class FriendsService {
     return rows.map((r) => r.uid);
   }
 
+  /**
+   * Resolve the live, unblocked friends allowed to observe presence in a single
+   * PostgreSQL statement snapshot. This is not a lock on future socket delivery.
+   */
+  async listAuthorizedPresenceRecipients(userId: string): Promise<string[]> {
+    const rows = await this.db.query<Array<{ uid: string }>>(
+      `SELECT DISTINCT peer.id AS uid
+         FROM users subject
+         JOIN friendships f
+           ON f.user_low_id = subject.id OR f.user_high_id = subject.id
+         JOIN users peer ON peer.id = CASE
+           WHEN f.user_low_id = subject.id THEN f.user_high_id
+           ELSE f.user_low_id END
+        WHERE subject.id = $1
+          AND subject.deleted_at IS NULL
+          AND peer.deleted_at IS NULL
+          AND peer.id <> subject.id
+          AND COALESCE(subject.friends_see_online_status, true) = true
+          AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = subject.id AND b.blocked_id = peer.id)
+                OR (b.blocker_id = peer.id AND b.blocked_id = subject.id)
+          )
+        ORDER BY uid`,
+      [userId],
+    );
+    return rows.map(row => row.uid);
+  }
+
+  async listPresenceInvalidationRecipients(userId: string): Promise<string[]> {
+    const rows = await this.db.query<Array<{ uid: string }>>(
+      `SELECT DISTINCT peer.id AS uid
+         FROM users subject
+         JOIN friendships f
+           ON f.user_low_id = subject.id OR f.user_high_id = subject.id
+         JOIN users peer ON peer.id = CASE
+           WHEN f.user_low_id = subject.id THEN f.user_high_id
+           ELSE f.user_low_id END
+        WHERE subject.id = $1
+          AND subject.deleted_at IS NULL
+          AND peer.deleted_at IS NULL
+          AND peer.id <> subject.id
+          AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = subject.id AND b.blocked_id = peer.id)
+                OR (b.blocker_id = peer.id AND b.blocked_id = subject.id)
+          )
+        ORDER BY uid`,
+      [userId],
+    );
+    return rows.map(row => row.uid);
+  }
+
   /** Whether this user allows close friends to see online status. */
   async friendsSeeOnlineStatus(userId: string): Promise<boolean> {
     const rows = await this.db.query<Array<{ allowed: boolean }>>(
@@ -418,7 +504,7 @@ export class FriendsService {
          FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
       [userId],
     );
-    return rows[0]?.allowed !== false;
+    return rows[0]?.allowed === true;
   }
 
   /**
@@ -654,6 +740,12 @@ export class FriendsService {
          FROM follows f
          JOIN users u ON u.id = f.${otherCol} AND u.deleted_at IS NULL
         WHERE f.${selfCol} = $1
+          AND EXISTS (SELECT 1 FROM users live WHERE live.id = $1 AND live.deleted_at IS NULL)
+          AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
+                OR (b.blocker_id = u.id AND b.blocked_id = $1)
+          )
           AND ($2::timestamptz IS NULL OR f.created_at < $2::timestamptz)
         ORDER BY f.created_at DESC
         LIMIT $3`,

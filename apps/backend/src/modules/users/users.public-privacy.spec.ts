@@ -59,7 +59,7 @@ describe('UsersService public profile privacy regression', () => {
   });
 
   function arrange(row: ReturnType<typeof profileRow>): void {
-    query.mockResolvedValueOnce([row]);
+    query.mockImplementation(async (sql: string) => sql.includes("date_part('year', age(date_of_birth))") ? [row] : []);
   }
 
   it('omits exact DOB and every hidden profile field from the public JSON', async () => {

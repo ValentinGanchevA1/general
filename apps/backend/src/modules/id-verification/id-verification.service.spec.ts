@@ -2,7 +2,8 @@
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { getDataSourceToken } from '@nestjs/typeorm';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { PrivilegedDbConnections } from '../../common/privileged-db-connections';
 
 import { IdVerificationService } from './id-verification.service';
 import type { SubmitIdVerificationDto } from './dto/submit-id-verification.dto';
@@ -30,6 +31,8 @@ const analysisOk = {
 describe('IdVerificationService', () => {
   let service: IdVerificationService;
   let query: jest.Mock;
+  let moderation: jest.Mock;
+  let transaction: jest.Mock;
   let uploadVerificationBuffer: jest.Mock;
   let notifyIdVerificationDecided: jest.Mock;
   let analyzeVerification: jest.Mock;
@@ -46,13 +49,15 @@ describe('IdVerificationService', () => {
     analyzeVerification = jest.fn().mockResolvedValue(analysisOk);
     emitVerificationUpdate = jest.fn();
 
-    const transaction = jest.fn(async (fn: (m: { query: jest.Mock }) => Promise<unknown>) => {
+    transaction = jest.fn(async (fn: (m: { query: jest.Mock }) => Promise<unknown>) => {
       return fn({ query });
     });
 
+    moderation = jest.fn().mockResolvedValue({ query, transaction } as unknown as DataSource);
     const mod = await Test.createTestingModule({
       providers: [
         IdVerificationService,
+        { provide: PrivilegedDbConnections, useValue: { moderation } },
         {
           provide: getDataSourceToken(),
           useValue: { query, transaction } as unknown as DataSource,
@@ -64,6 +69,19 @@ describe('IdVerificationService', () => {
       ],
     }).compile();
     service = mod.get(IdVerificationService);
+  });
+
+  it('fails closed for all privileged operations without reaching runtime or side effects', async () => {
+    moderation.mockRejectedValue(new ServiceUnavailableException('Moderation unavailable'));
+    await expect(service.listPendingVerifications({})).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(service.getVerificationDetail('u1')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(service.decideVerificationIdempotent('admin','u1',{decision:'approved'})).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(query).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+    expect(notifyIdVerificationDecided).not.toHaveBeenCalled();
+    expect(emitVerificationUpdate).not.toHaveBeenCalled();
+    query.mockResolvedValueOnce([userRow('pending')]);
+    await expect(service.getStatus('u1')).resolves.toEqual({status:'pending',verifiedAt:null});
   });
 
   describe('submitVerification', () => {

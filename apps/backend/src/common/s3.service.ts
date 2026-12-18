@@ -257,7 +257,7 @@ export class S3Service {
   }
 
   async deleteUserObjects(userId: string): Promise<number> {
-    if (!this.bucket) return 0;
+    if (!this.bucket) throw new Error('Account cleanup storage is not configured');
     let deleted = 0;
     for (const prefix of USER_OBJECT_PREFIXES) {
       let continuationToken: string | undefined;
@@ -273,12 +273,13 @@ export class S3Service {
           .map((o) => o.Key)
           .filter((k): k is string => Boolean(k));
         if (objects.length > 0) {
-          await this.client.send(
+          const result = await this.client.send(
             new DeleteObjectsCommand({
               Bucket: this.bucket,
               Delete: { Objects: objects.map((Key) => ({ Key })), Quiet: true },
             }),
           );
+          if (result.Errors?.length) throw new Error('Account cleanup storage returned partial errors');
           deleted += objects.length;
         }
         continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
