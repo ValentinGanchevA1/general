@@ -225,9 +225,19 @@ function fixtureUrl(): URL {
         ('fresh', 'https://storage.invalid/stories/fresh.mp4', NOW() + interval '1 hour', NULL)
     `);
     const { service, deleteObjectsByKeys } = storyService();
-    await service.sweep();
-    expect(deleteObjectsByKeys.mock.calls).toEqual([[['stories/expired.mp4']]]);
-    await service.sweep();
-    expect(deleteObjectsByKeys.mock.calls).toEqual([[['stories/expired.mp4']]]);
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    try {
+      await service.sweep();
+      expect(deleteObjectsByKeys.mock.calls).toEqual([[['stories/expired.mp4']]]);
+      expect(log.mock.calls).toEqual([['Swept 2 expired stories (1 S3 keys).']]);
+      log.mockClear();
+
+      await service.sweep();
+
+      expect(deleteObjectsByKeys.mock.calls).toEqual([[['stories/expired.mp4']]]);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 });
