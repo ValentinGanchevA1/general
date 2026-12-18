@@ -1,0 +1,126 @@
+name: SONAR-07C.3 exact-head LCOV evidence
+on:
+  push:
+    branches: [qa/sonar-07c3-exact-head]
+    paths:
+      - '.github/workflows/sonar-07c3-exact-head.yml'
+permissions:
+  contents: read
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [backend, mobile]
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 79f51f37f4d79e9426c11a5e704ce19f1453e299
+          persist-credentials: false
+      - name: Verify pinned candidate
+        run: test "$(git rev-parse HEAD)" = 79f51f37f4d79e9426c11a5e704ce19f1453e299
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - run: node --test scripts/ci/normalize-lcov.test.mjs
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @g88/shared build
+      - name: Generate Jest LCOV (no remote database or provider credentials)
+        run: pnpm --filter @g88/${{ matrix.component }} exec jest --ci --runInBand --coverage --json --outputFile="$RUNNER_TEMP/sonar-jest.json" --coverageReporters=lcov --coverageReporters=text-summary --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/*.{spec,test}.{ts,tsx}' --collectCoverageFrom='!src/**/*.d.ts'
+      - name: Validate repository-relative LCOV mapping
+        run: |
+          node scripts/ci/normalize-lcov.mjs apps/${{ matrix.component }}
+      - name: Validate exact-head evidence and regression execution
+        env:
+          COMPONENT: ${{ matrix.component }}
+          EXPECTED_HEAD: 79f51f37f4d79e9426c11a5e704ce19f1453e299
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git diff --exit-code HEAD -- apps/backend/migrations apps/backend/src apps/mobile/src packages/shared/src
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import {execFileSync} from 'node:child_process';
+          import assert from 'node:assert/strict';
+          const component = process.env.COMPONENT;
+          assert.ok(['backend','mobile'].includes(component));
+          const prefix = 'apps/' + component + '/src/';
+          const report = 'coverage-evidence/' + component + '.lcov';
+          const lines = fs.readFileSync(report, 'utf8').split(/\r?\n/);
+          let records = 0, branches = 0, branchHits = 0, active;
+          for (const line of lines) {
+            if (line.startsWith('SF:')) {
+              assert.equal(active, undefined);
+              const source = line.slice(3);
+              assert.ok(source.startsWith(prefix), 'Unexpected source root');
+              assert.ok(!/(?:^|\/)__tests__(?:\/|$)|\.(?:spec|test)\.[jt]sx?$|\.d\.ts$/.test(source), 'Test or declaration source in LCOV');
+              execFileSync('git', ['--literal-pathspecs','ls-files','--error-unmatch','--',source], {stdio:'ignore'});
+              active = {keys:new Set(), hits:0, found:null, hit:null};
+            } else if (line.startsWith('BRDA:')) {
+              assert.ok(active);
+              const m = /^BRDA:([1-9]\d*),([^,]+),([^,]+),(-|\d+)$/.exec(line);
+              assert.ok(m, 'Malformed branch record');
+              const key = m.slice(1,4).join(',');
+              assert.ok(!active.keys.has(key), 'Duplicate branch record');
+              active.keys.add(key);
+              if (m[4] !== '-' && Number(m[4]) > 0) active.hits++;
+            } else if (line.startsWith('BRF:') || line.startsWith('BRH:')) {
+              assert.ok(active);
+              assert.match(line,/^BR[FH]:\d+$/);
+              const field = line.startsWith('BRF:') ? 'found' : 'hit';
+              assert.equal(active[field], null);
+              active[field] = Number(line.slice(4));
+            } else if (line === 'end_of_record') {
+              assert.ok(active);
+              if (active.keys.size || active.found !== null || active.hit !== null) {
+                assert.equal(active.found, active.keys.size);
+                assert.equal(active.hit, active.hits);
+              }
+              branches += active.keys.size;
+              branchHits += active.hits;
+              records++;
+              active = undefined;
+            }
+          }
+          assert.equal(active, undefined);
+          assert.ok(records > 0);
+          const jest = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP,'sonar-jest.json'),'utf8'));
+          assert.equal(jest.success,true);
+          const required = component === 'backend' ? [
+            'apps/backend/src/common/privileged-db-connections.lifecycle.spec.ts',
+            'apps/backend/src/config/inf-worker-disposable-pg-probe.spec.ts',
+            'apps/backend/src/config/staging-runtime-attestation.spec.ts'
+          ] : [];
+          const verified = required.map(file => {
+            const match = jest.testResults.filter(s => path.relative(process.cwd(),s.name) === file);
+            assert.equal(match.length,1,'Missing required regression suite: '+file);
+            assert.equal(match[0].status,'passed');
+            const assertions = match[0].assertionResults;
+            assert.ok(assertions.length > 0);
+            assert.ok(assertions.every(a => a.status === 'passed'),'Required suite has non-passing tests: '+file);
+            return {file,passed:assertions.length};
+          });
+          const provenance = {sourceHead:process.env.EXPECTED_HEAD,workflowHead:process.env.GITHUB_SHA,runId:process.env.GITHUB_RUN_ID,runAttempt:process.env.GITHUB_RUN_ATTEMPT,component,records,branches,branchHits,passedTests:jest.numPassedTests,skippedTests:jest.numPendingTests,requiredSuites:verified};
+          fs.writeFileSync('coverage-evidence/'+component+'.json',JSON.stringify(provenance,null,2)+'\n');
+          console.log(JSON.stringify(provenance));
+          JS
+          cd coverage-evidence
+          sha256sum "$COMPONENT.lcov" "$COMPONENT.json" > "$COMPONENT.sha256"
+          sha256sum -c "$COMPONENT.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sonar-07c3-lcov-${{ matrix.component }}
+          path: |
+            coverage-evidence/${{ matrix.component }}.lcov
+            coverage-evidence/${{ matrix.component }}.json
+            coverage-evidence/${{ matrix.component }}.sha256
+          if-no-files-found: error
+          retention-days: 7
