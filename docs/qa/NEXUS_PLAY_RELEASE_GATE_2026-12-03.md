@@ -4,6 +4,10 @@
 >
 > Updated source baseline: [`master` `d862e578`](https://github.com/ValentinGanchevA1/general/commit/d862e578b1b3907dc33ff35d1898aad61a41785e), 2026-12-03. Repository evidence is not proof of running production code or Play Console state. Historical November screenshots are **not a live December Console audit**.
 
+## Latest checkpoint — 2026-12-18
+
+See the [GitHub release evidence reconciliation](NEXUS_STABLE_GOOGLE_PLAY_RELEASE_PLAN_2026-12-09.md#2026-12-18--github-release-evidence-reconciliation). #1270 is a disposable-only draft/HOLD candidate; neither its offline QA APK nor historical sideload APKs establish Play distribution or connected device acceptance. #1259 and #1265 are merged documentation, with video playback, exact build linkage and clean Play install/update acceptance still open. No new live Console verification; the December 10 eligibility screenshot remains historical. STG-05 BLOCKED / production NO-GO.
+
 ## Current release identity
 
 - Public identity: **NEXUS**; keep Android `applicationId=com.g88` for compatibility.

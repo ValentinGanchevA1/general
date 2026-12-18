@@ -16,6 +16,8 @@ Maintain at least 12 continuously opted-in testers, collect genuine feedback and
 
 ## Verdict: **CONDITIONAL GO** for closed testing
 
+The December 18 [release checkpoint](qa/NEXUS_STABLE_GOOGLE_PLAY_RELEASE_PLAN_2026-12-09.md#2026-12-18--github-release-evidence-reconciliation) does not establish a new Play artifact or connected device acceptance. The December 10 Console screenshot must not be extrapolated to current eligibility.
+
 The product is suitable for a small closed track after the operational and
 on-device QA gates below. Public production rollout remains a separate decision.
 
@@ -43,7 +45,7 @@ The [mobile configuration](../apps/mobile/src/constants/app.ts) uses separate Te
 
 The Alpha track evidence in #1242 establishes a reported uploaded artifact and partial Huawei device smoke, not completion of every gate below. StoryViewer #1177 and backend parity/reviewer readiness #1077 remain open.
 
-Additional manual Android observations are recorded in open [#1259](https://github.com/ValentinGanchevA1/general/pull/1259) (December 6, photo rendering in standalone StoryViewer reported successful) and [#1265](https://github.com/ValentinGanchevA1/general/pull/1265) (December 8, conditional smoke only). These are unmerged evidence candidates; video playback, exact-build linkage for the retests, clean Play installation/update delivery and full device acceptance remain open.
+Additional manual Android observations are recorded in merged [#1259](https://github.com/ValentinGanchevA1/general/pull/1259) (December 6, photo rendering in standalone StoryViewer reported successful) and [#1265](https://github.com/ValentinGanchevA1/general/pull/1265) (December 8, conditional smoke only). Both documentation PRs merged on 2026-12-10; they record limited observations, not full acceptance; video playback, exact-build linkage for the retests, clean Play installation/update delivery and full device acceptance remain open.
 
 | # | Gate | Required action |
 |---|---|---|

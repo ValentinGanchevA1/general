@@ -8,7 +8,7 @@ People appear at approximate locations on the discovery map. The backend stores 
 
 ## Availability
 
-NEXUS is in early-access development. The last documented Google Play closed Alpha baseline is Android version **1.0.1 (build 13)**, verified on December 4, 2026 and recorded in [PR #1242](https://github.com/ValentinGanchevA1/general/pull/1242). An owner-provided Play Console screenshot dated December 10, 2026 shows a published closed test and the minimum 12 opted-in testers milestone complete. The continuous 14-day requirement remains pending; production access is not yet available. Public production release readiness is not yet approved. See the [current project status](docs/STATUS_CURRENT.md) for release evidence, testing progress and open gates.
+NEXUS is in early-access development. The last documented Google Play closed Alpha baseline is Android version **1.0.1 (build 13)**, verified on December 4, 2026 and recorded in [PR #1242](https://github.com/ValentinGanchevA1/general/pull/1242). An owner-provided Play Console screenshot dated December 10, 2026 shows a published closed test and the minimum 12 opted-in testers milestone complete. At that screenshot checkpoint, the continuous 14-day requirement was pending and the production-access application was disabled. Current eligibility has not been independently reverified. Public production release readiness is not yet approved (STG-05 BLOCKED). See the [current project status](docs/STATUS_CURRENT.md) for release evidence, testing progress and open gates.
 
 ## Try the map in a browser
 
@@ -64,7 +64,7 @@ For local mobile development, the Android emulator reaches the backend at `10.0.
 
 ## Project references
 
-For current release evidence, use the [live status](docs/STATUS_CURRENT.md), [Play release gate](docs/qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md) and [staging isolation gate](docs/staging-v8-isolation.md). The historical [status log](STATUS.md) is not deployment guidance. A local demo or passing build is not production sign-off.
+For current release evidence, use the [live status](docs/STATUS_CURRENT.md), [Release First critical path](docs/qa/NEXUS_STABLE_GOOGLE_PLAY_RELEASE_PLAN_2026-12-09.md), [Play release gate](docs/qa/NEXUS_PLAY_RELEASE_GATE_2026-12-03.md) and [staging isolation gate](docs/staging-v8-isolation.md). The historical [status log](STATUS.md) is not deployment guidance. A local demo or passing build is not production sign-off.
 
 - [Product](PRODUCT.md) and [navigation](docs/IA_NAVIGATION.md) explain the intended experience.
 - [Architecture](ARCHITECTURE.md) and [specification](SPECIFICATION.md) describe the system and feature contracts.
