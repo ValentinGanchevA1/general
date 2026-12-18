@@ -68,6 +68,8 @@ describe('disposable worker database adapter with a mocked driver and socket', (
 
   it.each([
     { url: settings.url, ssl: undefined },
+    // Intentional invalid TLS input: mocked driver must never be constructed.
+    // nosemgrep: nexa.security.tls-certificate-verification
     { url: settings.url, ssl: { rejectUnauthorized: false, ca: settings.ssl.ca } },
     { url: settings.url, ssl: { rejectUnauthorized: true, ca: 'invalid' } },
     { ...settings, url: settings.url.replace('127.0.0.1', 'fixture.invalid') },
