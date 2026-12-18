@@ -1,4 +1,4 @@
-name: PR 1270 offline smoke on verified AAB
+name: PR 1270 isolated session and link checks
 on:
   push:
     branches: [qa/sonar-lcov-1270-20261217]
@@ -83,10 +83,63 @@ jobs:
           adb exec-out screencap -p > ../smoke/screen.png
           adb logcat -d -b crash > ../smoke/crash.txt
           if grep -q 'Process: com.g88.qa' ../smoke/crash.txt; then exit 1; fi
+      - name: Verify native QA deep-link dispatch in offline emulator
+        run: |
+          set -euo pipefail
+          qa_uri=nexa-qa://place/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+          release_uri=nexa://place/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+          adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW -d "$qa_uri" com.g88.qa | tee smoke/qa-resolution.txt
+          grep -q 'com.g88.qa/com.g88.MainActivity' smoke/qa-resolution.txt
+          adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW -d "$release_uri" com.g88.qa | tee smoke/release-resolution.txt
+          if grep -q 'com.g88.qa/com.g88.MainActivity' smoke/release-resolution.txt; then exit 1; fi
+          adb shell am start -W -a android.intent.action.VIEW -d "$qa_uri" -p com.g88.qa | tee smoke/qa-dispatch.txt
+          grep -q 'Status: ok' smoke/qa-dispatch.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && !cancelled()
         with:
           name: pr1270-emulator-smoke
           path: smoke/
           if-no-files-found: warn
-
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ENABLE_PAID_SUBSCRIPTIONS: 'false'
+      NEXUS_DATING_ENABLED: 'false'
+      NEXUS_DATING_RC1_APPROVED: 'false'
+      NEXA_MAPLIBRE_REMOTE_ENABLED: 'false'
+      POSTHOG_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 79f51f37f4d79e9426c11a5e704ce19f1453e299
+          persist-credentials: false
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @g88/shared build
+      - name: Record isolated backend flag values
+        run: |
+          printenv ENABLE_PAID_SUBSCRIPTIONS NEXUS_DATING_ENABLED NEXUS_DATING_RC1_APPROVED NEXA_MAPLIBRE_REMOTE_ENABLED POSTHOG_ENABLED
+          test -z "${STRIPE_SECRET_KEY:-}"
+      - name: Verify socket sessions, Billing Portal and backend flag policies
+        run: |
+          pnpm --filter @g88/backend exec jest --ci --runInBand --verbose --runTestsByPath \
+            src/realtime/realtime.socketio-location-revocation.integration.spec.ts \
+            src/realtime/realtime.location-revocation.spec.ts \
+            src/modules/chat/location-share.service.spec.ts \
+            src/modules/chat/location-share.privacy.spec.ts \
+            src/modules/subscriptions/subscriptions.play-release.spec.ts \
+            src/modules/subscriptions/subscriptions.service.spec.ts \
+            src/modules/dating/dating.service.spec.ts \
+            src/modules/runtime-config/runtime-config.controller.spec.ts \
+            src/modules/analytics/posthog-analytics.sink.spec.ts
+      - name: Verify mobile lease and authenticated navigation behavior
+        run: |
+          pnpm --filter @g88/mobile exec jest --ci --runInBand --verbose --runTestsByPath \
+            src/features/chat/usePeerLocationLease.spec.tsx \
+            src/features/places/placeDeepLink.spec.ts \
+            src/navigation/AppNavigator.spec.tsx
