@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { TLSSocket, checkServerIdentity } from 'node:tls';
 import { createDisposableInfDatabaseProbe } from './inf-worker-disposable-pg-probe';
 import { infWorkerMetadataSql } from './inf-worker-metadata';
@@ -66,9 +68,19 @@ describe('disposable worker database adapter with a mocked driver and socket', (
     expect(mockClientFactory).not.toHaveBeenCalled();
   });
 
+  it('rejects explicit TLS verification opt-out before creating the driver', () => {
+    // Model an invalid external setting as data, not a driver configuration.
+    const fixture: unknown = JSON.parse(readFileSync(
+      join(__dirname, '__fixtures__', 'invalid-disposable-pg-tls.json'), 'utf8',
+    ));
+    expect(fixture).toHaveProperty('rejectUnauthorized', false);
+    const target = { url: settings.url, ssl: { ...(fixture as object), ca: settings.ssl.ca } };
+    expect(() => createDisposableInfDatabaseProbe(target as typeof settings, 'deletion')).toThrow(unavailable);
+    expect(mockClientFactory).not.toHaveBeenCalled();
+  });
+
   it.each([
     { url: settings.url, ssl: undefined },
-    { url: settings.url, ssl: { rejectUnauthorized: false, ca: settings.ssl.ca } },
     { url: settings.url, ssl: { rejectUnauthorized: true, ca: 'invalid' } },
     { ...settings, url: settings.url.replace('127.0.0.1', 'fixture.invalid') },
     { ...settings, url: settings.url.replace('5432', '5433') },
