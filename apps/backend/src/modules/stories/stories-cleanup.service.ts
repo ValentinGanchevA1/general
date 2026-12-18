@@ -5,6 +5,11 @@ import { randomInt } from 'node:crypto';
 
 import { S3Service } from '../../common/s3.service';
 
+function isStoryCleanupRow(row: unknown): row is { media_url: string } {
+  return typeof row === 'object' && row !== null
+    && 'media_url' in row && typeof row.media_url === 'string';
+}
+
 /**
  * Lightweight in-process sweeper for expired stories.
  * Runs every 15 min. For multi-instance prod, prefer Bull or pg_cron.
@@ -43,17 +48,23 @@ export class StoriesCleanupService implements OnModuleInit, OnModuleDestroy {
 
   async sweep(): Promise<void> {
     try {
-      const expired = (await this.db.query(
+      const result: unknown = await this.db.query(
         `UPDATE stories
             SET deleted_at = NOW()
           WHERE deleted_at IS NULL
             AND expires_at < NOW()
           RETURNING id, media_url`,
-      )) as Array<{ id: string; media_url: string }>;
+      );
+      // TypeORM's PostgreSQL UPDATE result is [rows, rowCount].
+      const rows = Array.isArray(result) && result.length === 2
+        && Array.isArray(result[0]) && typeof result[1] === 'number'
+        ? result[0]
+        : result;
+      if (!Array.isArray(rows) || !rows.every(isStoryCleanupRow)) return;
 
-      if (expired.length === 0) return;
+      if (rows.length === 0) return;
 
-      const keys = expired
+      const keys = rows
         .map((r) => this.keyFromPublicUrl(r.media_url))
         .filter((k): k is string => Boolean(k));
 
@@ -61,7 +72,7 @@ export class StoriesCleanupService implements OnModuleInit, OnModuleDestroy {
         await this.s3.deleteObjectsByKeys(keys);
       }
 
-      this.logger.log(`Swept ${expired.length} expired stories (${keys.length} S3 keys).`);
+      this.logger.log(`Swept ${rows.length} expired stories (${keys.length} S3 keys).`);
     } catch (err) {
       this.logger.warn(`Stories cleanup failed: ${err instanceof Error ? err.message : err}`);
     }
