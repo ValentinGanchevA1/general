@@ -1,150 +1,180 @@
-name: PR 1270 loopback session AAB
+name: PR 1270 connected Android QA
 on:
   push:
     branches: [qa/sonar-lcov-1270-20261217]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
+  emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
-    defaults:
-      run:
-        working-directory: apps/mobile
+    timeout-minutes: 28
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: nexa_schema
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: nexa_schema_bench
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nexa_schema -d nexa_schema_bench"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+      redis:
+        image: redis:7.4-alpine
+        ports: ['127.0.0.1:6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    env:
+      DATABASE_URL: postgresql://nexa_schema:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_schema_bench
+      DISCOVERY_FULL_SCHEMA_ACK_DISPOSABLE: 'YES'
+      REDIS_URL: redis://127.0.0.1:6379/15
+      PORT: '3001'
+      ENABLE_PAID_SUBSCRIPTIONS: 'false'
+      NEXUS_DATING_ENABLED: 'false'
+      NEXUS_DATING_RC1_APPROVED: 'false'
+      NEXA_MAPLIBRE_REMOTE_ENABLED: 'false'
+      POSTHOG_ENABLED: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 79f51f37f4d79e9426c11a5e704ce19f1453e299
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9 # v6
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: .
-
-      - name: Ensure Hermes hermesc is executable
-        working-directory: .
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @g88/shared build
+      - name: Boot local API and authenticated peer
         run: |
-          # liberate every ELF hermesc under node_modules (pnpm may ship
-          # multiple platform folders; Gradle picks one at build time).
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libz3-4
-          CANDIDATES=$(find node_modules -type f -name "hermesc" 2>/dev/null || true)
-          if [ -z "$CANDIDATES" ]; then
-            echo "::error::No hermesc binary found under node_modules ??? run pnpm install"
-            exit 1
-          fi
-          ELF_COUNT=0
-          while IFS= read -r candidate; do
-            [ -z "$candidate" ] && continue
-            if file "$candidate" | grep -q "ELF"; then
-              chmod +x "$candidate"
-              ELF_COUNT=$((ELF_COUNT + 1))
-              "$candidate" -version || {
-                echo "::error::$candidate is not runnable"
-                exit 1
+          mkdir -p smoke
+          set -euo pipefail
+          export QA_DIR="$PWD/smoke"
+          export JWT_SECRET="$(openssl rand -hex 48)"
+          export STRIPE_SECRET_KEY=sk_test_fixture_local_only
+          export STRIPE_PORTAL_RETURN_URL=http://127.0.0.1:3900/return
+          test ! -f .env
+          test ! -f apps/backend/.env
+          node apps/backend/scripts/verify-discovery-schema.mjs --preflight
+          pnpm --filter @g88/backend migration:run > "$RUNNER_TEMP/schema.log"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO nexa_places (id, canonical_label, location_h3_r7) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','QA Observatory','872830828ffffff')"
+          sed -i "s/new Stripe(key)/new Stripe(key, { host: '127.0.0.1', port: 3900, protocol: 'http', maxNetworkRetries: 0 })/" apps/backend/src/modules/subscriptions/subscriptions.service.ts
+          grep -q 'port: 3900' apps/backend/src/modules/subscriptions/subscriptions.service.ts
+          sed -i "s/await app.listen(port);/await app.listen(port, '127.0.0.1');/" apps/backend/src/main.ts
+          grep -q "listen(port, '127.0.0.1')" apps/backend/src/main.ts
+          pnpm --filter @g88/backend build
+          cat > apps/backend/qa.cjs <<'JS'
+          const http = require('node:http')
+          const fs = require('node:fs')
+          const { Client } = require('pg')
+          const mark = s => fs.appendFileSync(process.env.QA_DIR+'/billing.txt',s+'\n')
+          const api='http://127.0.0.1:3001/api/v1'
+          const fixture='http://127.0.0.1:3900/session/fixture'
+          http.createServer(async(req,res)=>{
+            let data=''
+            for await (const chunk of req) data+=chunk
+            const p=new URLSearchParams(data)
+            const valid=req.method==='POST' && req.url==='/v1/billing_portal/sessions' && p.get('customer')==='cus_local1270' && p.get('return_url')==='http://127.0.0.1:3900/return'
+            res.writeHead(valid?200:400,{'Content-Type':'application/json'})
+            res.end(JSON.stringify(valid?{id:'bps_local',url:fixture}:{error:{message:'fixture rejected'}}))
+            if(valid) mark('Local Stripe fixture verified customer and return URL')
+          }).listen(3900,'127.0.0.1')
+          async function test(auth){
+            const db=new Client({connectionString:process.env.DATABASE_URL})
+            await db.connect()
+            try {
+              async function check(path,status,token,body,code){
+                const r=await fetch(api+'/subscriptions/'+path,{method:'POST',redirect:'error',headers:{'content-type':'application/json',...(token?{authorization:token}:{})},body:JSON.stringify(body)})
+                const result=await r.json()
+                mark(path+' HTTP '+r.status)
+                if(r.status!==status || code && !JSON.stringify(result).includes(code) || status===200 && result.url!==fixture) throw Error()
               }
-            fi
-          done <<< "$CANDIDATES"
-          if [ "$ELF_COUNT" -eq 0 ]; then
-            echo "::error::No ELF hermesc found on this runner"
-            exit 1
-          fi
-          echo "hermesc ready ($ELF_COUNT ELF binary/ies)"
-
-      - name: Configure isolated QA placeholders
-        run: |
-          set -euo pipefail
-          test ! -f android/app/upload.keystore
-          test ! -f .env
-          cat > android/local.properties <<'PROPERTIES'
-          GOOGLE_MAPS_API_KEY_DEBUG=qa-ci-placeholder
-          GOOGLE_MAPS_API_KEY_RELEASE=qa-ci-placeholder
-          PROPERTIES
-          cat > android/app/google-services.json <<'JSON'
-          {
-            "project_info": { "project_number": "100000000000", "project_id": "nexus-android-ci" },
-            "client": [{
-              "client_info": {
-                "mobilesdk_app_id": "1:100000000000:android:qa00000000000000",
-                "android_client_info": { "package_name": "com.g88.qa" }
-              },
-              "api_key": [{ "current_key": "qa-ci-placeholder" }]
-            }],
-            "configuration_version": "1"
+              await check('portal',401,null,{})
+              await check('portal',400,auth,{},'subscription.no_customer')
+              const row=await db.query("update users set stripe_customer_id='cus_local1270' where email='alice@example.test'")
+              if(row.rowCount!==1) throw Error()
+              await check('portal',200,auth,{})
+              await check('checkout',503,auth,{tier:'basic'},'subscription.unavailable')
+              mark('PASS Android session portal and disabled checkout')
+            }finally{await db.end()}
           }
-          JSON
-
-      - name: Cache Gradle
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-credential-free-qa-${{ hashFiles('apps/mobile/android/**/*.gradle*', 'apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-credential-free-qa-
-
-
-      - name: Build isolated AAB with release feature defaults
-        env:
-          NEXUS_WORLDS_QA: '0'
-          NEXA_MAP_RENDERER: legacy
-          NEXA_MAP_CHROME_PROTOTYPE: '0'
-          NEXA_E2E_DEVICE_PROBE: '0'
-          API_HOST: 127.0.0.1
-          GOOGLE_WEB_CLIENT_ID: ''
-          SENTRY_DSN: ''
-          NEXA_MAPTILER_API_KEY: ''
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = 79f51f37f4d79e9426c11a5e704ce19f1453e299
-          test ! -f .env
-          sed -i "s|https://g88-api.onrender.com|http://127.0.0.1:3001|" src/config.ts
-          sed -i "s/process.env.NEXUS_WORLDS_QA === '1' ? 'nexa-qa' : 'nexa'/'nexa-qa'/" src/features/places/placeDeepLink.ts
-          grep -q "  'nexa-qa'," src/features/places/placeDeepLink.ts
-          grep -q 'http://127.0.0.1:3001' src/config.ts
-          mkdir -p android/app/src/main/res/xml
-          echo '<network-security-config><base-config cleartextTrafficPermitted="false"/><domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">127.0.0.1</domain></domain-config></network-security-config>' > android/app/src/main/res/xml/qa_network.xml
-          sed -i '/android:usesCleartextTraffic/i\      android:networkSecurityConfig="@xml/qa_network"' android/app/src/main/AndroidManifest.xml
-          git diff -- src android/app/src/main/AndroidManifest.xml
-          cd android
-          ./gradlew bundleRelease --no-daemon --init-script ci-init.gradle -PversionCodeOverride=${{ github.run_number }} -PnexusWorldsQaApplicationId=true -PreactNativeArchitectures=x86_64
-      - name: Record provenance and build universal APK from AAB
-        run: |
-          set -euo pipefail
-          export LC_ALL=C
-          mkdir -p "$RUNNER_TEMP/aab"
-          cp android/app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/aab/"
-          cd "$RUNNER_TEMP/aab"
-          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar -o "$RUNNER_TEMP/bundletool.jar"
-          tool="$RUNNER_TEMP/bundletool.jar"
-          java -jar "$tool" validate --bundle=app-release.aab
-          java -jar "$tool" dump manifest --bundle=app-release.aab --module=base > manifest.xml
-          grep -q 'android:scheme="nexa-qa"' manifest.xml
-          grep -q 'package="com.g88.qa"' manifest.xml
-          if grep -Eq 'android.permission.READ_MEDIA_(IMAGES|VIDEO)' manifest.xml; then exit 1; fi
-          jarsigner -verify app-release.aab | tee signing.txt | grep -q 'jar verified'
-          keytool -printcert -jarfile app-release.aab >> signing.txt
-          grep -q 'CN=Android Debug' signing.txt
-          java -jar "$tool" build-apks --bundle=app-release.aab --output=release.apks --mode=universal
-          unzip -p release.apks universal.apk > universal.apk
-          unzip -p app-release.aab base/assets/index.android.bundle | sha256sum > hermes.sha256
-          unzip -p universal.apk assets/index.android.bundle | sha256sum | diff - hermes.sha256
-          sha256sum app-release.aab universal.apk manifest.xml signing.txt hermes.sha256 > SHA256SUMS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: pr1270-qa-aab
-          path: ${{ runner.temp }}/aab/
-          if-no-files-found: error
-          retention-days: 7
+          const emit=http.Server.prototype.emit
+          let started=false
+          http.Server.prototype.emit=function(ev,...args){
+            if(ev==='request'){
+              const [req,res]=args, path=req.url.split('?')[0], auth=req.headers.authorization
+              if(path.startsWith('/api/v1/'))res.once('finish',()=>{
+                fs.appendFileSync(process.env.QA_DIR+'/http.txt',req.method+' '+path.replace(/[0-9a-f-]{36}/gi,'UUID')+' '+res.statusCode+'\n')
+                if(!started && path==='/api/v1/auth/terms-acceptance' && auth && res.statusCode===200){
+                  started=true
+                  test(auth).catch(()=>mark('FAIL billing'))
+                }
+              })
+            }
+            return emit.call(this,ev,...args)
+          }
+          
+          JS
+          main=$(find apps/backend/dist -name main.js | head -1)
+          test -n "$main"
+          node -r ./apps/backend/qa.cjs "$main" > "$RUNNER_TEMP/server.log" 2>&1 &
+          server=$!
+          for i in {1..45}; do
+            if curl -sf http://127.0.0.1:3001/health >/dev/null; then break; fi
+            if ! kill -0 "$server"; then tail -20 "$RUNNER_TEMP/server.log"; exit 1; fi
+            sleep 1
+          done
+          curl -sS http://127.0.0.1:3001/health >/dev/null
+          python3 - <<'PY'
+          from pathlib import Path
+          src=Path('scripts/android-two-device-privacy-setup.mjs').read_text()
+          s=src[:src.index('function validatedBaseUrl')]+"const BASE='http://127.0.0.1:3001';\n"+src[src.index('const API ='):src.index('async function prepare()')]
+          s=s.replace('const email = `device-privacy-${label.toLowerCase()}-${runId}@g88.app`;', "const email = label.toLowerCase()+'@example.test';").replace('email, password, displayName }', "email, password, displayName, dateOfBirth:'1990-01-01' }")
+          assert 'g88.app' not in s
+          Path('scripts/qa-peer.mjs').write_text(s)
+          PY
+          cat >> scripts/qa-peer.mjs <<'JS'
+          const password='Qa'+randomBytes(8).toString('hex')+'Z9'
+          const a=await register('Alice','qa',password)
+          const b=await register('Bob','qa',password)
+          await completeProfile(a,'music')
+          await completeProfile(b,'music')
+          const conversationId=await openConversation(a,b)
+          await promoteConversation(a,b,conversationId,'1270','QA')
+          await writeFile(process.env.RUNNER_TEMP+'/password',password,{mode:0o600})
+          const peer=await connectSocket(b.accessToken)
+          assert((await emitAck(peer,'conversation:join',{conversationId})).ok,'join')
+          const mark=async event=>writeFile(process.env.QA_DIR+'/'+event+'.ok','PASS\n')
+          let id,ended=false
+          peer.on('location:share:started',({session})=>{
+            if(session.conversationId===conversationId && session.sharerId===a.userId && session.status==='active'){
+              id=session.id
+              mark('start')
+            }
+          })
+          peer.on('location:share:update',e=>{
+            if(id && e.sessionId===id && e.conversationId===conversationId && Number.isFinite(e.location?.lat) && Number.isFinite(e.location?.lng))mark(ended?'late':'update')
+          })
+          peer.on('location:share:ended',async e=>{
+            if(id && e.sessionId===id){
+              ended=true
+              const {response,body}=await api('/conversations/'+conversationId+'/location-session',{headers:{authorization:'Bearer '+b.accessToken}})
+              if(response.ok && !body)await mark('stop')
+            }
+          })
+          await mark('peer')
+          
+          JS
+          node scripts/qa-peer.mjs &
+          peer=$!
+          for i in {1..40}; do
+            kill -0 "$peer"
+            if test -f smoke/peer.ok; then break; fi
+            sleep 1
+          done
+          test -f smoke/peer.ok
+          echo 'QA API and peer ready'
 
