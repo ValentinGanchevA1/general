@@ -114,7 +114,7 @@ jobs:
           grep -q "  'nexa-qa'," src/features/places/placeDeepLink.ts
           grep -q 'http://127.0.0.1:3001' src/config.ts
           mkdir -p android/app/src/main/res/xml
-          echo '<network-security-config><base-config cleartextTrafficPermitted="false"/><domain-config cleartextTrafficPermitted="true"><domain>127.0.0.1</domain></domain-config></network-security-config>' > android/app/src/main/res/xml/qa_network.xml
+          echo '<network-security-config><base-config cleartextTrafficPermitted="false"/><domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">127.0.0.1</domain></domain-config></network-security-config>' > android/app/src/main/res/xml/qa_network.xml
           sed -i '/android:usesCleartextTraffic/i\      android:networkSecurityConfig="@xml/qa_network"' android/app/src/main/AndroidManifest.xml
           git diff -- src android/app/src/main/AndroidManifest.xml
           cd android
@@ -147,3 +147,4 @@ jobs:
           path: ${{ runner.temp }}/aab/
           if-no-files-found: error
           retention-days: 7
+
