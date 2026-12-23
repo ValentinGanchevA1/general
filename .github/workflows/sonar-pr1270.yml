@@ -39,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 79f51f37f4d79e9426c11a5e704ce19f1453e299
+          ref: e92710c9deae8ddc071f582dd343a8cd409a341c
           persist-credentials: false
       - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -159,13 +159,16 @@ jobs:
             if(id && e.sessionId===id && e.conversationId===conversationId && Number.isFinite(e.location?.lat) && Number.isFinite(e.location?.lng))mark(ended?'late':'update')
           })
           peer.on('location:share:ended',async e=>{
-            if(id && e.sessionId===id){
+            if(id && e.sessionId===id && e.reason==='stopped'){
               ended=true
               const {response,body}=await api('/conversations/'+conversationId+'/location-session',{headers:{authorization:'Bearer '+b.accessToken}})
-              if(response.ok && !body)await mark('stop')
+              if(response.status===200 && !body)await mark('stop')
             }
           })
+          peer.on('disconnect',()=>mark('disconnected'))
+          setInterval(()=>{if(peer.connected)mark('heartbeat')},2000)
           await mark('peer')
+          
           
           JS
           node scripts/qa-peer.mjs &
@@ -177,4 +180,160 @@ jobs:
           done
           test -f smoke/peer.ok
           echo 'QA API and peer ready'
+      - name: Require successful pinned QA build
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in {1..75}; do
+            result=$(gh api repos/ValentinGanchevA1/general/actions/runs/51305636283 --jq '.conclusion // "pending"')
+            if test "$result" = success; then break; fi
+            test "$result" = pending
+            sleep 8
+          done
+          test "$result" = success
+          artifact=$(gh api repos/ValentinGanchevA1/general/actions/runs/51305636283/artifacts --jq '.artifacts[]|select(.name=="pr1270-qa-aab")|.id')
+          test -n "$artifact"
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51305636283
+          artifact-ids: ${{ steps.source.outputs.artifact }} 
+          path: aab
+      - name: Install and boot disposable emulator
+        run: |
+          set -euo pipefail
+          sudo chmod 666 /dev/kvm
+          sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" "platform-tools" "emulator" "system-images;android-31;google_apis;x86_64"
+          export PATH="$ANDROID_HOME/platform-tools:$(dirname "$sdkmanager"):$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME" smoke
+          echo no | avdmanager create avd --force --name release1270 --package "system-images;android-31;google_apis;x86_64" --device pixel_4
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x release1270
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          adb start-server
+          nohup "$ANDROID_HOME/emulator/emulator" -avd release1270 -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -feature -Vulkan -memory 2048 -cores 2 > smoke/emulator.log 2>&1 </dev/null &
+          pid=$!
+          trap 'tail -n 100 smoke/emulator.log; adb devices -l' ERR
+          for i in $(seq 1 90); do
+            kill -0 "$pid"
+            if adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; then break; fi
+            sleep 3
+          done
+          adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r' | grep -qx 1
+          adb -s emulator-5554 root
+          timeout 45 adb -s emulator-5554 wait-for-device
+          echo "ANDROID_SERIAL=emulator-5554" >> "$GITHUB_ENV"
+      - name: Install the AAB-derived APK and exercise offline cold start
+        run: |
+          set -euo pipefail
+          cd aab
+          sha256sum -c SHA256SUMS
+          mkdir -p ../smoke
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$signer"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/emulator-test.jks" -storepass android -keypass android -alias emulatorqa -dname "CN=PR 1270 Offline QA" -keyalg RSA -keysize 2048 -validity 7
+          "$signer" sign --ks "$RUNNER_TEMP/emulator-test.jks" --ks-pass pass:android --out "$RUNNER_TEMP/smoke.apk" universal.apk
+          "$signer" verify --print-certs "$RUNNER_TEMP/smoke.apk" > ../smoke/apk-signing.txt
+          unzip -p "$RUNNER_TEMP/smoke.apk" assets/index.android.bundle | sha256sum | diff - hermes.sha256
+          sha256sum "$RUNNER_TEMP/smoke.apk" > ../smoke/installed-apk.sha256
+          adb install "$RUNNER_TEMP/smoke.apk"
+          test -z "$(adb shell pm list packages com.g88 | tr -d '\r' | grep -x 'package:com.g88' || true)"
+          uid="$(adb shell cmd package list packages -U com.g88.qa | tr -d '\r' | sed -n 's/^package:com.g88.qa uid:\([0-9][0-9]*\)$/\1/p')"
+          test -n "$uid"
+          adb shell iptables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
+          adb shell ip6tables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
+          adb shell iptables -C OUTPUT -m owner --uid-owner "$uid" -j REJECT
+          adb shell ip6tables -C OUTPUT -m owner --uid-owner "$uid" -j REJECT
+          adb shell iptables -I OUTPUT 1 -m owner --uid-owner "$uid" -d 127.0.0.1 -p tcp --dport 3001 -j ACCEPT
+          adb reverse tcp:3001 tcp:3001
+          adb reverse --list
+          adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW -d nexa://place/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa com.g88.qa | tee ../smoke/release-resolution.txt
+          if grep -q com.g88.qa ../smoke/release-resolution.txt; then exit 1; fi
+          adb shell input keyevent 82
+          adb logcat -c
+          adb shell am start -W -n com.g88.qa/com.g88.MainActivity | tee ../smoke/activity.txt
+          grep -q 'Status: ok' ../smoke/activity.txt
+          sleep 12
+          adb shell pidof com.g88.qa > ../smoke/pid.txt
+          adb shell uiautomator dump /sdcard/pr1270.xml
+          adb pull /sdcard/pr1270.xml ../smoke/window.xml
+          grep -q 'Sign in' ../smoke/window.xml
+          grep -q 'Create account' ../smoke/window.xml
+          adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' > ../smoke/resumed.txt
+          grep -q 'com.g88.qa' ../smoke/resumed.txt
+          adb exec-out screencap -p > ../smoke/screen.png
+          adb logcat -d -b crash > ../smoke/crash.txt
+          if grep -q 'Process: com.g88.qa' ../smoke/crash.txt; then exit 1; fi
+      - name: Sign in, verify link destination, share and stop, check portal
+        run: |
+          set -euo pipefail
+          ui(){ python3 scripts/android-two-device-ui.py --device a "$@"; }
+          waitmark(){ for i in {1..35}; do if test -f "smoke/$1.ok"; then echo "$1 PASS"; return 0; fi; sleep 1; done; return 1; }
+          adb shell pm grant com.g88.qa android.permission.ACCESS_COARSE_LOCATION
+          adb shell pm grant com.g88.qa android.permission.ACCESS_FINE_LOCATION
+          adb shell cmd location set-location-enabled true
+          adb emu geo fix -122.084 37.422 >/dev/null
+          ui tap --value Email
+          ui type --value alice@example.test
+          ui wait --value alice@example.test
+          ui tap --value Password
+          ui type --value "$(cat "$RUNNER_TEMP/password")"
+          ui key --name back
+          ui tap --value 'Sign in'
+          ui wait --value Connections --contains --timeout 65
+          grep -q 'POST /api/v1/auth/login 200' smoke/http.txt
+          echo 'Android login PASS' | tee smoke/login.ok
+          if ui wait --value 'You are on the map' --timeout 6; then ui tap --value Skip; fi
+          adb shell am start -W -a android.intent.action.VIEW -d nexa-qa://place/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa -p com.g88.qa | tee smoke/link.txt
+          if ui wait --value 'QA Observatory' --contains --timeout 30; then
+            echo 'QA Observatory opened' | tee smoke/link.ok
+            adb exec-out screencap -p > smoke/place.png
+          fi
+          ui key --name back
+          ui tap --value Connections --contains --timeout 30
+          ui tap --value Chats
+          ui tap --value 'Chat with Device Privacy Bob' --contains --timeout 35
+          ui wait --value 'Open profile for Device Privacy Bob' --contains
+          for i in {1..38}; do adb emu geo fix -122.084 37.422 >/dev/null; sleep 2; done &
+          ui tap --value 'Share live location'
+          ui tap --value Share
+          ui wait --value 'You are sharing live location' --contains
+          waitmark start
+          adb exec-out screencap -p > smoke/sharing.png
+          waitmark update
+          ui tap --value 'Stop sharing live location'
+          waitmark stop
+          ui assert-absent --value 'You are sharing live location' --contains --timeout 17
+          test ! -f smoke/late.ok
+          test ! -f smoke/disconnected.ok
+          test $(( $(date +%s) - $(stat -c %Y smoke/heartbeat.ok) )) -lt 6
+          echo 'No late update observed' | tee smoke/quiet.ok
+          adb shell pidof com.g88.qa
+          adb logcat -d -b crash | grep 'Process: com.g88.qa' > smoke/crash-check.txt || true
+          test ! -s smoke/crash-check.txt
+          test -f smoke/link.ok
+          cat smoke/billing.txt
+          grep -q 'PASS Android' smoke/billing.txt
+      - name: Collect sanitized results
+        if: always()
+        run: |
+          cat smoke/http.txt smoke/billing.txt || true
+          if test -f smoke/login.ok; then adb exec-out screencap -p > smoke/end.png; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && !cancelled()
+        with:
+          name: pr1270-connected
+          path: smoke/
+          if-no-files-found: warn
+
 
