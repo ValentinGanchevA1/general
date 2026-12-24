@@ -11,7 +11,7 @@ function setup(results: unknown[]) {
   const query = jest.fn().mockImplementation(() => Promise.resolve(results.shift() ?? []));
   const tx = { query } as unknown as EntityManager;
   const db = { transaction: jest.fn((first: string | ((m: EntityManager) => Promise<unknown>), cb?: (m: EntityManager) => Promise<unknown>) => (typeof first === 'string' ? cb! : first)(tx)) } as unknown as DataSource;
-  return { service: new EventReviewsService(db), query };
+  return { service: new EventReviewsService(db, { moderation: async () => { throw new Error('Unexpected moderation query'); } }), query };
 }
 describe('Event review authorization and timing', () => {
   it.each([

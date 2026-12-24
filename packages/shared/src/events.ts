@@ -72,10 +72,13 @@ export interface PresenceDelta {
  */
 export interface DiscoveryEntityUpsertEvent {
   point: EntityPoint;
+  /** Echoed only for the subscribing socket's active query. */
+  clientGeneration?: string;
 }
 
 export interface DiscoveryEntityLeaveEvent {
   key: DiscoveryPointKey;
+  clientGeneration?: string;
 }
 
 /** Close-friend online change (room `user:{friendId}`). */
@@ -224,8 +227,12 @@ export interface ServerToClientEvents {
   'discovery:entity:update': (e: DiscoveryEntityUpsertEvent) => void;
   /** Discovery entity is no longer visible/in-scope for this viewer. */
   'discovery:entity:leave': (e: DiscoveryEntityLeaveEvent) => void;
+  /** No entity identity, position or reason; re-fetch the active viewport. */
+  'discovery:invalidate': (e: { clientGeneration: string }) => void;
   /** A close friend went online/offline (delivered to each friend's user room). */
   'friend:presence': (e: FriendPresenceEvent) => void;
+  /** Cache-only hint without subject, status, preference or timestamp. */
+  'friend:presence:invalidated': () => void;
   /** Someone sent you a friend request. */
   'friend:request': (e: FriendRequestEvent) => void;
   /** Your friend request was accepted. */
@@ -272,7 +279,7 @@ export interface PresenceUpdatePayload {
  * `prevViewportHash` is deliberately excluded: it is an HTTP diff cursor, not
  * part of the viewer's current visibility/filter subscription.
  */
-export type DiscoverySubscriptionPayload = Omit<DiscoveryQuery, 'prevViewportHash'>;
+export type DiscoverySubscriptionPayload = Omit<DiscoveryQuery, 'prevViewportHash'> & { clientGeneration?: string; expectedViewerId?: string };
 
 export interface ChatSendPayload {
   conversationId: string;
@@ -304,7 +311,7 @@ export interface ClientToServerEvents {
   /** Replace this socket's active map discovery viewport/filter context. */
   'discovery:subscribe': (
     p: DiscoverySubscriptionPayload,
-    ack: (r: AckResult<{ subscribed: true }>) => void,
+    ack: (r: AckResult<{ subscribed: true; viewerId?: string }>) => void,
   ) => void;
   /** Clear this socket's active map discovery context. */
   'discovery:unsubscribe': (

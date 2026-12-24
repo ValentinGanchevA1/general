@@ -1,0 +1,65 @@
+name: MIG-A04 isolated forward migration rehearsal
+
+on:
+  push:
+    branches: [qa/mig-a04-forward-capability-rehearsal, qa/release-rc01-unified-20261224]
+
+permissions:
+  contents: read
+
+jobs:
+  forward-capability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        start: ['71', '74']
+    services:
+      postgres:
+        image: postgis/postgis:17-3.7
+        env:
+          POSTGRES_USER: nexa_qa
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: nexa_qa_bootstrap
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nexa_qa -d nexa_qa_bootstrap"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports: ['127.0.0.1:6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @g88/shared build
+      - name: Verify exact candidate migration manifest
+        run: node --test apps/backend/scripts/mig-a05-release-manifest.test.cjs
+      - name: Compile isolated MIG-A05 candidate
+        working-directory: apps/backend
+        run: pnpm exec tsc --strict --skipLibCheck --esModuleInterop --target ES2022 --module commonjs --rootDir src --outDir .mig-a05-build --experimentalDecorators --emitDecoratorMetadata --noUncheckedIndexedAccess src/modules/users/account-deletion-worker.ts src/modules/users/account-cleanup-runner.ts src/config/capability-worker-readonly-metadata.ts
+      - name: Dedicated capability worker regression
+        working-directory: apps/backend
+        run: pnpm exec jest --runInBand src/modules/users/account-deletion-worker.spec.ts src/modules/users/worker-session-tls.spec.ts src/modules/users/account-cleanup-runner.spec.ts src/config/worker-routine-acl.spec.ts src/config/inf-worker-metadata.spec.ts src/config/capability-worker-readonly-metadata.spec.ts
+      - name: Rehearse forward-only capability on disposable PostgreSQL
+        env:
+          NEXUS_MIG_A04_DISPOSABLE: '1'
+          NEXUS_DISPOSABLE_ROLE_REHEARSAL: '1'
+          NEXUS_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          NEXUS_MIG_A04_START: ${{ matrix.start }}
+          NEXUS_MIG_A04_URL: postgresql://nexa_qa:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_qa_bootstrap
+        run: node apps/backend/scripts/qa-mig-a04-forward.cjs
+      - name: Confirm no tracked or staged migration modification
+        if: always()
+        run: test -z "$(git status --porcelain -- apps/backend/migrations)"

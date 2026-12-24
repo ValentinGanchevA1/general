@@ -27,7 +27,7 @@ suite('Event reviews PostgreSQL integration', () => {
     await db.query(migration);
     // Regression: a release can retry after objects exist but schema_migrations lacks 0052.
     await db.query(migration);
-    service = new EventReviewsService(db);
+    service = new EventReviewsService(db, { moderation: async () => db });
   }, 30_000);
   afterAll(async () => {
     if (db?.isInitialized) await db.destroy();

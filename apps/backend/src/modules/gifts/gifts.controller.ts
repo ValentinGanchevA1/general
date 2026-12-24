@@ -10,6 +10,7 @@ import type {
 } from '@g88/shared';
 
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { UgcTermsAcceptanceGuard } from '../auth/ugc-terms-acceptance.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { GiftsService } from './gifts.service';
 import { SendGiftDto } from './dto';
@@ -48,6 +49,7 @@ export class GiftsController {
   }
 
   /** Spend XP to send a gift. Tight throttle — it mutates the wallet. */
+  @UseGuards(UgcTermsAcceptanceGuard)
   @Post('send')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   send(

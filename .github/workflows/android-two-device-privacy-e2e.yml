@@ -38,7 +38,8 @@ jobs:
 
   android-two-device-privacy:
     name: live location block + reconnect on two AVDs
-    if: ${{ vars.NEXUS_WORLDS_QA_API_HOST != '' && (github.event_name != 'pull_request' || github.head_ref != 'test/sonar-03-privacy-regressions') }}
+    # RC01 is disposable-only: connected QA requires separate authorization.
+    if: ${{ vars.NEXUS_WORLDS_QA_API_HOST != '' && (github.event_name != 'pull_request' || (github.head_ref != 'test/sonar-03-privacy-regressions' && github.head_ref != 'qa/release-rc01-unified-20261224')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
 
