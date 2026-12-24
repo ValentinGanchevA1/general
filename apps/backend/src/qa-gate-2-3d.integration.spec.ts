@@ -17,7 +17,9 @@ import { RekognitionService } from './modules/id-verification/rekognition.servic
 import { PrivilegedDbConnections } from './common/privileged-db-connections';
 import { PostHogPrivacyService } from './modules/analytics/posthog-privacy.service';
 import { S3Service } from './common/s3.service';
-import { deleteAccountTransaction, validateDeletionTarget } from './modules/users/account-deletion-worker';
+import { validateDeletionTarget } from './modules/users/account-deletion-worker';
+import { executeDeletionCapability } from './modules/users/account-deletion-capability';
+import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './modules/users/worker-session-tls';
 
 import { SocketIoWireClient } from './realtime/socket-io-wire-test-client';
 import { RealtimeGateway } from './realtime/realtime.gateway';
@@ -33,6 +35,8 @@ function safeDb(raw: string | undefined, user: string): boolean {
 }
 const optedIn=process.env.NEXUS_GATE_23D_DISPOSABLE==='1';
 const safe=process.env.GITHUB_ACTIONS==='true' && optedIn
+  && process.env.NEXUS_MIG_A05_STAGING_CANDIDATE==='1'
+  && Boolean(process.env.DATABASE_SSL_CA_PEM) && !process.env.NODE_TLS_REJECT_UNAUTHORIZED
   && safeDb(process.env.DATABASE_URL,'nexus_staging_runtime')
   && safeDb(process.env.ACCOUNT_DELETION_DATABASE_URL,'nexus_staging_deletion_worker')
   && safeDb(process.env.MODERATION_DATABASE_URL,'nexus_qa_moderation')
@@ -55,7 +59,7 @@ describe('account-deletion worker URL boundary (offline)',()=>{
   });
 });
 
-suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
+suite('Gate 2.3D candidate real NestJS + Socket.IO with restricted runtime',()=>{
   let app:INestApplication|undefined;
   let db:DataSource;
   let moderationDb:DataSource;
@@ -562,7 +566,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     expect(group).toBeDefined();
     await db.query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,'owner'),($1,$3,'admin'),($1,$4,'member')",[group!.id,a.user.id,b.user.id,outsider.user.id]);
     await db.query("UPDATE users SET display_name='QA Rollback Fault' WHERE id=$1",[a.user.id]);
-    await request('DELETE','/users/me',500,at,{confirm:'DELETE',password});
+    expect(await request<{code:string}>('DELETE','/users/me',500,at,{confirm:'DELETE',password}))
+      .toMatchObject({code:'account.deletion_uncertain'});
     expect(mediaCleanup).not.toHaveBeenCalled();
     expect(await db.query('SELECT id FROM users WHERE id=$1',[a.user.id])).toEqual([{id:a.user.id}]);
     expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
@@ -625,7 +630,8 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
     const [dm] = await db.query<Array<{id:string}>>(
       "INSERT INTO conversations(participant_ids,status,kind) VALUES(ARRAY[$1,$2]::uuid[],'accepted','dm') RETURNING id",
       [departing.id,peer.id]);
-    const worker = new DataSource({type:'postgres',url:process.env.ACCOUNT_DELETION_DATABASE_URL,entities:[],synchronize:false,extra:{max:1}});
+    const configuration={raw:process.env.ACCOUNT_DELETION_DATABASE_URL!,strict:true,nodeEnv:'test',ca:process.env.DATABASE_SSL_CA_PEM,tlsOverride:undefined};
+    const worker = new DataSource({type:'postgres',...resolveWorkerPostgresConnection(configuration),entities:[],synchronize:false,extra:{max:1}});
     const observer = new DataSource({type:'postgres',url:process.env.QA_CLEANUP_OBSERVER_URL,entities:[],synchronize:false});
     const writer = db.createQueryRunner();
     const blocker = db.createQueryRunner();
@@ -651,6 +657,11 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       await writer.query("SET statement_timeout='10s'");
       await blocker.query("SET statement_timeout='10s'");
       const snapshot={password_hash:null,auth_version:departing.auth_version};
+      const invoke=()=>executeDeletionCapability(worker,departing.id,snapshot,async runner=>{
+        await assertWorkerSessionTls(runner,configuration);
+        expect(await runner.query('SELECT pg_backend_pid() AS pid,session_user::text AS login,current_user::text AS effective,current_database() AS db'))
+          .toEqual([{pid:w!.pid,login:'nexus_staging_deletion_worker',effective:'nexus_staging_deletion_worker',db:'nexa_qa_bootstrap'}]);
+      });
       if(order==='wave-first'){
         await db.query("UPDATE users SET display_name='QA Rollback Fault' WHERE id=$1",[departing.id]);
       }
@@ -658,22 +669,22 @@ suite('Gate 2.3D real NestJS + Socket.IO with restricted runtime',()=>{
       if(order==='wave-first'){
         await writer.startTransaction();
         await insert();
-        const deletion=deleteAccountTransaction(worker,departing.id,snapshot);
+        const deletion=invoke();
         pending.push(deletion); void deletion.catch(()=>undefined);
         await waitBlocked(w!.pid,a!.pid);
         await writer.commitTransaction();
-        await expect(deletion).rejects.toThrow('QA injected deletion failure');
+        await expect(deletion).rejects.toMatchObject({response:{code:'account.deletion_uncertain'}});
         expect(await db.query('SELECT id FROM users WHERE id=$1',[departing.id])).toEqual([{id:departing.id}]);
         expect(await db.query('SELECT id FROM conversations WHERE id=$1',[dm!.id])).toEqual([{id:dm!.id}]);
         expect(await db.query('SELECT conversation_id FROM waves WHERE conversation_id=$1',[dm!.id])).toEqual([{conversation_id:dm!.id}]);
         expect(await observer.query('SELECT user_id FROM public.account_cleanup_outbox WHERE user_id=$1',[departing.id])).toEqual([]);
         await db.query("UPDATE users SET display_name='QA Email Fixture' WHERE id=$1",[departing.id]);
-        await deleteAccountTransaction(worker,departing.id,snapshot);
+        await invoke();
       } else {
         const [wave]=await db.query<Array<{id:string}>>('INSERT INTO waves(from_user_id,to_user_id,conversation_id) VALUES($1,$2,$3) RETURNING id',[peer.id,third.id,dm!.id]);
         await blocker.startTransaction();
         await blocker.query('UPDATE waves SET conversation_id=conversation_id WHERE id=$1',[wave!.id]);
-        const deletion=deleteAccountTransaction(worker,departing.id,snapshot);
+        const deletion=invoke();
         pending.push(deletion); void deletion.catch(()=>undefined);
         await waitBlocked(w!.pid,b!.pid);
         // Use the opposite pair to avoid a duplicate-wave constraint masking the FK race.
