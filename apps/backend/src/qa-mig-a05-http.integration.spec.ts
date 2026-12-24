@@ -1,7 +1,6 @@
 /** Focused candidate HTTP integration, not the historical full AppModule gate. */
 import type { AddressInfo } from 'node:net';
 import { request as httpRequest } from 'node:http';
-import { checkServerIdentity } from 'node:tls';
 import { Test } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
@@ -18,6 +17,7 @@ import { SessionRevocationNotifier } from './modules/auth/session-revocation-not
 import { UsersController } from './modules/users/users.controller';
 import { UsersService } from './modules/users/users.service';
 import { AccountDeletionWorker } from './modules/users/account-deletion-worker';
+import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './modules/users/worker-session-tls';
 import { DeletionChallengeService } from './modules/users/deletion-challenge.service';
 import { PresenceService } from './modules/presence/presence.service';
 import { MessagingService } from './modules/messaging/messaging.service';
@@ -69,9 +69,15 @@ suite('MIG-A05.4-B3 focused candidate HTTP deletion',()=>{
         throw new Error('Invalid synthetic fixture');
       }
     }
-    db=new DataSource({type:'postgres',url:process.env.DATABASE_URL!,entities:[],synchronize:false,
-      ssl:{ca:process.env.DATABASE_SSL_CA_PEM,rejectUnauthorized:true,checkServerIdentity:(_host,cert)=>checkServerIdentity('127.0.0.1',cert)}});
+    const raw=process.env.DATABASE_URL!;
+    const tlsConfiguration={raw,strict:true,nodeEnv:'test',ca:process.env.DATABASE_SSL_CA_PEM,tlsOverride:undefined};
+    db=new DataSource({type:'postgres',...resolveWorkerPostgresConnection(tlsConfiguration),entities:[],synchronize:false});
     await db.initialize();
+    const runtimeRunner=db.createQueryRunner();
+    try{
+      await runtimeRunner.connect();
+      await assertWorkerSessionTls(runtimeRunner,tlsConfiguration);
+    }finally{await runtimeRunner.release();}
     expect(await db.query("SELECT current_user::text AS role,current_database() AS db,(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()) AS tls"))
       .toEqual([{role:'nexus_staging_runtime',db:'nexa_qa_bootstrap',tls:true}]);
     await expect(db.query('DELETE FROM public.users WHERE false')).rejects.toMatchObject({code:'42501'});
