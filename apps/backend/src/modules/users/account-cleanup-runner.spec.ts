@@ -86,6 +86,8 @@ describe('AccountCleanupRunner binding and session guards (no database or provid
     for (const name of ['reap_account_cleanup', 'claim_account_cleanup', 'finish_account_cleanup']) {
       expect(probe?.[0]).toContain(name);
     }
+    expect(probe?.[1]).toEqual(['nexus_staging_cleanup_worker','fixture']);
+    expect(probe?.[0]).toContain('pg_catalog.current_database()=$2');
     for (const kind of ['reap', 'claim', 'finish', 'unknown'] as const) {
       expect(executed(pool.runner, kind)).toHaveLength(0);
     }

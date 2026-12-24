@@ -37,12 +37,13 @@ jobs:
           node-version-file: '.nvmrc'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @g88/shared build
       - name: Compile isolated MIG-A05 candidate
         working-directory: apps/backend
-        run: pnpm exec tsc --strict --skipLibCheck --esModuleInterop --target ES2022 --module commonjs --rootDir src --outDir .mig-a05-build --experimentalDecorators --emitDecoratorMetadata --noUncheckedIndexedAccess src/modules/users/account-deletion-worker.ts
+        run: pnpm exec tsc --strict --skipLibCheck --esModuleInterop --target ES2022 --module commonjs --rootDir src --outDir .mig-a05-build --experimentalDecorators --emitDecoratorMetadata --noUncheckedIndexedAccess src/modules/users/account-deletion-worker.ts src/modules/users/account-cleanup-runner.ts
       - name: Dedicated capability worker regression
         working-directory: apps/backend
-        run: pnpm exec jest --runInBand src/modules/users/account-deletion-worker.spec.ts src/modules/users/worker-session-tls.spec.ts
+        run: pnpm exec jest --runInBand src/modules/users/account-deletion-worker.spec.ts src/modules/users/worker-session-tls.spec.ts src/modules/users/account-cleanup-runner.spec.ts src/config/worker-routine-acl.spec.ts
       - name: Rehearse forward-only capability on disposable PostgreSQL
         env:
           NEXUS_MIG_A04_DISPOSABLE: '1'

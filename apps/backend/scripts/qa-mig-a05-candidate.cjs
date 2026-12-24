@@ -149,6 +149,8 @@ async function verifyCandidate(admin, worker, workerUrl) {
   console.log(JSON.stringify({gate:'MIG-A05.2',realWorker:true,verifiedTls:true,untrustedCaDenied:true,
     metadataDriftDenied:true,stickyBinding:true,noLegacyFallback:true,atomicDeletionAndOutboxVerified:true,
     disposition:'DISPOSABLE_ONLY_NO_MANAGED_AUTHORIZATION'}));
+  const {verifyCleanupParity} = require('./qa-mig-a05-cleanup.cjs');
+  await verifyCleanupParity(admin,certificates);
   return {gate:'MIG-A05-candidate',exactMetadata:true,driftDenials:drifts.length,restorations:drifts.length,
     realPoolExecution:true,credentialMismatchPreserved:true,atomicDeletionAndOutboxVerified:true,
     disposition:'DISPOSABLE_ONLY_MANAGED_AND_RELEASE_GATES_PENDING'};
