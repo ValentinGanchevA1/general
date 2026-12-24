@@ -55,6 +55,7 @@ async function verifyCapability(admin, url) {
     CREATE ROLE nexus_account_deletion_owner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
     CREATE ROLE nexus_staging_deletion_worker LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
     GRANT USAGE ON SCHEMA public TO nexus_account_deletion_owner, nexus_staging_deletion_worker;
+    GRANT USAGE ON SCHEMA extensions TO nexus_account_deletion_owner, nexus_staging_deletion_worker;
     GRANT SELECT(id,password_hash,auth_version,deleted_at), UPDATE(updated_at), DELETE ON public.users TO nexus_account_deletion_owner;
     GRANT SELECT(id,participant_ids,kind), UPDATE(last_message_at), DELETE ON public.conversations TO nexus_account_deletion_owner;
     GRANT SELECT(conversation_id), UPDATE(conversation_id) ON public.waves TO nexus_account_deletion_owner;
@@ -110,6 +111,26 @@ async function main() {
     await admin.connect();
     const {rows:[identity]} = await admin.query("SELECT current_database() AS db,session_user::text AS login,current_user::text AS effective,current_setting('server_version_num')::int/10000 AS major,to_regclass('public.schema_migrations') IS NULL AND to_regclass('public.users') IS NULL AS empty");
     assert.deepEqual(identity,{db:'nexa_qa_bootstrap',login:'nexa_qa',effective:'nexa_qa',major:17,empty:true});
+    // Match the existing staging-role rehearsal extension topology before any
+    // app objects are created. The stock PostGIS image also installs optional
+    // extensions in public/tiger/topology with inherited PUBLIC ACLs.
+    await admin.query(`
+      DROP EXTENSION IF EXISTS postgis_tiger_geocoder;
+      DROP EXTENSION IF EXISTS postgis_topology;
+      DROP EXTENSION IF EXISTS postgis_raster;
+      DROP EXTENSION IF EXISTS postgis;
+      DROP EXTENSION IF EXISTS pgcrypto;
+      DROP EXTENSION IF EXISTS citext;
+      CREATE SCHEMA extensions;
+      CREATE EXTENSION postgis WITH SCHEMA extensions;
+      CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
+      CREATE EXTENSION citext WITH SCHEMA extensions;
+      REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+      SET search_path TO public, extensions, pg_catalog;
+    `);
+    const {rows:extensionSchemas} = await admin.query("SELECT e.extname,n.nspname AS schema FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace WHERE e.extname IN ('postgis','pgcrypto','citext') ORDER BY e.extname");
+    assert.deepEqual(extensionSchemas,['citext','pgcrypto','postgis'].map(extname=>({extname,schema:'extensions'})));
+    console.log(JSON.stringify({gate:'MIG-A05',phase:'extension-topology',verified:true}));
     if (start === '71') {
       const stop = new Error('MIG-A04 isolated 71 prefix boundary');
       const sql = fs.readFileSync(path.join(directory,expected[71]),'utf8');

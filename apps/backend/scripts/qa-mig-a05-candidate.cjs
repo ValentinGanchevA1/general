@@ -21,12 +21,9 @@ async function verifyCandidate(admin, worker, workerUrl) {
   assert.equal(workerUrl.username,'nexus_staging_deletion_worker');
   assert.equal(worker.host,'127.0.0.1');
   assert.equal(worker.database,'nexa_qa_bootstrap');
-  // Synthetic ACL provisioning only. The baseline image installs extensions
-  // in public: default PUBLIC EXECUTE must not be mistaken for an app grant.
+  // Match the existing staging-role rehearsal: only application routines
+  // are in public; extensions are in their own approved namespace.
   await admin.query('REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA public FROM PUBLIC');
-  // PostGIS grants PUBLIC SELECT on this reference table in a fresh image.
-  // Remove only in the isolated fixture; no managed ACL policy is inferred.
-  await admin.query('REVOKE SELECT ON public.spatial_ref_sys FROM PUBLIC');
   await admin.query('CREATE ROLE nexus_qa_mig_a05_probe NOLOGIN NOINHERIT');
   const metadata = async () => (await worker.query(deletionCapabilityMetadataSql())).rows;
   const initial = await metadata();
