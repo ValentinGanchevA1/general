@@ -1,5 +1,6 @@
 import type { ProbeDependencies } from './staging-runtime-attestation';
 import { infWorkerMetadataSql, type InfWorkerKind, type InfMetadataScope } from './inf-worker-metadata';
+import { capabilityWorkerReadonlyMetadataSql } from './capability-worker-readonly-metadata';
 
 type DatabaseProbe = ReturnType<ProbeDependencies['database']>;
 const BEGIN = 'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY';
@@ -23,6 +24,19 @@ export function infWorkerEvidence() {
  */
 export async function inspectInfWorker(client: DatabaseProbe, kind: InfWorkerKind,
   scope: InfMetadataScope, result: ReturnType<typeof infWorkerEvidence>): Promise<void> {
+  await inspectWorkerSql(client, () => infWorkerMetadataSql(kind, scope), result);
+}
+
+/** Candidate protocol is explicitly disposable-only; legacy managed INF keeps its original contract. */
+export async function inspectDisposableCapabilityWorker(client: DatabaseProbe, kind: InfWorkerKind,
+  result: ReturnType<typeof infWorkerEvidence>): Promise<void> {
+  if(process.env.GITHUB_ACTIONS!=='true'||process.env.NEXUS_MIG_A05_STAGING_CANDIDATE!=='1'||
+    process.env.NEXUS_DISPOSABLE_WORKER_POOL_REHEARSAL!=='1')throw new Error('Disposable capability probe unavailable');
+  await inspectWorkerSql(client, () => capabilityWorkerReadonlyMetadataSql(kind, 'disposable-ci'), result);
+}
+
+async function inspectWorkerSql(client: DatabaseProbe, metadata: () => string,
+  result: ReturnType<typeof infWorkerEvidence>): Promise<void> {
   let began = false;
   try {
     await deadline(() => client.connect());
@@ -30,7 +44,7 @@ export async function inspectInfWorker(client: DatabaseProbe, kind: InfWorkerKin
     if (!result.clientTlsVerified) return;
     await deadline(() => client.query(BEGIN));
     began = true;
-    const { rows } = await deadline(() => client.query(infWorkerMetadataSql(kind, scope)));
+    const { rows } = await deadline(() => client.query(metadata()));
     result.metadataVerified = rows.length === 1 && rows[0]?.ok === true;
   } catch {
     // All driver failures are redacted; no raw endpoint or credential evidence.

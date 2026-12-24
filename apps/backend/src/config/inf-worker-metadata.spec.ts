@@ -34,8 +34,12 @@ describe('explicit INF worker read-only metadata contract', () => {
     const sql = nonPublicWorkerAclSql();
     expect(infWorkerMetadataSql('deletion', 'disposable-ci').split(sql)).toHaveLength(2);
     expect(infWorkerMetadataSql('cleanup', 'disposable-ci').split(sql)).toHaveLength(3);
-    expect(infWorkerMetadataSql('cleanup', 'managed-staging')).toContain(
-      "SELECT 1 FROM pg_catalog.pg_roles o WHERE o.rolname='nexus_account_cleanup_owner'\n      " + sql);
+    // Owner check is embedded in the exact shared routine predicate, not a second duplicate subquery.
+    const cleanupRoutine = workerRoutineAclSql('cleanup');
+    expect(cleanupRoutine).toContain("JOIN pg_catalog.pg_roles o ON o.oid=p.proowner");
+    expect(cleanupRoutine).toContain("o.rolname='nexus_account_cleanup_owner'");
+    expect(cleanupRoutine).toContain(sql);
+    expect(infWorkerMetadataSql('cleanup', 'managed-staging')).toContain(cleanupRoutine);
     expect(workerMetadataSql('nexus_staging_cleanup_worker')).not.toContain(sql);
   });
 

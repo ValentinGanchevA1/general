@@ -2,8 +2,7 @@ import { Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableExcep
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type QueryRunner } from 'typeorm';
 import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './worker-session-tls';
-import { workerDirectRelationAclSql } from '../../config/capability-owner-acl';
-import { workerRoutineAclSql } from '../../config/worker-routine-acl';
+import { assertDeletionCapabilityMetadata, executeDeletionCapability } from './account-deletion-capability';
 import { requiresStagingWorkerIsolation } from '../../config/staging-runtime-attestation-workers';
 import { withVerifiedWorkerSession } from './worker-pool-session';
 
@@ -147,13 +146,10 @@ export class AccountDeletionWorker implements OnModuleDestroy {
     });
     const worker = await this.connection;
     this.assertBoundConfiguration(configuration);
-    // Keep the INF transaction until the capability migration is approved.
-    // Validate the very same checked-out session before any destructive SQL.
-    await deleteAccountTransaction(worker, userId, snapshot, async runner => {
-      this.assertBoundConfiguration(configuration);
-      await this.verifyIdentity(runner, expected, configuration);
-      this.assertBoundConfiguration(configuration);
-    });
+    // Dedicated path is capability-only. No INF direct transaction fallback
+    // if 0081 is absent, restricted, or an outcome cannot be confirmed.
+    await executeDeletionCapability(worker, userId, snapshot,
+      runner => this.verifyBoundSession(runner, expected, configuration));
   }
 
   private assertBoundConfiguration(configuration: WorkerConfiguration): void {
@@ -162,22 +158,17 @@ export class AccountDeletionWorker implements OnModuleDestroy {
         !sameConfiguration(configuration, currentWorkerConfiguration())) throw unavailable();
   }
 
-  private async verifyIdentity(runner: QueryRunner, expected: string, configuration: WorkerConfiguration): Promise<void> {
+  private async verifyBoundSession(runner: QueryRunner, expected: string, configuration: WorkerConfiguration): Promise<void> {
     try {
+      this.assertBoundConfiguration(configuration);
       await assertWorkerSessionTls(runner, configuration);
+      const database = decodeURIComponent(new URL(configuration.raw).pathname.slice(1));
       const rows = await runner.query(
-        `SELECT session_user::text AS login, current_user::text AS effective,
-          rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication OR rolinherit) AS restricted,
-          NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=o.oid OR roleid=o.oid) AS no_memberships,
-          (NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','extensions')
-            AND pg_catalog.has_schema_privilege(o.oid,n.oid,'CREATE'))
-            ${workerDirectRelationAclSql('deletion')}) AS direct_acl,
-          (true ${workerRoutineAclSql('deletion')}) AS routine_acl
-          FROM pg_catalog.pg_roles o WHERE rolname=current_user`
-      ) as Array<{ login: string; effective: string; restricted: boolean; no_memberships: boolean; direct_acl: boolean; routine_acl: boolean }>;
+        'SELECT session_user::text AS login, current_user::text AS effective, pg_catalog.current_database()::text AS database',
+      ) as Array<{ login: string; effective: string; database: string }>;
       const row = rows[0];
-      if (rows.length !== 1 || row?.login !== expected || row.effective !== expected ||
-          row.restricted !== true || row.no_memberships !== true || row.direct_acl !== true || row.routine_acl !== true) throw unavailable();
+      if (rows.length !== 1 || row?.login !== expected || row.effective !== expected || row.database !== database) throw unavailable();
+      this.assertBoundConfiguration(configuration);
     } catch { throw unavailable(); }
   }
 
@@ -186,7 +177,11 @@ export class AccountDeletionWorker implements OnModuleDestroy {
       entities: [], synchronize: false, extra: { max: 2, connectionTimeoutMillis: 5000 } });
     try {
       await db.initialize();
-      await withVerifiedWorkerSession(db, runner => this.verifyIdentity(runner, expected, configuration), async () => undefined);
+      await withVerifiedWorkerSession(db, async runner => {
+        await this.verifyBoundSession(runner, expected, configuration);
+        await assertDeletionCapabilityMetadata(runner);
+        await this.verifyBoundSession(runner, expected, configuration);
+      }, async () => undefined);
       return db;
     } catch (error) {
       if (db.isInitialized) await db.destroy();

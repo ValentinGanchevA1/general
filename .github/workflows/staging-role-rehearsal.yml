@@ -3,7 +3,7 @@ name: Staging Role Disposable Rehearsal
 on:
   # Isolated branch validation is independent of GitHub's PR test merge.
   push:
-    branches: [qa/stg-04j-c2-security-hardening]
+    branches: [qa/stg-04j-c2-security-hardening, qa/mig-a04-forward-capability-rehearsal]
   pull_request:
     paths:
       - 'apps/mobile/src/features/friends/**'
@@ -17,6 +17,10 @@ on:
       - 'apps/admin/tsconfig.json'
       - 'web/e2e/chrome-cdp.mjs'
       - 'apps/backend/scripts/qa-staging-role-rehearsal.cjs'
+      - 'apps/backend/scripts/qa-mig-a05-staging-transition.cjs'
+      - 'apps/backend/src/qa-mig-a05-held.integration.spec.ts'
+      - 'apps/backend/scripts/mig-a05-release-manifest*'
+      - 'apps/backend/scripts/fixtures/mig-a04/**'
       - 'apps/backend/scripts/qa-gate-2-3c-runtime.cjs'
       - 'apps/backend/scripts/qa-gate-2-3c-manifest.json'
       - 'apps/backend/scripts/qa-inf-09b-acl.cjs'

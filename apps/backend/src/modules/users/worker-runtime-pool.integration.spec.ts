@@ -6,8 +6,9 @@ import { AccountDeletionWorker } from './account-deletion-worker';
 import { AccountCleanupRunner } from './account-cleanup-runner';
 import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './worker-session-tls';
 import { infWorkerMetadataSql, type InfWorkerKind } from '../../config/inf-worker-metadata';
-import { infWorkerEvidence, inspectInfWorker } from '../../config/inf-worker-probe';
-import { createDisposableInfDatabaseProbe } from '../../config/inf-worker-disposable-pg-probe';
+import { capabilityWorkerReadonlyMetadataSql } from '../../config/capability-worker-readonly-metadata';
+import { infWorkerEvidence, inspectDisposableCapabilityWorker } from '../../config/inf-worker-probe';
+import { createDisposableCapabilityDatabaseProbe } from '../../config/inf-worker-disposable-pg-probe';
 import type { S3Service } from '../../common/s3.service';
 import type { PresenceService } from '../presence/presence.service';
 
@@ -25,7 +26,7 @@ function fixtureUrl(raw: string | undefined, role: string): boolean {
   } catch { return false; }
 }
 
-const safe = process.env.GITHUB_ACTIONS === 'true' && optedIn &&
+const safe = process.env.GITHUB_ACTIONS === 'true' && optedIn && process.env.NEXUS_MIG_A05_STAGING_CANDIDATE === '1' &&
   fixtureUrl(process.env.NEXUS_WORKER_POOL_ADMIN_URL, 'nexa_qa') &&
   fixtureUrl(process.env.DATABASE_URL, 'nexus_staging_runtime') &&
   fixtureUrl(process.env.ACCOUNT_DELETION_DATABASE_URL, DELETION) &&
@@ -42,11 +43,12 @@ type Subject = { id: string; password_hash: string | null; auth_version: number 
 type Backend = { pid: number };
 const membershipRole = 'nexus_rem02_pool_fixture_member';
 
-suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () => {
+suite('REM-02B.2-D actual TypeORM pools on migrated disposable capability candidate', () => {
   let admin: DataSource;
   let deletion: AccountDeletionWorker;
   let cleanup: AccountCleanupRunner;
   let membershipCreated = false;
+  const knownJobs = new Set<string>();
   const apiFallback = jest.fn();
   const purge = jest.fn(async (_id: string): Promise<void> => undefined);
   const presence = jest.fn(async (_id: string): Promise<void> => undefined);
@@ -59,9 +61,12 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
       .toEqual([{ db: 'nexa_qa_bootstrap', login: 'nexa_qa', role: 'nexa_qa' }]);
     // The existing rehearsal must have applied the real migration ledger and
     // created exactly its four queued Gate 2.3D jobs before this child starts.
-    expect(await admin.query("SELECT count(*)::int AS n FROM public.schema_migrations")).toEqual([{ n: 74 }]);
+    expect(await admin.query("SELECT count(*)::int AS n FROM public.schema_migrations")).toEqual([{ n: 75 }]);
+    expect(await admin.query("SELECT filename FROM public.schema_migrations ORDER BY filename DESC LIMIT 1"))
+      .toEqual([{filename:'0081_account_deletion_capability.sql'}]);
     expect(await admin.query("SELECT count(*)::int AS n FROM public.account_cleanup_outbox WHERE status='queued'"))
       .toEqual([{ n: 4 }]);
+    for(const row of await admin.query<Array<{user_id:string}>>("SELECT user_id FROM public.account_cleanup_outbox WHERE status='queued'")) knownJobs.add(row.user_id);
     expect(await admin.query('SELECT to_regrole($1)::text AS role', [membershipRole])).toEqual([{ role: null }]);
     await admin.query('CREATE ROLE nexus_rem02_pool_fixture_member NOLOGIN NOINHERIT');
     membershipCreated = true;
@@ -96,6 +101,7 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
       ['qa-pool-' + randomUUID() + '@example.invalid']);
     const subject = rows[0];
     if (!subject) throw new Error('Missing fixture subject');
+    knownJobs.add(subject.id);
     return subject;
   }
 
@@ -149,6 +155,12 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
 
   async function dueJob(): Promise<string> {
     const id = randomUUID();
+    // Other verified deletion cases leave durable queued rows. Isolate an explicit
+    // cleanup iteration without deleting them or claiming unrelated jobs.
+    const prior=await admin.query<Array<{user_id:string}>>("SELECT user_id FROM public.account_cleanup_outbox WHERE status='queued' AND next_attempt_at<=clock_timestamp()");
+    for(const row of prior)expect(knownJobs.has(row.user_id)).toBe(true);
+    if(prior.length)await admin.query("UPDATE public.account_cleanup_outbox SET next_attempt_at=clock_timestamp()+interval '1 hour' WHERE user_id=ANY($1::uuid[]) AND status='queued'",[prior.map(row=>row.user_id)]);
+    knownJobs.add(id);
     await admin.query("INSERT INTO public.account_cleanup_outbox(user_id,next_attempt_at) VALUES($1,clock_timestamp()-interval '1 second')", [id]);
     expect(await admin.query("SELECT user_id FROM public.account_cleanup_outbox WHERE status='queued' AND next_attempt_at<=clock_timestamp()"))
       .toEqual([{ user_id: id }]);
@@ -290,7 +302,7 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     expect(presence).toHaveBeenCalledTimes(1);
   }, 20000);
 
-  it('deletion denies excess and missing effective relation grants on the already bound session', async () => {
+  it('deletion denies excess worker grants and missing capability/owner grants on the already bound session', async () => {
     const first = await seed();
     await deletion.delete(first.id, first);
     const pid = await onlyBackend(DELETION);
@@ -300,10 +312,12 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
         'REVOKE SELECT ON public.events FROM nexus_staging_deletion_worker'],
       ['GRANT SELECT(email) ON public.users TO nexus_staging_deletion_worker',
         'REVOKE SELECT(email) ON public.users FROM nexus_staging_deletion_worker'],
-      ['REVOKE SELECT(password_hash) ON public.users FROM nexus_staging_deletion_worker',
-        'GRANT SELECT(password_hash) ON public.users TO nexus_staging_deletion_worker'],
-      ['GRANT SELECT(id) ON public.users TO nexus_staging_deletion_worker WITH GRANT OPTION',
-        'REVOKE GRANT OPTION FOR SELECT(id) ON public.users FROM nexus_staging_deletion_worker'],
+      ['REVOKE EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) FROM nexus_staging_deletion_worker',
+        'GRANT EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) TO nexus_staging_deletion_worker'],
+      ['REVOKE SELECT(password_hash) ON public.users FROM nexus_account_deletion_owner',
+        'GRANT SELECT(password_hash) ON public.users TO nexus_account_deletion_owner'],
+      ['GRANT EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) TO nexus_staging_deletion_worker WITH GRANT OPTION',
+        'REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION public.delete_account_atomic(uuid,text,integer) FROM nexus_staging_deletion_worker'],
       ['GRANT USAGE ON SEQUENCE public.analytics_events_id_seq TO nexus_staging_deletion_worker',
         'REVOKE USAGE ON SEQUENCE public.analytics_events_id_seq FROM nexus_staging_deletion_worker'],
     ] as const;
@@ -529,21 +543,21 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
   async function readOnlyMetadata(runner: import('typeorm').QueryRunner, kind: InfWorkerKind): Promise<void> {
     await runner.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try {
-      expect(await runner.query(infWorkerMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: true }]);
-      expect(await runner.query(infWorkerMetadataSql(kind, 'managed-staging'))).toEqual([{ ok: false }]);
-      expect(await runner.query(infWorkerMetadataSql(kind === 'deletion' ? 'cleanup' : 'deletion', 'disposable-ci')))
+      expect(await runner.query(capabilityWorkerReadonlyMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: true }]);
+      expect(await runner.query(capabilityWorkerReadonlyMetadataSql(kind, 'managed-staging'))).toEqual([{ ok: false }]);
+      expect(await runner.query(capabilityWorkerReadonlyMetadataSql(kind === 'deletion' ? 'cleanup' : 'deletion', 'disposable-ci')))
         .toEqual([{ ok: false }]);
     } finally { await runner.query('ROLLBACK'); }
   }
 
-  it.each(['deletion', 'cleanup'] as const)('attests the INF %s metadata only on the correct read-only TLS session', async kind => {
+  it.each(['deletion', 'cleanup'] as const)('attests the capability %s metadata only on the correct read-only TLS session', async kind => {
     const subject = await seed();
     await withMetadataConnection(kind, async runner => {
       // Autocommit and a read-only transaction with weaker isolation both fail.
-      expect(await runner.query(infWorkerMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
+      expect(await runner.query(capabilityWorkerReadonlyMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
       await runner.query('BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY');
       try {
-        expect(await runner.query(infWorkerMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
+        expect(await runner.query(capabilityWorkerReadonlyMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
       } finally { await runner.query('ROLLBACK'); }
       await readOnlyMetadata(runner, kind);
       expect(await runner.query("SELECT current_setting('transaction_read_only') AS read_only")).toEqual([{ read_only: 'off' }]);
@@ -565,7 +579,7 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
       try {
         await runner.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
         try {
-          expect(await runner.query(infWorkerMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
+          expect(await runner.query(capabilityWorkerReadonlyMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
         } finally { await runner.query('ROLLBACK'); }
       } finally { await admin.query(restore); }
       await readOnlyMetadata(runner, kind);
@@ -577,6 +591,7 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
 
   it.each([
     ['deletion', 'nexus_staging_deletion_worker'],
+    ['deletion', 'nexus_account_deletion_owner'],
     ['cleanup', 'nexus_staging_cleanup_worker'],
     ['cleanup', 'nexus_account_cleanup_owner'],
   ] as const)('rejects scoped non-public ACL drift for %s / %s on actual TLS', async (kind, grantee) => {
@@ -621,7 +636,7 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
           try {
             await runner.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
             try {
-              expect(await runner.query(infWorkerMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
+              expect(await runner.query(capabilityWorkerReadonlyMetadataSql(kind, 'disposable-ci'))).toEqual([{ ok: false }]);
             } finally { await runner.query('ROLLBACK'); }
           } finally { await admin.query(restore); }
           expect(await onlyBackend(login)).toBe(pid);
@@ -638,7 +653,7 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     }
   }, 20000);
 
-  it.each(['deletion', 'cleanup'] as const)('executes the INF %s probe protocol on one authenticated TLS session', async kind => {
+  it.each(['deletion', 'cleanup'] as const)('executes the capability %s probe protocol on one authenticated TLS session', async kind => {
     const raw = kind === 'deletion' ? process.env.ACCOUNT_DELETION_DATABASE_URL : process.env.ACCOUNT_CLEANUP_DATABASE_URL;
     if (!raw) throw new Error('Missing fixture URL');
     const configuration = { raw, strict: true, nodeEnv: 'test', ca: trustedCa(), tlsOverride: undefined };
@@ -651,7 +666,7 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     const subject = await seed();
     const result = infWorkerEvidence();
     try {
-      await inspectInfWorker({
+      await inspectDisposableCapabilityWorker({
         connect: async () => {
           await db.initialize();
           runner = db.createQueryRunner();
@@ -674,10 +689,10 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
           try { if (runner) await runner.release(); }
           finally { if (db.isInitialized) await db.destroy(); }
         },
-      }, kind, 'disposable-ci', result);
+      }, kind, result);
       expect(result).toEqual({ clientTlsVerified: true, metadataVerified: true, rollbackCompleted: true, connectionClosed: true });
       expect(queries).toEqual(['BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY',
-        infWorkerMetadataSql(kind, 'disposable-ci'), 'ROLLBACK']);
+        capabilityWorkerReadonlyMetadataSql(kind, 'disposable-ci'), 'ROLLBACK']);
       expect(db.isInitialized).toBe(false);
       await waitFor(async () => !(await backends(kind === 'deletion' ? DELETION : CLEANUP)).length);
       await assertUntouched(subject);
@@ -698,13 +713,13 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
   it.each(['deletion', 'cleanup'] as const)('standalone pg %s probe verifies TLS, read-only startup, protocol and socket closure', async kind => {
     const subject = await seed();
     const role = kind === 'deletion' ? DELETION : CLEANUP;
-    const metadata = infWorkerMetadataSql(kind, 'disposable-ci');
-    const driver = createDisposableInfDatabaseProbe(standaloneSettings(kind), kind);
+    const metadata = capabilityWorkerReadonlyMetadataSql(kind, 'disposable-ci');
+    const driver = createDisposableCapabilityDatabaseProbe(standaloneSettings(kind), kind);
     const result = infWorkerEvidence();
     const queries: string[] = [];
     let pid: number | undefined;
     try {
-      await inspectInfWorker({
+      await inspectDisposableCapabilityWorker({
         connect: async () => {
           await driver.connect();
           const active = await admin.query<Array<{ pid: number; ssl: boolean }>>(
@@ -724,7 +739,7 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
           return driver.query(sql);
         },
         end: () => driver.end(),
-      }, kind, 'disposable-ci', result);
+      }, kind, result);
       expect(result).toEqual({ clientTlsVerified: true, metadataVerified: true, rollbackCompleted: true, connectionClosed: true });
       expect(queries).toEqual(['BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY', metadata, 'ROLLBACK']);
       expect(driver.verifiedTls()).toBe(false);
@@ -740,15 +755,15 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
     const otherCa = process.env.NEXUS_QA_TLS_OTHER_CA_PEM;
     if (!otherCa) throw new Error('Missing unrelated fixture CA');
     const subject = await seed();
-    const driver = createDisposableInfDatabaseProbe(standaloneSettings('deletion',
+    const driver = createDisposableCapabilityDatabaseProbe(standaloneSettings('deletion',
       mode === 'untrusted CA' ? otherCa : trustedCa(), mode === 'hostname mismatch'), 'deletion');
     const result = infWorkerEvidence();
     const query = jest.fn((sql: string) => driver.query(sql));
     try {
-      await inspectInfWorker({
+      await inspectDisposableCapabilityWorker({
         connect: () => driver.connect(), verifiedTls: () => driver.verifiedTls(),
         query, end: () => driver.end(),
-      }, 'deletion', 'disposable-ci', result);
+      }, 'deletion', result);
       expect(result).toEqual({ clientTlsVerified: false, metadataVerified: false, rollbackCompleted: false, connectionClosed: true });
       expect(query).not.toHaveBeenCalled();
       expect(driver.verifiedTls()).toBe(false);
@@ -758,7 +773,7 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
   }, 20000);
 
   it('standalone pg factory rejects non-disposable targets, wrong roles, options and missing TLS', () => {
-    const factory = createDisposableInfDatabaseProbe;
+    const factory = createDisposableCapabilityDatabaseProbe;
     const settings = standaloneSettings('deletion');
     for (const url of [
       settings.url.replace('127.0.0.1', 'example.invalid'),
@@ -777,8 +792,8 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
   it.each(['deletion', 'cleanup'] as const)('standalone pg %s accepts only internally bound canonical metadata in a read-only transaction', async kind => {
     const subject = await seed();
     const role = kind === 'deletion' ? DELETION : CLEANUP;
-    const metadata = infWorkerMetadataSql(kind, 'disposable-ci');
-    const driver = createDisposableInfDatabaseProbe(standaloneSettings(kind), kind);
+    const metadata = capabilityWorkerReadonlyMetadataSql(kind, 'disposable-ci');
+    const driver = createDisposableCapabilityDatabaseProbe(standaloneSettings(kind), kind);
     try {
       await driver.connect();
       const pid = await onlyBackend(role);
@@ -788,8 +803,9 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
       // may replace the canonical contract or consume its protocol phase.
       for (const candidate of [
         "SELECT pg_catalog.current_database()='nexa_qa_bootstrap' AS ok",
-        infWorkerMetadataSql(kind, 'managed-staging'),
-        infWorkerMetadataSql(kind === 'deletion' ? 'cleanup' : 'deletion', 'disposable-ci'),
+        capabilityWorkerReadonlyMetadataSql(kind, 'managed-staging'),
+        capabilityWorkerReadonlyMetadataSql(kind === 'deletion' ? 'cleanup' : 'deletion', 'disposable-ci'),
+        infWorkerMetadataSql(kind,'disposable-ci'),
         metadata + '; SELECT true AS ok',
         metadata + ' ',
       ]) {
@@ -810,11 +826,11 @@ suite('REM-02B.2-D actual TypeORM pools on migrated disposable INF schema', () =
 
   it('standalone pg detects cleanup owner drift and closes after rollback', async () => {
     const subject = await seed();
-    const driver = createDisposableInfDatabaseProbe(standaloneSettings('cleanup'), 'cleanup');
+    const driver = createDisposableCapabilityDatabaseProbe(standaloneSettings('cleanup'), 'cleanup');
     const result = infWorkerEvidence();
     await admin.query('ALTER ROLE nexus_account_cleanup_owner LOGIN');
     try {
-      await inspectInfWorker(driver, 'cleanup', 'disposable-ci', result);
+      await inspectDisposableCapabilityWorker(driver, 'cleanup', result);
       expect(result).toEqual({ clientTlsVerified: true, metadataVerified: false, rollbackCompleted: true, connectionClosed: true });
       await waitFor(async () => !(await backends(CLEANUP)).length);
       await assertUntouched(subject);

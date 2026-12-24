@@ -475,6 +475,8 @@ async function verifyIndependentLogins(admin) {
     } finally {
       await admin.query('RESET ROLE');
     }
+    const {rows:[candidate]}=await migrator.query('SELECT count(*)::int AS n FROM public.schema_migrations');
+    assert.equal(candidate.n,75);
     return count;
   } finally {
     await runtime.end().catch(() => undefined);
@@ -498,7 +500,7 @@ async function main() {
     await prepareRoles(client);
     const count = await verifyIndependentLogins(client);
     process.stdout.write(JSON.stringify({
-      migrationCount: count, migrationNamesMatch: true, ownerChecksPassed: true,
+      migrationCount: count, historicalMigrationCount: count, disposableCandidateMigrationCount:75, migrationNamesMatch: true, ownerChecksPassed: true,
       noUnexpectedApiRoleGrants: true, distinctRestrictedLogins: true,
       wrongPasswordRejected: true, resetRoleRetainsLoginIdentity: true,
       adminSessionAuthorizationDenied: true,
