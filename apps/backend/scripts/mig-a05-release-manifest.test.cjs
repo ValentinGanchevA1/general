@@ -16,10 +16,14 @@ function verify(phase,overrides={}){
     readMigration:n=>n===name?fixtureBytes:fs.readFileSync(path.join(dir,n)),...overrides});
 }
 test('candidate is held in the checked-in 74-file tree, exact bytes preserved',()=>{
-  assert.equal(verify('held',{files}).executableCount,74);
+  const result=verify('held',{files});
+  assert.equal(result.executableCount,74);
+  assert.equal(result.sha256VerifiedCount,74);
 });
 test('explicit 75-file in-memory forward inventory matches original source',()=>{
-  assert.equal(verify('active').executableCount,75);
+  const result=verify('active');
+  assert.equal(result.executableCount,75);
+  assert.equal(result.sha256VerifiedCount,75);
 });
 test('fails closed on missing/extra migration, wrong phase, modified history or candidate',()=>{
   assert.throws(()=>verify('active',{files:historical}));
@@ -30,4 +34,13 @@ test('fails closed on missing/extra migration, wrong phase, modified history or 
   assert.throws(()=>verify('active',{readMigration:n=>n===name?Buffer.from('SELECT 1;'):fs.readFileSync(path.join(dir,n))}));
   assert.throws(()=>verify('held',{readMigration:n=>n===historical[0]?Buffer.from('SELECT 1;'):fs.readFileSync(path.join(dir,n))}));
   assert.throws(()=>verify('auto'));
+});
+
+test('SHA-256 rejects same-length drift on every historical migration and the active fixture',()=>{
+  const read=n=>n===name?fixtureBytes:fs.readFileSync(path.join(dir,n));
+  for(const filename of [...historical,name]){
+    const mutated=Buffer.from(read(filename));
+    mutated[0]^=1;
+    assert.throws(()=>verify(filename===name?'active':'held',{readMigration:n=>n===filename?mutated:read(n)}),/Migration SHA-256 differs/);
+  }
 });

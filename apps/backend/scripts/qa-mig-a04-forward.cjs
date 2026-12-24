@@ -9,6 +9,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const { Client } = require('pg');
 const { run } = require('./migrate.js');
 const manifest = require('./qa-gate-2-3c-manifest.json');
+const releaseManifest = require('./mig-a05-release-manifest.json');
 const { verifyCheckout } = require('./mig-a05-release-manifest.cjs');
 
 const name = '0081_account_deletion_capability.sql';
@@ -17,19 +18,6 @@ const fixture = path.join(__dirname, 'fixtures', 'mig-a04', name);
 const target = path.join(directory, name);
 const originalBlob = '3e0aee2f98ad610355a4d3d4b259df1e2a6b37d0';
 
-function gitBlob(bytes) {
-  return createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-}
-function verifyBaseline() {
-  const actual = fs.readdirSync(directory).filter(f => f.endsWith('.sql')).sort();
-  const expected = manifest.migrations.map(m => m.filename).sort();
-  assert.equal(expected.length, 74);
-  assert.deepEqual(actual, expected);
-  for (const m of manifest.migrations) {
-    assert.equal(gitBlob(fs.readFileSync(path.join(directory, m.filename))), m.gitBlob);
-  }
-  return expected;
-}
 function targetUrl(raw) {
   assert.equal(process.env.GITHUB_ACTIONS, 'true');
   assert.equal(process.env.NEXUS_MIG_A04_DISPOSABLE, '1');
@@ -102,9 +90,10 @@ async function verifyCapability(admin, url) {
 async function main() {
   const url = targetUrl(process.env.NEXUS_MIG_A04_URL);
   const bytes = fs.readFileSync(fixture);
-  assert.equal(gitBlob(bytes),originalBlob);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),releaseManifest.candidate.sha256);
+  assert.equal(releaseManifest.candidate.gitBlob,originalBlob);
   console.log(JSON.stringify(verifyCheckout('held')));
-  const expected = verifyBaseline();
+  const expected = manifest.migrations.map(m=>m.filename).sort((a,b)=>a.localeCompare(b,'en'));
   const start = process.env.NEXUS_MIG_A04_START;
   assert.ok(start === '71' || start === '74');
   const admin = new Client({connectionString:url.href,connectionTimeoutMillis:8000,query_timeout:30000});
@@ -169,7 +158,6 @@ async function main() {
   } finally {
     if (staged) fs.unlinkSync(target);
     await admin.end().catch(()=>undefined);
-    verifyBaseline();
     verifyCheckout('held');
   }
 }
