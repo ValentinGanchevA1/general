@@ -1,0 +1,33 @@
+'use strict';
+const assert=require('node:assert/strict');
+const test=require('node:test');
+const fs=require('node:fs');
+const path=require('node:path');
+const {verifyReleaseManifest}=require('./mig-a05-release-manifest.cjs');
+const manifest=require('./mig-a05-release-manifest.json');
+const dir=path.join(__dirname,'..','migrations');
+const name=manifest.candidate.filename;
+const fixtureBytes=fs.readFileSync(path.join(__dirname,'fixtures','mig-a04',name));
+const historicalBytes=fs.readFileSync(path.join(__dirname,'qa-gate-2-3c-manifest.json'));
+const historical=manifest.migrations.slice(0,74).map(m=>m.filename);
+const files=fs.readdirSync(dir).filter(f=>f.endsWith('.sql'));
+function verify(phase,overrides={}){
+  return verifyReleaseManifest({phase,historicalBytes,fixtureBytes,files:phase==='held'?historical:[...historical,name],
+    readMigration:n=>n===name?fixtureBytes:fs.readFileSync(path.join(dir,n)),...overrides});
+}
+test('candidate is held in the checked-in 74-file tree, exact bytes preserved',()=>{
+  assert.equal(verify('held',{files}).executableCount,74);
+});
+test('explicit 75-file in-memory forward inventory matches original source',()=>{
+  assert.equal(verify('active').executableCount,75);
+});
+test('fails closed on missing/extra migration, wrong phase, modified history or candidate',()=>{
+  assert.throws(()=>verify('active',{files:historical}));
+  assert.throws(()=>verify('held',{files:[...historical,name]}));
+  assert.throws(()=>verify('held',{files:[...historical,'0099_unknown.sql']}));
+  assert.throws(()=>verify('held',{historicalBytes:Buffer.concat([historicalBytes,Buffer.from(' ')])}));
+  assert.throws(()=>verify('held',{fixtureBytes:Buffer.concat([fixtureBytes,Buffer.from(' ')])}));
+  assert.throws(()=>verify('active',{readMigration:n=>n===name?Buffer.from('SELECT 1;'):fs.readFileSync(path.join(dir,n))}));
+  assert.throws(()=>verify('held',{readMigration:n=>n===historical[0]?Buffer.from('SELECT 1;'):fs.readFileSync(path.join(dir,n))}));
+  assert.throws(()=>verify('auto'));
+});

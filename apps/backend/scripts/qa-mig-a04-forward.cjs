@@ -9,6 +9,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const { Client } = require('pg');
 const { run } = require('./migrate.js');
 const manifest = require('./qa-gate-2-3c-manifest.json');
+const { verifyCheckout } = require('./mig-a05-release-manifest.cjs');
 
 const name = '0081_account_deletion_capability.sql';
 const directory = path.join(__dirname, '..', 'migrations');
@@ -102,6 +103,7 @@ async function main() {
   const url = targetUrl(process.env.NEXUS_MIG_A04_URL);
   const bytes = fs.readFileSync(fixture);
   assert.equal(gitBlob(bytes),originalBlob);
+  console.log(JSON.stringify(verifyCheckout('held')));
   const expected = verifyBaseline();
   const start = process.env.NEXUS_MIG_A04_START;
   assert.ok(start === '71' || start === '74');
@@ -147,6 +149,7 @@ async function main() {
     assert.equal(await capabilityPresent(admin),false);
     fs.writeFileSync(target,bytes,{flag:'wx'});
     staged = true;
+    console.log(JSON.stringify(verifyCheckout('active')));
     const fault = new Error('MIG-A04 injected tracker failure');
     await assert.rejects(run({query: async (...args) => {
       if (args[0].startsWith('INSERT INTO public.schema_migrations') && args[1]?.[0]===name) throw fault;
@@ -167,6 +170,7 @@ async function main() {
     if (staged) fs.unlinkSync(target);
     await admin.end().catch(()=>undefined);
     verifyBaseline();
+    verifyCheckout('held');
   }
 }
 main().catch(error => {
