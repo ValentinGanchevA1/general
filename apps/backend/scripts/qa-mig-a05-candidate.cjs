@@ -169,6 +169,8 @@ async function verifyCandidate(admin, worker, workerUrl) {
   await verifyCleanupParity(admin,certificates);
   const {verifyConcurrency} = require('./qa-mig-a05-concurrency.cjs');
   await verifyConcurrency(admin,workerUrl,certificates);
+  const {verifyHttp}=require('./qa-mig-a05-http.cjs');
+  await verifyHttp(admin,workerUrl,certificates);
   return {gate:'MIG-A05-candidate',exactMetadata:true,driftDenials:drifts.length,restorations:drifts.length,
     realPoolExecution:true,credentialMismatchPreserved:true,atomicDeletionAndOutboxVerified:true,
     disposition:'DISPOSABLE_ONLY_MANAGED_AND_RELEASE_GATES_PENDING'};
