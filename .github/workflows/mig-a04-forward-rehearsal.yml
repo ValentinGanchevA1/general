@@ -37,6 +37,9 @@ jobs:
           node-version-file: '.nvmrc'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Compile isolated MIG-A05 candidate
+        working-directory: apps/backend
+        run: pnpm exec tsc --strict --skipLibCheck --esModuleInterop --target ES2022 --module commonjs --rootDir src --outDir .mig-a05-build src/modules/users/account-deletion-capability.ts
       - name: Rehearse forward-only capability on disposable PostgreSQL
         env:
           NEXUS_MIG_A04_DISPOSABLE: '1'

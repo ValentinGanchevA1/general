@@ -92,6 +92,8 @@ async function verifyCapability(admin, url) {
     assert.equal((await admin.query('SELECT id FROM public.users WHERE id=$1',[subject.id])).rowCount,0);
     assert.equal((await admin.query('SELECT user_id FROM public.account_cleanup_outbox WHERE user_id=$1',[subject.id])).rowCount,1);
     assert.equal(await invoke(subject.auth_version),'not_found');
+    const { verifyCandidate } = require('./qa-mig-a05-candidate.cjs');
+    console.log(JSON.stringify(await verifyCandidate(admin, worker, workerUrl)));
   } finally { await worker.end(); }
 }
 

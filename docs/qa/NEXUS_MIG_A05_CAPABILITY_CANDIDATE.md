@@ -1,0 +1,7 @@
+# MIG-A05 candidate runtime contract (disposable only)
+
+Predecessor: MIG-A04 exact-head run 51549667490, both 71→75 and 74→75 passed. Original C2 capability blob 3e0aee2f98ad610355a4d3d4b259df1e2a6b37d0 remains a fixture; all 74 historical executable migrations remain unchanged.
+
+This increment compiles a source-level dedicated-worker capability adapter and a shared candidate catalog contract. The original INF runtime remains unchanged and is not authorized to use the new path. A disposable TypeORM pool exercises the actual adapter with the real PostgreSQL function, including credential mismatch, metadata rejection, deletion + outbox and a subsequent not-found result. The workflow actively introduces and reverses nine ACL/configuration drifts. The namespace CREATE policy trusts the database owner and superusers only; actual provider roles and extension dependencies are a separate managed review gate. Synthetic PUBLIC EXECUTE revocation is fixture provisioning only, not a proposed blanket managed ACL change.
+
+No managed credential, TLS exception, remote SQL, migration activation, application runtime registration, deployment or merge. Local loopback tests do not attest managed TLS. Next: reconcile cleanup ownership/provider ACL, actual worker TLS/configuration callback and metadata probes, full 75-file manifest and acceptance selectors, then repeat exact-head CI before any managed authorization. STG-05 BLOCKED; Production NO-GO.
