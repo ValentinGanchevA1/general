@@ -108,6 +108,22 @@ async function verifyCandidate(admin, worker, workerUrl) {
   // fixture. No runtime database fallback and no persistent TLS changes.
   console.log(JSON.stringify({gate:'MIG-A05',phase:'real-worker-tls'}));
   const certificates = await prepareWorkerTlsFixture(admin);
+  const {Client} = require('pg');
+  const {checkServerIdentity} = require('node:tls');
+  const {capabilityWorkerReadonlyMetadataSql} = require('../.mig-a05-build/config/capability-worker-readonly-metadata');
+  const readonlyClient = new Client({connectionString:workerUrl.href,ssl:{ca:certificates.trusted,rejectUnauthorized:true,
+    checkServerIdentity:(_host,cert)=>checkServerIdentity('127.0.0.1',cert)},connectionTimeoutMillis:5000,query_timeout:30000});
+  await readonlyClient.connect();
+  try {
+    const sql = capabilityWorkerReadonlyMetadataSql('deletion','disposable-ci');
+    assert.deepEqual((await readonlyClient.query(sql)).rows,[{ok:false}]);
+    await readonlyClient.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    try {
+      assert.deepEqual((await readonlyClient.query(sql)).rows,[{ok:true}]);
+      assert.deepEqual((await readonlyClient.query(capabilityWorkerReadonlyMetadataSql('deletion','managed-staging'))).rows,[{ok:false}]);
+    } finally { await readonlyClient.query('ROLLBACK'); }
+  } finally {await readonlyClient.end();}
+  console.log(JSON.stringify({gate:'MIG-A05.4-B-readonly',worker:'deletion',verifiedTls:true,readOnly:true,wrongScopeDenied:true,rollbackAndClose:true}));
   const originalEnv = process.env;
   const runtimeUrl = new URL(process.env.NEXUS_MIG_A04_URL);
   const secureWorkerUrl = new URL(workerUrl);

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {randomUUID,randomBytes} = require('node:crypto');
 const {checkServerIdentity} = require('node:tls');
 const {Client} = require('pg');
+const {capabilityWorkerReadonlyMetadataSql}=require('../.mig-a05-build/config/capability-worker-readonly-metadata');
 const {cleanupCapabilityMetadataSql} = require('../.mig-a05-build/config/cleanup-capability-metadata');
 const {AccountCleanupRunner} = require('../.mig-a05-build/modules/users/account-cleanup-runner');
 
@@ -58,6 +59,14 @@ async function verifyCleanupParity(admin, certificates) {
       assert.deepEqual(await metadata(client,'wrong-database'),[{ok:false}]);
       for(const sql of ['SELECT * FROM public.account_cleanup_outbox','DELETE FROM public.account_cleanup_outbox WHERE false','UPDATE public.account_cleanup_outbox SET attempts=0 WHERE false','INSERT INTO public.account_cleanup_outbox(user_id) VALUES(gen_random_uuid())','SELECT id FROM public.users','SET ROLE nexus_account_cleanup_owner','SELECT public.delete_account_atomic(gen_random_uuid(),NULL,0)']) await assert.rejects(client.query(sql),{code:'42501'});
     }
+    const readOnlySql=capabilityWorkerReadonlyMetadataSql('cleanup','disposable-ci');
+    assert.deepEqual((await first.query(readOnlySql)).rows,[{ok:false}]);
+    await first.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    try {
+      assert.deepEqual((await first.query(readOnlySql)).rows,[{ok:true}]);
+      assert.deepEqual((await first.query(capabilityWorkerReadonlyMetadataSql('cleanup','managed-staging'))).rows,[{ok:false}]);
+    } finally {await first.query('ROLLBACK');}
+    console.log(JSON.stringify({gate:'MIG-A05.4-B-readonly',worker:'cleanup',verifiedTls:true,readOnly:true,wrongScopeDenied:true,rollback:true}));
     let index=0;
     for(const [apply,revert] of drift){
       console.log(JSON.stringify({gate:'MIG-A05.3',phase:'acl-drift',index:++index}));
