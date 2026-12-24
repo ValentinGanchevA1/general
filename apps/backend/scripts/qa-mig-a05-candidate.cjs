@@ -5,15 +5,48 @@
 const assert = require('node:assert/strict');
 const { DataSource } = require('typeorm');
 const { deletionCapabilityMetadataSql } = require('../.mig-a05-build/config/deletion-capability-metadata');
+const { workerCapabilityRelationAclSql, capabilityOwnerRelationAclSql } = require('../.mig-a05-build/config/capability-owner-acl');
+const { nonPublicWorkerAclSql } = require('../.mig-a05-build/config/non-public-worker-acl');
 const { executeDeletionCapability } = require('../.mig-a05-build/modules/users/account-deletion-capability');
 
 async function verifyCandidate(admin, worker, workerUrl) {
+  assert.equal(process.env.GITHUB_ACTIONS,'true');
+  assert.equal(process.env.NEXUS_MIG_A04_DISPOSABLE,'1');
+  assert.equal(admin.host,'127.0.0.1');
+  assert.equal(admin.database,'nexa_qa_bootstrap');
+  assert.equal(admin.user,'nexa_qa');
+  assert.equal(workerUrl.hostname,'127.0.0.1');
+  assert.equal(workerUrl.port,'5432');
+  assert.equal(workerUrl.pathname,'/nexa_qa_bootstrap');
+  assert.equal(workerUrl.username,'nexus_staging_deletion_worker');
+  assert.equal(worker.host,'127.0.0.1');
+  assert.equal(worker.database,'nexa_qa_bootstrap');
   // Synthetic ACL provisioning only. The baseline image installs extensions
   // in public: default PUBLIC EXECUTE must not be mistaken for an app grant.
   await admin.query('REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA public FROM PUBLIC');
+  // PostGIS grants PUBLIC SELECT on this reference table in a fresh image.
+  // Remove only in the isolated fixture; no managed ACL policy is inferred.
+  await admin.query('REVOKE SELECT ON public.spatial_ref_sys FROM PUBLIC');
   await admin.query('CREATE ROLE nexus_qa_mig_a05_probe NOLOGIN NOINHERIT');
   const metadata = async () => (await worker.query(deletionCapabilityMetadataSql())).rows;
-  assert.deepEqual(await metadata(), [{ok:true}], 'candidate exact ACL');
+  const initial = await metadata();
+  if (initial.length !== 1 || initial[0].ok !== true) {
+    const {rows:[diagnostic]} = await worker.query(`SELECT
+      (true ${workerCapabilityRelationAclSql()}) AS worker_relations,
+      (true ${nonPublicWorkerAclSql()}) AS worker_nonpublic,
+      (SELECT (true ${capabilityOwnerRelationAclSql('deletion')}) FROM pg_catalog.pg_roles o WHERE o.rolname='nexus_account_deletion_owner') AS owner_relations,
+      (SELECT (true ${nonPublicWorkerAclSql()}) FROM pg_catalog.pg_roles o WHERE o.rolname='nexus_account_deletion_owner') AS owner_nonpublic,
+      (SELECT count(*)::int FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+       WHERE n.nspname='public' AND p.oid IS DISTINCT FROM pg_catalog.to_regprocedure('public.delete_account_atomic(uuid,text,integer)')
+       AND pg_catalog.has_function_privilege(current_user,p.oid,'EXECUTE')) AS other_public_routines,
+      (SELECT count(*)::int FROM pg_catalog.pg_namespace n CROSS JOIN pg_catalog.pg_roles r
+       WHERE n.nspname IN ('public','extensions') AND NOT r.rolsuper AND r.rolname<>'pg_database_owner'
+       AND r.oid<>(SELECT datdba FROM pg_catalog.pg_database WHERE datname=current_database())
+       AND pg_catalog.has_schema_privilege(r.oid,n.oid,'CREATE')) AS untrusted_schema_creators
+      FROM pg_catalog.pg_roles o WHERE o.rolname=current_user`);
+    console.log(JSON.stringify({gate:'MIG-A05',phase:'initial-metadata',...diagnostic}));
+  }
+  assert.deepEqual(initial, [{ok:true}], 'candidate exact ACL');
   const drifts = [
     ['GRANT SELECT(id) ON public.users TO nexus_staging_deletion_worker',
       'REVOKE SELECT(id) ON public.users FROM nexus_staging_deletion_worker'],
@@ -34,12 +67,16 @@ async function verifyCandidate(admin, worker, workerUrl) {
     ['GRANT EXECUTE ON FUNCTION public.g88_slugify(text) TO nexus_staging_deletion_worker',
       'REVOKE EXECUTE ON FUNCTION public.g88_slugify(text) FROM nexus_staging_deletion_worker'],
   ];
+  let driftIndex = 0;
   for (const [apply, revert] of drifts) {
+    driftIndex += 1;
+    console.log(JSON.stringify({gate:'MIG-A05',phase:'drift',index:driftIndex}));
     await admin.query(apply);
     try { assert.deepEqual(await metadata(), [{ok:false}], 'drift must fail closed'); }
     finally { await admin.query(revert); }
     assert.deepEqual(await metadata(), [{ok:true}], 'restored candidate exact ACL');
   }
+  console.log(JSON.stringify({gate:'MIG-A05',phase:'pool-runtime'}));
   const db = new DataSource({ type:'postgres', url:workerUrl.href, ssl:false, entities:[], synchronize:false,
     extra:{max:1,connectionTimeoutMillis:5000,query_timeout:30000} });
   await db.initialize();
