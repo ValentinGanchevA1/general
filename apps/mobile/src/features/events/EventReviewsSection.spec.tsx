@@ -45,7 +45,7 @@ it('preserves a draft after a failed publish', async () => {
   jest.mocked(postJson).mockRejectedValue({ statusCode: 0, message: 'Network error' });
   await act(async () => { fireEvent.press(ui.getByText('Publish review')); });
   expect(s.getState().eventReviews.entries.e!.draft).toMatchObject({ rating: 4, comment: 'A helpful detail' });
-  expect(ui.getByText('Server is waking up — try again in a few seconds')).toBeTruthy();
+  expect(ui.getByText('Unable to reach the server — check your connection and try again')).toBeTruthy();
   expect(ui.getByText('Publish review')).toBeTruthy();
 });
 it('stars-only publishing is star selection then Publish', async () => {
