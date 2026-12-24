@@ -19,7 +19,7 @@ export async function assertDeletionCapabilityMetadata(runner: QueryRunner): Pro
 
 /** MIG-A05 candidate. Exactly one statement after verification, on the same
  * pool checkout. Ambiguous failures are redacted; never retry or fall back.
- * No runtime registration until the forward migration and all gates reconcile.
+ * Wired in the draft dedicated worker; no managed deployment until all gates reconcile.
  */
 export async function executeDeletionCapability(
   db: DataSource, userId: string, snapshot: CredentialSnapshot,

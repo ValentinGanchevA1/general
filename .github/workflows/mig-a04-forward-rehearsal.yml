@@ -39,10 +39,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Compile isolated MIG-A05 candidate
         working-directory: apps/backend
-        run: pnpm exec tsc --strict --skipLibCheck --esModuleInterop --target ES2022 --module commonjs --rootDir src --outDir .mig-a05-build src/modules/users/account-deletion-capability.ts
+        run: pnpm exec tsc --strict --skipLibCheck --esModuleInterop --target ES2022 --module commonjs --rootDir src --outDir .mig-a05-build --experimentalDecorators --emitDecoratorMetadata --noUncheckedIndexedAccess src/modules/users/account-deletion-worker.ts
+      - name: Dedicated capability worker regression
+        working-directory: apps/backend
+        run: pnpm exec jest --runInBand src/modules/users/account-deletion-worker.spec.ts src/modules/users/worker-session-tls.spec.ts
       - name: Rehearse forward-only capability on disposable PostgreSQL
         env:
           NEXUS_MIG_A04_DISPOSABLE: '1'
+          NEXUS_DISPOSABLE_ROLE_REHEARSAL: '1'
+          NEXUS_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           NEXUS_MIG_A04_START: ${{ matrix.start }}
           NEXUS_MIG_A04_URL: postgresql://nexa_qa:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/nexa_qa_bootstrap
         run: node apps/backend/scripts/qa-mig-a04-forward.cjs

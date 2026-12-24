@@ -3,7 +3,10 @@
 // Invoked only by the existing loopback disposable rehearsal, after 0081 has
 // been staged and the original capability and migration evidence has passed.
 const assert = require('node:assert/strict');
+require('reflect-metadata');
 const { DataSource } = require('typeorm');
+const { AccountDeletionWorker } = require('../.mig-a05-build/modules/users/account-deletion-worker');
+const { prepareWorkerTlsFixture } = require('./qa-worker-tls-fixture.cjs');
 const { deletionCapabilityMetadataSql } = require('../.mig-a05-build/config/deletion-capability-metadata');
 const { workerCapabilityRelationAclSql, capabilityOwnerRelationAclSql } = require('../.mig-a05-build/config/capability-owner-acl');
 const { nonPublicWorkerAclSql } = require('../.mig-a05-build/config/non-public-worker-acl');
@@ -101,8 +104,53 @@ async function verifyCandidate(admin, worker, workerUrl) {
     assert.equal((await admin.query('SELECT user_id FROM public.account_cleanup_outbox WHERE user_id=$1',[subject.id])).rowCount,1);
     await assert.rejects(invoke(snapshot),code('account.not_found'));
   } finally { await db.destroy(); }
+  // Exercise the real AccountDeletionWorker with the existing isolated TLS
+  // fixture. No runtime database fallback and no persistent TLS changes.
+  console.log(JSON.stringify({gate:'MIG-A05',phase:'real-worker-tls'}));
+  const certificates = await prepareWorkerTlsFixture(admin);
+  const originalEnv = process.env;
+  const runtimeUrl = new URL(process.env.NEXUS_MIG_A04_URL);
+  const secureWorkerUrl = new URL(workerUrl);
+  secureWorkerUrl.searchParams.set('sslmode','require');
+  let fallbackCalls = 0;
+  const legacy = {createQueryRunner(){ fallbackCalls += 1; throw new Error('Legacy fallback forbidden'); }};
+  const {rows:[subject]} = await admin.query("INSERT INTO public.users(email,display_name,visibility,date_of_birth) VALUES('qa-mig-a05-worker@example.invalid','QA real worker','private','1990-01-01') RETURNING id,auth_version");
+  const snapshot = {password_hash:null,auth_version:subject.auth_version};
+  const code = expected => e => e.getResponse?.().code === expected;
+  let rejectedWorker;
+  let actualWorker;
+  try {
+    process.env = {...originalEnv,NODE_ENV:'production',DATABASE_URL:runtimeUrl.href,
+      ACCOUNT_DELETION_DATABASE_URL:secureWorkerUrl.href,ACCOUNT_DELETION_REQUIRE_WORKER:'true',
+      DATABASE_SSL_CA_PEM:certificates.untrusted};
+    delete process.env.RENDER_SERVICE_ID;
+    delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    rejectedWorker = new AccountDeletionWorker(legacy);
+    await assert.rejects(rejectedWorker.delete(subject.id,snapshot),code('account.deletion_unavailable'));
+    assert.equal((await admin.query('SELECT id FROM public.users WHERE id=$1',[subject.id])).rowCount,1);
+    process.env.DATABASE_SSL_CA_PEM = certificates.trusted;
+    actualWorker = new AccountDeletionWorker(legacy);
+    await assert.rejects(actualWorker.delete(subject.id,{...snapshot,auth_version:snapshot.auth_version+1}),code('account.credentials_changed'));
+    await admin.query(drifts[0][0]);
+    try { await assert.rejects(actualWorker.delete(subject.id,snapshot),code('account.deletion_unavailable')); }
+    finally { await admin.query(drifts[0][1]); }
+    assert.equal((await admin.query('SELECT id FROM public.users WHERE id=$1',[subject.id])).rowCount,1);
+    await actualWorker.delete(subject.id,snapshot);
+    assert.equal((await admin.query('SELECT id FROM public.users WHERE id=$1',[subject.id])).rowCount,0);
+    assert.equal((await admin.query('SELECT user_id FROM public.account_cleanup_outbox WHERE user_id=$1',[subject.id])).rowCount,1);
+    await assert.rejects(actualWorker.delete(subject.id,snapshot),code('account.not_found'));
+    delete process.env.ACCOUNT_DELETION_DATABASE_URL;
+    await assert.rejects(actualWorker.delete(subject.id,snapshot),code('account.deletion_unavailable'));
+    assert.equal(fallbackCalls,0);
+  } finally {
+    try { await actualWorker?.onModuleDestroy(); await rejectedWorker?.onModuleDestroy(); }
+    finally { process.env = originalEnv; }
+  }
+  console.log(JSON.stringify({gate:'MIG-A05.2',realWorker:true,verifiedTls:true,untrustedCaDenied:true,
+    metadataDriftDenied:true,stickyBinding:true,noLegacyFallback:true,atomicDeletionAndOutboxVerified:true,
+    disposition:'DISPOSABLE_ONLY_NO_MANAGED_AUTHORIZATION'}));
   return {gate:'MIG-A05-candidate',exactMetadata:true,driftDenials:drifts.length,restorations:drifts.length,
     realPoolExecution:true,credentialMismatchPreserved:true,atomicDeletionAndOutboxVerified:true,
-    disposition:'DISPOSABLE_ONLY_RUNTIME_WIRING_PENDING'};
+    disposition:'DISPOSABLE_ONLY_MANAGED_AND_RELEASE_GATES_PENDING'};
 }
 module.exports = { verifyCandidate };
