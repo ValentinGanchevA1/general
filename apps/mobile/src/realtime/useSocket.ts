@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { io, type Socket } from 'socket.io-client';
 import * as Sentry from '@sentry/react-native';
@@ -16,6 +16,7 @@ import type {
 
 import { tokenStore } from '@/api/tokenStore';
 import { Config } from '@/config';
+import { useAppSelector } from '@/hooks/redux';
 import {
   resolveSocketAppStateAction,
   shouldReplayCachedPresence,
@@ -45,6 +46,12 @@ interface UseSocketResult {
 }
 
 let sharedSocket: G88Socket | null = null;
+let socketSessionGeneration: number | null = null;
+let unsubscribeSessionChange: (() => void) | null = null;
+
+function currentSocket(): G88Socket | null {
+  return socketSessionGeneration === tokenStore.getGeneration() ? sharedSocket : null;
+}
 /** Socket lifecycle listeners (connect/disconnect/error) bound once per instance. */
 let lifecycleBound = false;
 /** One AppState subscription owns foreground/background transport policy. */
@@ -82,7 +89,7 @@ const connectListeners = new Set<() => void>();
 export function onSocketConnected(fn: () => void): () => void {
   connectListeners.add(fn);
   // If already connected, fire once so callers do not wait for the next reconnect.
-  if (sharedSocket?.connected) {
+  if (currentSocket()?.connected) {
     try {
       fn();
     } catch (e) {
@@ -131,60 +138,60 @@ function socketSendPresence(
 ): Promise<{ cellId: string } | null> {
   return new Promise((resolve) => {
     if (AppState.currentState !== 'active') return resolve(null);
-    const s = sharedSocket;
+    const s = currentSocket();
     if (!s?.connected) return resolve(null);
     const timer = setTimeout(() => resolve(null), 3_000);
     s.emit('presence:update', payload, (res) => {
       clearTimeout(timer);
-      resolve(res.ok ? res.data : null);
+      resolve(currentSocket() === s && res.ok ? res.data : null);
     });
   });
 }
 
 function socketJoinConversation(conversationId: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const s = sharedSocket;
+    const s = currentSocket();
     if (!s?.connected) return resolve(false);
     const timer = setTimeout(() => resolve(false), 3_000);
     s.emit('conversation:join', { conversationId }, (res) => {
       clearTimeout(timer);
-      resolve(res.ok);
+      resolve(currentSocket() === s && res.ok);
     });
   });
 }
 
 function socketLeaveConversation(conversationId: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const s = sharedSocket;
+    const s = currentSocket();
     if (!s?.connected) return resolve(false);
     const timer = setTimeout(() => resolve(false), 3_000);
     s.emit('conversation:leave', { conversationId }, (res) => {
       clearTimeout(timer);
-      resolve(res.ok);
+      resolve(currentSocket() === s && res.ok);
     });
   });
 }
 
 function socketJoinEvent(eventId: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const s = sharedSocket;
+    const s = currentSocket();
     if (!s?.connected) return resolve(false);
     const timer = setTimeout(() => resolve(false), 3_000);
     s.emit('event:join', { eventId }, (res) => {
       clearTimeout(timer);
-      resolve(res.ok);
+      resolve(currentSocket() === s && res.ok);
     });
   });
 }
 
 function socketLeaveEvent(eventId: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const s = sharedSocket;
+    const s = currentSocket();
     if (!s?.connected) return resolve(false);
     const timer = setTimeout(() => resolve(false), 3_000);
     s.emit('event:leave', { eventId }, (res) => {
       clearTimeout(timer);
-      resolve(res.ok);
+      resolve(currentSocket() === s && res.ok);
     });
   });
 }
@@ -208,7 +215,8 @@ async function rejoinTrackedRooms(): Promise<void> {
   }
 }
 
-async function onConnectedSideEffects(): Promise<void> {
+async function onConnectedSideEffects(socket: G88Socket): Promise<void> {
+  if (currentSocket() !== socket) return;
   if (
     shouldReplayCachedPresence(
       AppState.currentState,
@@ -224,20 +232,32 @@ async function onConnectedSideEffects(): Promise<void> {
   // Socket.IO rooms are connection-scoped. Restore the current session's room
   // intents before any reconnect listener or queued chat send can depend on them.
   await rejoinTrackedRooms();
+  if (currentSocket() !== socket) return;
 
   notifyConnectListeners();
+  await refreshFriendsBadge(socket);
+  if (currentSocket() !== socket) return;
+  await drainChatOutbox(socket);
+}
+
+async function refreshFriendsBadge(socket: G88Socket): Promise<void> {
   // Heal friends badge after any gap offline.
   try {
     const { store } = await import('@/store');
     const { fetchPendingCount } = await import('@/features/friends/friendsSlice');
+    if (currentSocket() !== socket) return;
     void store.dispatch(fetchPendingCount());
   } catch (e) {
     Sentry.captureException(e, { tags: { resource: 'socket.fetch_pending_count' } });
     if (__DEV__) console.warn('[socket] fetchPendingCount on connect failed', e);
   }
-  // Drain chat outbox (dynamic import avoids circular dep).
+}
+
+async function drainChatOutbox(socket: G88Socket): Promise<void> {
+  // Dynamic imports avoid a circular dependency.
   try {
     const { store } = await import('@/store');
+    if (currentSocket() !== socket) return;
     const { outbox } = store.getState().chat;
     if (outbox.length === 0) return;
 
@@ -260,6 +280,7 @@ async function onConnectedSideEffects(): Promise<void> {
       '@/features/chat/chatSlice'
     );
     for (const entry of outbox) {
+      if (currentSocket() !== socket) return;
       if (!joinedConversations.has(entry.conversationId)) {
         store.dispatch(outboxRetryIncremented(entry.optimisticId));
         continue;
@@ -269,6 +290,7 @@ async function onConnectedSideEffects(): Promise<void> {
         entry.body,
         entry.optimisticId,
       );
+      if (currentSocket() !== socket) return;
       if (result) {
         store.dispatch(
           messageConfirmed({
@@ -300,22 +322,22 @@ function bindLifecycle(s: G88Socket): void {
 
   s.on('connect', () => {
     connectedAt = Date.now();
-    void onConnectedSideEffects();
+    if (currentSocket() === s) void onConnectedSideEffects(s);
   });
   s.on('disconnect', (reason) => {
     const stable = connectedAt > 0 && Date.now() - connectedAt >= STABLE_SOCKET_MS;
     connectedAt = 0;
     if (stable) recoveryAttempted = false;
     if (reason !== 'io server disconnect' || recoveryAttempted || recoveryRunning ||
-        sharedSocket !== s || AppState.currentState !== 'active') return;
+        currentSocket() !== s || AppState.currentState !== 'active') return;
     recoveryAttempted = true;
     recoveryRunning = true;
     void (async () => {
       try {
         const { refreshSocketSession } = await import('@/api/client');
-        if (sharedSocket !== s || AppState.currentState !== 'active') return;
+        if (currentSocket() !== s || AppState.currentState !== 'active') return;
         const outcome = await refreshSocketSession();
-        if (outcome === 'refreshed' && sharedSocket === s &&
+        if (outcome === 'refreshed' && currentSocket() === s &&
             AppState.currentState === 'active' && !s.connected) {
           s.connect();
         }
@@ -334,7 +356,7 @@ function bindLifecycle(s: G88Socket): void {
 }
 
 function applySocketAppState(state: AppStateStatus): void {
-  const s = sharedSocket;
+  const s = currentSocket();
   if (!s) return;
 
   const action = resolveSocketAppStateAction(state, s.connected);
@@ -380,12 +402,12 @@ export function socketSendMessage(
   clientMessageId: string,
 ): Promise<ChatMessageEvent | null> {
   return new Promise((resolve) => {
-    const s = sharedSocket;
+    const s = currentSocket();
     if (!s?.connected) return resolve(null);
     const timer = setTimeout(() => resolve(null), 5_000);
     s.emit('chat:send', { conversationId, body, clientMessageId }, (res) => {
       clearTimeout(timer);
-      resolve(res.ok ? res.data : null);
+      resolve(currentSocket() === s && res.ok ? res.data : null);
     });
   });
 }
@@ -396,12 +418,12 @@ export function locationShareStart(
   location: ChatLocation,
 ): Promise<LocationShareSession | null> {
   return new Promise((resolve) => {
-    const s = sharedSocket;
+    const s = currentSocket();
     if (!s?.connected) return resolve(null);
     const timer = setTimeout(() => resolve(null), 5_000);
     s.emit('location:share:start', { conversationId, duration, location }, (res) => {
       clearTimeout(timer);
-      resolve(res.ok ? res.data : null);
+      resolve(currentSocket() === s && res.ok ? res.data : null);
     });
   });
 }
@@ -411,24 +433,24 @@ export function locationShareUpdate(
   location: ChatLocation,
 ): Promise<{ updatedAt: string } | null> {
   return new Promise((resolve) => {
-    const s = sharedSocket;
+    const s = currentSocket();
     if (!s?.connected) return resolve(null);
     const timer = setTimeout(() => resolve(null), 3_000);
     s.emit('location:share:update', { sessionId, location }, (res) => {
       clearTimeout(timer);
-      resolve(res.ok ? res.data : null);
+      resolve(currentSocket() === s && res.ok ? res.data : null);
     });
   });
 }
 
 export function locationShareStop(sessionId: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const s = sharedSocket;
+    const s = currentSocket();
     if (!s?.connected) return resolve(false);
     const timer = setTimeout(() => resolve(false), 3_000);
     s.emit('location:share:stop', { sessionId }, (res) => {
       clearTimeout(timer);
-      resolve(res.ok);
+      resolve(currentSocket() === s && res.ok);
     });
   });
 }
@@ -440,27 +462,29 @@ export function locationShareStop(sessionId: string): Promise<boolean> {
  */
 export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
   const { autoConnect = true } = options;
-  const [connected, setConnected] = useState(sharedSocket?.connected ?? false);
+  const committedGeneration = useAppSelector((state) => state.auth.sessionGeneration);
+  const observedGeneration = useSyncExternalStore(tokenStore.subscribeSessionGeneration, tokenStore.getGeneration);
+  // A connected-to-connected replacement must still cause a hook render.
+  const [connectedSocket, setConnectedSocket] = useState<G88Socket | null>(() => {
+    const socket = currentSocket();
+    return socket?.connected ? socket : null;
+  });
   const handlersRef = useRef<Set<() => void>>(new Set());
   const conversationIntentsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!autoConnect) return;
+    if (!autoConnect || committedGeneration == null) return;
 
     let cancelled = false;
+    let removeLifecycleListeners: (() => void) | undefined;
+    const generation = committedGeneration;
 
     const ensureSocket = async (): Promise<void> => {
-      if (sharedSocket?.connected) {
-        bindAppStateLifecycle();
-        applySocketAppState(AppState.currentState);
-        if (!cancelled) setConnected(sharedSocket.connected);
-        return;
-      }
-
+      if (generation !== tokenStore.getGeneration()) return;
       const token = await tokenStore.getAccessToken();
-      if (!token || cancelled) return;
+      if (!token || cancelled || generation !== tokenStore.getGeneration()) return;
 
-      let socket = sharedSocket;
+      let socket = currentSocket();
       if (!socket) {
         socket = io(`${Config.API_BASE_URL}/realtime`, {
           // Foreground lifecycle owns the first connect as well as reconnects.
@@ -470,14 +494,22 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
           // load-balancer stickiness for HTTP long-polling requests.
           transports: ['websocket'],
           auth: async (cb) => {
+            if (generation !== tokenStore.getGeneration()) {
+              cb({ token: null });
+              return;
+            }
             const fresh = await tokenStore.getAccessToken();
-            cb({ token: fresh });
+            cb({ token: generation === tokenStore.getGeneration() ? fresh : null });
           },
           reconnection: true,
           reconnectionDelay: 500,
           reconnectionDelayMax: 5_000,
         }) as G88Socket;
         sharedSocket = socket;
+        socketSessionGeneration = generation;
+        unsubscribeSessionChange = tokenStore.subscribeSessionGeneration(() => {
+          if (socketSessionGeneration !== tokenStore.getGeneration()) disconnectSocket();
+        });
 
         bindLifecycle(socket);
         attachAllRegisteredHandlers(socket);
@@ -487,41 +519,48 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
 
       // Per-hook connected flag (module lifecycle connect also runs side effects).
       const onConnect = (): void => {
-        if (!cancelled) setConnected(true);
+        if (!cancelled && currentSocket() === socket) setConnectedSocket(socket);
       };
       const onDisconnect = (): void => {
-        if (!cancelled) setConnected(false);
+        if (!cancelled) setConnectedSocket(previous => previous === socket ? null : previous);
       };
       socket.on('connect', onConnect);
       socket.on('disconnect', onDisconnect);
 
       // Cleanup only this hook's connect/disconnect flags — not the shared socket.
-      handlersRef.current.add(() => {
+      removeLifecycleListeners = () => {
         socket.off('connect', onConnect);
         socket.off('disconnect', onDisconnect);
-      });
+      };
 
       bindAppStateLifecycle();
       applySocketAppState(AppState.currentState);
       // If we raced into an already-open socket, sync state.
-      if (socket.connected && !cancelled) setConnected(true);
+      if (socket.connected && !cancelled && currentSocket() === socket) setConnectedSocket(socket);
     };
 
     void ensureSocket();
 
-    const handlers = handlersRef.current;
     const conversationIntents = conversationIntentsRef.current;
     return () => {
       cancelled = true;
-      handlers.forEach((unsub) => unsub());
-      handlers.clear();
+      removeLifecycleListeners?.();
       for (const conversationId of conversationIntents) {
+        if (generation !== tokenStore.getGeneration()) continue;
         const releasedFinal = roomRegistry.untrackConversation(conversationId);
         if (releasedFinal) void socketLeaveConversation(conversationId);
       }
       conversationIntents.clear();
     };
-  }, [autoConnect]);
+  }, [autoConnect, committedGeneration]);
+
+  useEffect(() => {
+    const handlers = handlersRef.current;
+    return () => {
+      handlers.forEach((unsub) => unsub());
+      handlers.clear();
+    };
+  }, []);
 
   const on = useCallback(
     <E extends keyof ServerToClientEvents>(
@@ -533,22 +572,30 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
         set = new Set();
         eventHandlers.set(event, set);
       }
-      set.add(handler as ServerToClientEvents[keyof ServerToClientEvents]);
+      // An old component's handler must never be attached unguarded to the
+      // replacement transport, even if its effect cleanup has not run yet.
+      const guarded = ((...args: Parameters<ServerHandler<E>>) => {
+        if (committedGeneration !== null && committedGeneration === tokenStore.getGeneration()) {
+          (handler as (...values: Parameters<ServerHandler<E>>) => void)(...args);
+        }
+      }) as ServerHandler<E>;
+      set.add(guarded as ServerToClientEvents[keyof ServerToClientEvents]);
 
       if (sharedSocket) {
-        attachHandlerToSocket(sharedSocket, event, handler);
+        attachHandlerToSocket(sharedSocket, event, guarded);
       }
 
       const unsub = (): void => {
-        eventHandlers.get(event)?.delete(handler as ServerToClientEvents[keyof ServerToClientEvents]);
+        eventHandlers.get(event)?.delete(guarded as ServerToClientEvents[keyof ServerToClientEvents]);
         if (sharedSocket) {
-          detachHandlerFromSocket(sharedSocket, event, handler);
+          detachHandlerFromSocket(sharedSocket, event, guarded);
         }
+        handlersRef.current.delete(unsub);
       };
       handlersRef.current.add(unsub);
       return unsub;
     },
-    [],
+    [committedGeneration],
   );
 
   const sendPresence = useCallback(
@@ -601,8 +648,9 @@ export function useSocket(options: UseSocketOptions = {}): UseSocketResult {
   );
 
   return {
-    socket: sharedSocket,
-    connected,
+    socket: committedGeneration === observedGeneration ? currentSocket() : null,
+    connected: committedGeneration === observedGeneration
+      && connectedSocket !== null && connectedSocket === currentSocket() && connectedSocket.connected,
     on,
     sendPresence,
     joinConversation,
@@ -616,11 +664,16 @@ export function disconnectSocket(): void {
   unbindAppStateLifecycle();
   lastPresencePayload = null;
   roomRegistry.clear();
-  if (sharedSocket) {
-    sharedSocket.removeAllListeners();
-    sharedSocket.disconnect();
-    sharedSocket = null;
-  }
+  unsubscribeSessionChange?.();
+  unsubscribeSessionChange = null;
+  const previous = sharedSocket;
+  sharedSocket = null;
+  socketSessionGeneration = null;
   lifecycleBound = false;
+  if (previous) {
+    // Let mounted hooks observe disconnect before removing transport listeners.
+    previous.disconnect();
+    previous.removeAllListeners();
+  }
   // Keep eventHandlers + connectListeners so the next login re-attaches the same UI subs.
 }

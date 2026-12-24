@@ -36,13 +36,21 @@ jobs:
             -e POSTGRES_DB=nexus_test \
             -e POSTGRES_HOST_AUTH_METHOD=trust \
             -p 127.0.0.1:55440:5432 postgres:17 >/dev/null
+          # TCP readiness excludes the temporary socket-only initdb server.
+          identity=''
           for attempt in $(seq 1 45); do
-            if docker exec nexus-d5-ci-postgres pg_isready -U nexus_test -d nexus_test >/dev/null 2>&1; then break; fi
+            if candidate="$(docker exec nexus-d5-ci-postgres psql -h 127.0.0.1 -U nexus_test -d nexus_test -Atqc 'SELECT system_identifier::text FROM pg_control_system()' 2>/dev/null)" &&
+               [[ "$candidate" =~ ^[0-9]{15,25}$ ]]; then
+              identity="$candidate"
+              break
+            fi
             sleep 1
           done
-          docker exec nexus-d5-ci-postgres pg_isready -U nexus_test -d nexus_test >/dev/null
-          identity="$(docker exec nexus-d5-ci-postgres psql -U nexus_test -d nexus_test -Atqc 'SELECT system_identifier::text FROM pg_control_system()')"
-          [[ "$identity" =~ ^[0-9]{15,25}$ ]] || exit 1
+          if [[ ! "$identity" =~ ^[0-9]{15,25}$ ]]; then
+            echo 'Disposable PostgreSQL TCP identity attestation failed' >&2
+            docker inspect --format '{{.State.Status}}' nexus-d5-ci-postgres || true
+            exit 1
+          fi
           {
             echo 'NEXUS_D5_CI_RUN=1'
             echo 'NEXUS_D5_DISPOSABLE=1'

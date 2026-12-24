@@ -1,3 +1,4 @@
+import { DeletionChallengeService } from './deletion-challenge.service';
 import {
   BadRequestException,
   Body,
@@ -31,6 +32,7 @@ import { Throttle } from '@nestjs/throttler';
 import type {
   AddPhotoRequest,
   DeleteAccountRequest,
+  IssueDeletionChallengeResponse,
   ReorderPhotosRequest,
   UpdateProfileRequest,
   SetCoverRequest,
@@ -148,6 +150,8 @@ class DeleteAccountDto implements DeleteAccountRequest {
   @IsOptional()
   @IsString()
   password?: string;
+  @IsOptional() @IsUUID('4') challengeId?: string;
+  @IsOptional() @Matches(/^\d{8}$/) deletionCode?: string;
 }
 
 @Controller('users')
@@ -156,6 +160,7 @@ export class UsersController {
   constructor(
     private readonly users: UsersService,
     private readonly s3: S3Service,
+    private readonly deletionChallenge: DeletionChallengeService,
   ) {}
 
   @Get('me')
@@ -180,14 +185,22 @@ export class UsersController {
     return this.users.updateProfile(userId, dto);
   }
 
+  @Post('me/deletion-challenge')
+  @SkipAdultEligibility()
+  @Throttle({ default: { limit: 5, ttl: 3600000 } })
+  async issueDeletionChallenge(@CurrentUser('id') userId: string): Promise<IssueDeletionChallengeResponse> {
+    return this.deletionChallenge.issue(userId);
+  }
+
   @Delete('me')
   @SkipAdultEligibility()
   @HttpCode(204)
   async deleteAccount(
     @CurrentUser('id') userId: string,
     @Body() dto: DeleteAccountDto,
+    @CurrentUser('authenticatedAt') authenticatedAt?: number,
   ): Promise<void> {
-    await this.users.deleteAccount(userId, dto.confirm, dto.password);
+    await this.users.deleteAccount(userId, dto.confirm, dto.password, authenticatedAt, dto.challengeId, dto.deletionCode);
   }
 
   @UseGuards(UgcTermsAcceptanceGuard)

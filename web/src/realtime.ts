@@ -44,6 +44,7 @@ export interface WebRealtimeHandlers {
   onFriendRequest(event: FriendRequestEvent): void;
   onFriendAccepted(event: FriendAcceptedEvent): void;
   onFriendPresence(event: FriendPresenceEvent): void;
+  onFriendPresenceInvalidated?(): void;
   onWaveReceived(event: WaveReceivedEvent): void;
   onWaveMutual(event: WaveMutualEvent): void;
   onConversationOpened(event: ConversationOpenedEvent): void;
@@ -135,18 +136,27 @@ export class WebRealtimeClient {
 
   private bind(socket: SocketIoClient): void {
     socket.on('connect', () => {
+      if (this.socket !== socket) return;
       socket.auth = { token: this.token };
       this.handlers?.onConnectionChange(true);
     });
-    socket.on('disconnect', () => this.handlers?.onConnectionChange(false));
+    socket.on('disconnect', () => {
+      if (this.socket === socket) this.handlers?.onConnectionChange(false);
+    });
     socket.on('connect_error', (error) => {
+      if (this.socket !== socket) return;
       this.handlers?.onConnectionChange(false);
       this.handlers?.onError(error.message || 'Realtime connection failed');
     });
     socket.on('chat:message', (event) => this.handlers?.onChatMessage(event));
     socket.on('friend:request', (event) => this.handlers?.onFriendRequest(event));
     socket.on('friend:accepted', (event) => this.handlers?.onFriendAccepted(event));
-    socket.on('friend:presence', (event) => this.handlers?.onFriendPresence(event));
+    socket.on('friend:presence', (event) => {
+      if (this.socket === socket && socket.connected) this.handlers?.onFriendPresence(event);
+    });
+    socket.on('friend:presence:invalidated', () => {
+      if (this.socket === socket && socket.connected) this.handlers?.onFriendPresenceInvalidated?.();
+    });
     socket.on('wave:received', (event) => this.handlers?.onWaveReceived(event));
     socket.on('wave:mutual', (event) => this.handlers?.onWaveMutual(event));
     socket.on('conversation:opened', (event) => this.handlers?.onConversationOpened(event));

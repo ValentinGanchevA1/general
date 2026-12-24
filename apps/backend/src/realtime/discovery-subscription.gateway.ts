@@ -65,7 +65,17 @@ export class DiscoverySubscriptionGateway implements OnGatewayDisconnect {
   onSubscribe(
     @ConnectedSocket() client: G88Socket,
     @MessageBody() payload: DiscoverySubscriptionDto,
-  ): AckResult<{ subscribed: true }> {
+  ): AckResult<{ subscribed: true; viewerId?: string }> {
+    // The expected identity is a client-side session fence, never an identity
+    // source. Only the authenticated socket principal authorizes subscriptions.
+    if (payload.expectedViewerId !== undefined && payload.expectedViewerId !== client.data.userId) {
+      this.subscriptions.delete(client.id);
+      return {
+        ok: false,
+        code: 'discovery.viewer_mismatch',
+        message: 'Discovery subscription does not match the authenticated session.',
+      };
+    }
     if (!isBoundedViewport(payload.viewport)) {
       return {
         ok: false,
@@ -75,7 +85,7 @@ export class DiscoverySubscriptionGateway implements OnGatewayDisconnect {
     }
 
     this.subscriptions.set(client.id, client.data.userId, payload);
-    return { ok: true, data: { subscribed: true } };
+    return { ok: true, data: { subscribed: true, ...(payload.expectedViewerId === undefined ? {} : { viewerId: client.data.userId }) } };
   }
 
   @SubscribeMessage('discovery:unsubscribe')

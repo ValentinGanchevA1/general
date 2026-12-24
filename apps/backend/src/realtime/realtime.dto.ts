@@ -33,6 +33,10 @@ class DiscoveryViewportDto {
 }
 
 export class DiscoverySubscriptionDto {
+  @IsOptional() @IsString() @MaxLength(80) clientGeneration?: string;
+
+  @IsOptional() @IsUUID() expectedViewerId?: string;
+
   @ValidateNested() @Type(() => DiscoveryViewportDto) viewport!: DiscoveryViewportDto;
 
   @IsNumber() @Min(0) @Max(22) zoom!: number;

@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: [master, "claude/**"]
+    branches: [master, "claude/**", qa/mig-a04-forward-capability-rehearsal, qa/release-rc01-unified-20261224]
   pull_request:
     branches: [master]
 
@@ -94,6 +94,8 @@ jobs:
         env:
           NEXUS_EPHEMERAL_PG_INTEGRATION: 'true'
         run: node --test apps/backend/scripts/migration-history-guard.pg.test.cjs
+      - name: Verify draft release migration byte manifest (offline)
+        run: node --test apps/backend/scripts/mig-a05-release-manifest.test.cjs
       - name: Migration prefix uniqueness
         run: node apps/backend/scripts/check-migration-prefixes.mjs
       - name: Lint

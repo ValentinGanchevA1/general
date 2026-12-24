@@ -62,7 +62,8 @@ export class ApiClientError extends Error {
 }
 
 let refreshInFlight: { generation: number; promise: Promise<RefreshOutcome> } | null = null;
-type SessionRequest = InternalAxiosRequestConfig & { _retry?: boolean; _sessionGeneration?: number };
+export type SessionRequestConfig = AxiosRequestConfig & { sessionGeneration: number };
+type SessionRequest = InternalAxiosRequestConfig & { _retry?: boolean; _sessionGeneration?: number; sessionGeneration?: number };
 
 export const api: AxiosInstance = axios.create({
   baseURL: `${Config.API_BASE_URL}/api/v1`,
@@ -73,12 +74,13 @@ export const api: AxiosInstance = axios.create({
 api.interceptors.request.use(async (cfg: InternalAxiosRequestConfig) => {
   const request = cfg as SessionRequest;
   const generation = tokenStore.getGeneration();
-  if (request._sessionGeneration !== undefined && request._sessionGeneration !== generation) {
+  if ((request.sessionGeneration !== undefined && request.sessionGeneration !== generation)
+    || (request._sessionGeneration !== undefined && request._sessionGeneration !== generation)) {
     throw new ApiClientError({ statusCode: 0, code: 'session_changed', message: 'Session changed.' });
   }
   request._sessionGeneration = generation;
   const token = await tokenStore.getAccessToken();
-  if (tokenStore.getGeneration() !== generation) {
+  if (tokenStore.getGeneration() !== generation || (request.sessionGeneration !== undefined && !token)) {
     throw new ApiClientError({ statusCode: 0, code: 'session_changed', message: 'Session changed.' });
   }
   if (token && cfg.headers) {
@@ -201,6 +203,7 @@ function isAuthEndpoint(url?: string): boolean {
 }
 
 function normalizeError(err: unknown): ApiError {
+  if (err instanceof ApiClientError) return err.toApiError();
   // An HTTP response can legitimately have an empty body (e.g. an edge 429 or
   // upstream 503). Keep its HTTP status instead of misreporting it as offline.
   if (axios.isAxiosError(err) && err.response) {

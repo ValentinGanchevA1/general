@@ -1,0 +1,34 @@
+name: QA log redaction regression
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'apps/backend/scripts/approve-id-verification.mjs'
+      - 'scripts/test-gamification.cjs'
+      - 'scripts/test-geofence-push.cjs'
+      - 'scripts/qa-safe-log*'
+      - '.github/workflows/qa-log-redaction.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'apps/backend/scripts/approve-id-verification.mjs'
+      - 'scripts/test-gamification.cjs'
+      - 'scripts/test-geofence-push.cjs'
+      - 'scripts/qa-safe-log*'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+      - run: |
+          node --check apps/backend/scripts/approve-id-verification.mjs
+          node --check scripts/test-gamification.cjs
+          node --check scripts/test-geofence-push.cjs
+          node --test scripts/qa-safe-log.test.cjs

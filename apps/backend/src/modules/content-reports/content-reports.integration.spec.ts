@@ -58,7 +58,8 @@ suite('content reports migration and moderation PostgreSQL integration', () => {
     await db.query(childSafetyMigration);
     // Migration retries must not recreate, truncate or lose pending reports.
     await db.query(migration);
-    reports = new ContentReportsService(db);
+    // Schema-local functional fixture; role isolation is exercised by Gate 2.3D.
+    reports = new ContentReportsService(db, { moderation: async () => db });
   }, 30_000);
 
   afterAll(async () => {

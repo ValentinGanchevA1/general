@@ -6,7 +6,8 @@ import type { DataSource } from 'typeorm';
 import { AdultEligibilityService } from '../modules/auth/adult-eligibility.service';
 import { WsJwtGuard } from './ws-jwt.guard';
 
-describe('WsJwtGuard — adult eligibility on every event', () => {
+describe('WsJwtGuard — session epoch and adult eligibility on every event', () => {
+  const userId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   let verify: jest.Mock;
   let eligibility: jest.Mock;
   let query: jest.Mock;
@@ -14,7 +15,7 @@ describe('WsJwtGuard — adult eligibility on every event', () => {
   let data: { userId?: string };
   let guard: WsJwtGuard;
 
-  function context(token?: string): ExecutionContext {
+  function context(token?: unknown): ExecutionContext {
     return {
       switchToWs: () => ({
         getClient: () => ({
@@ -27,9 +28,9 @@ describe('WsJwtGuard — adult eligibility on every event', () => {
   }
 
   beforeEach(() => {
-    verify = jest.fn().mockReturnValue({ sub: '11111111-1111-4111-8111-111111111111', email: 'test@example.test' });
+    verify = jest.fn().mockReturnValue({ sub: userId, email: 'test@example.test', auth_version: 2 });
+    query = jest.fn().mockResolvedValue([{ id: userId }]);
     eligibility = jest.fn().mockResolvedValue(undefined);
-    query = jest.fn().mockResolvedValue([{ id: '11111111-1111-4111-8111-111111111111' }]);
     disconnect = jest.fn();
     data = {};
     guard = new WsJwtGuard(
@@ -42,7 +43,23 @@ describe('WsJwtGuard — adult eligibility on every event', () => {
   it('rejects missing bearer token without a database read', async () => {
     await expect(guard.canActivate(context())).resolves.toBe(false);
     expect(disconnect).toHaveBeenCalledWith(true);
+    expect(query).not.toHaveBeenCalled();
     expect(eligibility).not.toHaveBeenCalled();
+  });
+
+  it.each([123, {}, ['token'], true])('rejects non-string handshake token %p before verification', async token => {
+    await expect(guard.canActivate(context(token))).resolves.toBe(false);
+    expect(verify).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    expect(disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('rejects a changed subject on an existing socket before database access', async () => {
+    data.userId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    await expect(guard.canActivate(context('token'))).resolves.toBe(false);
+    expect(query).not.toHaveBeenCalled();
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(disconnect).toHaveBeenCalledWith(true);
   });
 
   it('revalidates eligible DOB every time, even for an existing socket', async () => {
@@ -50,8 +67,38 @@ describe('WsJwtGuard — adult eligibility on every event', () => {
     await expect(guard.canActivate(context('valid-token'))).resolves.toBe(true);
     expect(eligibility).toHaveBeenCalledTimes(2);
     expect(query).toHaveBeenCalledTimes(2);
-    expect(eligibility).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111');
-    expect(data.userId).toBe('11111111-1111-4111-8111-111111111111');
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('auth_version = $2'), [userId, 2]);
+    expect(eligibility).toHaveBeenCalledWith(userId);
+    expect(data.userId).toBe(userId);
+  });
+
+  it('disconnects an existing socket when its credential epoch is revoked', async () => {
+    await expect(guard.canActivate(context('token'))).resolves.toBe(true);
+    query.mockResolvedValueOnce([]);
+    await expect(guard.canActivate(context('token'))).resolves.toBe(false);
+    expect(disconnect).toHaveBeenCalledWith(true);
+    expect(eligibility).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed when session verification cannot reach PostgreSQL', async () => {
+    query.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(guard.canActivate(context('token'))).resolves.toBe(false);
+    expect(disconnect).toHaveBeenCalledWith(true);
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(data.userId).toBeUndefined();
+  });
+
+  it('binds a legacy JWT without an epoch to epoch zero', async () => {
+    verify.mockReturnValueOnce({ sub: userId });
+    await expect(guard.canActivate(context('legacy-token'))).resolves.toBe(true);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('auth_version = $2'), [userId, 0]);
+  });
+
+  it('rejects a malformed epoch before querying PostgreSQL', async () => {
+    verify.mockReturnValueOnce({ sub: userId, auth_version: '2' });
+    await expect(guard.canActivate(context('bad-epoch'))).resolves.toBe(false);
+    expect(query).not.toHaveBeenCalled();
+    expect(eligibility).not.toHaveBeenCalled();
   });
 
   it('disconnects an already authorized socket when DOB is revoked', async () => {
@@ -95,6 +142,7 @@ describe('WsJwtGuard — adult eligibility on every event', () => {
     await expect(guard.canActivate(context('bad-payload'))).resolves.toBe(false);
     await expect(guard.canActivate(context('expired-token'))).resolves.toBe(false);
     expect(disconnect).toHaveBeenCalledTimes(2);
+    expect(query).not.toHaveBeenCalled();
     expect(eligibility).not.toHaveBeenCalled();
   });
 });

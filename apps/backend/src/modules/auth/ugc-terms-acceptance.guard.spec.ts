@@ -1,3 +1,15 @@
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { AlertsController } from '../alerts/alerts.controller';
+import { GroupConversationsController } from '../chat/group-conversations.controller';
+import { EventsController } from '../events/events.controller';
+import { EventReviewsController } from '../events/event-reviews.controller';
+import { FeedController } from '../feed/feed.controller';
+import { GiftsController } from '../gifts/gifts.controller';
+import { ListingsController } from '../listings/listings.controller';
+import { MarketplaceController } from '../listings/marketplace.controller';
+import { StoriesController } from '../stories/stories.controller';
+import { ContentReportsController } from '../content-reports/content-reports.controller';
+import { AuthController } from './auth.controller';
 import { ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-host';
@@ -51,5 +63,64 @@ describe('UGC Terms and profile privacy', () => {
     await expect(check({ visibility: 'private' }, 'setCover'))
       .rejects.toBeInstanceOf(ForbiddenException);
     expect(query).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('UGC Terms guard on HTTP writers', () => {
+  it('covers content creation, edits, uploads and redistribution', () => {
+    const writers = [
+      AlertsController.prototype.create,
+      GroupConversationsController.prototype.create,
+      EventsController.prototype.create,
+      EventsController.prototype.shareJoinToPulse,
+      EventsController.prototype.createPoll,
+      EventsController.prototype.askQuestion,
+      EventReviewsController.prototype.create,
+      EventReviewsController.prototype.edit,
+      FeedController.prototype.createCheckIn,
+      FeedController.prototype.createPlaceCheckIn,
+      GiftsController.prototype.send,
+      ListingsController.prototype.create,
+      ListingsController.prototype.uploadPhoto,
+      ListingsController.prototype.bump,
+      ListingsController.prototype.makeOffer,
+      ListingsController.prototype.counterOffer,
+      MarketplaceController.prototype.create,
+      StoriesController.prototype.create,
+      StoriesController.prototype.presign,
+      StoriesController.prototype.uploadMediaBase64,
+      StoriesController.prototype.uploadMediaFile,
+      UsersController.prototype.updateProfile,
+      UsersController.prototype.avatarPresignedUrl,
+      UsersController.prototype.uploadPhotoBase64,
+      UsersController.prototype.photoPresignedUrl,
+      UsersController.prototype.addPhoto,
+      UsersController.prototype.setCover,
+      UsersController.prototype.reorderPhotos,
+    ];
+
+    for (const writer of writers) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, writer)).toContain(UgcTermsAcceptanceGuard);
+    }
+  });
+
+  it('keeps reporting, deletion, withdrawal and logout available', () => {
+    const handlers = [
+      AuthController.prototype.logout,
+      UsersController.prototype.issueDeletionChallenge,
+      UsersController.prototype.deleteAccount,
+      UsersController.prototype.deletePhoto,
+      ContentReportsController.prototype.submit,
+      EventReviewsController.prototype.report,
+      StoriesController.prototype.remove,
+      GroupConversationsController.prototype.removeMember,
+      ListingsController.prototype.updateStatus,
+      ListingsController.prototype.withdrawOffer,
+    ];
+
+    for (const handler of handlers) {
+      expect(Reflect.getMetadata(GUARDS_METADATA, handler) ?? []).not.toContain(UgcTermsAcceptanceGuard);
+    }
   });
 });

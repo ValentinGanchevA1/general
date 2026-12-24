@@ -14,6 +14,7 @@
  *   ADMIN_USER_IDS       backend allow-list (not read here; required on server)
  */
 import 'dotenv/config';
+import { safeCount, safeStatus } from '../../../scripts/qa-safe-log.cjs';
 
 const API = (process.env.API_URL ?? 'http://127.0.0.1:3001/api/v1').replace(/\/$/, '');
 const email = process.env.ADMIN_EMAIL;
@@ -52,9 +53,8 @@ async function api(path, { method = 'GET', token, body } = {}) {
     data = { raw: text };
   }
   if (!res.ok) {
-    const err = new Error(`${method} ${path} → ${res.status}`);
+    const err = new Error('Verification API request failed');
     err.status = res.status;
-    err.data = data;
     throw err;
   }
   return data;
@@ -69,54 +69,56 @@ function pickAccessToken(login) {
   );
 }
 
-const login = await api('/auth/login', {
-  method: 'POST',
-  body: { email, password },
-});
-const token = pickAccessToken(login);
-if (!token) {
-  console.error('Login response missing accessToken:', login);
-  process.exit(1);
-}
-console.log(`Logged in as ${email}`);
-
-const pending = await api('/admin/verifications/pending?limit=50', { token });
-const items = pending?.items ?? [];
-if (items.length === 0) {
-  console.log('No pending ID verifications.');
-  process.exit(0);
-}
-
-console.log(`Pending (${pending.total ?? items.length}):`);
-for (const i of items) {
-  console.log(`  ${i.userId}  ${i.displayName ?? ''}  ${i.createdAt ?? ''}  id=${i.id ?? ''}`);
-}
-
-let targets = [];
-if (targetUser) {
-  targets = [targetUser];
-} else if (all) {
-  targets = items.map((i) => i.userId);
-} else if (items.length === 1) {
-  targets = [items[0].userId];
-  console.log(`Single pending — deciding ${decision} for ${targets[0]}`);
-} else {
-  console.log('\nMultiple pending. Pass --user <uuid> or --all.');
-  process.exit(0);
-}
-
-for (const userId of targets) {
-  const body = { decision };
-  if (reason) body.reason = reason;
-  try {
-    const result = await api(`/admin/verifications/pending/${userId}/decide`, {
-      method: 'POST',
-      token,
-      body,
-    });
-    console.log(`${decision} ${userId}:`, result ?? 'ok');
-  } catch (e) {
-    console.error(`Failed ${userId}:`, e.status, e.data ?? e.message);
-    process.exitCode = 1;
+try {
+  const login = await api('/auth/login', {
+    method: 'POST',
+    body: { email, password },
+  });
+  const token = pickAccessToken(login);
+  if (!token) {
+    console.error('Login response missing access token.');
+    process.exit(1);
   }
+  console.log('Admin login successful.');
+  
+  const pending = await api('/admin/verifications/pending?limit=50', { token });
+  const items = pending?.items ?? [];
+  if (items.length === 0) {
+    console.log('No pending ID verifications.');
+    process.exit(0);
+  }
+  
+  console.log('Pending verification count:', safeCount(pending.total ?? items.length));
+  
+  let targets = [];
+  if (targetUser) {
+    targets = [targetUser];
+  } else if (all) {
+    targets = items.map((i) => i.userId);
+  } else if (items.length === 1) {
+    targets = [items[0].userId];
+    console.log('Single pending verification selected.');
+  } else {
+    console.log('\nMultiple pending. Select a UUID via the authorized admin UI, then pass --user <uuid> or --all.');
+    process.exit(0);
+  }
+  
+  for (const userId of targets) {
+    const body = { decision };
+    if (reason) body.reason = reason;
+    try {
+      await api(`/admin/verifications/pending/${encodeURIComponent(userId)}/decide`, {
+        method: 'POST',
+        token,
+        body,
+      });
+      console.log('Verification decision completed.');
+    } catch (e) {
+      console.error('Verification decision failed; HTTP status:', safeStatus(e?.status));
+      process.exitCode = 1;
+    }
+  }
+} catch (error) {
+  console.error('Verification operation failed; HTTP status:', safeStatus(error?.status));
+  process.exitCode = 1;
 }
