@@ -44,3 +44,16 @@ test('SHA-256 rejects same-length drift on every historical migration and the ac
     assert.throws(()=>verify(filename===name?'active':'held',{readMigration:n=>n===filename?mutated:read(n)}),/Migration SHA-256 differs/);
   }
 });
+
+test('Git provenance verification does not inherit caller PATH or Git directory overrides',()=>{
+  const previousPath=process.env.PATH;
+  const previousGitDir=process.env.GIT_DIR;
+  try{
+    process.env.PATH='/nonexistent-nexus-test-path';
+    process.env.GIT_DIR='/nonexistent-nexus-test-git-dir';
+    assert.equal(verify('active').sha256VerifiedCount,75);
+  }finally{
+    if(previousPath===undefined)delete process.env.PATH;else process.env.PATH=previousPath;
+    if(previousGitDir===undefined)delete process.env.GIT_DIR;else process.env.GIT_DIR=previousGitDir;
+  }
+});

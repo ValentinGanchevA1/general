@@ -12,7 +12,10 @@ const directory=path.join(__dirname,'..','migrations');
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
 // Git object IDs are provenance identifiers, not security digests. The SHA-256
 // and byte length checks below are authoritative for integrity.
-const gitBlob=bytes=>execFileSync('git',['hash-object','--stdin'],{input:bytes,encoding:'utf8',timeout:5000,stdio:['pipe','pipe','pipe']}).trim();
+const gitBlob=bytes=>execFileSync('/usr/bin/git',['hash-object','--stdin'],{
+  input:bytes,encoding:'utf8',timeout:5000,stdio:['pipe','pipe','pipe'],
+  env:{PATH:'/usr/bin:/bin',LANG:'C',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'}
+}).trim();
 const byFilename=(a,b)=>a.localeCompare(b,'en');
 
 function verifyReleaseManifest({phase,historicalBytes,fixtureBytes,files,readMigration}) {
