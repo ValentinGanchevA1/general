@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, Platform } from 'react-native';
 
 import { appAlert } from '@/ui/appAlert';
+import { usePeerLocationLease } from './usePeerLocationLease';
 
 import type {
   ChatLocation,
@@ -48,7 +49,15 @@ export function useLiveLocationShare(
   const sharedLat = sharedCoords?.lat;
   const sharedLng = sharedCoords?.lng;
 
-  const [session, setSession] = useState<LocationShareSession | null>(null);
+  // Keep the sharer's own controls separate from the receiver's privacy lease.
+  const [ownedSession, setOwnedSession] = useState<LocationShareSession | null>(null);
+  const ownSession = enabled && ownedSession?.sharerId === myUserId
+    && ownedSession.conversationId === conversationId ? ownedSession : null;
+  const { session: peerSession, getCurrentSession: getPeerSession } = usePeerLocationLease(conversationId, myUserId, enabled && !ownSession, connected, on);
+  const session = ownSession ?? peerSession;
+  const scope = JSON.stringify([myUserId, conversationId, enabled]);
+  const scopeRef = useRef(scope);
+  const ownGeneration = useRef(0);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
 
@@ -57,24 +66,37 @@ export function useLiveLocationShare(
   const latestCoordsRef = useRef<ChatLocation | null>(null);
 
   useEffect(() => {
-    sessionRef.current = session;
-  }, [session]);
+    sessionRef.current = ownSession;
+  }, [ownSession]);
+
+  useEffect(() => {
+    scopeRef.current = scope;
+    ownGeneration.current += 1;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear the previous account or conversation on scope change.
+    setOwnedSession(null);
+    setStarting(false);
+    setStopping(false);
+    lastEmitRef.current = 0;
+    latestCoordsRef.current = null;
+  }, [scope]);
 
   const isSharer = enabled && !!session && session.sharerId === myUserId;
 
   // Cold-open hydrate. Group conversations deliberately pass enabled=false so
   // opening group chat never probes DM-only precise-location session state.
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !myUserId) return;
 
     let cancelled = false;
+    const generation = ownGeneration.current;
     void (async () => {
       try {
         const active = await getJson<LocationShareSession | null>(
           `/conversations/${conversationId}/location-session`,
         );
-        if (!cancelled && active?.status === 'active') {
-          setSession(active);
+        if (!cancelled && generation === ownGeneration.current && active?.status === 'active'
+          && active.conversationId === conversationId && active.sharerId === myUserId) {
+          setOwnedSession(active);
         }
       } catch {
         // non-blocking
@@ -83,7 +105,7 @@ export function useLiveLocationShare(
     return () => {
       cancelled = true;
     };
-  }, [conversationId, enabled]);
+  }, [conversationId, enabled, myUserId]);
 
   // Socket listeners are also disabled for group conversations so precise
   // location events never become part of the group-chat presentation layer.
@@ -93,13 +115,16 @@ export function useLiveLocationShare(
     const unsubStarted = on('location:share:started', (e) => {
       if (e.session.conversationId !== conversationId) return;
       emitE2EDeviceProbe('location_started');
-      setSession(e.session);
-      dispatch(messageReceived(e.message));
+      if (e.session.sharerId === myUserId) {
+        ownGeneration.current += 1;
+        setOwnedSession(e.session);
+      }
+      dispatch(messageReceived({ ...e.message, location: null }));
     });
     const unsubUpdate = on('location:share:update', (e) => {
       if (e.conversationId !== conversationId) return;
       emitE2EDeviceProbe('location_update');
-      setSession((prev) =>
+      setOwnedSession((prev) =>
         prev && prev.id === e.sessionId
           ? {
               ...prev,
@@ -112,14 +137,15 @@ export function useLiveLocationShare(
     const unsubEnded = on('location:share:ended', (e) => {
       if (e.conversationId !== conversationId) return;
       emitE2EDeviceProbe('location_ended');
-      setSession((prev) => (prev && prev.id === e.sessionId ? null : prev));
+      ownGeneration.current += 1;
+      setOwnedSession((prev) => (prev && prev.id === e.sessionId ? null : prev));
     });
     return () => {
       unsubStarted();
       unsubUpdate();
       unsubEnded();
     };
-  }, [dispatch, enabled, on, conversationId]);
+  }, [dispatch, enabled, on, conversationId, myUserId]);
 
   const emitUpdate = useCallback(
     async (location: ChatLocation): Promise<void> => {
@@ -129,14 +155,14 @@ export function useLiveLocationShare(
       const now = Date.now();
       if (now - lastEmitRef.current < MIN_EMIT_MS) return;
       lastEmitRef.current = now;
-      setSession((prev) =>
+      setOwnedSession((prev) =>
         prev && prev.id === s.id
           ? { ...prev, lastLocation: location, lastUpdatedAt: new Date().toISOString() }
           : prev,
       );
       const ok = await locationShareUpdate(s.id, location);
       if (ok) {
-        setSession((prev) =>
+        setOwnedSession((prev) =>
           prev && prev.id === s.id
             ? { ...prev, lastLocation: location, lastUpdatedAt: ok.updatedAt }
             : prev,
@@ -185,10 +211,12 @@ export function useLiveLocationShare(
 
   const start = useCallback(
     async (duration: LocationShareDuration): Promise<void> => {
-      if (!enabled || starting) return;
+      if (!enabled || !myUserId || starting) return;
+      ownGeneration.current += 1;
       setStarting(true);
       try {
         const location = await getCurrentLocation({ requestPermission: true });
+        if (scopeRef.current !== scope) return;
         if (!location) {
           appAlert(
             'Location unavailable',
@@ -198,16 +226,17 @@ export function useLiveLocationShare(
         }
         latestCoordsRef.current = location;
         const result = await locationShareStart(conversationId, duration, location);
+        if (scopeRef.current !== scope) return;
         if (!result) {
           appAlert('Could not share location', 'Check your connection and try again.');
           return;
         }
-        setSession(result);
+        setOwnedSession(result);
       } finally {
-        setStarting(false);
+        if (scopeRef.current === scope) setStarting(false);
       }
     },
-    [enabled, starting, getCurrentLocation, conversationId],
+    [enabled, myUserId, starting, getCurrentLocation, conversationId, scope],
   );
 
   const stop = useCallback(async (): Promise<void> => {
@@ -216,25 +245,29 @@ export function useLiveLocationShare(
     if (!s || s.sharerId !== myUserId || stopping) return;
 
     const snapshot = s;
-    setSession(null);
+    const generation = ++ownGeneration.current;
+    setOwnedSession(null);
     setStopping(true);
     try {
       const ok = await locationShareStop(snapshot.id);
-      if (!ok) {
-        setSession(snapshot);
+      if (scopeRef.current !== scope) return;
+      if (!ok && generation === ownGeneration.current) {
+        setOwnedSession(snapshot);
         appAlert('Could not stop sharing', 'Try again in a moment.');
       }
     } catch {
-      setSession(snapshot);
-      appAlert('Could not stop sharing', 'Try again in a moment.');
+      if (scopeRef.current === scope && generation === ownGeneration.current) {
+        setOwnedSession(snapshot);
+        appAlert('Could not stop sharing', 'Try again in a moment.');
+      }
     } finally {
-      setStopping(false);
+      if (scopeRef.current === scope) setStopping(false);
     }
-  }, [enabled, myUserId, stopping]);
+  }, [enabled, myUserId, stopping, scope]);
 
   const openInMaps = useCallback((): void => {
     if (!enabled) return;
-    const loc = session?.lastLocation;
+    const loc = (ownSession ?? getPeerSession())?.lastLocation;
     if (!loc) return;
     const { lat, lng } = loc;
     const url =
@@ -244,7 +277,7 @@ export function useLiveLocationShare(
     void Linking.openURL(url).catch(() => {
       void Linking.openURL(`https://maps.google.com/?q=${lat},${lng}`);
     });
-  }, [enabled, session?.lastLocation]);
+  }, [enabled, ownSession, getPeerSession]);
 
   return {
     session: enabled ? session : null,

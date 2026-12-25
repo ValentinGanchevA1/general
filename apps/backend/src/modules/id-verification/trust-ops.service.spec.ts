@@ -58,6 +58,7 @@ function createService(options?: {
     { notifyIdVerificationDecided } as unknown as NotificationsService,
     { analyzeVerification, getReadiness } as unknown as RekognitionService,
     { emitVerificationUpdate } as unknown as IdVerificationGateway,
+    { moderation: async () => ({ query: dbQuery, transaction } as unknown as DataSource) },
   );
 
   return {

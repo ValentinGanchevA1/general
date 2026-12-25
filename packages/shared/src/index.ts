@@ -88,3 +88,5 @@ export * from './contentReport';
 
 export * from './passwordReset';
 export * from './worlds';
+
+export * from './presence-lease';

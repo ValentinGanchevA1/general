@@ -1,3 +1,4 @@
+import { datingFeatureEnabled } from '../dating/dating-feature';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -11,7 +12,6 @@ import type {
 
 import { FriendsService } from '../friends/friends.service';
 import { PresenceService } from '../presence/presence.service';
-import { datingFeatureEnabled } from '../dating/dating-feature';
 
 type DiscoverableKind = EntityKind;
 
@@ -21,6 +21,8 @@ interface EntityRow {
   lat: number;
   lng: number;
   meta: unknown;
+  is_friend: boolean;
+  allows_online: boolean;
 }
 
 const OWNER_ID_SQL = `CASE v_discoverable_entity.kind
@@ -124,22 +126,41 @@ export class DiscoveryEntityResolver {
     if (datingOnly) {
       filters += `\n          AND kind = 'user' AND EXISTS (
             SELECT 1 FROM users du
+            JOIN users dv ON dv.id = $3
              WHERE du.id = v_discoverable_entity.id
                AND du.open_to_dating = true
                AND du.deleted_at IS NULL
-          )`;
+               AND dv.open_to_dating = true
+               AND dv.deleted_at IS NULL
+               AND (COALESCE(cardinality(dv.seeking_genders), 0) = 0
+                    OR du.gender IS NULL OR du.gender::text = ANY(dv.seeking_genders::text[]))
+               AND (COALESCE(cardinality(du.seeking_genders), 0) = 0
+                    OR dv.gender IS NULL OR dv.gender::text = ANY(du.seeking_genders::text[]))
+           )`;
     }
 
-    const rows = await this.db.query<EntityRow[]>(
+    const readRows = () => this.db.query<EntityRow[]>(
       `SELECT id, kind,
               ST_Y(CASE WHEN kind = 'user' THEN ST_SnapToGrid(location::geometry, 0.02) ELSE location::geometry END) AS lat,
               ST_X(CASE WHEN kind = 'user' THEN ST_SnapToGrid(location::geometry, 0.02) ELSE location::geometry END) AS lng,
-              meta
+              meta,
+              EXISTS (
+                SELECT 1 FROM friendships f
+                 WHERE f.user_low_id = LEAST($3::uuid, v_discoverable_entity.id)
+                   AND f.user_high_id = GREATEST($3::uuid, v_discoverable_entity.id)
+              ) AS is_friend,
+              EXISTS (
+                SELECT 1 FROM users subject
+                 WHERE subject.id = v_discoverable_entity.id AND subject.deleted_at IS NULL
+                   AND COALESCE(subject.friends_see_online_status, true)
+              ) AS allows_online
          FROM v_discoverable_entity
         WHERE id = $1
           AND kind = $2
           AND visibility = 'public'
           AND id <> $3
+          AND EXISTS (SELECT 1 FROM users viewer WHERE viewer.id = $3 AND viewer.deleted_at IS NULL)
+          AND EXISTS (SELECT 1 FROM users owner WHERE owner.id = (${OWNER_ID_SQL}) AND owner.deleted_at IS NULL)
           AND NOT EXISTS (
             SELECT 1
               FROM user_blocks ub
@@ -150,7 +171,7 @@ export class DiscoveryEntityResolver {
       values,
     );
 
-    const row = rows[0];
+    const [row] = await readRows();
     if (!row) return null;
 
     if (datingOnly) {
@@ -213,17 +234,24 @@ export class DiscoveryEntityResolver {
       }
     }
 
-    const meta = row.meta as UserMeta;
+    // Resolve the entity and current friendship/preference together after
+    // asynchronous presence sampling. Never reuse an earlier location/meta row.
+    const [current] = await readRows();
+    if (current?.kind !== 'user') return null;
+    const currentlyFriend = current.is_friend === true;
+    if (friendsOnly && !currentlyFriend) return null;
+    const canReveal = isFriend && currentlyFriend && current.allows_online === true;
+    const meta = current.meta as UserMeta;
     return {
       kind: 'user',
-      id: row.id,
-      lat: row.lat,
-      lng: row.lng,
+      id: current.id,
+      lat: current.lat,
+      lng: current.lng,
       meta: {
         ...meta,
-        online,
-        lastSeenAt,
-        isFriend,
+        online: canReveal && online,
+        lastSeenAt: canReveal ? lastSeenAt : null,
+        isFriend: currentlyFriend,
       },
     };
   }

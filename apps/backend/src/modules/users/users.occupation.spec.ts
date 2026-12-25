@@ -108,7 +108,8 @@ describe('UsersService — occupation', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([publicRow(false)]);
 
     const profile = await service.getPublicProfile(USER);
 
@@ -121,7 +122,8 @@ describe('UsersService — occupation', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([publicRow(true)]);
 
     const profile = await service.getPublicProfile(USER);
 
