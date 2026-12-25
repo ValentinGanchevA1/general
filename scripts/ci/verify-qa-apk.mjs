@@ -6,6 +6,34 @@ import { pathToFileURL } from 'node:url';
 
 const bundleEntry = 'assets/index.android.bundle';
 const packageName = 'com.g88.qa';
+const forbiddenMediaPermissions = new Set([
+  'android.permission.READ_MEDIA_IMAGES',
+  'android.permission.READ_MEDIA_VIDEO',
+  'android.permission.WRITE_EXTERNAL_STORAGE',
+]);
+
+// Inspect packaged permissions independently from AGP's merged-manifest gate.
+export function verifyQaPermissions(output) {
+  const lines = output.split(/\r?\n/u).map(line => line.trim());
+  const packages = lines.filter(line => line.startsWith('package:'));
+  if (packages.length !== 1 || packages[0] !== `package: ${packageName}`) {
+    throw new Error('Expected permissions output for the isolated QA package');
+  }
+  const permissions = new Set();
+  for (const line of lines.filter(line => line.startsWith('uses-permission'))) {
+    const match = /^uses-permission(?:-sdk-(?:\d+|m))?: name='([^']+)'(?:\s.*)?$/u.exec(line);
+    if (!match) throw new Error('Unrecognized aapt permission output');
+    permissions.add(match[1]);
+  }
+  if (!permissions.has('android.permission.INTERNET')) {
+    throw new Error('Expected INTERNET in packaged QA permissions');
+  }
+  for (const permission of permissions) {
+    if (forbiddenMediaPermissions.has(permission)) {
+      throw new Error(`Forbidden packaged QA permission: ${permission}`);
+    }
+  }
+}
 
 export function verifyDebugCertificate(output, expectedDer) {
   const lines = output.split(/\r?\n/u);
@@ -39,6 +67,7 @@ async function main(apk, aapt, apksigner) {
   if (packageLines.length !== 1 || !packageLines[0].startsWith(`package: name='${packageName}' `)) {
     throw new Error(`APK must have the isolated package ${packageName}`);
   }
+  verifyQaPermissions(run(aapt, ['dump', 'permissions', apk]).toString());
   const entries = run('/usr/bin/unzip', ['-Z1', apk]).toString().trimEnd().split('\n');
   if (entries.filter(entry => entry === bundleEntry).length !== 1) {
     throw new Error(`Expected exactly one ${bundleEntry}`);

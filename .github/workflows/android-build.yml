@@ -21,13 +21,15 @@ on:
       - "packages/shared/**"
       - ".github/workflows/android-build.yml"
       - "scripts/ci/verify-qa-apk.mjs"
+      - "scripts/ci/verify-qa-apk-permissions.test.mjs"
   pull_request:
-    branches: [master]
+    branches: [master, qa/release-rc01-unified-20261224]
     paths:
       - "apps/mobile/**"
       - "packages/shared/**"
       - ".github/workflows/android-build.yml"
       - "scripts/ci/verify-qa-apk.mjs"
+      - "scripts/ci/verify-qa-apk-permissions.test.mjs"
 
 permissions:
   contents: read
@@ -61,6 +63,10 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
+
+      - name: Test packaged QA permission guard
+        working-directory: .
+        run: node --test scripts/ci/verify-qa-apk-permissions.test.mjs
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

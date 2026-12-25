@@ -197,11 +197,12 @@ tasks.register("checkReleaseMediaPermissions") {
             fileTree(root).matching { include "**/AndroidManifest.xml" }.files
         }
         if (manifests.isEmpty()) {
-            throw new GradleException("Release merged AndroidManifest.xml not found; refusing to build AAB.")
+            throw new GradleException("Release merged AndroidManifest.xml not found; refusing to build APK or AAB.")
         }
         def forbidden = [
             "android.permission.READ_MEDIA_IMAGES",
-            "android.permission.READ_MEDIA_VIDEO"
+            "android.permission.READ_MEDIA_VIDEO",
+            "android.permission.WRITE_EXTERNAL_STORAGE"
         ]
         manifests.each { manifest ->
             def factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
@@ -212,7 +213,14 @@ tasks.register("checkReleaseMediaPermissions") {
             ["uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"].each { tag ->
                 def nodes = doc.getElementsByTagName(tag)
                 for (int i = 0; i < nodes.length; i++) {
-                    permissions.add(nodes.item(i).getAttributeNS("http://schemas.android.com/apk/res/android", "name"))
+                    def permission = nodes.item(i)
+                    def androidNs = "http://schemas.android.com/apk/res/android"
+                    def name = permission.getAttributeNS(androidNs, "name")
+                    permissions.add(name)
+                    if (name == "android.permission.READ_EXTERNAL_STORAGE" &&
+                        permission.getAttributeNS(androidNs, "maxSdkVersion") != "32") {
+                        throw new GradleException("READ_EXTERNAL_STORAGE must remain capped at API 32 in the merged release manifest.")
+                    }
                 }
             }
             def found = forbidden.intersect(permissions)
@@ -224,8 +232,7 @@ tasks.register("checkReleaseMediaPermissions") {
     }
 }
 
-// Android Gradle Plugin creates variant bundle tasks after project evaluation.
-// configureEach also covers tasks registered later without failing early.
-tasks.matching { it.name == "bundleRelease" }.configureEach {
+// Gate both the QA APK and Play AAB; configureEach also covers later AGP tasks.
+tasks.matching { it.name in ["assembleRelease", "bundleRelease"] }.configureEach {
     dependsOn("checkReleaseMediaPermissions")
 }
