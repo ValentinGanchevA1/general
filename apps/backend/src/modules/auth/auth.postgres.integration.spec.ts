@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 import { DataSource } from 'typeorm';
 import { AuthService } from './auth.service';
@@ -83,12 +83,26 @@ suite('AuthService with disposable PostgreSQL', () => {
     await expect(age.assertEligible(id)).resolves.toBeUndefined();
   });
 
+  // Seed the initial session independently so rotation is tested against an existing DB record.
+  async function seedSession(userId: string): Promise<string> {
+    const token = randomBytes(32).toString('hex');
+    const digest = createHash('sha256').update(token).digest('hex');
+    await db.query(
+      `INSERT INTO pg_temp.refresh_tokens (user_id, token_hash, family, expires_at, auth_version)
+       SELECT id, $2, gen_random_uuid(), NOW() + interval '1 day', auth_version
+       FROM pg_temp.users WHERE id = $1`,
+      [userId, digest],
+    );
+    return token;
+  }
+
   it('rotates a session once, then revokes the family on reuse', async () => {
-    const { tokens, user } = await auth.googleOAuth('local');
-    const next = await auth.refresh(tokens.refreshToken);
-    expect(jwt.verify(next.accessToken).sub).toBe(user.id);
-    expect(next.refreshToken).not.toEqual(tokens.refreshToken);
-    await expect(auth.refresh(tokens.refreshToken)).rejects.toMatchObject({ status: 401 });
+    const id = await login();
+    const token = await seedSession(id);
+    const next = await auth.refresh(token);
+    expect(jwt.verify(next.accessToken).sub).toBe(id);
+    expect(next.refreshToken).not.toEqual(token);
+    await expect(auth.refresh(token)).rejects.toMatchObject({ status: 401 });
     await expect(auth.refresh(next.refreshToken)).rejects.toMatchObject({ status: 401 });
   });
   it('accepts a repeated identical date and rejects a deleted account', async () => {
@@ -99,23 +113,24 @@ suite('AuthService with disposable PostgreSQL', () => {
     await expect(auth.completeAge(id, '1990-01-01')).rejects.toMatchObject({ status: 409 });
   });
   it('rejects a logged-out session and leaves an independent session usable', async () => {
-    const first = await auth.googleOAuth('local');
-    const second = await auth.googleOAuth('local');
-    await auth.logout(first.tokens.refreshToken);
-    await expect(auth.refresh(first.tokens.refreshToken)).rejects.toMatchObject({ status: 401 });
-    const renewed = await auth.refresh(second.tokens.refreshToken);
-    expect(jwt.verify(renewed.accessToken).sub).toBe(second.user.id);
+    const id = await login();
+    const first = await seedSession(id);
+    const second = await seedSession(id);
+    await auth.logout(first);
+    await expect(auth.refresh(first)).rejects.toMatchObject({ status: 401 });
+    const renewed = await auth.refresh(second);
+    expect(jwt.verify(renewed.accessToken).sub).toBe(id);
   });
 
   it('rejects an expired session', async () => {
-    const { tokens } = await auth.googleOAuth('local');
+    const token = await seedSession(await login());
     await db.query("UPDATE pg_temp.refresh_tokens SET expires_at = NOW() - interval '1 minute'");
-    await expect(auth.refresh(tokens.refreshToken)).rejects.toMatchObject({ status: 401 });
+    await expect(auth.refresh(token)).rejects.toMatchObject({ status: 401 });
   });
 
   it('rejects a refresh after a credential version change', async () => {
-    const { tokens } = await auth.googleOAuth('local');
+    const token = await seedSession(await login());
     await db.query('UPDATE pg_temp.users SET auth_version = auth_version + 1');
-    await expect(auth.refresh(tokens.refreshToken)).rejects.toMatchObject({ status: 401 });
+    await expect(auth.refresh(token)).rejects.toMatchObject({ status: 401 });
   });
 });
