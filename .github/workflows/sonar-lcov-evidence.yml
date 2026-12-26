@@ -9,7 +9,7 @@ on:
       - 'scripts/ci/normalize-lcov*'
       - '.github/workflows/sonar-lcov-evidence.yml'
   push:
-    branches: [master]
+    branches: [master, qa/release-rc01-03-auth-android-reconciliation]
     paths:
       - 'apps/backend/src/**'
       - 'apps/mobile/src/**'

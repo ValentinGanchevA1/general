@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: [master, "claude/**", qa/mig-a04-forward-capability-rehearsal, qa/release-rc01-unified-20261224]
+    branches: [master, "claude/**", qa/mig-a04-forward-capability-rehearsal, qa/release-rc01-unified-20261224, qa/release-rc01-03-auth-android-reconciliation]
   pull_request:
     branches: [master]
 

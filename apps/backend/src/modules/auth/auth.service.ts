@@ -29,10 +29,8 @@ interface UserRow {
 }
 
 interface RefreshTokenRow {
-  id: string;
   user_id: string;
   family: string;
-  revoked_at: string | null;
   auth_version: number;
 }
 
@@ -113,10 +111,12 @@ export class AuthService {
     const hash = sha256(rawToken);
 
     const claimed = await this.db.query<RefreshTokenRow[]>(
-      `UPDATE refresh_tokens
-          SET revoked_at = NOW()
-        WHERE token_hash = $1 AND expires_at > NOW() AND revoked_at IS NULL
-        RETURNING id, user_id, family, revoked_at, auth_version`,
+      `WITH claimed AS (
+        UPDATE refresh_tokens
+            SET revoked_at = NOW()
+          WHERE token_hash = $1 AND expires_at > NOW() AND revoked_at IS NULL
+          RETURNING user_id, family, auth_version
+      ) SELECT user_id, family, auth_version FROM claimed`,
       [hash],
     );
     const stored = claimed[0];
@@ -229,14 +229,16 @@ export class AuthService {
     // Treat age completion as a bootstrap flow. Do not grant public visibility.
     // An existing DOB cannot silently be overwritten to bypass eligibility.
     const [updated] = await this.db.query<Array<{ id: string }>>(
-      `UPDATE users
-          SET date_of_birth = $2::date,
-              visibility = 'private',
-              updated_at = NOW()
-        WHERE id = $1
-          AND deleted_at IS NULL
-          AND (date_of_birth IS NULL OR date_of_birth = $2::date)
-        RETURNING id`,
+      `WITH updated AS (
+        UPDATE users
+            SET date_of_birth = $2::date,
+                visibility = 'private',
+                updated_at = NOW()
+          WHERE id = $1
+            AND deleted_at IS NULL
+            AND (date_of_birth IS NULL OR date_of_birth = $2::date)
+          RETURNING id
+      ) SELECT id FROM updated`,
       [userId, dateOfBirth],
     );
     if (!updated) {

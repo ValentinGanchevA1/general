@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [master]
   push:
-    branches: [master]
+    branches: [master, qa/release-rc01-03-auth-android-reconciliation]
   workflow_dispatch:
   schedule:
     - cron: "19 4 * * 2"
