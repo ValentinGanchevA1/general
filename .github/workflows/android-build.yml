@@ -15,7 +15,7 @@ on:
           - universal
           - arm64-v8a
   push:
-    branches: [master, "claude/**"]
+    branches: [master, "claude/**", qa/release-rc01-03-auth]
     paths:
       - "apps/mobile/**"
       - "packages/shared/**"

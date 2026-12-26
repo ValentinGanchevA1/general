@@ -1,5 +1,7 @@
 name: Android dependency provenance
 on:
+  push:
+    branches: [qa/release-rc01-03-auth]
   pull_request:
     branches: [master]
     paths:
