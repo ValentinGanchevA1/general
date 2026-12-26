@@ -3,7 +3,7 @@ name: Staging Role Disposable Rehearsal
 on:
   # Isolated branch validation is independent of GitHub's PR test merge.
   push:
-    branches: [qa/stg-04j-c2-security-hardening, qa/mig-a04-forward-capability-rehearsal, qa/release-rc01-unified-20261224]
+    branches: [qa/stg-04j-c2-security-hardening, qa/mig-a04-forward-capability-rehearsal, qa/release-rc01-unified-20261224, qa/release-rc01-03-auth]
   pull_request:
     paths:
       - 'apps/mobile/src/features/friends/**'
@@ -194,6 +194,11 @@ jobs:
         env:
           NEXUS_DISPOSABLE_SOCKET_REHEARSAL: '1'
         run: pnpm --filter @g88/backend exec jest --ci --verbose --runInBand --detectOpenHandles --runTestsByPath src/realtime/realtime.gateway.socket-integration.spec.ts src/realtime/realtime.socketio-location-revocation.integration.spec.ts src/modules/id-verification/gateways/id-verification.gateway.socket-integration.spec.ts
+      - name: Verify session rotation and age completion against disposable PostgreSQL
+        env:
+          NEXUS_AUTH_TEST_PORT: '5432'
+          PGPASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: pnpm --filter @g88/backend exec jest --ci --runInBand --runTestsByPath src/modules/auth/auth.postgres.integration.spec.ts
       - name: Friends presence unit and concurrent PostgreSQL regressions
         env:
           NEXUS_DISPOSABLE_FRIENDS_PRESENCE: '1'
