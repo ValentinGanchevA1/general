@@ -6,8 +6,10 @@ name: Android Worlds QA APK
 on:
   push:
     branches:
+      - qa/release-rc01-04-connected-prep
       - feat/worlds-qa-apk-master-clean-20261122
     paths:
+      - "scripts/ci/connected-qa*.cjs"
       - ".github/workflows/android-worlds-qa.yml"
       - "apps/mobile/src/config.ts"
       - "apps/mobile/src/features/worldModes/worldModes.ts"
@@ -21,6 +23,10 @@ on:
       - "apps/backend/scripts/qa-empty-db-bootstrap.test.cjs"
   workflow_dispatch:
     inputs:
+      connected_version_code:
+        description: "RC01.04 requires a QA versionCode above 2795. Other branches may leave blank."
+        required: false
+        type: string
       api_host:
         description: "Non-production API host for QA (required; production is blocked)"
         required: true
@@ -32,12 +38,21 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   API_HOST: ${{ inputs.api_host || vars.NEXUS_WORLDS_QA_API_HOST || '' }}
-  NEXA_MAPTILER_API_KEY: ${{ secrets.NEXA_MAPTILER_API_KEY_QA }}
   NEXA_MAPTILER_MAP_ID: ${{ vars.NEXA_MAPTILER_MAP_ID || 'streets-v4' }}
   NEXA_MAPTILER_REGION: ${{ vars.NEXA_MAPTILER_REGION || 'eu' }}
 
 jobs:
+  connected-input-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: node --test scripts/ci/connected-qa.test.cjs
+
   config-preflight:
+    needs: connected-input-tests
+    if: github.event_name != 'push' || github.ref != 'refs/heads/qa/release-rc01-04-connected-prep'
     name: Mobile CI and offline DB safety preflight
     runs-on: ubuntu-latest
     permissions:
@@ -199,6 +214,9 @@ jobs:
   qa-apk:
     name: Worlds QA APK (isolated package / non-production API)
     needs: config-preflight
+    env:
+      NEXA_MAPTILER_API_KEY: ${{ secrets.NEXA_MAPTILER_API_KEY_QA }}
+      QA_VERSION: ${{ inputs.connected_version_code || github.run_number }}
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.api_host != '') || vars.NEXUS_WORLDS_QA_API_HOST != '' }}
     runs-on: ubuntu-latest
     permissions:
@@ -217,6 +235,14 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
+      - name: Check RC01.04 OAuth inputs
+        if: github.ref == 'refs/heads/qa/release-rc01-04-connected-prep' || inputs.connected_version_code != ''
+        working-directory: .
+        env:
+          QA_VERSION: ${{ inputs.connected_version_code }}
+          GOOGLE_WEB_CLIENT_ID_QA: ${{ secrets.GOOGLE_WEB_CLIENT_ID_QA }}
+          APPROVED_HOST: ${{ vars.RC0103_APPROVED_QA_HOST }}
+        run: node scripts/ci/connected-qa.cjs
       - name: Validate QA host and secrets
         env:
           GOOGLE_MAPS_API_KEY_QA: ${{ secrets.GOOGLE_MAPS_API_KEY_QA }}
@@ -261,7 +287,7 @@ jobs:
           API_HOST: ${{ inputs.api_host || vars.NEXUS_WORLDS_QA_API_HOST || '' }}
         run: |
           cd android
-          ./gradlew assembleRelease --no-daemon --init-script ci-init.gradle -PversionCodeOverride=${{ github.run_number }} -PnexusWorldsQaApplicationId=true
+          ./gradlew assembleRelease --no-daemon --init-script ci-init.gradle -PversionCodeOverride="$QA_VERSION" -PnexusWorldsQaApplicationId=true
       - name: Verify QA APK identity and signing
         run: |
           set -euo pipefail
@@ -280,6 +306,7 @@ jobs:
             exit 1
           fi
 
+          grep -Fq "versionCode='$QA_VERSION'" <<< "$BADGING"
           "$APKSIGNER" verify --verbose "$APK"
           CERT_OUTPUT="$("$APKSIGNER" verify --print-certs "$APK" 2>&1)"
           SHA256_LINE="$(printf '%s\n' "$CERT_OUTPUT" | grep -i -m1 'sha-256 digest:' || true)"
