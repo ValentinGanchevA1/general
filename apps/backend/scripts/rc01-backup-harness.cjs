@@ -1,7 +1,7 @@
 'use strict';
 
-// Source-only RC01 recovery candidate. No database client, pg_dump, provider
-// connection, restore, CLI execution or credential discovery is implemented.
+// Source-only RC01 recovery primitives. No database client, pg_dump,
+// provider connection, restore or credential discovery in this module.
 const { createCipheriv, createHash, randomBytes } = require('node:crypto');
 const { createReadStream, createWriteStream } = require('node:fs');
 const { lstat, realpath, mkdtemp, link, rm } = require('node:fs/promises');
@@ -107,9 +107,8 @@ async function digestFile(path) {
 }
 
 // Encrypt a supplied byte stream without any intermediate plaintext file.
-// This is tested ONLY with synthetic streams. No managed capture adapter exists.
 // The caller owns the key; never put it in argv, logs, the archive or evidence.
-async function sealSyntheticStream(plan, source, directory, key) {
+async function sealStream(plan, source, directory, key, disposition) {
   requireCheck(acceptedPlans.has(plan), 'Unreviewed offline plan');
   requireCheck(source instanceof Readable && Buffer.isBuffer(key) && key.length === 32,
     'Invalid stream or encryption key');
@@ -142,11 +141,19 @@ async function sealSyntheticStream(plan, source, directory, key) {
     // Atomic no-overwrite publication; no rename over an existing file.
     await link(tempFile, target);
     return Object.freeze({ archiveName: ARCHIVE_NAME, archiveSha256, encryptedBytes: size,
-      disposition: 'SYNTHETIC_SEAL_ONLY_NOT_RESTORE_VERIFIED' });
+      disposition });
   } finally {
     ownedKey.fill(0);
     await rm(temporary, { recursive: true, force: true });
   }
+}
+
+function sealSyntheticStream(plan, source, directory, key) {
+  return sealStream(plan, source, directory, key, 'SYNTHETIC_SEAL_ONLY_NOT_RESTORE_VERIFIED');
+}
+
+function sealReviewedArchiveStream(plan, source, directory, key) {
+  return sealStream(plan, source, directory, key, 'ENCRYPTED_CANDIDATE_NOT_RESTORE_VERIFIED');
 }
 
 if (require.main === module) {
@@ -154,4 +161,4 @@ if (require.main === module) {
   process.exitCode = 2;
 }
 
-module.exports = { validateManifest, reviewSnapshot, sealSyntheticStream };
+module.exports = { validateManifest, reviewSnapshot, sealSyntheticStream, sealReviewedArchiveStream };
