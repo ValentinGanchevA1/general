@@ -1,4 +1,5 @@
 import { capabilityOwnerRelationAclSql } from './capability-owner-acl';
+import { nonPublicWorkerAclSql } from './non-public-worker-acl';
 
 type WorkerKind = 'deletion' | 'cleanup';
 const cleanupRoutines = [
@@ -15,7 +16,7 @@ export function workerRoutineAclSql(kind: WorkerKind): string {
   const unrelated = kind === 'cleanup' ? `AND p.oid NOT IN (${expected})` : '';
   const noOther = `AND NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-    WHERE n.nspname='public' AND p.prokind IN ('f','p')
+    WHERE n.nspname='public' AND p.prokind IN ('f','p','a','w')
       AND (p.proowner=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=current_user)
         OR pg_catalog.has_function_privilege(current_user,p.oid,'EXECUTE'))
       ${unrelated}
@@ -32,10 +33,12 @@ export function workerRoutineAclSql(kind: WorkerKind): string {
       AND pg_catalog.has_function_privilege(current_user,p.oid,'EXECUTE')
       AND NOT pg_catalog.has_function_privilege(current_user,p.oid,'EXECUTE WITH GRANT OPTION')
       AND NOT pg_catalog.pg_has_role(current_user,p.proowner,'MEMBER')
+      AND pg_catalog.cardinality(p.proconfig)=1
       AND EXISTS (SELECT 1 FROM pg_catalog.unnest(p.proconfig) AS setting(value)
         WHERE replace(setting.value,' ','')='search_path=pg_catalog,pg_temp')
       AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(COALESCE(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
         WHERE a.grantee=0 OR (a.grantee<>p.proowner AND a.grantee<>
           (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=current_user)))
-      ${capabilityOwnerRelationAclSql('cleanup')})=${cleanupRoutines.length}`;
+      ${capabilityOwnerRelationAclSql('cleanup')}
+      ${nonPublicWorkerAclSql()})=${cleanupRoutines.length}`;
 }

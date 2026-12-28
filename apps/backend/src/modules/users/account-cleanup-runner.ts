@@ -1,8 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { DataSource, type QueryRunner } from 'typeorm';
 import { assertWorkerSessionTls, resolveWorkerPostgresConnection } from './worker-session-tls';
-import { workerDirectRelationAclSql } from '../../config/capability-owner-acl';
-import { workerRoutineAclSql } from '../../config/worker-routine-acl';
+import { cleanupCapabilityMetadataSql } from '../../config/cleanup-capability-metadata';
 import { requiresStagingWorkerIsolation } from '../../config/staging-runtime-attestation-workers';
 import { S3Service } from '../../common/s3.service';
 import { PresenceService } from '../presence/presence.service';
@@ -85,14 +84,8 @@ export class AccountCleanupRunner implements OnModuleInit, OnModuleDestroy {
   private async verify(runner: QueryRunner, configuration: CleanupConfiguration): Promise<void> {
     this.assertBoundConfiguration(configuration);
     await assertWorkerSessionTls(runner, configuration);
-    const rows = await runner.query(`SELECT session_user=$1 AND current_user=$1
-      AND rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication OR rolinherit)
-      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=o.oid OR roleid=o.oid)
-      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','extensions')
-        AND pg_catalog.has_schema_privilege(o.oid,n.oid,'CREATE'))
-      ${workerDirectRelationAclSql('cleanup')}
-      ${workerRoutineAclSql('cleanup')}
-      AS ok FROM pg_catalog.pg_roles o WHERE rolname=current_user`, [ROLE]) as Array<{ ok: boolean }>;
+    const database = decodeURIComponent(new URL(configuration.raw).pathname.slice(1));
+    const rows = await runner.query(cleanupCapabilityMetadataSql(), [ROLE, database]) as Array<{ ok: boolean }>;
     if (rows.length !== 1 || rows[0]?.ok !== true) throw new Error('Invalid cleanup role');
     this.assertBoundConfiguration(configuration);
   }

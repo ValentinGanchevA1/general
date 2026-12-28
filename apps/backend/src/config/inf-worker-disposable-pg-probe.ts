@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { TLSSocket, checkServerIdentity, type PeerCertificate } from 'node:tls';
 import type { Socket } from 'node:net';
 import { infWorkerMetadataSql, type InfWorkerKind } from './inf-worker-metadata';
+import { capabilityWorkerReadonlyMetadataSql } from './capability-worker-readonly-metadata';
 import type { ProbeDependencies } from './staging-runtime-attestation';
 import type { resolvePostgresConnection } from './postgres-ssl';
 
@@ -57,10 +58,20 @@ function fixtureTarget(settings: Settings, kind: InfWorkerKind) {
 }
 
 export function createDisposableInfDatabaseProbe(settings: Settings, kind: InfWorkerKind): ReturnType<ProbeDependencies['database']> {
+  return createDisposableWorkerProbe(settings, kind, 'inf');
+}
+
+/** Explicit candidate factory; no managed scope or caller-supplied SQL. */
+export function createDisposableCapabilityDatabaseProbe(settings: Settings, kind: InfWorkerKind): ReturnType<ProbeDependencies['database']> {
+  if(process.env.NEXUS_MIG_A05_STAGING_CANDIDATE!=='1')throw new Error('Disposable capability probe unavailable');
+  return createDisposableWorkerProbe(settings, kind, 'capability');
+}
+
+function createDisposableWorkerProbe(settings: Settings, kind: InfWorkerKind, contract: 'inf'|'capability'): ReturnType<ProbeDependencies['database']> {
   const target = fixtureTarget(settings, kind);
-  // Derive the exact SQL from the same source contract as inspectInfWorker.
-  // No caller-supplied predicate, digest, scope or SQL prefix can authorize it.
-  const metadataSql = infWorkerMetadataSql(kind, 'disposable-ci');
+  // Derive the exact SQL from the corresponding fixed contract. No caller-supplied predicate,
+  // digest, scope or SQL prefix can authorize it.
+  const metadataSql = contract==='inf'?infWorkerMetadataSql(kind, 'disposable-ci'):capabilityWorkerReadonlyMetadataSql(kind,'disposable-ci');
   // Explicit parameters, not a connection string or inherited PG TLS options.
   // localhost is a certificate-negative fixture: the TCP endpoint is always
   // literal IPv4 loopback; the asserted identity still follows the input host.

@@ -6,6 +6,7 @@ const {join}=require('node:path');
 const {verifyInf09c}=require('./qa-inf-09c-privileged.cjs');
 const {verifyFinalC2Acl}=require('./qa-c2-final-acl-overlay.cjs');
 const {prepareWorkerTlsFixture}=require('./qa-worker-tls-fixture.cjs');
+const {transitionStaging}=require('./qa-mig-a05-staging-transition.cjs');
 async function verifyGate23d(admin,owner,runtimePassword,cleanupFixturePassword) {
   assert.equal(process.env.GITHUB_ACTIONS,'true');
   assert.equal(process.env.NEXUS_DISPOSABLE_ROLE_REHEARSAL,'1');
@@ -59,12 +60,14 @@ async function verifyGate23d(admin,owner,runtimePassword,cleanupFixturePassword)
   const inf09c=await verifyInf09c(admin,owner,pw,moderationPassword,runtimePassword,analyticsPassword);
   process.stdout.write(JSON.stringify(inf09c)+'\n');
   const db=(user,password)=>'postgresql://'+user+':'+password+'@127.0.0.1:5432/nexa_qa_bootstrap';
+  const tls=await prepareWorkerTlsFixture(admin);
+  await transitionStaging(admin,owner,db('nexus_staging_runtime',runtimePassword),db('nexus_staging_deletion_worker',pw),tls);
   // Whitelist environment: no inherited provider/production secrets or endpoints.
   const env={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
     MODERATION_DATABASE_URL:db('nexus_qa_moderation',moderationPassword),
     ANALYTICS_PRIVACY_DATABASE_URL:db('nexus_qa_analytics_privacy',analyticsPassword),
     QA_CLEANUP_OBSERVER_URL:db('nexus_qa_cleanup_observer',observerPassword),
-    NEXUS_GATE_23D_DISPOSABLE:'1',DATABASE_URL:db('nexus_staging_runtime',runtimePassword),
+    NEXUS_GATE_23D_DISPOSABLE:'1',NEXUS_MIG_A05_STAGING_CANDIDATE:'1',DATABASE_SSL_CA_PEM:tls.trusted,DATABASE_URL:db('nexus_staging_runtime',runtimePassword),
     ACCOUNT_DELETION_DATABASE_URL:db('nexus_staging_deletion_worker',pw),ACCOUNT_DELETION_REQUIRE_WORKER:'true',
     REDIS_URL:'redis://127.0.0.1:6379/15',JWT_SECRET:randomBytes(48).toString('hex'),
     ANALYTICS_HMAC_KEY:randomBytes(32).toString('hex'),NEXUS_REQUIRE_ADULT_AGE:'true',
@@ -81,11 +84,11 @@ async function verifyGate23d(admin,owner,runtimePassword,cleanupFixturePassword)
   const committed=await owner.query("SELECT count(*)::int AS n FROM public.account_cleanup_outbox WHERE status='queued'");
   assert.equal(committed.rows[0].n,4,'Two HTTP deletions and two concurrent deletion scenarios must each persist one cleanup job');
   await owner.query('DROP TRIGGER qa_reject_account_delete ON public.users; DROP FUNCTION public.qa_reject_account_delete()');
-  process.stdout.write(JSON.stringify({gate:'2.3D',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true,linkedWaveRollbackAndDeletionVerified:true})
+  process.stdout.write(JSON.stringify({gate:'2.3D',migrationCount:75,capabilityCandidate:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION',httpSocketTestsPassed:true,accountTransactionRollbackVerified:true,intermediateQueueRollbackVerified:true,committedCleanupJobVerified:true,linkedWaveRollbackAndDeletionVerified:true})
     +'\n'+JSON.stringify({gate:'INF-09C.4-5',analyticsApplicationRoutingVerified:true,eventModerationHttpRoutingVerified:true,missingAndMismatchedCredentialsDenied:true,externalProviderNetworkCalls:0,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})
-    +'\n'+JSON.stringify({gate:'INF-09C.6',idVerificationModerationRoutingVerified:true,contentReportModerationRoutingVerified:true,noLegacyModerationOverride:true,missingRuntimeAndCrossRoleCredentialsDenied:true,publicFlowsRemainAvailable:true,privilegedStateUnchangedOnFailure:true,idempotentRetryFailsClosed:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n'+JSON.stringify({gate:'INF-09C.7',independentSessionsVerified:true,bothLockOrdersVerified:true,linkedWaveOrphanChecksPassed:true,concurrentRollbackRetryVerified:true,durableOutboxVerified:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
+    +'\n'+JSON.stringify({gate:'INF-09C.6',idVerificationModerationRoutingVerified:true,contentReportModerationRoutingVerified:true,noLegacyModerationOverride:true,missingRuntimeAndCrossRoleCredentialsDenied:true,publicFlowsRemainAvailable:true,privilegedStateUnchangedOnFailure:true,idempotentRetryFailsClosed:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n'+JSON.stringify({gate:'INF-09C.7-candidate',migrationCount:75,independentSessionsVerified:true,bothLockOrdersVerified:true,linkedWaveOrphanChecksPassed:true,concurrentRollbackRetryVerified:true,durableOutboxVerified:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
   // Disposable-only owner separation, after original INF recovery/HTTP assertions.
-  // Keep the 0077 function bodies and all committed migrations unchanged.
+  // The old 0077 migration bytes remain unchanged; 0081 has replaced the two candidate cleanup bodies.
   await admin.query(`
     CREATE ROLE nexus_account_cleanup_owner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
     GRANT USAGE ON SCHEMA public TO nexus_account_cleanup_owner;
@@ -99,19 +102,18 @@ async function verifyGate23d(admin,owner,runtimePassword,cleanupFixturePassword)
   `);
   // Separate child preserves the original 99-test gate and its outbox assertions.
   // Only the already-created disposable roles are used; no managed credentials.
-  const tls=await prepareWorkerTlsFixture(admin);
   const poolEnv={PATH:process.env.PATH,HOME:process.env.HOME,CI:'true',GITHUB_ACTIONS:'true',NODE_ENV:'test',
     NODE_OPTIONS:'--dns-result-order=ipv4first',NEXUS_QA_TLS_CA_PEM:tls.trusted,NEXUS_QA_TLS_OTHER_CA_PEM:tls.untrusted,
-    NEXUS_DISPOSABLE_WORKER_POOL_REHEARSAL:'1',
+    NEXUS_DISPOSABLE_WORKER_POOL_REHEARSAL:'1',NEXUS_MIG_A05_STAGING_CANDIDATE:'1',
     NEXUS_WORKER_POOL_ADMIN_URL:process.env.NEXUS_DISPOSABLE_DATABASE_URL,
     DATABASE_URL:db('nexus_staging_runtime',runtimePassword),
     ACCOUNT_DELETION_DATABASE_URL:db('nexus_staging_deletion_worker',pw),ACCOUNT_DELETION_REQUIRE_WORKER:'true',
     ACCOUNT_CLEANUP_DATABASE_URL:db('nexus_staging_cleanup_worker',cleanupFixturePassword),ACCOUNT_CLEANUP_ENABLED:'true'};
   const poolResult=spawnSync(process.execPath,[require.resolve('jest/bin/jest'),'--runInBand','--detectOpenHandles','--runTestsByPath','src/modules/users/worker-runtime-pool.integration.spec.ts'],{cwd:join(__dirname,'..'),env:poolEnv,stdio:'inherit',timeout:120000});
   if(poolResult.error||poolResult.status!==0) throw new Error('REM-02B.2-D disposable worker pool rehearsal failed');
-  process.stdout.write(JSON.stringify({gate:'REM-02B.2-D',workerPoolRehearsalPassed:true,transport:'disposable-loopback-plaintext-and-verified-tls',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
-  process.stdout.write(JSON.stringify({gate:'REM-02B.2-C.2-C',actualWorkerTlsPoolRehearsalPassed:true,certificateChainAndHostnameFailureDenied:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
-  process.stdout.write(JSON.stringify({gate:'REM-02B.3-C1',standalonePgProbeRehearsalPassed:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
-  process.stdout.write(JSON.stringify({gate:'REM-02B.3-C3',canonicalPgMetadataBindingPassed:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
+  process.stdout.write(JSON.stringify({gate:'REM-02B.2-D-candidate',migrationCount:75,workerPoolRehearsalPassed:true,transport:'disposable-loopback-plaintext-and-verified-tls',disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
+  process.stdout.write(JSON.stringify({gate:'REM-02B.2-C.2-C-candidate',actualWorkerTlsPoolRehearsalPassed:true,certificateChainAndHostnameFailureDenied:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
+  process.stdout.write(JSON.stringify({gate:'REM-02B.3-C1-candidate',standalonePgProbeRehearsalPassed:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
+  process.stdout.write(JSON.stringify({gate:'REM-02B.3-C3-candidate',canonicalPgMetadataBindingPassed:true,disposition:'DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION'})+'\n');
 }
 module.exports={verifyGate23d};

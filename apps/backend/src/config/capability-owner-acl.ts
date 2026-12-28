@@ -43,6 +43,11 @@ export function workerDirectRelationAclSql(kind: OwnerKind): string {
   return relationAclSql(kind === 'deletion' ? contracts.deletion : []);
 }
 
+/** Capability login must have no direct public relation or sequence rights. */
+export function workerCapabilityRelationAclSql(): string {
+  return relationAclSql([]);
+}
+
 function relationAclSql(entries: readonly Entry[]): string {
   const values = entries.map(entry => '(' + entry.map(value => "'" + value + "'").join(',') + ')').join(',');
   const expected = values ? 'VALUES ' + values : 'SELECT NULL::text, NULL::text, NULL::text WHERE false';

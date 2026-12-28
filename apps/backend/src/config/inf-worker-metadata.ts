@@ -20,10 +20,6 @@ export function infWorkerMetadataSql(kind: InfWorkerKind, scope: InfMetadataScop
   const role = kind === 'deletion' ? 'nexus_staging_deletion_worker' : 'nexus_staging_cleanup_worker';
   const database = scope === 'managed-staging' ? 'postgres' : 'nexa_qa_bootstrap';
   const extensionUsage = kind === 'deletion' ? "AND pg_catalog.has_schema_privilege(o.oid,'extensions','USAGE')" : '';
-  const cleanupOwnerScope = kind === 'cleanup' ? `AND EXISTS (
-    SELECT 1 FROM pg_catalog.pg_roles o WHERE o.rolname='nexus_account_cleanup_owner'
-      ${nonPublicWorkerAclSql()}
-  )` : '';
   return `SELECT pg_catalog.current_database()='${database}'
     AND session_user='${role}' AND current_user='${role}'
     AND pg_catalog.current_setting('transaction_read_only')='on'
@@ -38,6 +34,5 @@ export function infWorkerMetadataSql(kind: InfWorkerKind, scope: InfMetadataScop
     ${workerDirectRelationAclSql(kind)}
     ${workerRoutineAclSql(kind)}
     ${nonPublicWorkerAclSql()}
-    ${cleanupOwnerScope}
     AS ok FROM pg_catalog.pg_roles o WHERE o.rolname=current_user`;
 }
