@@ -1,5 +1,5 @@
 /**
- * Production-only, fail-closed verification of the ACTUAL public legal pages.
+ * Public-release, fail-closed verification of the ACTUAL public legal pages.
  * Source files, HTTPS-looking constants and a successful static-site deploy are
  * not evidence that the approved Terms version is publicly served.
  *
@@ -72,10 +72,10 @@ export async function verifyPublishedLegalPages({
   fetchImpl = fetch,
 }) {
   if (!VERSION_PATTERN.test(expectedVersion ?? '')) {
-    throw new Error('[legal-gate] Production NEXUS_TERMS_VERSION must match the approved immutable Terms version.');
+    throw new Error('[legal-gate] Public release NEXUS_TERMS_VERSION must match the approved immutable Terms version.');
   }
   if (typeof expectedSha256 !== 'string' || !HASH_PATTERN.test(expectedSha256)) {
-    throw new Error('[legal-gate] Production NEXUS_TERMS_SHA256 must be the approved exact HTML SHA-256.');
+    throw new Error('[legal-gate] Public release NEXUS_TERMS_SHA256 must be the approved exact HTML SHA-256.');
   }
 
   // Always check the actually served endpoints, not only Git source.

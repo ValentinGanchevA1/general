@@ -2,13 +2,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-import { validateProductionLegalUrls } from './legal-url-gate.mjs';
+import { requiresPublicLegalGate, validateProductionLegalUrls } from './legal-url-gate.mjs';
 import { verifyPublishedLegalPages } from './legal-publication-gate.mjs';
 
 const track = (process.env.NEXA_PLAY_TRACK ?? '').trim().toLowerCase();
 
-if (track !== 'production') {
-  console.log(`[legal-gate] track=${track || 'unset'}; production legal URL gate not required.`);
+if (!requiresPublicLegalGate(track)) {
+  console.log(`[legal-gate] track=${track || 'unset'}; public legal URL gate not required.`);
   process.exit(0);
 }
 
@@ -38,4 +38,4 @@ await verifyPublishedLegalPages({
   expectedSha256: process.env.NEXUS_TERMS_SHA256,
 });
 
-console.log('[legal-gate] Production legal URLs and published NEXUS Terms version verified.');
+console.log('[legal-gate] Public legal URLs and published NEXUS Terms version verified.');

@@ -1,6 +1,6 @@
 name: Android Release (AAB)
 
-# Builds a signed Android App Bundle for Google Play (closed testing / production).
+# Builds a signed Android App Bundle for Google Play (closed/open testing / production).
 # Signing requires an explicit manual dispatch on master and owner enablement.
 # The first upload to the Play Console must be done by hand (Play requires it to
 # establish the app); afterwards the .aab artifact from here can be uploaded
@@ -14,7 +14,7 @@ on:
         required: true
         default: false
       track:
-        description: "Play track to publish to (e.g. closed track name, 'alpha', or 'internal')"
+        description: "Intended Play track (alpha/closed, internal, beta/open testing, production), including build-only runs"
         required: false
         default: "alpha"
       version_code:
@@ -83,15 +83,15 @@ jobs:
         run: pnpm install --frozen-lockfile
         working-directory: .
 
-      - name: Guard production legal URLs
-        if: inputs.publish == true
+      - name: Guard public legal URLs
         env:
           NEXA_PLAY_TRACK: ${{ inputs.track || 'alpha' }}
           # Exact immutable version approved by the release owner and configured for backend Terms acceptance.
-          # Empty until release-owner sign-off: a production dispatch must fail closed.
+          # Empty until release-owner sign-off: beta/production dispatches must fail closed.
           NEXUS_TERMS_VERSION: ${{ vars.NEXUS_TERMS_VERSION }}
           # Exact approved HTML digest recorded by the human reviewer.
-          # Required only for production; never populate before release-owner sign-off.
+          # Required for beta/production, including build-only manual uploads.
+          # Never populate before release-owner sign-off.
           NEXUS_TERMS_SHA256: ${{ vars.NEXUS_TERMS_SHA256 }}
         run: node scripts/check-production-legal-urls.mjs
 
