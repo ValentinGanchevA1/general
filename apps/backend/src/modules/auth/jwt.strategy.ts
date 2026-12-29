@@ -1,3 +1,4 @@
+import { recentAuthenticationTime } from './recent-auth';
 import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -9,6 +10,7 @@ export interface JwtPayload {
   sub: string;
   email: string;
   auth_version?: number;
+  auth_time?: number;
 }
 
 @Injectable()
@@ -21,9 +23,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: JwtPayload): Promise<{ id: string; email: string }> {
+  async validate(payload: JwtPayload): Promise<{ id: string; email: string; authenticatedAt?: number }> {
     const epoch = parseAccessTokenEpoch(payload);
     await assertCurrentAccessTokenEpoch(this.db, epoch);
-    return { id: epoch.subject, email: payload.email };
+    const authenticatedAt = recentAuthenticationTime(payload.auth_time);
+    return { id: epoch.subject, email: payload.email, ...(authenticatedAt === undefined ? {} : { authenticatedAt }) };
   }
 }

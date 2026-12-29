@@ -114,6 +114,16 @@ export class PresenceService {
   }
 
   /** Mark a user offline immediately (called on socket disconnect). */
+  async purgeDeletedUser(userId: string): Promise<void> {
+    const cellKey = `presence:user_cell:${userId}`;
+    const cell = await this.redis.get(cellKey);
+    const pipe = this.redis.pipeline();
+    pipe.del(`presence:user:${userId}`, `presence:last_seen:${userId}`, cellKey);
+    if (cell) pipe.zrem(`presence:cell:${cell}`, userId);
+    const results = await pipe.exec();
+    if (!results || results.some(([error]) => error != null)) throw new Error('Presence cleanup failed');
+  }
+
   async markOffline(userId: string): Promise<void> {
     const cellKey = `presence:user_cell:${userId}`;
     const cellId = await this.redis.get(cellKey);

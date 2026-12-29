@@ -1,0 +1,1072 @@
+{
+  "status": "AUDITED_CATALOG_METADATA_ONLY_NOT_REMOTE_AUTHORIZATION",
+  "sourceCommit": "d934754f074db09a33fc037d9670b131391405fd",
+  "auditDate": "2026-12-06",
+  "sourceMigrationCount": 71,
+  "targetMigrationCount": 74,
+  "missingRelations": [
+    "account_cleanup_outbox",
+    "user_ugc_terms_acceptances"
+  ],
+  "relations": [
+    {
+      "relation": "alerts",
+      "kind": "r",
+      "columns": [
+        "author_id",
+        "body",
+        "category",
+        "created_at",
+        "deleted_at",
+        "id",
+        "location",
+        "location_h3_r7",
+        "location_h3_r8",
+        "tag",
+        "visibility"
+      ],
+      "tableGrants": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "analytics_events",
+      "kind": "r",
+      "columns": [
+        "event_name",
+        "id",
+        "occurred_at",
+        "properties",
+        "received_at",
+        "subject_hash"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "analytics_events_id_seq",
+      "kind": "S",
+      "columns": [],
+      "tableGrants": []
+    },
+    {
+      "relation": "analytics_external_deletion_requests",
+      "kind": "r",
+      "columns": [
+        "attempts",
+        "completed_at",
+        "created_at",
+        "cutoff_at",
+        "id",
+        "kind",
+        "last_error",
+        "next_attempt_at",
+        "provider",
+        "provider_request_id",
+        "status",
+        "subject_hash",
+        "submission_id",
+        "submitted_at",
+        "updated_at"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "analytics_subjects",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "subject_hash",
+        "updated_at",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "challenge_progress",
+      "kind": "r",
+      "columns": [
+        "challenge_id",
+        "completed_at",
+        "day",
+        "progress",
+        "updated_at",
+        "user_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "chat_location_sessions",
+      "kind": "r",
+      "columns": [
+        "conversation_id",
+        "created_at",
+        "duration",
+        "end_reason",
+        "ended_at",
+        "ends_at",
+        "id",
+        "last_lat",
+        "last_lng",
+        "last_updated_at",
+        "sharer_id",
+        "started_at",
+        "status"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "content_abuse_reports",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "id",
+        "reason",
+        "reporter_id",
+        "review_note",
+        "reviewed_at",
+        "reviewed_by",
+        "status",
+        "target_id",
+        "target_type"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "conversation_members",
+      "kind": "r",
+      "columns": [
+        "conversation_id",
+        "joined_at",
+        "last_read_at",
+        "left_at",
+        "muted",
+        "role",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "conversation_reads",
+      "kind": "r",
+      "columns": [
+        "conversation_id",
+        "last_read_at",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "conversations",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "created_by",
+        "creation_key",
+        "id",
+        "initiated_by",
+        "kind",
+        "last_message_at",
+        "participant_ids",
+        "status",
+        "title"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "dating_likes",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "from_user_id",
+        "id",
+        "to_user_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "dating_matches",
+      "kind": "r",
+      "columns": [
+        "conversation_id",
+        "created_at",
+        "id",
+        "user_a_id",
+        "user_b_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "dating_passes",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "from_user_id",
+        "id",
+        "to_user_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "device_tokens",
+      "kind": "r",
+      "columns": [
+        "id",
+        "last_seen_at",
+        "platform",
+        "token",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "event_attendance_confirmations",
+      "kind": "r",
+      "columns": [
+        "confirmed_at",
+        "confirmed_by",
+        "event_id",
+        "user_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "event_attendees",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "event_id",
+        "pulse_shared_at",
+        "status",
+        "updated_at",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "event_poll_options",
+      "kind": "r",
+      "columns": [
+        "id",
+        "label",
+        "poll_id",
+        "position"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "event_poll_votes",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "option_id",
+        "poll_id",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "event_polls",
+      "kind": "r",
+      "columns": [
+        "closed_at",
+        "created_at",
+        "event_id",
+        "id",
+        "question"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "event_question_upvotes",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "question_id",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "event_questions",
+      "kind": "r",
+      "columns": [
+        "answered",
+        "body",
+        "created_at",
+        "event_id",
+        "id",
+        "upvotes",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "event_review_reports",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "id",
+        "reason",
+        "reporter_id",
+        "review_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "event_reviews",
+      "kind": "r",
+      "columns": [
+        "comment",
+        "created_at",
+        "editable_until",
+        "event_id",
+        "hidden_at",
+        "id",
+        "rating",
+        "tags",
+        "updated_at",
+        "user_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "events",
+      "kind": "r",
+      "columns": [
+        "attendee_count",
+        "capacity",
+        "cover_url",
+        "created_at",
+        "deleted_at",
+        "description",
+        "ends_at",
+        "host_id",
+        "id",
+        "location",
+        "location_h3_r10",
+        "location_h3_r4",
+        "location_h3_r5",
+        "location_h3_r6",
+        "location_h3_r7",
+        "location_h3_r8",
+        "location_h3_r9",
+        "starts_at",
+        "title",
+        "updated_at",
+        "visibility"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "follows",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "followee_id",
+        "follower_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "friend_requests",
+      "kind": "r",
+      "columns": [
+        "addressee_id",
+        "created_at",
+        "id",
+        "requester_id",
+        "responded_at",
+        "status"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "friend_suggestion_dismissals",
+      "kind": "r",
+      "columns": [
+        "actor_id",
+        "dismissed_at",
+        "snooze_until",
+        "target_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "friendships",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "user_high_id",
+        "user_low_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "geofences",
+      "kind": "r",
+      "columns": [
+        "active",
+        "center_h3_r7",
+        "created_at",
+        "id",
+        "label",
+        "radius_rings",
+        "updated_at",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "gift_catalog",
+      "kind": "r",
+      "columns": [
+        "active",
+        "cost_xp",
+        "emoji",
+        "id",
+        "label",
+        "sort"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "gifts",
+      "kind": "r",
+      "columns": [
+        "cost_xp",
+        "created_at",
+        "gift_id",
+        "id",
+        "message",
+        "recipient_id",
+        "seen_at",
+        "sender_id"
+      ],
+      "tableGrants": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "listings",
+      "kind": "r",
+      "columns": [
+        "bumped_at",
+        "category",
+        "created_at",
+        "currency",
+        "deleted_at",
+        "description",
+        "expires_at",
+        "id",
+        "location",
+        "location_h3_r10",
+        "location_h3_r4",
+        "location_h3_r5",
+        "location_h3_r6",
+        "location_h3_r7",
+        "location_h3_r8",
+        "location_h3_r9",
+        "marketplace_kind",
+        "mode",
+        "price_cents",
+        "seller_id",
+        "status",
+        "thumbnail_url",
+        "title",
+        "updated_at",
+        "visibility"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "messages",
+      "kind": "r",
+      "columns": [
+        "body",
+        "conversation_id",
+        "created_at",
+        "id",
+        "location",
+        "location_session_id",
+        "sender_id",
+        "type"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT"
+      ]
+    },
+    {
+      "relation": "nexa_place_external_refs",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "external_id",
+        "last_seen_at",
+        "namespace",
+        "place_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "nexa_place_saves",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "place_id",
+        "user_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "nexa_places",
+      "kind": "r",
+      "columns": [
+        "canonical_label",
+        "created_at",
+        "id",
+        "last_seen_at",
+        "location_h3_r7",
+        "merged_into_place_id",
+        "status",
+        "updated_at"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "notification_frequency_caps",
+      "kind": "r",
+      "columns": [
+        "channel",
+        "expires_at",
+        "send_count",
+        "updated_at",
+        "user_id",
+        "window_bucket"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "notification_preferences",
+      "kind": "r",
+      "columns": [
+        "channel",
+        "enabled",
+        "updated_at",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "password_reset_rate_limits",
+      "kind": "r",
+      "columns": [
+        "cooldown_until",
+        "request_count",
+        "subject_hash",
+        "updated_at",
+        "window_started_at"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "password_reset_requests",
+      "kind": "r",
+      "columns": [
+        "attempts",
+        "code_hash",
+        "delivery_attempts",
+        "delivery_ciphertext",
+        "delivery_claim",
+        "delivery_lease_until",
+        "expires_at",
+        "id",
+        "next_delivery_at",
+        "requested_at",
+        "user_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "personal_activity_notifications",
+      "kind": "r",
+      "columns": [
+        "actor_id",
+        "created_at",
+        "destination",
+        "id",
+        "kind",
+        "recipient_id",
+        "source_id",
+        "source_type"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "pulse_check_ins",
+      "kind": "r",
+      "columns": [
+        "audience",
+        "created_at",
+        "deleted_at",
+        "expires_at",
+        "id",
+        "location_h3_r7",
+        "place_h3_r7",
+        "place_id",
+        "place_label",
+        "place_provider",
+        "place_provider_id",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "pulse_place_trends",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "distinct_user_count",
+        "expires_at",
+        "id",
+        "last_emitted_at",
+        "location_h3_r7",
+        "place_id",
+        "place_key",
+        "place_label",
+        "place_provider",
+        "place_provider_id",
+        "updated_at"
+      ],
+      "tableGrants": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "refresh_tokens",
+      "kind": "r",
+      "columns": [
+        "auth_version",
+        "created_at",
+        "expires_at",
+        "family",
+        "id",
+        "revoked_at",
+        "token_hash",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "schema_migrations",
+      "kind": "r",
+      "columns": [
+        "applied_at",
+        "filename"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "social_links",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "id",
+        "provider",
+        "provider_user_id",
+        "url",
+        "user_id",
+        "username",
+        "verified"
+      ],
+      "tableGrants": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "stories",
+      "kind": "r",
+      "columns": [
+        "approx_lat",
+        "approx_lng",
+        "author_id",
+        "caption",
+        "created_at",
+        "deleted_at",
+        "expires_at",
+        "id",
+        "location",
+        "location_h3_r10",
+        "location_h3_r4",
+        "location_h3_r5",
+        "location_h3_r6",
+        "location_h3_r7",
+        "location_h3_r8",
+        "location_h3_r9",
+        "media_type",
+        "media_url",
+        "reaction_count",
+        "view_count"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "story_reactions",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "kind",
+        "story_id",
+        "user_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "story_views",
+      "kind": "r",
+      "columns": [
+        "story_id",
+        "viewed_at",
+        "viewer_id"
+      ],
+      "tableGrants": []
+    },
+    {
+      "relation": "trade_favorites",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "listing_id",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "trade_offers",
+      "kind": "r",
+      "columns": [
+        "buyer_id",
+        "created_at",
+        "id",
+        "last_actor",
+        "listing_id",
+        "message",
+        "offer_cents",
+        "status",
+        "updated_at"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "user_achievements",
+      "kind": "r",
+      "columns": [
+        "achievement_id",
+        "unlocked_at",
+        "unlocked_value",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "user_blocks",
+      "kind": "r",
+      "columns": [
+        "blocked_id",
+        "blocker_id",
+        "created_at"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "user_gamification",
+      "kind": "r",
+      "columns": [
+        "current_streak",
+        "last_active_date",
+        "level",
+        "longest_streak",
+        "spendable_xp",
+        "total_xp",
+        "updated_at",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "user_id_verifications",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "face_similarity",
+        "id",
+        "id_back_url",
+        "id_front_face_confidence",
+        "id_front_face_count",
+        "id_front_url",
+        "rejection_reason",
+        "rekognition_at",
+        "rekognition_error",
+        "rekognition_status",
+        "reviewed_at",
+        "reviewed_by",
+        "selfie_face_confidence",
+        "selfie_face_count",
+        "selfie_url",
+        "status",
+        "updated_at",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "user_photos",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "id",
+        "position",
+        "url",
+        "user_id"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ]
+    },
+    {
+      "relation": "user_strikes",
+      "kind": "r",
+      "columns": [
+        "created_at",
+        "id",
+        "reason",
+        "user_id",
+        "weight"
+      ],
+      "tableGrants": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "users",
+      "kind": "r",
+      "columns": [
+        "auth_version",
+        "avatar_url",
+        "bio",
+        "cover_url",
+        "created_at",
+        "date_of_birth",
+        "deleted_at",
+        "display_name",
+        "email",
+        "email_verified_at",
+        "friends_see_online_status",
+        "gender",
+        "gender_self_describe",
+        "goals",
+        "google_id",
+        "hometown_city",
+        "hometown_country",
+        "id",
+        "id_verification_status",
+        "id_verified_at",
+        "interests",
+        "location",
+        "location_h3_r10",
+        "location_h3_r4",
+        "location_h3_r5",
+        "location_h3_r6",
+        "location_h3_r7",
+        "location_h3_r8",
+        "location_h3_r9",
+        "nationality",
+        "occupation",
+        "open_to_dating",
+        "orientation_self_describe",
+        "password_hash",
+        "phone",
+        "phone_verified_at",
+        "seeking_genders",
+        "sexual_orientation",
+        "show_age",
+        "show_gender",
+        "show_hometown",
+        "show_nationality",
+        "show_occupation",
+        "show_orientation",
+        "story_suspended_until",
+        "stripe_customer_id",
+        "stripe_subscription_id",
+        "subscription_tier",
+        "updated_at",
+        "verification_level",
+        "visibility"
+      ],
+      "tableGrants": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ]
+    },
+    {
+      "relation": "v_discoverable_entity",
+      "kind": "v",
+      "columns": [
+        "id",
+        "kind",
+        "location",
+        "location_h3_r10",
+        "location_h3_r4",
+        "location_h3_r5",
+        "location_h3_r6",
+        "location_h3_r7",
+        "location_h3_r8",
+        "location_h3_r9",
+        "meta",
+        "visibility"
+      ],
+      "tableGrants": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "waves",
+      "kind": "r",
+      "columns": [
+        "context",
+        "conversation_id",
+        "created_at",
+        "from_user_id",
+        "id",
+        "responded_at",
+        "to_user_id"
+      ],
+      "tableGrants": [
+        "SELECT"
+      ]
+    },
+    {
+      "relation": "xp_events",
+      "kind": "r",
+      "columns": [
+        "amount",
+        "created_at",
+        "dedupe_key",
+        "id",
+        "reason",
+        "user_id"
+      ],
+      "tableGrants": []
+    }
+  ],
+  "disposition": "DISPOSABLE_ONLY_NOT_REMOTE_AUTHORIZATION"
+}

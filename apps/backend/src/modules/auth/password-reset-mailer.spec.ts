@@ -137,3 +137,55 @@ it('distinguishes a timed-out transport without exposing the exception', async (
   await expect(new PasswordResetMailer().send('person@example.com', '12345678'))
     .rejects.toMatchObject({ reason: 'timeout', retryable: true, message: 'Password reset mail delivery failed' });
 });
+
+
+it('uses versioned authenticated encryption with independent nonces and no legacy downgrade', () => {
+  const mailer = new PasswordResetMailer();
+  const first = mailer.encrypt('12345678', 'request-a');
+  const second = mailer.encrypt('12345678', 'request-a');
+  expect(first).toMatch(/^v2:/);
+  expect(first).not.toBe(second);
+  expect(new PasswordResetMailer().decrypt(first, 'request-a')).toBe('12345678');
+  expect(() => mailer.decrypt(first, 'request-b')).toThrow();
+  expect(() => mailer.decrypt(first.slice(3), 'request-a')).toThrow('Unsupported recovery ciphertext version');
+  const bytes = Buffer.from(first.slice(3), 'base64');
+  bytes[bytes.length - 1] = (bytes[bytes.length - 1] ?? 0) ^ 1;
+  expect(() => mailer.decrypt('v2:' + bytes.toString('base64'), 'request-a')).toThrow();
+});
+
+it('invalidates the cached encryption key after a configuration change', () => {
+  const mailer = new PasswordResetMailer();
+  const first = mailer.encrypt('12345678', 'request-a');
+  process.env.PASSWORD_RESET_SECRET = 'replacement-test-only-secret-more-than-32-characters';
+  expect(() => mailer.decrypt(first, 'request-a')).toThrow();
+  const second = mailer.encrypt('12345678', 'request-a');
+  expect(new PasswordResetMailer().decrypt(second, 'request-a')).toBe('12345678');
+});
+
+
+it('separates slow challenge verification from fast rate identifiers and binds the challenge context', async () => {
+  const mailer = new PasswordResetMailer();
+  const first = await mailer.challengeDigest('code:request-a', '12345678');
+  expect(first).toMatch(/^[a-f0-9]{64}$/);
+  expect(await new PasswordResetMailer().challengeDigest('code:request-a', '12345678')).toBe(first);
+  expect(await mailer.challengeDigest('code:request-a', '12345679')).not.toBe(first);
+  expect(await mailer.challengeDigest('code:request-b', '12345678')).not.toBe(first);
+  expect(await mailer.challengeDigest('account-delete:user:1:request-a', '12345678')).not.toBe(first);
+  const rate = mailer.rateDigest('person@example.com');
+  expect(rate).toMatch(/^[a-f0-9]{64}$/);
+  expect(new PasswordResetMailer().rateDigest('person@example.com')).toBe(rate);
+  expect(mailer.rateDigest('other@example.com')).not.toBe(rate);
+  expect(rate).not.toBe(first);
+}, 15000);
+
+it('bounds concurrent recovery derivations and releases capacity after completion', async () => {
+  const mailer = new PasswordResetMailer();
+  const first = mailer.challengeDigest('code:request-a', '12345678');
+  const second = mailer.challengeDigest('code:request-b', '12345678');
+  try {
+    await expect(mailer.challengeDigest('code:request-c', '12345678')).rejects.toMatchObject({ status: 503 });
+  } finally {
+    await Promise.all([first, second]);
+  }
+  await expect(mailer.challengeDigest('code:request-c', '12345678')).resolves.toMatch(/^[a-f0-9]{64}$/);
+}, 15000);

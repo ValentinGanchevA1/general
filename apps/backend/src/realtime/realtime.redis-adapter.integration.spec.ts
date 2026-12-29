@@ -513,7 +513,7 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
   });
 
 
-  it('denies passive location recipients across adapter nodes after credential epoch changes', async () => {
+  it('denies passive recipients across adapter nodes after credential epoch changes', async () => {
     const activeId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
     const key = `nexa:test:socket.io:epoch:${process.pid}`;
     const nodeA = await createRedisBackedNode(key, 'epoch-a');
@@ -543,11 +543,14 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
     // Real Redis adapter and sockets; deterministic credential storage fixture.
     const gateway = Object.assign(Object.create(RealtimeGateway.prototype) as object, {
       server: realtimeA,
-      sessionDb: { query },
-      chatRealtimeAccess: { getRecipientIds: jest.fn().mockResolvedValue([userId, activeId]) },
-      locationShare: { update: jest.fn().mockResolvedValue({ conversationId, updatedAt: '2026-12-02T00:00:00.000Z' }) },
+      db: { query },
       logger: { error: jest.fn() },
-    }) as unknown as RealtimeGateway;
+    }) as unknown as {
+      deliverToCurrentSessions(recipientIds: readonly string[], deliver: (socketId: string) => void): Promise<void>;
+    };
+    const deliver = () => gateway.deliverToCurrentSessions([userId, activeId], socketId => {
+      realtimeA.to(socketId).emit('friend:presence', { userId: activeId, online: true });
+    });
     try {
       const oldA = await connectUser(`http://127.0.0.1:${nodeA.port}/realtime`);
       clients.push(oldA);
@@ -556,21 +559,18 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
       const activeB = await connectUser(`http://127.0.0.1:${nodeB.port}/realtime`, activeId);
       clients.push(activeB);
       await waitFor(() => sockets.length === 3);
-      const oldEventsA: LocationShareUpdateEvent[] = [];
-      const oldEventsB: LocationShareUpdateEvent[] = [];
-      const activeEvents: LocationShareUpdateEvent[] = [];
-      oldA.on('location:share:update', event => oldEventsA.push(event));
-      oldB.on('location:share:update', event => oldEventsB.push(event));
-      activeB.on('location:share:update', event => activeEvents.push(event));
-      const sender = sockets.find(socket => socket.data.userId === activeId);
-      if (!sender) throw new Error('Missing active fixture sender');
-      const payload = { sessionId, location: { lat: 43.214, lng: 27.935 } };
-      await expect(gateway.onLocationShareUpdate(sender as never, payload)).resolves.toMatchObject({ ok: true });
+      const oldEventsA: FriendPresenceEvent[] = [];
+      const oldEventsB: FriendPresenceEvent[] = [];
+      const activeEvents: FriendPresenceEvent[] = [];
+      oldA.on('friend:presence', event => oldEventsA.push(event));
+      oldB.on('friend:presence', event => oldEventsB.push(event));
+      activeB.on('friend:presence', event => activeEvents.push(event));
+      await deliver();
       await waitFor(() => oldEventsA.length === 1 && oldEventsB.length === 1 && activeEvents.length === 1);
       // Simulate the committed epoch increment without disconnecting the old sockets.
       revokedVersion = 1;
       query.mockClear();
-      await expect(gateway.onLocationShareUpdate(sender as never, payload)).resolves.toMatchObject({ ok: true });
+      await deliver();
       await waitFor(() => activeEvents.length === 2);
       await new Promise<void>(resolvePromise => setTimeout(resolvePromise, 150));
       expect(oldEventsA).toHaveLength(1);
@@ -578,7 +578,7 @@ describeRedis('Socket.IO Redis adapter multi-instance topology', () => {
       expect(sockets.filter(socket => socket.data.userId === userId).every(socket => socket.connected)).toBe(true);
       expect(query).toHaveBeenCalledTimes(1);
       query.mockRejectedValueOnce(new Error('simulated credential storage outage'));
-      await gateway.onLocationShareUpdate(sender as never, payload);
+      await deliver();
       await new Promise<void>(resolvePromise => setTimeout(resolvePromise, 150));
       expect(activeEvents).toHaveLength(2);
       expect(oldEventsA).toHaveLength(1);

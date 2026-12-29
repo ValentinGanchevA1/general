@@ -101,8 +101,10 @@ function navigateToMapFocus(
 export async function focusUserOnMap(
   navigation: NavLike,
   input: FocusUserOnMapInput,
+  isActive?: () => boolean,
 ): Promise<FocusUserOnMapResult> {
   const resolved = await resolveCoords(input);
+  if (isActive && !isActive()) return 'error';
   if (!resolved) {
     setPendingMapFocus({
       userId: input.userId,
@@ -134,6 +136,7 @@ export async function focusUserOnMap(
 /** Push / ref path when no screen navigation prop is available. */
 export async function focusUserOnMapViaRef(
   input: FocusUserOnMapInput,
+  isActive?: () => boolean,
 ): Promise<FocusUserOnMapResult> {
   if (!navigationRef.isReady()) return 'error';
   return focusUserOnMap(
@@ -143,5 +146,6 @@ export async function focusUserOnMapViaRef(
       }) as NavLike['navigate'],
     },
     input,
+    isActive,
   );
 }

@@ -13,7 +13,7 @@ import pulseReducer from '@/features/pulse/pulseSlice';
 import discoveryReducer from '@/features/discovery/discoverySlice';
 import idVerificationReducer from '@/features/verification/idVerificationSlice';
 import storiesReducer from '@/features/stories/storiesSlice';
-import friendsReducer from '@/features/friends/friendsSlice';
+import friendsReducer, { resetFriendsSession } from '@/features/friends/friendsSlice';
 import mapNoveltyReducer from '@/features/map/mapNoveltySlice';
 import mapRendererPolicyReducer from '@/features/map/mapRendererPolicySlice';
 import placesReducer from '@/features/places/placeDetailSlice';
@@ -70,6 +70,7 @@ store.subscribe(() => {
   }
   if (previousId !== nextAuthUserId) {
     store.dispatch(clearWorldMode());
+    store.dispatch(resetFriendsSession());
   }
 });
 

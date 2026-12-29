@@ -3,12 +3,12 @@ import { ModuleRef } from '@nestjs/core';
 import type { ClientToServerEvents, ServerToClientEvents, SocketData } from '@g88/shared';
 import type { Server } from 'socket.io';
 
-import { RealtimeGateway } from './realtime.gateway';
+import { RealtimeGateway, type RealtimeInterServerEvents } from './realtime.gateway';
 
 export type G88RealtimeServer = Server<
   ClientToServerEvents,
   ServerToClientEvents,
-  Record<string, never>,
+  RealtimeInterServerEvents,
   SocketData
 >;
 

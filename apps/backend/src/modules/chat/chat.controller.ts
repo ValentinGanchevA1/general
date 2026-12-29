@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 
 import type { ConversationSummary, LocationShareSession, MessagePage } from '@g88/shared';
 
@@ -42,6 +42,7 @@ export class ChatController {
 
   /** Active live-location session for cold-open of ChatScreen. */
   @Get('conversations/:id/location-session')
+  @Header('Cache-Control', 'private, no-store')
   async getActiveLocationSession(
     @Param('id') conversationId: string,
     @CurrentUser('id') userId: string,

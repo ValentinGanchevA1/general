@@ -69,6 +69,13 @@ describe('ChatRealtimeAccessService', () => {
     await expect(service.getRecipientIds(CONVERSATION_ID)).resolves.toEqual([USER_A, USER_B]);
   });
 
+  it.each([
+    { ids: [] }, { ids: [USER_A] }, { ids: [USER_A, USER_A] }, { ids: [USER_A, USER_B, USER_C] },
+  ])('rejects malformed DM recipients: $ids', async ({ ids }) => {
+    query.mockResolvedValueOnce([{ kind: 'dm', participant_ids: ids, blocked_pair: false }]);
+    await expect(service.getRecipientIds(CONVERSATION_ID)).resolves.toEqual([]);
+  });
+
   it('keeps precise-location recipient resolution DM-only', async () => {
     query.mockResolvedValueOnce([
       {

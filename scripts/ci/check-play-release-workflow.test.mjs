@@ -44,6 +44,17 @@ describe('Android Play Release safety policy', () => {
     );
   });
 
+  it('checks public-track legal approval even for build-only signing before release secrets and bundle creation', () => {
+    const legal = stepBody('Guard public legal URLs');
+    assert.doesNotMatch(legal, /^\s*if:/mu);
+    assert.match(legal, /NEXA_PLAY_TRACK: \$\{\{ inputs\.track \|\| 'alpha' \}\}/);
+    assert.match(legal, /NEXUS_TERMS_VERSION: \$\{\{ vars\.NEXUS_TERMS_VERSION \}\}/);
+    assert.match(legal, /NEXUS_TERMS_SHA256: \$\{\{ vars\.NEXUS_TERMS_SHA256 \}\}/);
+    assert.match(legal, /run: node scripts\/check-production-legal-urls\.mjs/);
+    assert.ok(source.indexOf('name: Guard public legal URLs') < source.indexOf('name: Guard required release secrets'));
+    assert.ok(source.indexOf('name: Guard public legal URLs') < source.indexOf('name: Build signed release AAB'));
+  });
+
   it('uses the production Android version in the app and Sentry release metadata', () => {
     const appConstants = readFileSync(
       new URL('../../apps/mobile/src/constants/app.ts', import.meta.url),

@@ -25,7 +25,8 @@ import {
   requestPermission as firebaseRequestPermission,
 } from '@react-native-firebase/messaging';
 
-import { api } from '@/api/client';
+import { api, type SessionRequestConfig } from '@/api/client';
+import { tokenStore } from '@/api/tokenStore';
 import { focusUserOnMapViaRef } from '@/navigation/focusUserOnMap';
 import { navigationRef } from '@/navigation/navigationRef';
 import {
@@ -70,13 +71,38 @@ async function requestPermission(): Promise<boolean> {
 
 // ─── Token registration ─────────────────────────────────────────────────────
 
-async function registerTokenWithBackend(token: string): Promise<void> {
-  if (!token) return;
+let stoppedGeneration: number | undefined;
+const registrations = new Map<number, Set<Promise<unknown>>>();
+const registrationTokens = new Map<number, Set<string>>();
+
+function isPushSessionActive(generation: number): boolean {
+  return tokenStore.getGeneration() === generation && stoppedGeneration !== generation;
+}
+
+async function registerTokenWithBackend(token: string, generation: number): Promise<void> {
+  if (!token || !isPushSessionActive(generation)) return;
+  for (const oldGeneration of registrationTokens.keys()) {
+    if (oldGeneration !== generation) registrationTokens.delete(oldGeneration);
+  }
+  const tokens = registrationTokens.get(generation) ?? new Set<string>();
+  tokens.add(token);
+  registrationTokens.set(generation, tokens);
+  const pending = registrations.get(generation) ?? new Set<Promise<unknown>>();
+  registrations.set(generation, pending);
   const platform = Platform.OS === 'ios' ? 'ios' : 'android';
-  await api.post('/notifications/device-token', { token, platform });
+  const config: SessionRequestConfig = { sessionGeneration: generation };
+  const request = api.post('/notifications/device-token', { token, platform }, config);
+  pending.add(request);
+  try {
+    await request;
+  } finally {
+    pending.delete(request);
+    if (pending.size === 0) registrations.delete(generation);
+  }
 }
 
 export async function registerPushToken(): Promise<void> {
+  const generation = tokenStore.getGeneration();
   if (!isFirebaseReady()) {
     if (__DEV__) {
       console.warn(
@@ -89,19 +115,12 @@ export async function registerPushToken(): Promise<void> {
 
   try {
     const granted = await requestPermission();
-    if (!granted) return;
+    if (!granted || !isPushSessionActive(generation)) return;
 
     const token = await getToken(messaging());
-    if (!token) return;
-
-    if (__DEV__) {
-      console.log('[push] FCM token acquired:', token.slice(0, 20) + '...');
-    }
-
-    await registerTokenWithBackend(token);
-    if (__DEV__) console.log('[push] token registered with backend');
-  } catch (err) {
-    if (__DEV__) console.warn('[push] registerPushToken failed:', err);
+    await registerTokenWithBackend(token, generation);
+  } catch {
+    if (__DEV__) console.warn('[push] registerPushToken failed');
   }
 }
 
@@ -110,6 +129,8 @@ export async function registerPushToken(): Promise<void> {
  * later account on the same device cannot receive the previous account's push.
  */
 export async function unregisterPushToken(): Promise<void> {
+  const generation = tokenStore.getGeneration();
+  stoppedGeneration = generation;
   if (!isFirebaseReady()) {
     if (__DEV__) {
       console.warn('[push] Firebase not initialized — skip unregisterPushToken.');
@@ -117,13 +138,21 @@ export async function unregisterPushToken(): Promise<void> {
     return;
   }
 
-  try {
-    const token = await getToken(messaging());
-    if (!token) return;
-    await api.delete('/notifications/device-token', { data: { token } });
-    if (__DEV__) console.log('[push] token unregistered with backend');
-  } catch (err) {
-    if (__DEV__) console.warn('[push] unregisterPushToken failed:', err);
+  // Finish requests already sent before removing their tokens.
+  const pending = registrations.get(generation);
+  if (pending) await Promise.allSettled(pending);
+  const tokens = registrationTokens.get(generation) ?? new Set<string>();
+  registrationTokens.delete(generation);
+  const currentToken = await Promise.resolve().then(() => getToken(messaging())).catch(() => null);
+  if (currentToken) tokens.add(currentToken);
+  if (generation !== tokenStore.getGeneration()) return;
+
+  const results = await Promise.allSettled([...tokens].map((token) => {
+    const config: SessionRequestConfig = { sessionGeneration: generation, data: { token } };
+    return api.delete('/notifications/device-token', config);
+  }));
+  if (__DEV__ && results.some((result) => result.status === 'rejected')) {
+    console.warn('[push] unregisterPushToken failed');
   }
 }
 
@@ -141,6 +170,7 @@ interface PendingReentry {
   destination: NexaNotificationReentry;
   navigate: NavigateFn;
   attempts: number;
+  isActive: () => boolean;
 }
 
 let pendingReentry: PendingReentry | null = null;
@@ -179,14 +209,16 @@ function navigateMainTab(tab: 'Map' | 'Pulse'): boolean {
 function executeReentry(
   destination: NexaNotificationReentry,
   navigate: NavigateFn,
+  isActive: () => boolean,
 ): boolean {
+  if (!isActive()) return true;
   if (!navigationRef.isReady()) return false;
 
   switch (destination.type) {
     case 'map':
       if (!destination.focusUserId) return navigateMainTab('Map');
-      void focusUserOnMapViaRef({ userId: destination.focusUserId }).then((result) => {
-        if (result === 'error') navigate('Interactions');
+      void focusUserOnMapViaRef({ userId: destination.focusUserId }, isActive).then((result) => {
+        if (isActive() && result === 'error') navigate('Interactions');
       });
       return true;
     case 'chat':
@@ -230,7 +262,7 @@ function schedulePendingReentry(): void {
 export function flushPendingNotificationReentry(): void {
   if (!pendingReentry) return;
 
-  if (executeReentry(pendingReentry.destination, pendingReentry.navigate)) {
+  if (executeReentry(pendingReentry.destination, pendingReentry.navigate, pendingReentry.isActive)) {
     pendingReentry = null;
     return;
   }
@@ -246,14 +278,15 @@ export function flushPendingNotificationReentry(): void {
 function handleNotificationTap(
   data: PushData,
   navigate: NavigateFn,
+  isActive: () => boolean,
   messageId?: string,
 ): void {
-  if (!shouldHandleTap(messageId)) return;
+  if (!isActive() || !shouldHandleTap(messageId)) return;
 
   const destination = resolveNexaNotificationReentry(data);
-  if (executeReentry(destination, navigate)) return;
+  if (executeReentry(destination, navigate, isActive)) return;
 
-  pendingReentry = { destination, navigate, attempts: 0 };
+  pendingReentry = { destination, navigate, attempts: 0, isActive };
   schedulePendingReentry();
 }
 
@@ -261,6 +294,9 @@ function handleNotificationTap(
 
 /** Call once after login/session restore. */
 export function setupNotificationHandlers(navigate: NavigateFn): () => void {
+  const generation = tokenStore.getGeneration();
+  let active = true;
+  const isActive = () => active && isPushSessionActive(generation);
   if (!isFirebaseReady()) {
     if (__DEV__) {
       console.warn(
@@ -283,6 +319,7 @@ export function setupNotificationHandlers(navigate: NavigateFn): () => void {
         handleNotificationTap(
           remoteMessage.data as PushData,
           navigate,
+          isActive,
           remoteMessage.messageId,
         );
       },
@@ -292,8 +329,9 @@ export function setupNotificationHandlers(navigate: NavigateFn): () => void {
     // authenticated session is alive so push delivery survives app upgrades,
     // restore/reinstall edges, and Firebase token invalidation.
     const unsubTokenRefresh = onTokenRefresh(messagingInstance, (token) => {
-      void registerTokenWithBackend(token).catch((err: unknown) => {
-        if (__DEV__) console.warn('[push] token refresh registration failed:', err);
+      if (!isActive()) return;
+      void registerTokenWithBackend(token, generation).catch(() => {
+        if (__DEV__) console.warn('[push] token refresh registration failed');
       });
     });
 
@@ -302,14 +340,17 @@ export function setupNotificationHandlers(navigate: NavigateFn): () => void {
       handleNotificationTap(
         remoteMessage.data as PushData,
         navigate,
+        isActive,
         remoteMessage.messageId,
       );
-    });
+    }).catch(() => undefined);
 
     return () => {
+      active = false;
       unsubForeground();
       unsubBackgroundTap();
       unsubTokenRefresh();
+      if (pendingReentry?.isActive !== isActive) return;
       if (pendingTimer) {
         clearTimeout(pendingTimer);
         pendingTimer = null;

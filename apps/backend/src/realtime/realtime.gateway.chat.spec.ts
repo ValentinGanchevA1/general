@@ -20,7 +20,7 @@ function setup(joined = true) {
         id: `socket:${userId}`, data: { userId, sessionEpoch: { subject: userId, version: 0, expiresAt: Math.floor(Date.now() / 1000) + 3600 } },
       })),
     ) }) },
-    sessionDb: { query: jest.fn(async (_sql: string, params: [string[]]) => params[0].map(id => ({ id, auth_version: 0 }))) },
+    db: { query: jest.fn(async (_sql: string, params: [string[]]) => params[0].map(id => ({ id, auth_version: 0 }))) },
     chat: { persist },
     chatRealtimeAccess: { getRecipientIds },
     logger: { warn: jest.fn(), error: jest.fn() },

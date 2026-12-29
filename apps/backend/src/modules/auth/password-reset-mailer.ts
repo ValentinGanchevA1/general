@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, scrypt, scryptSync } from 'node:crypto';
 import { Injectable, Logger, ServiceUnavailableException, type OnModuleInit } from '@nestjs/common';
 
 export type PasswordResetDeliveryFailure =
@@ -48,6 +48,8 @@ function classifyResponse(response: Response): PasswordResetDeliveryError {
 @Injectable()
 export class PasswordResetMailer implements OnModuleInit {
   private readonly logger = new Logger(PasswordResetMailer.name);
+  private keyCache: { secret: string; key: Buffer; rateKey: Buffer; challengePepper: Buffer } | undefined;
+  private activeChallengeDerivations = 0;
 
   /** Report only fixed configuration labels, never values or recipient data. */
   private configurationProblems(): string[] {
@@ -74,14 +76,62 @@ export class PasswordResetMailer implements OnModuleInit {
     }
   }
 
-  digest(value: string): string {
+  /** Fast pseudonym for the durable request limiter, never a recovery-code verifier. */
+  rateDigest(normalizedEmail: string): string {
+    return createHmac('sha256', this.recoveryKeys().rateKey).update(normalizedEmail).digest('hex');
+  }
+
+  /**
+   * Low-entropy, eight-digit challenges need a slow keyed derivation, unlike
+   * the rate-limit pseudonym. The context includes the unique challenge ID
+   * and, for deletion, the account and credential epoch.
+   */
+  async challengeDigest(context: string, code: string): Promise<string> {
     this.assertConfigured();
-    return createHmac('sha256', process.env.PASSWORD_RESET_SECRET!).update(value).digest('hex');
+    // Bound expensive work per process, with no unbounded waiting queue.
+    if (this.activeChallengeDerivations >= 2) {
+      throw new ServiceUnavailableException('Recovery verification is busy. Please try again later.');
+    }
+    const salt = Buffer.concat([this.recoveryKeys().challengePepper, Buffer.from(context, 'utf8')]);
+    this.activeChallengeDerivations += 1;
+    try {
+      const digest = await new Promise<Buffer>((resolve, reject) => {
+        scrypt(code, salt, 32, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }, (error, key) => {
+          if (error) reject(error);
+          else resolve(key);
+        });
+      });
+      try {
+        return digest.toString('hex');
+      } finally {
+        digest.fill(0);
+      }
+    } finally {
+      salt.fill(0);
+      this.activeChallengeDerivations -= 1;
+    }
+  }
+
+  private recoveryKeys(): { key: Buffer; rateKey: Buffer; challengePepper: Buffer } {
+    this.assertConfigured();
+    const secret = process.env.PASSWORD_RESET_SECRET!;
+    if (this.keyCache?.secret === secret) return this.keyCache;
+    // Preserve the v2 AEAD key and derive independent keys for the other
+    // purposes. The expensive root derivation is cached per configuration.
+    const key = scryptSync(secret, 'nexus-recovery-outbox:v2', 32, {
+      N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024,
+    });
+    const rateKey = Buffer.from(hkdfSync('sha256', key, 'nexus-recovery:v2', 'rate-limit', 32));
+    const challengePepper = Buffer.from(hkdfSync('sha256', key, 'nexus-recovery:v2', 'challenge-verifier', 32));
+    this.keyCache?.key.fill(0);
+    this.keyCache?.rateKey.fill(0);
+    this.keyCache?.challengePepper.fill(0);
+    this.keyCache = { secret, key, rateKey, challengePepper };
+    return this.keyCache;
   }
 
   private encryptionKey(): Buffer {
-    this.assertConfigured();
-    return createHash('sha256').update(`nexa-reset-outbox:${process.env.PASSWORD_RESET_SECRET!}`).digest();
+    return this.recoveryKeys().key;
   }
 
   encrypt(code: string, requestId: string): string {
@@ -89,18 +139,22 @@ export class PasswordResetMailer implements OnModuleInit {
     const cipher = createCipheriv('aes-256-gcm', this.encryptionKey(), iv);
     cipher.setAAD(Buffer.from(requestId));
     const encrypted = Buffer.concat([cipher.update(code, 'utf8'), cipher.final()]);
-    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64');
+    return `v2:${Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64')}`;
   }
 
   decrypt(encrypted: string, requestId: string): string {
-    const value = Buffer.from(encrypted, 'base64');
+    // Do not silently downgrade to the old SHA-256-derived key.
+    // Pending v1 delivery must expire or drain before a coordinated rollout.
+    if (!encrypted.startsWith('v2:')) throw new Error('Unsupported recovery ciphertext version');
+    const value = Buffer.from(encrypted.slice(3), 'base64');
+    if (value.length <= 28) throw new Error('Invalid recovery ciphertext');
     const decipher = createDecipheriv('aes-256-gcm', this.encryptionKey(), value.subarray(0, 12));
     decipher.setAAD(Buffer.from(requestId));
     decipher.setAuthTag(value.subarray(12, 28));
     return Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString('utf8');
   }
 
-  async send(email: string, resetCode: string): Promise<void> {
+  async send(email: string, resetCode: string, purpose: 'password-reset' | 'account-deletion' = 'password-reset'): Promise<void> {
     this.assertConfigured();
     const signal = AbortSignal.timeout(10_000);
     let response: Response;
@@ -113,8 +167,8 @@ export class PasswordResetMailer implements OnModuleInit {
         body: JSON.stringify({
           personalizations: [{ to: [{ email }] }],
           from: { email: process.env.SENDGRID_FROM_EMAIL!, name: 'NEXUS' },
-          subject: 'Reset your NEXUS password',
-          content: [{ type: 'text/plain', value: `Your NEXUS password reset code is ${resetCode}.\n\nReturn to NEXUS and enter this code with your new password. It expires 15 minutes after your request. Only the latest code works. Never share it.\n\nIf you did not request this, ignore this email. Your password has not changed.` }],
+          subject: purpose === 'account-deletion' ? 'Confirm NEXUS account deletion' : 'Reset your NEXUS password',
+          content: [{ type: 'text/plain', value: purpose === 'account-deletion' ? `Your NEXUS account deletion code is ${resetCode}. It expires in 5 minutes. Enter it only if you intend to permanently delete your account. Never share it. If you did not request deletion, ignore this email.` : `Your NEXUS password reset code is ${resetCode}.\n\nReturn to NEXUS and enter this code with your new password. It expires 15 minutes after your request. Only the latest code works. Never share it.\n\nIf you did not request this, ignore this email. Your password has not changed.` }],
           tracking_settings: { click_tracking: { enable: false }, open_tracking: { enable: false } },
         }),
       });

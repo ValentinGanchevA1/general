@@ -29,7 +29,9 @@ const MARKETPLACE_KINDS: Record<MarketplaceKind, string> = {
 };
 
 function blockGuard(ownerId: string): string {
-  return `AND NOT EXISTS (
+  return `AND EXISTS (SELECT 1 FROM users viewer WHERE viewer.id = $3::uuid AND viewer.deleted_at IS NULL)
+  AND EXISTS (SELECT 1 FROM users owner WHERE owner.id = ${ownerId} AND owner.deleted_at IS NULL)
+  AND NOT EXISTS (
     SELECT 1 FROM user_blocks ub
      WHERE (ub.blocker_id = $3::uuid AND ub.blocked_id = ${ownerId})
         OR (ub.blocked_id = $3::uuid AND ub.blocker_id = ${ownerId})
@@ -46,7 +48,10 @@ export function buildThinCandidateSql(options: ThinCandidateOptions): string {
   // array as the normal v_discoverable_entity query. No user-controlled
   // values are interpolated into SQL.
   const friendFilter = (alias: string): string =>
-    friendParam == null ? '' : `AND ${alias}.id = ANY($${friendParam}::uuid[])`;
+    friendParam == null ? '' : `AND ${alias}.id = ANY($${friendParam}::uuid[])
+      AND EXISTS (SELECT 1 FROM friendships f
+        WHERE f.user_low_id = LEAST($3::uuid, ${alias}.id)
+          AND f.user_high_id = GREATEST($3::uuid, ${alias}.id))`;
   const topicFilter = (column: string): string =>
     topicParam == null ? '' : `AND g88_slugify(${column}) = $${topicParam}`;
 

@@ -9,6 +9,7 @@ import {
   Req,
   Res,
   UseGuards,
+  ValidationPipe,
 } from '@nestjs/common';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
@@ -174,10 +175,10 @@ export class AuthController {
   @Post('terms-acceptance')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async acceptUgcTerms(
     @CurrentUser('id') userId: string,
-    @Body() dto: AcceptUgcTermsDto,
+    @Body(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true, transformOptions: { enableImplicitConversion: false } })) dto: AcceptUgcTermsDto,
   ): Promise<UgcTermsAcceptanceStatus> {
     return this.ugcTermsAcceptance.accept(userId, dto);
   }

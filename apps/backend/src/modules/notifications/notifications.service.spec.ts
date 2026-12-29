@@ -5,6 +5,10 @@ import * as h3 from 'h3-js';
 
 import { NotificationsService } from './notifications.service';
 
+const mockSend = jest.fn();
+jest.mock('firebase-admin/app', () => ({ initializeApp: jest.fn(() => ({})), cert: jest.fn(() => ({})) }));
+jest.mock('firebase-admin/messaging', () => ({ getMessaging: jest.fn(() => ({ sendEachForMulticast: mockSend })) }));
+
 const CELL = h3.latLngToCell(51.5, -0.12, 7);
 
 describe('NotificationsService', () => {
@@ -12,6 +16,7 @@ describe('NotificationsService', () => {
   let query: jest.Mock;
 
   beforeEach(async () => {
+    mockSend.mockReset().mockResolvedValue({ failureCount: 0, responses: [] });
     delete process.env.FIREBASE_CREDENTIALS; // dev: FCM disabled -> sendMulticast no-ops
     query = jest.fn().mockImplementation((sql: string) => {
       if (sql.includes('notification_frequency_caps')) return Promise.resolve([{ allowed: true }]);
@@ -99,13 +104,49 @@ describe('NotificationsService', () => {
     });
   });
 
-  it('notifyMessageFrom resolves the sender name then targets the recipient', async () => {
-    query
-      .mockResolvedValueOnce([{ display_name: 'Sam' }]) // sender lookup
-      .mockResolvedValueOnce([]); // preference lookup
-    await service.notifyMessageFrom('u1', 'sender', 'hello', 'c1');
-    expect(query.mock.calls[0]![0]).toContain('SELECT display_name');
-    expect(query.mock.calls.some(([sql]) => String(sql).includes('notification_frequency_caps'))).toBe(true);
+  describe('final chat push authorization', () => {
+    beforeEach(() => {
+      process.env.FIREBASE_CREDENTIALS = Buffer.from('{}').toString('base64');
+    });
+    afterEach(() => { delete process.env.FIREBASE_CREDENTIALS; });
+
+    it('sends only tokens returned by the final authorized snapshot, without sender name or preview', async () => {
+      query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ allowed: true }])
+        .mockResolvedValueOnce([{ token: 'current-token' }]);
+      await service.notifyMessageFrom('u1', 'sender', 'private message', 'c1');
+      expect(query).toHaveBeenCalledTimes(3);
+      const [sql, params] = query.mock.calls[2]!;
+      expect(sql).toContain('a.blocked_pair = false');
+      expect(sql).toContain('$2 = ANY(a.participant_ids)');
+      expect(sql).toContain('$3 = ANY(a.participant_ids)');
+      expect(sql).toContain("np.channel = 'messages'");
+      expect(params).toEqual(['c1', 'sender', 'u1']);
+      expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ tokens: ['current-token'] }));
+      expect(query.mock.invocationCallOrder[2]).toBeLessThan(mockSend.mock.invocationCallOrder[0]!);
+      expect(JSON.stringify(mockSend.mock.calls)).not.toContain('private message');
+    });
+
+    it('does not send after membership, block, opt-out or token ownership is revoked', async () => {
+      query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ allowed: true }]).mockResolvedValueOnce([]);
+      await service.notifyMessageFrom('u1', 'sender', 'private message', 'c1');
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when the final authorization query rejects', async () => {
+      query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ allowed: true }]).mockRejectedValueOnce(new Error('database unavailable'));
+      await expect(service.notifyMessageFrom('u1', 'sender', 'private message', 'c1')).resolves.toBeUndefined();
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('does not send to the sender or bypass a disabled preference', async () => {
+      await service.notifyMessageFrom('sender', 'sender', 'private message', 'c1');
+      expect(query).not.toHaveBeenCalled();
+      query.mockResolvedValueOnce([{ enabled: false }]);
+      await service.notifyMessageFrom('u1', 'sender', 'private message', 'c1');
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
   });
 
   describe('notifyGeofenceMatch', () => {
@@ -125,4 +166,16 @@ describe('NotificationsService', () => {
       expect(query.mock.calls.some(([capSql]) => String(capSql).includes('notification_frequency_caps'))).toBe(true);
     });
   });
+  it('rechecks exclusive token ownership after provider initialization for generic push', async () => {
+    process.env.FIREBASE_CREDENTIALS = Buffer.from('{}').toString('base64');
+    try {
+      query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ allowed: true }])
+        .mockResolvedValueOnce([{ token: 'previously-exclusive' }]).mockResolvedValueOnce([]);
+      await service.notifyWave('u1', { id: 'sender', displayName: 'Fixture' }, 'map');
+      expect(query).toHaveBeenCalledTimes(4);
+      expect(query.mock.calls[3]?.[0]).toContain('other.user_id <> dt.user_id');
+      expect(mockSend).not.toHaveBeenCalled();
+    } finally { delete process.env.FIREBASE_CREDENTIALS; }
+  });
+
 });

@@ -8,6 +8,7 @@
 // interceptor by swapping the axios adapter so we can simulate each outcome.
 
 import type { AuthTokens } from '@g88/shared';
+import type { SessionRequestConfig } from './client';
 import { classifyDiscoveryFailure } from '@/features/discovery/discoveryFailureDiagnostics';
 import type { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse } from 'axios';
 
@@ -32,7 +33,7 @@ const NEW_TOKENS: AuthTokens = {
   expiresAt: '2099-01-01T00:00:00Z',
 };
 
-function freshClient(refresh: RefreshSpec): Harness {
+function freshClient(refresh: RefreshSpec, accessToken: string | null = 'expired-access'): Harness {
   jest.resetModules();
   let generation = 0;
   let calls = 0;
@@ -40,7 +41,7 @@ function freshClient(refresh: RefreshSpec): Harness {
   const rotate = jest.fn(async (expected: number) => expected === generation);
   jest.doMock('./tokenStore', () => ({
     tokenStore: {
-      getAccessToken: jest.fn().mockResolvedValue('expired-access'),
+      getAccessToken: jest.fn().mockResolvedValue(accessToken),
       getRefreshToken: jest.fn().mockResolvedValue('stored-refresh'),
       set: jest.fn().mockResolvedValue(undefined),
       clear,
@@ -234,5 +235,36 @@ describe('socket refresh session generation', () => {
     await expect(pending).resolves.toBe('unavailable');
     expect(h.clear).not.toHaveBeenCalled();
     expect(onLogout).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('explicitly session-bound push requests', () => {
+  it('rejects a stale generation before transport or refresh', async () => {
+    const h = freshClient({ kind: 'status', status: 200, data: NEW_TOKENS });
+    const transport = jest.fn();
+    h.api.defaults.adapter = transport;
+    const config: SessionRequestConfig = { sessionGeneration: 0 };
+    h.changeSession();
+    await expect(h.api.post('/notifications/device-token', {}, config)).rejects.toMatchObject({ code: 'session_changed' });
+    expect(transport).not.toHaveBeenCalled();
+    expect(h.refreshCalls()).toBe(0);
+  });
+
+  it('rejects an explicit generation without an authenticated token', async () => {
+    const h = freshClient({ kind: 'status', status: 401 }, null);
+    const transport = jest.fn();
+    h.api.defaults.adapter = transport;
+    const config: SessionRequestConfig = { sessionGeneration: 0 };
+    await expect(h.api.delete('/notifications/device-token', config)).rejects.toMatchObject({ code: 'session_changed' });
+    expect(transport).not.toHaveBeenCalled();
+    expect(h.refreshCalls()).toBe(0);
+  });
+
+  it('retains the explicit generation through successful refresh and retry', async () => {
+    const h = freshClient({ kind: 'status', status: 200, data: NEW_TOKENS });
+    const config: SessionRequestConfig = { sessionGeneration: 0 };
+    await expect(h.api.post('/notifications/device-token', {}, config)).resolves.toMatchObject({ data: { ok: true } });
+    expect(h.refreshCalls()).toBe(1);
   });
 });

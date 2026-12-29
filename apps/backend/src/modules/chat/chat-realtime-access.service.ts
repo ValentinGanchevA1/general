@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { CHAT_REALTIME_RECIPIENTS_SQL } from './chat-authorization.sql';
 
 type ConversationKind = 'dm' | 'group';
 
@@ -24,43 +25,13 @@ export class ChatRealtimeAccessService {
 
   async getRecipientIds(conversationId: string, dmOnly = false): Promise<string[]> {
     const [row] = await this.db.query<RealtimeRecipientRow[]>(
-      `WITH target AS (
-         SELECT c.id, c.kind, c.participant_ids
-           FROM conversations c
-          WHERE c.id = $1
-          LIMIT 1
-       ), resolved AS (
-         SELECT t.kind,
-                CASE
-                  WHEN t.kind = 'group' THEN ARRAY(
-                    SELECT cm.user_id
-                      FROM conversation_members cm
-                      JOIN users u
-                        ON u.id = cm.user_id
-                       AND u.deleted_at IS NULL
-                     WHERE cm.conversation_id = t.id
-                       AND cm.left_at IS NULL
-                     ORDER BY cm.joined_at ASC, cm.user_id ASC
-                  )
-                  ELSE t.participant_ids
-                END AS participant_ids
-           FROM target t
-       )
-       SELECT r.kind,
-              r.participant_ids,
-              EXISTS (
-                SELECT 1
-                  FROM user_blocks b
-                 WHERE b.blocker_id = ANY(r.participant_ids)
-                   AND b.blocked_id = ANY(r.participant_ids)
-                   AND b.blocker_id <> b.blocked_id
-              ) AS blocked_pair
-         FROM resolved r`,
+      CHAT_REALTIME_RECIPIENTS_SQL,
       [conversationId],
     );
 
     if (row == null || row.blocked_pair) return [];
     if (dmOnly && row.kind !== 'dm') return [];
+    if (row.kind === 'dm' && (row.participant_ids.length !== 2 || new Set(row.participant_ids).size !== 2 || row.participant_ids.some(id => !id))) return [];
     return row.participant_ids;
   }
 }

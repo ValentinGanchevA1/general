@@ -126,6 +126,7 @@ export class ListingsController {
   }
 
   /** POST /api/v1/listings/:id/bump — seller extends expires_at (rate-limited). */
+  @UseGuards(UgcTermsAcceptanceGuard)
   @Post(':id/bump')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { ttl: 60_000, limit: 10 } })

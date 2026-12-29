@@ -31,6 +31,14 @@ describe('JwtStrategy access-token credential epoch', () => {
     );
   });
 
+  it('exposes only valid recent auth time, never iat', async () => {
+    const now = Math.floor(Date.now()/1000);
+    await expect(strategy.validate({...payload, auth_time:now})).resolves.toEqual({...{id:subject,email:payload.email},authenticatedAt:now});
+    await expect(strategy.validate({...payload, auth_time:now-301})).resolves.toEqual({id:subject,email:payload.email});
+    const issuedOnly = {...payload, iat:now};
+    await expect(strategy.validate(issuedOnly)).resolves.toEqual({id:subject,email:payload.email});
+  });
+
   it('maps unversioned legacy tokens to the initial epoch only', async () => {
     await expect(strategy.validate(payload)).resolves.toEqual({ id: subject, email: payload.email });
     expect(query).toHaveBeenCalledWith(expect.stringContaining('auth_version = $2'), [subject, 0]);

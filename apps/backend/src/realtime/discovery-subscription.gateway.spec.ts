@@ -30,6 +30,18 @@ describe('DiscoverySubscriptionGateway', () => {
     expect(store.get('socket-a')?.query.zoom).toBe(17);
   });
 
+  it('rejects a stale socket principal and removes its previous subscription', () => {
+    const store = new DiscoverySubscriptionStore();
+    const gateway = new DiscoverySubscriptionGateway(store);
+    const client = { id: 'socket-a', data: { userId: 'viewer-1' } };
+    expect(gateway.onSubscribe(client as never, { ...query, expectedViewerId: 'viewer-1' }))
+      .toEqual({ ok: true, data: { subscribed: true, viewerId: 'viewer-1' } });
+    expect(store.get('socket-a')?.viewerId).toBe('viewer-1');
+    expect(gateway.onSubscribe(client as never, { ...query, expectedViewerId: 'viewer-2' }))
+      .toMatchObject({ ok: false, code: 'discovery.viewer_mismatch' });
+    expect(store.get('socket-a')).toBeNull();
+  });
+
   it('rejects oversized viewports without replacing the active subscription', () => {
     const store = new DiscoverySubscriptionStore();
     const gateway = new DiscoverySubscriptionGateway(store);

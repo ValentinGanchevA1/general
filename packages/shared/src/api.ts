@@ -432,7 +432,18 @@ export interface SetCoverRequest {
 
 export interface DeleteAccountRequest {
   confirm: 'DELETE';
+  /** Required for an account that has a password. */
   password?: string;
+  /** Send together with deletionCode for verified-email confirmation. */
+  challengeId?: string;
+  /** Eight decimal digits, kept as a string to preserve leading zeroes. */
+  deletionCode?: string;
+}
+
+/** Response from POST /users/me/deletion-challenge. */
+export interface IssueDeletionChallengeResponse {
+  challengeId: string;
+  expiresIn: number;
 }
 
 // ─── Verification ────────────────────────────────────────────────────────────

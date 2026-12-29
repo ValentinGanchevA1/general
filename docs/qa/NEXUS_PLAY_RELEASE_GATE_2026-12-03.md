@@ -4,6 +4,14 @@
 >
 > Updated source baseline: [`master` `d862e578`](https://github.com/ValentinGanchevA1/general/commit/d862e578b1b3907dc33ff35d1898aad61a41785e), 2026-12-03. Repository evidence is not proof of running production code or Play Console state. Historical November screenshots are **not a live December Console audit**.
 
+## Open testing qualification checkpoint - 2026-12-29
+
+- Live [Play Console dashboard](https://play.google.com/console/u/0/developers/7979767954237794759/app/4973636174477114914/app-dashboard): Production access granted, Open testing eligible but inactive, Production inactive, Closed testing Alpha active. This supersedes the December 10 access prerequisite status; it is not technical release approval.
+- [Releases overview](https://play.google.com/console/u/0/developers/7979767954237794759/app/4973636174477114914/releases/overview): latest visible uploaded AAB is `1.0.1 (13)`, Alpha release 2. [Bundle details](https://play.google.com/console/u/0/developers/7979767954237794759/app/4973636174477114914/app-bundle-explorer?artifactId=4860255564573923935) report target SDK 36 and 16 KB support. Recheck the full bundle list immediately before reserving a new code; 14 is only a proposed next code.
+- Local base `8388141331592ab4031e3c79a892ed50dc4a8e67`: pre-existing uncommitted Many Worlds QA changes remain separate from any release candidate. Targeted navigation/onboarding tests 22/22 PASS; Terms mock/static backend tests 13/13 and mobile Terms state tests 2/2 PASS. These tests cover the local working copy, not a signed build or managed runtime.
+- Local legal guard hardening: the intended public Play tracks `beta` (Open testing) and `production` require distinct HTTPS legal URLs and approved live Terms version/hash verification before an AAB signing build, including `publish=false`. Existing closed/internal behavior is unchanged. Local legal/signing guard regressions 32/32 PASS. Anonymous live `beta` legal gate passed with owner-approved Terms v1.0 SHA-256 `4089d250557fff92282220bdf623558e4b023ac50fa455e7267b5cd04eb68bfc`. No credentials or managed runtime accessed; the local checkpoint did not yet have exact-head remote CI evidence. Manual promotion of an artifact built for another track is not authorized by this check.
+- Next: isolate the release-only patch from QA changes, qualify the exact release source in CI and reconcile #592 runtime configuration/migration 0079, signed-device REST/Socket.IO Terms/age/privacy acceptance and the unified security/staging gates. Only after explicit signing authorization use `track=beta`, `publish=false` and a newly verified unused versionCode; separately validate the resulting signed AAB and obtain public Open testing approval. No signing, upload, publication, deployment or merge performed. **Open testing / Production: NO-GO; STG-05 BLOCKED.**
+
 ## Current release identity
 
 - Public identity: **NEXUS**; keep Android `applicationId=com.g88` for compatibility.

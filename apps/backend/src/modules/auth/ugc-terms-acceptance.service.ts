@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -82,7 +83,7 @@ export class UgcTermsAcceptanceService {
     userId: string,
     request: AcceptUgcTermsRequest,
   ): Promise<UgcTermsAcceptanceStatus> {
-    if (!request.accepted) {
+    if (request.accepted !== true) {
       throw new BadRequestException({
         code: 'legal.terms_acceptance_required',
         message: 'Explicit acceptance of the current Terms is required.',
@@ -94,7 +95,7 @@ export class UgcTermsAcceptanceService {
 
     const current = configuredUgcTerms();
     if (request.termsVersion !== current.version ||
-        request.termsSha256.toLowerCase() !== current.sha256) {
+        typeof request.termsSha256 !== 'string' || request.termsSha256.toLowerCase() !== current.sha256) {
       throw new ConflictException({
         code: 'legal.terms_version_changed',
         message: 'Review and accept the current Terms version before continuing.',
@@ -106,6 +107,18 @@ export class UgcTermsAcceptanceService {
       [userId, current.version, current.sha256],
     );
     return this.status(userId);
+  }
+
+  async assertCurrentAcceptance(userId: string): Promise<void> {
+    if (!ugcTermsAcceptanceEnabled()) return;
+    const status = await this.status(userId);
+    if (!status.accepted) {
+      throw new ForbiddenException({
+        code: 'legal.terms_acceptance_required',
+        message: 'Accept the current NEXUS Terms before creating user content.',
+        details: { termsVersion: status.termsVersion, termsSha256: status.termsSha256 },
+      });
+    }
   }
 
   async hasCurrentAcceptance(userId: string): Promise<boolean> {

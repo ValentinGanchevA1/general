@@ -8,7 +8,9 @@ const { spawnSync } = require('node:child_process');
 const { auditMigrationHistory, readOwnerSnapshot, HISTORICAL } =
   require('./migration-reconciliation-report.cjs');
 const { assertMigrationHistoryCompatible } = require('./migration-history-guard');
+const CLEANUP_MIGRATION = '0077_account_cleanup_outbox.sql';
 const TERMS_MIGRATION = '0079_user_ugc_terms_acceptances.sql';
+const HARDENING_MIGRATION = '0080_function_search_path_hardening.sql';
 
 const localFiles = fs.readdirSync(path.join(__dirname, '..', 'migrations'))
   .filter((filename) => filename.endsWith('.sql'));
@@ -19,13 +21,13 @@ const appliedFiles = readOwnerSnapshot(
 test('owner history stays unchanged and the new acceptance migration is surfaced as unrecorded', () => {
   const report = auditMigrationHistory(appliedFiles, localFiles);
   assert.equal(report.appliedCount, 85);
-  assert.equal(report.checkoutCount, 72);
+  assert.equal(report.checkoutCount, 74);
   assert.equal(report.missingFromCheckoutCount, 14);
   assert.deepEqual(
     report.missingFromCheckout.map(({ filename }) => filename),
     Object.keys(HISTORICAL).sort(),
   );
-  assert.deepEqual(report.checkoutFilesNotRecorded, [TERMS_MIGRATION]);
+  assert.deepEqual(report.checkoutFilesNotRecorded, [CLEANUP_MIGRATION, TERMS_MIGRATION, HARDENING_MIGRATION]);
   assert.deepEqual(report.duplicatePrefixes, [
     '0036', '0037', '0038', '0051', '0054', '0072', '0073',
   ]);
@@ -64,8 +66,10 @@ test('changed checkout breaks snapshot match; not-applied migration is surfaced'
   assert.equal(report.matchesOwnerSnapshot, false);
   assert.deepEqual(report.checkoutFilesNotRecorded, [
     '0001_initial.sql',
+    CLEANUP_MIGRATION,
     '0078_new_schema.sql',
     TERMS_MIGRATION,
+    HARDENING_MIGRATION,
   ]);
 });
 
@@ -112,9 +116,9 @@ test('offline CLI exits nonzero and reports the unrecorded migration as BLOCKED'
   assert.equal(cli.stderr, '');
   const report = JSON.parse(cli.stdout);
   assert.equal(report.matchesOwnerSnapshot, false);
-  assert.equal(report.checkoutCount, 72);
+  assert.equal(report.checkoutCount, 74);
   assert.equal(report.missingFromCheckoutCount, 14);
-  assert.deepEqual(report.checkoutFilesNotRecorded, [TERMS_MIGRATION]);
+  assert.deepEqual(report.checkoutFilesNotRecorded, [CLEANUP_MIGRATION, TERMS_MIGRATION, HARDENING_MIGRATION]);
   assert.equal(report.disposition, 'BLOCKED_RECONCILIATION_REVIEW_REQUIRED');
   assert.equal(report.auditReadsDatabase, false);
 });

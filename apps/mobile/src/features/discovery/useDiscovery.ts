@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import axios from 'axios';
 
 import {
@@ -18,7 +18,8 @@ import {
   type Viewport,
 } from '@g88/shared';
 
-import { postJson } from '@/api/client';
+import { postJson, type SessionRequestConfig } from '@/api/client';
+import { tokenStore } from '@/api/tokenStore';
 import { useAppDispatch, useAppSelector } from '@/hooks/redux';
 import {
   removePoint,
@@ -33,6 +34,16 @@ import { mapDiscoveryRankStore } from '@/features/map/mapDiscoveryRank.store';
 import { marketplaceKindMapFilterStore } from '@/features/map/marketplaceKindMapFilter.store';
 import { useSocket } from '@/realtime/useSocket';
 import { extractMessage } from '@/utils/extractMessage';
+
+// Canonical ASCII order keeps filter and request keys independent of locale.
+function compareEntityKinds(left: EntityKind, right: EntityKind): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
+// Process-wide counter prevents a remounted hook from reusing a generation.
+let nextViewportGeneration = 0;
 
 interface UseDiscoveryArgs {
   zoom: number;
@@ -112,9 +123,16 @@ export function useDiscovery({
   datingOnly = false,
   rankBy = 'relevance',
   debounceMs = 250,
-  enabled = true,
+  enabled: requestedEnabled = true,
 }: UseDiscoveryArgs): UseDiscoveryResult {
   const dispatch = useAppDispatch();
+  const viewerId = useAppSelector((state) => state.auth.user?.id ?? null);
+  const committedGeneration = useAppSelector((state) => state.auth.sessionGeneration);
+  const observedGeneration = useSyncExternalStore(tokenStore.subscribeSessionGeneration, tokenStore.getGeneration);
+  const [boundSession, setBoundSession] = useState(() => ({ viewerId, generation: committedGeneration }));
+  const enabled = requestedEnabled && viewerId !== null && committedGeneration !== null
+    && committedGeneration === observedGeneration && boundSession.viewerId === viewerId
+    && boundSession.generation === committedGeneration;
   const points = useAppSelector((state) => state.discovery.points);
   const { on, socket, connected } = useSocket();
   const marketplaceKindFilter = useSyncExternalStore(
@@ -130,6 +148,7 @@ export function useDiscovery({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [budgetRetryTick, setBudgetRetryTick] = useState(0);
+  const [subscriptionEpoch, setSubscriptionEpoch] = useState(0);
 
   useEffect(() => {
     mapDiscoveryRankStore.set(rankBy);
@@ -141,6 +160,8 @@ export function useDiscovery({
 
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const activeViewportGeneration = useRef<string | null>(null);
+  const acknowledgedViewportGeneration = useRef<string | null>(null);
   const lastFetchKey = useRef<string>('');
   const prevHashRef = useRef<string | null>(null);
   // This remains the exact HTTP snapshot baseline associated with prevHashRef.
@@ -150,12 +171,62 @@ export function useDiscovery({
   const mutationLogRef = useRef(createDiscoveryMutationLog());
   const requestBudgetRef = useRef(new DiscoveryRequestBudget());
   const budgetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastTopicRef = useRef<string | null>(null);
-  const lastListingModeRef = useRef<string | null>(null);
-  const lastMarketplaceKindRef = useRef<MarketplaceKind | null>(null);
-  const lastFriendsOnlyRef = useRef(false);
-  const lastDatingOnlyRef = useRef(false);
-  const lastRankByRef = useRef<DiscoveryRankBy>('relevance');
+  // A filter transition is not an ordinary pan. Never carry the previous
+  // filter's authorized baseline into a different discovery context.
+  const filterKey = JSON.stringify({
+    kinds: [...new Set(kinds ?? [])].sort(compareEntityKinds),
+    topic: topic ?? null,
+    listingMode: listingMode ?? null,
+    marketplaceKind: marketplaceKind ?? null,
+    friendsOnly,
+    datingOnly,
+    rankBy,
+  });
+  const filterRef = useRef(filterKey);
+  const [boundFilterKey, setBoundFilterKey] = useState(filterKey);
+  const ownerRef = useRef(viewerId);
+  const sessionRef = useRef(committedGeneration);
+
+  const clearPrivateSnapshot = useCallback(() => {
+    activeViewportGeneration.current = null;
+    acknowledgedViewportGeneration.current = null;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    if (budgetTimerRef.current) clearTimeout(budgetTimerRef.current);
+    debounceTimer.current = null;
+    budgetTimerRef.current = null;
+    lastFetchKey.current = '';
+    prevHashRef.current = null;
+    cachedPointsRef.current = [];
+    mutationLogRef.current.reset();
+    dispatch(setPoints([]));
+    setData(null);
+    setError(null);
+    setLoading(false);
+  }, [dispatch]);
+
+  // A token change can precede the Redux auth transition. Immediately hide
+  // private pins; do not adopt the new credentials for the old Redux viewer.
+  useLayoutEffect(() => tokenStore.subscribeSessionGeneration(() => {
+    if (tokenStore.getGeneration() !== sessionRef.current) clearPrivateSnapshot();
+  }), [clearPrivateSnapshot]);
+
+  useLayoutEffect(() => {
+    if (ownerRef.current === viewerId && sessionRef.current === committedGeneration) return;
+    ownerRef.current = viewerId;
+    sessionRef.current = committedGeneration;
+    setBoundSession({ viewerId, generation: committedGeneration });
+    clearPrivateSnapshot();
+    requestBudgetRef.current = new DiscoveryRequestBudget();
+  }, [viewerId, committedGeneration, clearPrivateSnapshot]);
+
+  useLayoutEffect(() => {
+    if (filterRef.current === filterKey) return;
+    filterRef.current = filterKey;
+    setBoundFilterKey(filterKey);
+    clearPrivateSnapshot();
+  }, [filterKey, clearPrivateSnapshot]);
 
   const fetchNow = useCallback(
     async (
@@ -169,6 +240,9 @@ export function useDiscovery({
       dating?: boolean,
       rb?: DiscoveryRankBy,
     ) => {
+      const sessionGeneration = sessionRef.current;
+      if (viewerId === null || sessionGeneration === null || sessionGeneration !== committedGeneration
+        || ownerRef.current !== viewerId || tokenStore.getGeneration() !== sessionGeneration) return;
       dispatch(setDiscoveryZoom(z));
 
       if (isViewportTooLarge(vp)) {
@@ -193,10 +267,12 @@ export function useDiscovery({
 
       const effectiveRank = rb ?? 'relevance';
       const key = JSON.stringify({
+        viewerId,
+        sessionGeneration,
         vp,
         z,
-        k,
-        t,
+        k: [...new Set(k ?? [])].sort(compareEntityKinds),
+        t: t ?? null,
         lm: lm ?? null,
         mk: mk ?? null,
         fo: fo === true,
@@ -222,31 +298,6 @@ export function useDiscovery({
         return;
       }
 
-      const topicChanged = lastTopicRef.current !== (t ?? null);
-      const modeChanged = lastListingModeRef.current !== (lm ?? null);
-      const marketplaceKindChanged = lastMarketplaceKindRef.current !== (mk ?? null);
-      const friendsChanged = lastFriendsOnlyRef.current !== (fo === true);
-      const datingChanged = lastDatingOnlyRef.current !== (dating === true);
-      const rankChanged = lastRankByRef.current !== effectiveRank;
-      if (
-        topicChanged ||
-        modeChanged ||
-        marketplaceKindChanged ||
-        friendsChanged ||
-        datingChanged ||
-        rankChanged
-      ) {
-        prevHashRef.current = null;
-        cachedPointsRef.current = [];
-        mutationLogRef.current.reset();
-        lastTopicRef.current = t ?? null;
-        lastListingModeRef.current = lm ?? null;
-        lastMarketplaceKindRef.current = mk ?? null;
-        lastFriendsOnlyRef.current = fo === true;
-        lastDatingOnlyRef.current = dating === true;
-        lastRankByRef.current = effectiveRank;
-      }
-
       lastFetchKey.current = key;
       abortRef.current?.abort();
       const ctrl = new AbortController();
@@ -270,13 +321,15 @@ export function useDiscovery({
           ...(prevHashRef.current ? { prevViewportHash: prevHashRef.current } : {}),
         };
 
+        const config: SessionRequestConfig = { signal: ctrl.signal, sessionGeneration };
         const res = await postJson<MarketplaceDiscoveryQuery, DiscoveryResponse>(
           '/discovery/nearby',
           body,
-          { signal: ctrl.signal },
+          config,
         );
 
-        if (ctrl.signal.aborted) return;
+        if (ctrl.signal.aborted || abortRef.current !== ctrl || ownerRef.current !== viewerId
+          || tokenStore.getGeneration() !== sessionGeneration) return;
 
         prevHashRef.current = res.viewportHash;
         const httpPoints = res.diff
@@ -294,23 +347,28 @@ export function useDiscovery({
         setData({ ...res, points: reconciledPoints, diff: null });
         mutationLogRef.current.reset();
       } catch (err) {
-        if (axios.isCancel(err) || ctrl.signal.aborted) return;
+        if (axios.isCancel(err) || ctrl.signal.aborted || abortRef.current !== ctrl
+          || tokenStore.getGeneration() !== sessionGeneration) return;
+        lastFetchKey.current = '';
         setError(extractMessage(err, 'Discovery failed'));
       } finally {
-        if (!ctrl.signal.aborted) setLoading(false);
+        if (!ctrl.signal.aborted && abortRef.current === ctrl) setLoading(false);
         if (abortRef.current === ctrl) abortRef.current = null;
       }
     },
-    [dispatch],
+    [dispatch, viewerId, committedGeneration],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (budgetTimerRef.current) clearTimeout(budgetTimerRef.current);
     budgetTimerRef.current = null;
     if (!enabled || !viewport) {
       if (debounceTimer.current) clearTimeout(debounceTimer.current);
       abortRef.current?.abort();
       abortRef.current = null;
+      lastFetchKey.current = '';
+      prevHashRef.current = null;
+      cachedPointsRef.current = [];
       mutationLogRef.current.reset();
       return;
     }
@@ -364,9 +422,12 @@ export function useDiscovery({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    activeViewportGeneration.current = null;
+    acknowledgedViewportGeneration.current = null;
     if (
       !enabled ||
+      viewerId === null ||
       viewport == null ||
       !connected ||
       socket == null ||
@@ -375,7 +436,14 @@ export function useDiscovery({
       return;
     }
 
+    const subscriptionSession = sessionRef.current;
+    if (subscriptionSession === null || subscriptionSession !== committedGeneration
+      || tokenStore.getGeneration() !== subscriptionSession) return;
+    const generation = String(++nextViewportGeneration);
+    activeViewportGeneration.current = generation;
     const payload: MarketplaceDiscoverySubscriptionPayload = {
+      clientGeneration: generation,
+      expectedViewerId: viewerId,
       viewport,
       zoom,
       ...(kinds ? { kinds } : {}),
@@ -390,15 +458,26 @@ export function useDiscovery({
     // The extended shared payload is structurally compatible with the legacy
     // socket event type; the server DTO owns validation/whitelisting of the new
     // marketplaceKind field. Re-runs on reconnect because `connected` changes.
-    socket.emit('discovery:subscribe', payload, () => undefined);
+    socket.emit('discovery:subscribe', payload, (ack) => {
+      if (activeViewportGeneration.current !== generation) return;
+      if (ack.ok && socket.connected && ownerRef.current === viewerId && ack.data.viewerId === viewerId
+        && tokenStore.getGeneration() === subscriptionSession) {
+        acknowledgedViewportGeneration.current = generation;
+      }
+      else activeViewportGeneration.current = null;
+    });
 
     return () => {
+      if (activeViewportGeneration.current === generation) activeViewportGeneration.current = null;
+      if (acknowledgedViewportGeneration.current === generation) acknowledgedViewportGeneration.current = null;
       if (socket.connected) {
         socket.emit('discovery:unsubscribe', () => undefined);
       }
     };
   }, [
     connected,
+    viewerId,
+    committedGeneration,
     datingOnly,
     enabled,
     friendsOnly,
@@ -410,9 +489,11 @@ export function useDiscovery({
     topic,
     viewport,
     zoom,
+    subscriptionEpoch,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const generation = activeViewportGeneration.current;
     // Clusters remain HTTP-authoritative. Topic and dating filters cannot be
     // reconstructed safely from the sanitized realtime point alone, so those
     // modes intentionally keep HTTP discovery as their only source for now.
@@ -420,6 +501,7 @@ export function useDiscovery({
       !enabled ||
       viewport == null ||
       !isEntityZoom(zoom) ||
+      generation === null ||
       (topic != null && topic.trim() !== '') ||
       datingOnly
     ) {
@@ -446,21 +528,45 @@ export function useDiscovery({
       }
     };
 
-    const unsubscribeEnter = on('discovery:entity:enter', ({ point }) => {
-      applyRealtimePoint(point);
+    const isCurrent = (received: string | undefined) =>
+      ownerRef.current === viewerId && tokenStore.getGeneration() === sessionRef.current
+      && received === generation && activeViewportGeneration.current === generation
+      && acknowledgedViewportGeneration.current === generation;
+    const unsubscribeEnter = on('discovery:entity:enter', ({ point, clientGeneration }) => {
+      if (isCurrent(clientGeneration)) applyRealtimePoint(point);
     });
-    const unsubscribeUpdate = on('discovery:entity:update', ({ point }) => {
-      applyRealtimePoint(point);
+    const unsubscribeUpdate = on('discovery:entity:update', ({ point, clientGeneration }) => {
+      if (isCurrent(clientGeneration)) applyRealtimePoint(point);
     });
-    const unsubscribeLeave = on('discovery:entity:leave', ({ key }) => {
+    const unsubscribeLeave = on('discovery:entity:leave', ({ key, clientGeneration }) => {
+      if (!isCurrent(clientGeneration)) return;
       mutationLogRef.current.recordRemove(key);
       dispatch(removePoint(key));
+    });
+
+    const unsubscribeInvalidation = on('discovery:invalidate', ({ clientGeneration }) => {
+      if (!isCurrent(clientGeneration)) return;
+      // Fence the current generation immediately; old queued packets cannot
+      // repopulate the map while the fresh authorized request is pending.
+      activeViewportGeneration.current = null;
+      acknowledgedViewportGeneration.current = null;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      lastFetchKey.current = '';
+      prevHashRef.current = null;
+      cachedPointsRef.current = [];
+      mutationLogRef.current.reset();
+      dispatch(setPoints([]));
+      setData(null);
+      setSubscriptionEpoch(epoch => epoch + 1);
+      setBudgetRetryTick(tick => tick + 1);
     });
 
     return () => {
       unsubscribeEnter();
       unsubscribeUpdate();
       unsubscribeLeave();
+      unsubscribeInvalidation();
     };
   }, [
     enabled,
@@ -472,6 +578,12 @@ export function useDiscovery({
     marketplaceKind,
     friendsOnly,
     datingOnly,
+    connected,
+    socket,
+    rankBy,
+    subscriptionEpoch,
+    viewerId,
+    committedGeneration,
     on,
     dispatch,
   ]);
@@ -510,10 +622,10 @@ export function useDiscovery({
   ]);
 
   const canonicalData = useMemo<DiscoveryResponse | null>(() => {
-    if (data == null) return null;
+    if (!enabled || boundFilterKey !== filterKey || data == null) return null;
     return { ...data, points };
-  }, [data, points]);
+  }, [data, points, enabled, boundFilterKey, filterKey]);
 
-  const visibleLoading = enabled && viewport != null ? loading : false;
-  return { data: canonicalData, loading: visibleLoading, error, refresh };
+  const visibleLoading = enabled && boundFilterKey === filterKey && viewport != null ? loading : false;
+  return { data: canonicalData, loading: visibleLoading, error: enabled && boundFilterKey === filterKey ? error : null, refresh };
 }

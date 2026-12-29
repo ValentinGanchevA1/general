@@ -102,3 +102,40 @@ jobs:
       uses: github/codeql-action/analyze@v4
       with:
         category: "/language:${{matrix.language}}"
+        output: ${{ runner.temp }}/nexus-codeql-results
+
+    # Validation-only diagnostic: no source excerpts, messages, credentials or
+    # raw SARIF are printed. GitHub's normal upload and alert gate are unchanged.
+    - name: Record CodeQL rule and location metadata for canonical review
+      if: github.event_name == 'pull_request' && github.head_ref == 'qa/nexus-staging-master-reconcile-20261204'
+      shell: bash
+      env:
+        SARIF_DIR: ${{ runner.temp }}/nexus-codeql-results
+      run: |
+        node <<'NODE'
+        const fs = require('node:fs');
+        const path = require('node:path');
+        const directory = process.env.SARIF_DIR;
+        const files = fs.readdirSync(directory).filter(name => name.endsWith('.sarif')).sort();
+        if (files.length === 0) throw new Error('No CodeQL SARIF files found');
+        let count = 0;
+        for (const file of files) {
+          const report = JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'));
+          for (const run of report.runs ?? []) {
+            const rules = new Map((run.tool?.driver?.rules ?? []).map(rule => [rule.id, rule]));
+            for (const result of run.results ?? []) {
+              const rule = rules.get(result.ruleId);
+              const id = result.ruleId ?? '';
+              const location = result.locations?.[0]?.physicalLocation;
+              const uri = location?.artifactLocation?.uri ?? '';
+              const line = location?.region?.startLine;
+              const severity = Number(rule?.properties?.['security-severity']);
+              const safeRule = /^[a-zA-Z0-9_./-]{1,160}$/.test(id) ? id : '[unavailable]';
+              const safePath = /^(?:apps|packages|scripts|\.github)\/[a-zA-Z0-9_./-]{1,250}$/.test(uri) && !uri.split('/').includes('..') ? uri : '[unavailable]';
+              console.log(JSON.stringify({ rule: safeRule, file: safePath, line: Number.isSafeInteger(line) ? line : null, securitySeverity: Number.isFinite(severity) ? severity : null }));
+              count += 1;
+            }
+          }
+        }
+        console.log(JSON.stringify({ codeqlResults: count, scope: 'all analysis findings; not a new-alert classification' }));
+        NODE

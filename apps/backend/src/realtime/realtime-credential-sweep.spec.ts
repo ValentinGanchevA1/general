@@ -13,9 +13,9 @@ function harness() {
   ];
   const query = jest.fn().mockResolvedValue([{ id: subject, auth_version: 3 }]);
   const local = { fetchSockets: jest.fn().mockResolvedValue(sockets), disconnectSockets: jest.fn() };
-  const logger = { error: jest.fn() };
+  const logger = { warn: jest.fn() };
   const gateway = Object.assign(Object.create(RealtimeGateway.prototype), {
-    server: { local }, sessionDb: { query }, logger,
+    server: { local }, db: { query }, logger,
   }) as RealtimeGateway;
   return { gateway, sockets, query, local, logger };
 }
@@ -26,7 +26,7 @@ describe('RealtimeGateway credential sweep', () => {
     process.env.NEXUS_REQUIRE_ADULT_AGE = 'false';
     try {
       const { gateway, sockets, query } = harness();
-      await gateway.sweepCredentialSessions();
+      await gateway.sweepSessionSockets();
       expect(sockets[0]!.disconnect).not.toHaveBeenCalled();
       for (const socket of sockets.slice(1)) expect(socket.disconnect).toHaveBeenCalledWith(true);
       expect(query).toHaveBeenCalledTimes(1);
@@ -39,16 +39,17 @@ describe('RealtimeGateway credential sweep', () => {
   it('disconnects local sockets on database failure without logging driver details', async () => {
     const { gateway, query, local, logger } = harness();
     query.mockRejectedValueOnce(new Error('private driver detail'));
-    await gateway.sweepCredentialSessions();
+    await gateway.sweepSessionSockets();
     expect(local.disconnectSockets).toHaveBeenCalledWith(true);
-    expect(logger.error).toHaveBeenCalledWith('Socket credential sweep unavailable; disconnecting local sockets');
+    expect(logger.warn).toHaveBeenCalledWith('Socket session verification unavailable; disconnecting local sockets');
   });
 
-  it('prevents overlapping sweeps', async () => {
+  it('disconnects local sockets when a sweep overlaps without starting another check', async () => {
     const { gateway, local } = harness();
-    await Promise.all([gateway.sweepCredentialSessions(), gateway.sweepCredentialSessions()]);
+    await Promise.all([gateway.sweepSessionSockets(), gateway.sweepSessionSockets()]);
     expect(local.fetchSockets).toHaveBeenCalledTimes(1);
-    await gateway.sweepCredentialSessions();
+    expect(local.disconnectSockets).toHaveBeenCalledWith(true);
+    await gateway.sweepSessionSockets();
     expect(local.fetchSockets).toHaveBeenCalledTimes(2);
   });
 });

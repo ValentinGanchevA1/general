@@ -24,6 +24,9 @@ import reducer, {
   declineFriendRequest,
   unfriendUser,
   friendOnlineChanged,
+  invalidateFriendPresence,
+  expireFriendPresence,
+  resetFriendsSession,
   pendingCountSet,
   pendingCountDelta,
 } from './friendsSlice';
@@ -49,14 +52,14 @@ beforeEach(() => {
 });
 
 describe('friendsSlice reducers', () => {
-  it('friendOnlineChanged only updates a matching row in the friends list', () => {
+  it('friendOnlineChanged invalidates only a matching row; WS cannot grant presence', () => {
     let state = reducer(undefined, { type: '@@init' });
     state = { ...state, friends: { ...state.friends, items: [friendCard('a'), friendCard('b')] } };
 
     state = reducer(state, friendOnlineChanged({ userId: 'b', online: true }));
 
     expect(state.friends.items.find((f) => f.userId === 'a')?.online).toBe(false);
-    expect(state.friends.items.find((f) => f.userId === 'b')?.online).toBe(true);
+    expect(state.friends.items.find((f) => f.userId === 'b')?.online).toBeNull();
   });
 
   it('friendOnlineChanged is a no-op when the user is not in the friends list', () => {
@@ -89,15 +92,15 @@ describe('fetchFriendsTab', () => {
     mockGetJson.mockResolvedValueOnce(page);
 
     let state = reducer(undefined, { type: '@@init' });
-    const pendingAction = { type: fetchFriendsTab.pending.type, meta: { arg: { tab: 'friends' as const } } };
+    const pendingAction = { type: fetchFriendsTab.pending.type, meta: { requestId: 'friends-1', arg: { tab: 'friends' as const } } };
     state = reducer(state, pendingAction);
     expect(state.friends.loading).toBe(true);
     expect(state.friends.loadingMore).toBe(false);
 
     const fulfilledAction = {
       type: fetchFriendsTab.fulfilled.type,
-      meta: { arg: { tab: 'friends' as const } },
-      payload: { tab: 'friends' as const, page, append: false },
+      meta: { requestId: 'friends-1', arg: { tab: 'friends' as const } },
+      payload: { tab: 'friends' as const, page, append: false, presenceLease: { wall: 100_000, monotonic: 1_000 } },
     };
     state = reducer(state, fulfilledAction);
 
@@ -115,7 +118,7 @@ describe('fetchFriendsTab', () => {
 
     const pendingAction = {
       type: fetchFriendsTab.pending.type,
-      meta: { arg: { tab: 'following' as const, cursor: 'c1' } },
+      meta: { requestId: 'following-1', arg: { tab: 'following' as const, cursor: 'c1' } },
     };
     state = reducer(state, pendingAction);
     expect(state.following.loading).toBe(false);
@@ -124,8 +127,8 @@ describe('fetchFriendsTab', () => {
     const page: FriendsPage = { items: [friendCard('new')], nextCursor: null };
     const fulfilledAction = {
       type: fetchFriendsTab.fulfilled.type,
-      meta: { arg: { tab: 'following' as const, cursor: 'c1' } },
-      payload: { tab: 'following' as const, page, append: true },
+      meta: { requestId: 'following-1', arg: { tab: 'following' as const, cursor: 'c1' } },
+      payload: { tab: 'following' as const, page, append: true, presenceLease: { wall: 100_000, monotonic: 1_000 } },
     };
     state = reducer(state, fulfilledAction);
 
@@ -139,10 +142,11 @@ describe('fetchFriendsTab', () => {
     state = { ...state, requests: { ...state.requests, items: [requestCard('stale')] } };
 
     const page: FriendRequestsPage = { items: [requestCard('r1')], nextCursor: null };
+    state = reducer(state, fetchFriendsTab.pending('requests-1', { tab: 'requests' }));
     const fulfilledAction = {
       type: fetchFriendsTab.fulfilled.type,
-      meta: { arg: { tab: 'requests' as const } },
-      payload: { tab: 'requests' as const, page, append: false },
+      meta: { requestId: 'requests-1', arg: { tab: 'requests' as const } },
+      payload: { tab: 'requests' as const, page, append: false, presenceLease: null },
     };
     state = reducer(state, fulfilledAction);
 
@@ -151,11 +155,11 @@ describe('fetchFriendsTab', () => {
 
   it('stores the error message and clears both loading flags on rejection', async () => {
     let state = reducer(undefined, { type: '@@init' });
-    state = { ...state, friends: { ...state.friends, loading: true } };
+    state = reducer(state, fetchFriendsTab.pending('friends-1', { tab: 'friends' }));
 
     const rejectedAction = {
       type: fetchFriendsTab.rejected.type,
-      meta: { arg: { tab: 'friends' as const } },
+      meta: { requestId: 'friends-1', arg: { tab: 'friends' as const } },
       payload: 'Network error',
     };
     state = reducer(state, rejectedAction);
@@ -178,6 +182,101 @@ describe('fetchFriendsTab', () => {
     const thunk2 = fetchFriendsTab({ tab: 'followers', cursor: 'abc' });
     await thunk2(dispatch, getState, extra);
     expect(mockGetJson).toHaveBeenCalledWith('/friends/followers?cursor=abc');
+  });
+});
+
+describe('friend presence privacy races', () => {
+  const args = { tab: 'friends' as const };
+  const page = { items: [{ ...friendCard('a'), online: true }], nextCursor: null };
+  const result = { tab: 'friends' as const, page, append: false, presenceLease: { wall: 100_000, monotonic: 1_000 } };
+
+  it('clears cached presence and rejects the boolean from a request begun before invalidation', () => {
+    let state = reducer(undefined, fetchFriendsTab.pending('initial', args));
+    state = reducer(state, fetchFriendsTab.fulfilled(result, 'initial', args));
+    expect(state.friends.items[0]?.online).toBe(true);
+    state = reducer(state, fetchFriendsTab.pending('old', args));
+    state = reducer(state, invalidateFriendPresence());
+    state = reducer(state, friendOnlineChanged({ userId: 'a', online: true }));
+    state = reducer(state, fetchFriendsTab.fulfilled(result, 'old', args));
+    expect(state.friends.items[0]?.online).toBeNull();
+  });
+
+  it('accepts a fresh REST result but ignores superseded responses and failures', () => {
+    let state = reducer(undefined, fetchFriendsTab.pending('old', args));
+    state = reducer(state, invalidateFriendPresence());
+    state = reducer(state, fetchFriendsTab.pending('new', args));
+    const hidden = { ...result, page: { ...page, items: [{ ...page.items[0]!, online: null }] } };
+    state = reducer(state, fetchFriendsTab.fulfilled(hidden, 'new', args));
+    state = reducer(state, fetchFriendsTab.fulfilled(result, 'old', args));
+    state = reducer(state, fetchFriendsTab.rejected(new Error('late'), 'old', args));
+    expect(state.friends.items[0]?.online).toBeNull();
+    expect(state.friends.error).toBeNull();
+    state = reducer(state, fetchFriendsTab.pending('current', args));
+    state = reducer(state, fetchFriendsTab.fulfilled(result, 'current', args));
+    expect(state.friends.items[0]?.online).toBe(true);
+  });
+
+  it('expires a cache without a WS event and cannot renew it with an over-age response', () => {
+    let state = reducer(undefined, fetchFriendsTab.pending('initial', args));
+    state = reducer(state, fetchFriendsTab.fulfilled(result, 'initial', args));
+    state = reducer(state, expireFriendPresence({ tab: 'friends', now: { wall: 130_000, monotonic: 1_001 } }));
+    expect(state.friends.items[0]?.online).toBeNull();
+    state = reducer(state, fetchFriendsTab.pending('late', args));
+    state = reducer(state, fetchFriendsTab.fulfilled({ ...result, presenceLease: null }, 'late', args));
+    expect(state.friends.items[0]?.online).toBeNull();
+    expect(state.friends.presenceLease).toBeNull();
+  });
+
+  it('appending a new page cannot renew the old page presence lease', () => {
+    let state = reducer(undefined, fetchFriendsTab.pending('initial', args));
+    state = reducer(state, fetchFriendsTab.fulfilled(result, 'initial', args));
+    const nextArgs = { ...args, cursor: 'next' };
+    state = reducer(state, fetchFriendsTab.pending('page2', nextArgs));
+    state = reducer(state, fetchFriendsTab.fulfilled({
+      ...result, append: true, page: { ...page, items: [{ ...friendCard('b'), online: true }] },
+      presenceLease: { wall: 120_000, monotonic: 21_000 },
+    }, 'page2', nextArgs));
+    expect(state.friends.items.map(row => row.online)).toEqual([null, true]);
+  });
+
+  it('rejects a delayed authorized response in the actual thunk after the lease expires', async () => {
+    let finish!: (value: FriendsPage) => void;
+    mockGetJson.mockImplementationOnce(() => new Promise<FriendsPage>(resolve => { finish = resolve; }));
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+    let state = reducer(undefined, { type: '@@init' });
+    const dispatch = jest.fn(action => { state = reducer(state, action); return action; });
+    try {
+      const pending = fetchFriendsTab(args)(dispatch, () => undefined, undefined);
+      expect(mockGetJson).toHaveBeenCalledWith('/friends');
+      clock.mockReturnValue(131_000);
+      finish(page);
+      const outcome = await pending;
+      expect(fetchFriendsTab.fulfilled.match(outcome)).toBe(true);
+      expect(state.friends.items[0]?.online).toBeNull();
+      expect(state.friends.presenceLease).toBeNull();
+    } finally { clock.mockRestore(); }
+  });
+
+  it('ignores a real pending thunk response across lifecycle invalidation', async () => {
+    let finish!: (value: FriendsPage) => void;
+    mockGetJson.mockImplementationOnce(() => new Promise<FriendsPage>(resolve => { finish = resolve; }));
+    let state = reducer(undefined, { type: '@@init' });
+    const dispatch = jest.fn(action => { state = reducer(state, action); return action; });
+    const pending = fetchFriendsTab(args)(dispatch, () => undefined, undefined);
+    expect(mockGetJson).toHaveBeenCalledWith('/friends');
+    state = reducer(state, invalidateFriendPresence());
+    finish(page);
+    const outcome = await pending;
+    expect(fetchFriendsTab.fulfilled.match(outcome)).toBe(true);
+    expect(state.friends.items[0]?.online).toBeNull();
+    expect(state.friends.presenceLease).toBeNull();
+  });
+
+  it('does not repopulate private list state after an account switch', () => {
+    let state = reducer(undefined, fetchFriendsTab.pending('prior-user', args));
+    state = reducer(state, resetFriendsSession());
+    state = reducer(state, fetchFriendsTab.fulfilled(result, 'prior-user', args));
+    expect(state.friends.items).toEqual([]);
   });
 });
 

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
 import type { ListPendingResponseDto, VerificationUpdatedEvent } from '@g88/shared';
-import { getAccessToken } from '@/lib/auth-storage';
+import { AUTH_CHANGED_EVENT, getAccessToken } from '@/lib/auth-storage';
+import { refreshAccessToken } from '@/lib/api-client';
 import { pendingVerificationsPrefix } from '../query-keys';
 
 /**
@@ -24,8 +25,8 @@ function resolveAdminWsUrl(): string {
   } catch {
     // fall through
   }
-  if (typeof window !== 'undefined' && window.location?.hostname) {
-    return `${window.location.protocol}//${window.location.hostname}:3001/admin`;
+  if (globalThis.location?.hostname) {
+    return `${globalThis.location.protocol}//${globalThis.location.hostname}:3001/admin`;
   }
   return 'http://127.0.0.1:3001/admin';
 }
@@ -35,7 +36,7 @@ export function useVerificationSocket() {
   const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
-    const token = getAccessToken();
+    let token = getAccessToken();
     if (!token) {
       setIsConnected(false);
       return;
@@ -51,13 +52,48 @@ export function useVerificationSocket() {
       transports: ['websocket'],
     });
 
-    socket.on('connect', () => setIsConnected(true));
-    socket.on('disconnect', () => setIsConnected(false));
+    let disposed = false;
+    let recovering = false;
+    let recoveryAttempted = false;
+    const syncAuth = (): void => {
+      const next = getAccessToken();
+      if (disposed || next === token) return;
+      token = next;
+      socket.disconnect();
+      setIsConnected(false);
+      if (next) {
+        socket.auth = { token: next };
+        socket.connect();
+      }
+    };
+    const recover = async (): Promise<void> => {
+      if (disposed || recovering || recoveryAttempted || !getAccessToken()) return;
+      recoveryAttempted = true;
+      recovering = true;
+      try {
+        const next = await refreshAccessToken();
+        if (!disposed && next && next === getAccessToken()) syncAuth();
+      } finally {
+        recovering = false;
+      }
+    };
+    globalThis.addEventListener(AUTH_CHANGED_EVENT, syncAuth);
+    globalThis.addEventListener('storage', syncAuth);
+    socket.on('connect', () => {
+      recoveryAttempted = false;
+      setIsConnected(true);
+      void queryClient.invalidateQueries({ queryKey: [...pendingVerificationsPrefix] });
+    });
+    socket.on('disconnect', reason => {
+      setIsConnected(false);
+      if (reason === 'io server disconnect') void recover();
+    });
     socket.on('connect_error', (err) => {
       if (import.meta.env.DEV) {
         console.warn('[admin-ws] connect_error', err.message, 'url=', url);
       }
       setIsConnected(false);
+      if (!socket.active) void recover();
     });
 
     socket.on('verification:updated', (data: VerificationUpdatedEvent) => {
@@ -88,6 +124,9 @@ export function useVerificationSocket() {
     });
 
     return () => {
+      disposed = true;
+      globalThis.removeEventListener(AUTH_CHANGED_EVENT, syncAuth);
+      globalThis.removeEventListener('storage', syncAuth);
       socket.disconnect();
     };
   }, [queryClient]);

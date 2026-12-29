@@ -10,6 +10,9 @@ import { AdultEligibilityService } from './adult-eligibility.service';
 import { PasswordResetMailer } from './password-reset-mailer';
 import { PasswordResetService } from './password-reset.service';
 import { UgcTermsAcceptanceService } from './ugc-terms-acceptance.service';
+import { SessionRevocationNotifier } from './session-revocation-notifier';
+
+import { PresencePrivacyNotifier } from './presence-privacy-notifier';
 
 @Module({
   imports: [
@@ -21,8 +24,8 @@ import { UgcTermsAcceptanceService } from './ugc-terms-acceptance.service';
       }),
     }),
   ],
-  providers: [AuthService, JwtStrategy, JwtAuthGuard, AdultEligibilityService, PasswordResetMailer, PasswordResetService, UgcTermsAcceptanceService],
+  providers: [AuthService, JwtStrategy, JwtAuthGuard, AdultEligibilityService, PasswordResetMailer, PasswordResetService, SessionRevocationNotifier, PresencePrivacyNotifier, UgcTermsAcceptanceService],
   controllers: [AuthController],
-  exports: [JwtModule, AuthService, JwtAuthGuard, AdultEligibilityService, UgcTermsAcceptanceService],
+  exports: [JwtModule, AuthService, JwtAuthGuard, AdultEligibilityService, PasswordResetMailer, SessionRevocationNotifier, PresencePrivacyNotifier, UgcTermsAcceptanceService],
 })
 export class AuthModule {}

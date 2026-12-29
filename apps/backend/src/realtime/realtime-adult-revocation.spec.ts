@@ -27,11 +27,14 @@ describe('RealtimeGateway — idle outbound socket eligibility sweep', () => {
     // with the private logger field would otherwise become 'never'.
     const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
     Object.assign(gateway, {
-      server: { local },
+      server: { local, use: jest.fn(), on: jest.fn(), off: jest.fn() },
       adultEligibility,
       logger,
       ageSweepRunning: false,
       ageSweepTimer: null,
+      sessionSweepTimer: null,
+      sessionSweepWatchdog: null,
+      sessionSweepRunning: false,
     });
     return { gateway, local, adultEligibility, logger };
   }
@@ -115,7 +118,7 @@ describe('RealtimeGateway — idle outbound socket eligibility sweep', () => {
     await first;
   });
 
-  it('starts only the credential interval when the adult flag is OFF', () => {
+  it('starts only the session sweep when the adult flag is OFF', () => {
     delete process.env[flag];
     const { gateway } = setup([]);
     const timer = jest.spyOn(global, 'setInterval');
@@ -135,9 +138,9 @@ describe('RealtimeGateway — idle outbound socket eligibility sweep', () => {
     const clear = jest.spyOn(global, 'clearInterval');
     try {
       gateway.afterInit();
+      expect(timer).toHaveBeenCalledTimes(2);
       expect(timer).toHaveBeenCalledWith(expect.any(Function), 10_000);
       gateway.onModuleDestroy();
-      expect(timer).toHaveBeenCalledTimes(2);
       expect(clear).toHaveBeenCalledTimes(2);
     } finally {
       gateway.onModuleDestroy();

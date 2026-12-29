@@ -11,6 +11,7 @@ import {
 } from '@g88/shared';
 
 import { buildNexaPushData, nexaLockScreenCopy } from './notificationIdentity';
+import { CHAT_REALTIME_RECIPIENTS_SQL } from '../chat/chat-authorization.sql';
 
 // firebase-admin is initialized once on module load if credentials are present.
 // All push calls are no-ops when FIREBASE_CREDENTIALS is absent (local dev).
@@ -138,7 +139,7 @@ export class NotificationsService {
     if (!tokens.length) return;
 
     await this.sendMulticast(
-      tokens,
+      () => this.getTokens(toUserId),
       nexaLockScreenCopy('interaction.wave'),
       buildNexaPushData('interaction.wave', {
         actorUserId: fromUser.id,
@@ -161,28 +162,9 @@ export class NotificationsService {
     if (!tokens.length) return;
 
     await this.sendMulticast(
-      tokens,
+      () => this.getTokens(toUserId),
       nexaLockScreenCopy('interaction.gift'),
       buildNexaPushData('interaction.gift'),
-    );
-  }
-
-  async notifyMessage(
-    toUserId: string,
-    senderName: string,
-    preview: string,
-    conversationId: string,
-  ): Promise<void> {
-    void senderName;
-    void preview;
-    if (!(await this.allowed(toUserId, 'messages'))) return;
-    const tokens = await this.getTokens(toUserId);
-    if (!tokens.length) return;
-
-    await this.sendMulticast(
-      tokens,
-      nexaLockScreenCopy('interaction.message'),
-      buildNexaPushData('interaction.message', { conversationId }),
     );
   }
 
@@ -192,12 +174,37 @@ export class NotificationsService {
     preview: string,
     conversationId: string,
   ): Promise<void> {
-    const [sender] = await this.db.query<Array<{ display_name: string }>>(
-      `SELECT display_name FROM users WHERE id = $1 LIMIT 1`,
-      [senderId],
+    void preview;
+    if (toUserId === senderId) return;
+    if (!(await this.allowed(toUserId, 'messages'))) return;
+
+    // Resolve tokens only after the provider is ready; the final SQL snapshot
+    // verifies sender, recipient, blocks, membership, opt-out and token ownership.
+    await this.sendMulticast(
+      () => this.getAuthorizedMessageTokens(conversationId, senderId, toUserId),
+      nexaLockScreenCopy('interaction.message'),
+      buildNexaPushData('interaction.message', { conversationId }),
     );
-    const senderName = sender?.display_name ?? 'Someone';
-    await this.notifyMessage(toUserId, senderName, preview, conversationId);
+  }
+
+  private async getAuthorizedMessageTokens(
+    conversationId: string, senderId: string, recipientId: string,
+  ): Promise<string[]> {
+    const rows = await this.db.query<Array<{ token: string }>>(
+      `WITH authorized AS (${CHAT_REALTIME_RECIPIENTS_SQL})
+       SELECT dt.token FROM device_tokens dt CROSS JOIN authorized a
+        WHERE dt.user_id = $3 AND $2 <> $3
+          AND NOT EXISTS (SELECT 1 FROM device_tokens other WHERE other.token = dt.token AND other.user_id <> dt.user_id)
+          AND $2 = ANY(a.participant_ids) AND $3 = ANY(a.participant_ids)
+          AND a.blocked_pair = false
+          AND NOT EXISTS (
+            SELECT 1 FROM notification_preferences np
+             WHERE np.user_id = $3 AND np.channel = 'messages' AND np.enabled = false
+          )
+        ORDER BY dt.last_seen_at DESC LIMIT 5`,
+      [conversationId, senderId, recipientId],
+    );
+    return rows.map(row => row.token);
   }
 
   async notifyIdVerificationDecided(
@@ -211,7 +218,7 @@ export class NotificationsService {
 
     const kind = decision === 'verified' ? 'trust.id-verified' : 'trust.id-rejected';
     await this.sendMulticast(
-      tokens,
+      () => this.getTokens(toUserId),
       nexaLockScreenCopy(kind),
       buildNexaPushData(kind, { decision }),
     );
@@ -226,7 +233,7 @@ export class NotificationsService {
     if (!tokens.length) return;
 
     await this.sendMulticast(
-      tokens,
+      () => this.getTokens(toUserId),
       nexaLockScreenCopy('interaction.connection-request'),
       buildNexaPushData('interaction.connection-request', {
         actorUserId: fromUser.id,
@@ -244,7 +251,7 @@ export class NotificationsService {
     if (!tokens.length) return;
 
     await this.sendMulticast(
-      tokens,
+      () => this.getTokens(toUserId),
       nexaLockScreenCopy('interaction.connection-accepted'),
       buildNexaPushData('interaction.connection-accepted', {
         actorUserId: peer.id,
@@ -285,7 +292,7 @@ export class NotificationsService {
       if (!(await this.allowed(recipientId, channel))) continue;
       const tokens = await this.getTokens(recipientId);
       if (!tokens.length) continue;
-      await this.sendMulticast(tokens, notification, data);
+      await this.sendMulticast(() => this.getTokens(recipientId), notification, data);
     }
   }
 
@@ -375,7 +382,7 @@ export class NotificationsService {
       if (!tokens.length) continue;
 
       await this.sendMulticast(
-        tokens,
+        () => this.getTokens(row.user_id),
         nexaLockScreenCopy('discovery.daily-recap'),
         buildNexaPushData('discovery.daily-recap'),
       );
@@ -386,30 +393,34 @@ export class NotificationsService {
 
   private async getTokens(userId: string): Promise<string[]> {
     const rows = await this.db.query<Array<{ token: string }>>(
-      `SELECT token FROM device_tokens WHERE user_id = $1
-         ORDER BY last_seen_at DESC LIMIT 5`,
+      `SELECT dt.token FROM device_tokens dt JOIN users u ON u.id = dt.user_id AND u.deleted_at IS NULL
+        WHERE dt.user_id = $1
+          AND NOT EXISTS (SELECT 1 FROM device_tokens other WHERE other.token = dt.token AND other.user_id <> dt.user_id)
+        ORDER BY dt.last_seen_at DESC LIMIT 5`,
       [userId],
     );
     return rows.map((r) => r.token);
   }
 
   private async sendMulticast(
-    tokens: string[],
+    tokenSource: string[] | (() => Promise<string[]>),
     notification: { title: string; body: string },
     data: Record<string, string>,
   ): Promise<void> {
-    const messaging = await getMessaging();
-    if (!messaging) {
-      this.logger.debug('FCM not configured — skipping push');
-      return;
-    }
     try {
+      const messaging = await getMessaging();
+      if (!messaging) {
+        this.logger.debug('FCM not configured — skipping push');
+        return;
+      }
+      const tokens = typeof tokenSource === 'function' ? await tokenSource() : tokenSource;
+      if (tokens.length === 0) return;
       const res = await messaging.sendEachForMulticast({ tokens, notification, data });
       if (res.failureCount > 0) {
         await this.pruneInvalidTokens(tokens, res.responses);
       }
-    } catch (err) {
-      this.logger.error(`FCM sendEachForMulticast failed: ${err}`);
+    } catch {
+      this.logger.error('FCM delivery or final authorization failed');
     }
   }
 

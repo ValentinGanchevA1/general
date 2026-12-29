@@ -1,3 +1,4 @@
+import { recentAuthenticationTime } from './recent-auth';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 
 import {
@@ -28,10 +29,8 @@ interface UserRow {
 }
 
 interface RefreshTokenRow {
-  id: string;
   user_id: string;
   family: string;
-  revoked_at: string | null;
   auth_version: number;
 }
 
@@ -112,10 +111,12 @@ export class AuthService {
     const hash = sha256(rawToken);
 
     const claimed = await this.db.query<RefreshTokenRow[]>(
-      `UPDATE refresh_tokens
-          SET revoked_at = NOW()
-        WHERE token_hash = $1 AND expires_at > NOW() AND revoked_at IS NULL
-        RETURNING id, user_id, family, revoked_at, auth_version`,
+      `WITH claimed AS (
+        UPDATE refresh_tokens
+            SET revoked_at = NOW()
+          WHERE token_hash = $1 AND expires_at > NOW() AND revoked_at IS NULL
+          RETURNING user_id, family, auth_version
+      ) SELECT user_id, family, auth_version FROM claimed`,
       [hash],
     );
     const stored = claimed[0];
@@ -155,6 +156,7 @@ export class AuthService {
     if (!clientId) throw new Error('GOOGLE_CLIENT_ID not configured');
 
     let googleId: string;
+    let authenticatedAt: number | undefined;
     let email: string;
     let name: string | undefined;
     let picture: string | undefined;
@@ -166,6 +168,7 @@ export class AuthService {
         throw new Error('missing claims or unverified email');
       }
       googleId = p.sub;
+      authenticatedAt = recentAuthenticationTime((p as { auth_time?: unknown }).auth_time);
       email = p.email;
       name = p.name ?? undefined;
       picture = p.picture ?? undefined;
@@ -217,7 +220,7 @@ export class AuthService {
       user = inserted;
     }
 
-    const tokens = await this.issueTokens(user);
+    const tokens = await this.issueTokens(user, undefined, authenticatedAt);
     return { user: this.toPublic(user), tokens };
   }
 
@@ -226,14 +229,16 @@ export class AuthService {
     // Treat age completion as a bootstrap flow. Do not grant public visibility.
     // An existing DOB cannot silently be overwritten to bypass eligibility.
     const [updated] = await this.db.query<Array<{ id: string }>>(
-      `UPDATE users
-          SET date_of_birth = $2::date,
-              visibility = 'private',
-              updated_at = NOW()
-        WHERE id = $1
-          AND deleted_at IS NULL
-          AND (date_of_birth IS NULL OR date_of_birth = $2::date)
-        RETURNING id`,
+      `WITH updated AS (
+        UPDATE users
+            SET date_of_birth = $2::date,
+                visibility = 'private',
+                updated_at = NOW()
+          WHERE id = $1
+            AND deleted_at IS NULL
+            AND (date_of_birth IS NULL OR date_of_birth = $2::date)
+          RETURNING id
+      ) SELECT id FROM updated`,
       [userId, dateOfBirth],
     );
     if (!updated) {
@@ -257,6 +262,7 @@ export class AuthService {
   private async issueTokens(
     user: Pick<UserRow, 'id' | 'email' | 'auth_version'>,
     family?: string,
+    authenticatedAt?: number,
   ): Promise<AuthTokens> {
     const rawRefreshToken = randomBytes(32).toString('hex');
     const tokenHash = sha256(rawRefreshToken);
@@ -275,7 +281,7 @@ export class AuthService {
       throw new UnauthorizedException({ code: 'auth.session_changed', message: 'Your account credentials changed. Please sign in again.' });
     }
 
-    const payload: JwtPayload = { sub: user.id, email: user.email, auth_version: user.auth_version };
+    const payload: JwtPayload = { sub: user.id, email: user.email, auth_version: user.auth_version, ...(authenticatedAt === undefined ? {} : { auth_time: authenticatedAt }) };
     const accessToken = this.jwt.sign(payload);
     const decoded = this.jwt.decode(accessToken) as { exp: number };
 

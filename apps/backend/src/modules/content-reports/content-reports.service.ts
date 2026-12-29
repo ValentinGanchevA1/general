@@ -1,8 +1,9 @@
 import {
-  BadRequestException, ConflictException, Injectable, NotFoundException,
+  BadRequestException, ConflictException, Inject, Injectable, NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { PrivilegedDbConnections } from '../../common/privileged-db-connections';
 import type {
   ContentReport, AdminContentReport, AdminContentReportPage, CreateContentReportRequest,
   CreateContentReportResponse,
@@ -25,7 +26,10 @@ interface ReportRow {
 
 @Injectable()
 export class ContentReportsService {
-  constructor(@InjectDataSource() private readonly db: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly db: DataSource,
+    @Inject(PrivilegedDbConnections) private readonly privileged: Pick<PrivilegedDbConnections, 'moderation'>,
+  ) {}
 
   async submit(reporterId: string, dto: CreateContentReportRequest): Promise<CreateContentReportResponse> {
     // Reports must remain possible after an author blocks the reporter, or a
@@ -64,7 +68,7 @@ export class ContentReportsService {
   async list(dto: ContentReportQueueDto): Promise<AdminContentReportPage> {
     const limit = dto.limit ?? 30;
     const offset = dto.offset ?? 0;
-    const rows = await this.db.query<ReportRow[]>(
+    const rows = await (await this.privileged.moderation()).query<ReportRow[]>(
       `SELECT r.id, r.reporter_id, r.target_type, r.target_id, r.reason, r.status,
          r.created_at, r.reviewed_at,
          COALESCE(tu.display_name, au.display_name) AS target_display_name,
@@ -93,7 +97,7 @@ export class ContentReportsService {
   }
 
   async decide(adminId: string, reportId: string, dto: DecideContentReportDto): Promise<{ status: ContentReport['status'] }> {
-    return this.db.transaction(async tx => {
+    return (await this.privileged.moderation()).transaction(async tx => {
       const [report] = await tx.query<Array<{ target_type: 'user' | 'story'; target_id: string; status: string }>>(
         'SELECT target_type, target_id, status FROM content_abuse_reports WHERE id = $1 FOR UPDATE',
         [reportId],

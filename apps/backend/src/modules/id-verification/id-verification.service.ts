@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,6 +10,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 import type { IdVerificationStatus } from '@g88/shared';
+import { PrivilegedDbConnections } from '../../common/privileged-db-connections';
 import { S3Service } from '../../common/s3.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -90,6 +92,7 @@ export class IdVerificationService {
     private readonly notificationsService: NotificationsService,
     private readonly rekognitionService: RekognitionService,
     private readonly verificationGateway: IdVerificationGateway,
+    @Inject(PrivilegedDbConnections) private readonly privileged: Pick<PrivilegedDbConnections, 'moderation'>,
   ) {}
 
   async startVerification(userId: string) {
@@ -259,22 +262,26 @@ export class IdVerificationService {
 
     // Atomic conditional update: prevents double-process race between two admins.
     // Notification stays outside the transaction (side-effect convention).
-    const result = await this.db.transaction(async (manager) => {
+    // The final SELECT makes TypeORM return rows instead of the UPDATE result tuple.
+    const result = await (await this.privileged.moderation()).transaction(async (manager) => {
       const updated = await manager.query<{ id: string }[]>(
-        `UPDATE user_id_verifications
-         SET status = $1::id_verification_status,
-             reviewed_by = $2::uuid,
-             reviewed_at = now(),
-             rejection_reason = $3
-         WHERE user_id = $4::uuid
-           AND status = 'pending'::id_verification_status
-           AND id = (
-             SELECT id FROM user_id_verifications
-             WHERE user_id = $4::uuid AND status = 'pending'::id_verification_status
-             ORDER BY created_at DESC
-             LIMIT 1
-           )
-         RETURNING id`,
+        `WITH reviewed AS (
+           UPDATE user_id_verifications
+           SET status = $1::id_verification_status,
+               reviewed_by = $2::uuid,
+               reviewed_at = now(),
+               rejection_reason = $3
+           WHERE user_id = $4::uuid
+             AND status = 'pending'::id_verification_status
+             AND id = (
+               SELECT id FROM user_id_verifications
+               WHERE user_id = $4::uuid AND status = 'pending'::id_verification_status
+               ORDER BY created_at DESC
+               LIMIT 1
+             )
+           RETURNING id
+         )
+         SELECT id FROM reviewed`,
         [newStatus, adminId, rejectionReason, targetUserId],
       );
 
@@ -346,7 +353,7 @@ export class IdVerificationService {
     } catch (error) {
       if (!(error instanceof BadRequestException)) throw error;
 
-      const rows = await this.db.query<LatestDecisionRow[]>(
+      const rows = await (await this.privileged.moderation()).query<LatestDecisionRow[]>(
         `SELECT id, status FROM user_id_verifications
          WHERE user_id = $1
          ORDER BY created_at DESC
@@ -373,15 +380,16 @@ export class IdVerificationService {
     const limit = query.limit ?? 20;
     const offset = (page - 1) * limit;
 
+    const moderation = await this.privileged.moderation();
     const [rows, countRows] = await Promise.all([
-      this.db.query<{ id: string; user_id: string; created_at: string }[]>(
+      moderation.query<{ id: string; user_id: string; created_at: string }[]>(
         `SELECT id, user_id, created_at FROM user_id_verifications
          WHERE status = 'pending'
          ORDER BY created_at ASC
          LIMIT $1 OFFSET $2`,
         [limit, offset],
       ),
-      this.db.query<{ count: string }[]>(
+      moderation.query<{ count: string }[]>(
         `SELECT COUNT(*) FROM user_id_verifications WHERE status = 'pending'`,
       ),
     ]);
@@ -401,7 +409,7 @@ export class IdVerificationService {
   async getVerificationDetail(
     targetUserId: string,
   ): Promise<AdminVerificationDetailDto> {
-    const rows = await this.db.query<VerificationRow[]>(
+    const rows = await (await this.privileged.moderation()).query<VerificationRow[]>(
       `SELECT id, user_id, status, selfie_url, id_front_url, id_back_url,
               created_at, reviewed_by, reviewed_at, rejection_reason,
               face_similarity, selfie_face_count, id_front_face_count,

@@ -11,6 +11,7 @@ import { BlocksModule } from './modules/blocks/blocks.module';
 import { FriendsModule } from './modules/friends/friends.module';
 import { RedisModule } from './config/redis.module';
 import { resolvePostgresConnection } from './config/postgres-ssl';
+import { PrivilegedDbModule } from './common/privileged-db-connections';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { DiscoveryModule } from './modules/discovery/discovery.module';
@@ -75,6 +76,7 @@ import { WorldsModule } from './modules/worlds/worlds.module';
       getTracker: resolveRateLimitTracker,
     }),
     RedisModule,
+    PrivilegedDbModule,
     AuthModule,
     UsersModule,
     DiscoveryModule,
