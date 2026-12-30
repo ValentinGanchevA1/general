@@ -4,9 +4,11 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
 const { createHash, createDecipheriv, randomBytes } = require('node:crypto');
-const { readFileSync, writeFileSync, lstatSync, realpathSync } = require('node:fs');
+const { readFileSync, writeFileSync, lstatSync, realpathSync, mkdirSync, readdirSync } = require('node:fs');
 const { join } = require('node:path');
 const { createInterface } = require('node:readline');
+const { setTimeout: delay } = require('node:timers/promises');
+const { createEvidence, trackedSession, assertEvidence } = require('./probes.cjs');
 const { captureCandidate, consumeDumpChild } = require('./rc01-backup-capture-adapter.cjs');
 const { compareNames } = require('./rc01-backup-harness.cjs');
 const manifest = require('./rc01-backup-source-manifest.json');
@@ -121,6 +123,118 @@ function localSession() {
   };
 }
 
+// Stable comparison of synthetic ledger content, not only migration names.
+const LEDGER_ROWS = 'SELECT filename, extract(epoch FROM applied_at)::bigint::text AS applied_epoch FROM public.schema_migrations ORDER BY filename';
+const ledgerRows = (db) => JSON.parse(sql(db, "SELECT COALESCE(json_agg(q ORDER BY q.filename),'[]'::json) FROM (" + LEDGER_ROWS + ") q;"));
+const initialEpoch = '1767225600';
+const changedEpoch = '1767312000';
+function updateFixtureEpoch(filename, epoch) {
+  assert.match(filename, /^\d{4}_[a-zA-Z0-9_.-]+\.sql$/);
+  assert.ok([initialEpoch, changedEpoch].includes(epoch));
+  const updated = sql('postgres', "UPDATE public.schema_migrations SET applied_at=to_timestamp(" + epoch + ") WHERE filename='" + filename + "' RETURNING filename;");
+  assert.equal(updated, filename);
+}
+
+// All observations use a distinct local admin session over the private
+// Unix socket. The real restricted TLS capture connection is unchanged.
+async function waitForActivity(pid, phase) {
+  assert.ok(Number.isInteger(pid) && pid > 0);
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const row = JSON.parse(sql('postgres', "SELECT COALESCE((SELECT json_build_object('state',state,'in_transaction',xact_start IS NOT NULL) FROM pg_stat_activity WHERE pid=" + pid + " AND usename='" + ROLE + "' AND datname='postgres'),'null'::json);"));
+    if (phase === 'closed' && row === null) return;
+    if (phase === 'beforeRollback' && row?.state === 'idle in transaction' && row.in_transaction === true) return;
+    if (phase === 'afterRollback' && row?.state === 'idle' && row.in_transaction === false) return;
+    await delay(75);
+  }
+  assert.fail('Server activity did not reach required state: ' + phase);
+}
+
+async function assertNoCaptureSessions() {
+  for (let attempt = 0; attempt < 30; attempt++) {
+    if (sql('postgres', "SELECT count(*) FROM pg_stat_activity WHERE usename='" + ROLE + "';") === '0') return;
+    await delay(75);
+  }
+  assert.fail('Restricted capture sessions remain on server');
+}
+
+function dependencies(evidence, onSecondDump) {
+  return {
+    async open() {
+      const session = localSession();
+      try {
+        const { rows } = await session.client.query('SELECT pg_backend_pid() AS pid');
+        assert.equal(rows.length, 1);
+        const pid = rows[0].pid;
+        assert.ok(Number.isInteger(pid) && pid > 0);
+        return trackedSession(session, evidence, phase => waitForActivity(pid, phase), onSecondDump);
+      } catch (error) {
+        await session.close();
+        throw error;
+      }
+    },
+  };
+}
+
+function snapshotWriter(before, changed) {
+  return async (client) => {
+    assert.deepEqual((await client.query(LEDGER_ROWS)).rows, before);
+    updateFixtureEpoch(before[0].filename, changedEpoch);
+    assert.deepEqual(ledgerRows('postgres'), changed, 'committed writer not visible outside snapshot');
+    assert.deepEqual((await client.query(LEDGER_ROWS)).rows, before, 'writer leaked into exported source snapshot');
+  };
+}
+
+function captureOptions(directory, key) {
+  return {
+    manifest, directory, key,
+    // Marker only: injected dependencies use local 127.0.0.1:55432.
+    target: { projectRef:'dvpgvchvackudnjyosag', host:'db.dvpgvchvackudnjyosag.supabase.co',
+      port:5432, database:'postgres', user:ROLE, password, caPem:ca },
+  };
+}
+
+// A source-shape fingerprint: ordered normalized metadata, never user rows.
+// Compare names/owners, column types/defaults/nullability, view definitions,
+// constraint/index definitions and effective relation ACLs in this fixture.
+function relationMetadata(db) {
+  return JSON.parse(sql(db, `SELECT json_agg(q ORDER BY q.relation) FROM (
+    SELECT c.relname AS relation,c.relkind AS kind,c.relowner::regrole::text AS owner,
+      COALESCE((SELECT json_agg(json_build_object(
+        'name',a.attname,'type',format_type(a.atttypid,a.atttypmod),'notnull',a.attnotnull,
+        'identity',a.attidentity,'generated',a.attgenerated,'default',pg_get_expr(d.adbin,d.adrelid))
+        ORDER BY a.attnum) FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+        WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND c.relkind<>'S'),'[]'::json) AS columns,
+      COALESCE((SELECT json_agg(json_build_object('name',k.conname,'definition',pg_get_constraintdef(k.oid,true))
+        ORDER BY k.conname) FROM pg_constraint k WHERE k.conrelid=c.oid),'[]'::json) AS constraints,
+      COALESCE((SELECT json_agg(pg_get_indexdef(i.indexrelid) ORDER BY ic.relname)
+        FROM pg_index i JOIN pg_class ic ON ic.oid=i.indexrelid WHERE i.indrelid=c.oid),'[]'::json) AS indexes,
+      CASE WHEN c.relkind='v' THEN pg_get_viewdef(c.oid,true) ELSE NULL END AS view_definition,
+      COALESCE((SELECT json_agg(x ORDER BY x.grantor,x.grantee,x.privilege_type,x.is_grantable)
+        FROM (SELECT a.grantor::regrole::text AS grantor,CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END AS grantee,
+          a.privilege_type,a.is_grantable FROM aclexplode(COALESCE(c.relacl,
+            acldefault(CASE WHEN c.relkind='S' THEN 's'::"char" ELSE 'r'::"char" END,c.relowner))) a) x),'[]'::json) AS acl
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relkind IN ('r','p','v','S','m','f')
+      AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass
+        AND d.objid=c.oid AND d.deptype='e')
+  ) q;`));
+}
+
+async function qualifyInjectedFailure(before, key) {
+  const directory = join(root, 'failure-out');
+  mkdirSync(directory, { mode: 0o700 });
+  const evidence = createEvidence('failure');
+  await assert.rejects(captureCandidate(captureOptions(directory, key), dependencies(evidence, async () => {
+    assert.fail('Failure test must not execute a concurrent writer');
+  })), { message: 'Staging capture stopped (details redacted)' });
+  assertEvidence(evidence);
+  await assertNoCaptureSessions();
+  assert.deepEqual(readdirSync(directory), []);
+  assert.deepEqual(ledgerRows('postgres'), before);
+  console.log('RC14_P13_INJECTED_FAILURE_ROLLBACK PASS server_idle_then_closed');
+  console.log('RC14_P13_FAILURE_NO_ARTIFACT PASS empty_output_unchanged_ledger');
+}
+
 function decryptAndSplit(archive, key) {
   const header = Buffer.from('NEXUS-RC01-AES256GCM-V1\n' + manifest.commit + '\n' + manifest.manifestSha256 + '\n');
   assert.deepEqual(archive.subarray(0,header.length),header);
@@ -159,14 +273,21 @@ async function main() {
   console.log('LOCAL_PG_POSTGIS_FIXTURE PASS', version, sql('postgres',"SELECT extversion FROM pg_extension WHERE extname='postgis';"));
   const key = randomBytes(32);
   try {
-    stage = 'capture';
-    const result = await captureCandidate({
-      manifest, directory: join(root,'out'), key,
-      // Candidate identity is a fixture marker. The dependency below always
-      // dials 127.0.0.1:55432 in the network-none container, never the stated host.
-      target: { projectRef:'dvpgvchvackudnjyosag', host:'db.dvpgvchvackudnjyosag.supabase.co',
-        port:5432, database:'postgres', user:ROLE, password, caPem:ca },
-    }, { async open() { return localSession(); } });
+    stage = 'capture-concurrent-snapshot';
+    const before = ledgerRows('postgres');
+    assert.deepEqual(before.map(row => row.filename), ledgerNames);
+    assert.ok(before.every(row => row.applied_epoch === initialEpoch));
+    const changed = before.map((row,index) => index === 0 ? { ...row, applied_epoch: changedEpoch } : row);
+    const sourceMetadata = relationMetadata('postgres');
+    assert.equal(sourceMetadata.length, catalog.relations.length);
+    const evidence = createEvidence('snapshot');
+    const result = await captureCandidate(captureOptions(join(root,'out'), key),
+      dependencies(evidence, snapshotWriter(before, changed)));
+    assertEvidence(evidence);
+    await assertNoCaptureSessions();
+    assert.deepEqual(ledgerRows('postgres'), changed);
+    console.log('RC14_P13_EXPORT_SNAPSHOT_WRITER PASS same_snapshot_two_streams');
+    console.log('RC14_P13_SUCCESS_ROLLBACK PASS server_idle_then_closed');
     const archive=readFileSync(join(root,'out',result.archiveName));
     assert.equal(createHash('sha256').update(archive).digest('hex'),result.archiveSha256);
     const [schema,ledger]=decryptAndSplit(archive,key);
@@ -224,9 +345,23 @@ async function main() {
       assert.equal(sql(DEST,'SELECT count(*) FROM public.'+name(r.relation)+';'),'0');
     }
     console.log('LOCAL_RESTORE_SCHEMA_LEDGER PASS 62/62 relations; 71/71 ledger; 59/59 empty app tables');
-    console.log(JSON.stringify({status:'SYNTHETIC_LOCAL_PASS',network:'none',managedConnection:false,
+    stage = 'verify-ledger-timestamps';
+    assert.deepEqual(ledgerRows(DEST), before, 'restored ledger differs from pre-writer snapshot');
+    assert.deepEqual(ledgerRows('postgres'), changed, 'writer result no longer visible in source');
+    console.log('RC14_P13_LEDGER_TIMESTAMP_PARITY PASS 71/71 pre_writer_rows');
+    stage = 'verify-relation-metadata';
+    assert.deepEqual(relationMetadata(DEST), sourceMetadata, 'synthetic relation metadata differs');
+    console.log('RC14_P13_RELATION_METADATA_PARITY PASS 62/62');
+    stage = 'reset-synthetic-writer';
+    updateFixtureEpoch(before[0].filename, initialEpoch);
+    assert.deepEqual(ledgerRows('postgres'), before);
+    stage = 'injected-second-stream-failure';
+    const failureKey = randomBytes(32);
+    try { await qualifyInjectedFailure(before, failureKey); } finally { failureKey.fill(0); }
+    console.log(JSON.stringify({status:'SYNTHETIC_LOCAL_P13_PASS',network:'none',managedConnection:false,
       productionData:false,source:manifest.commit,restoredRelations:62,restoredLedger:71,
-      elapsedMs:Date.now()-start,scope:'schema shape and ledger transport, not real migration/managed driver acceptance'}));
+      concurrentWriter:true,serverObservedRollback:true,partialArchive:false,
+      elapsedMs:Date.now()-start,scope:'synthetic schema and ledger snapshot/rollback, not application migrations, managed driver or actual user data'}));
   } finally { key.fill(0); }
 }
 main().catch((e)=>{
