@@ -76,6 +76,17 @@ try {
     cpSync(source, destination, {recursive: true});
   }
 
+  // Install the source-controlled launcher icon after the generated shell is copied.
+  const appIconSource = path.join(iosRoot, 'BrandAssets', 'AppIcon.appiconset');
+  const appIconDestination = path.join(iosRoot, APP_NAME, 'Images.xcassets', 'AppIcon.appiconset');
+  if (!existsSync(path.join(appIconSource, 'NexusAppIcon.png')) ||
+      !existsSync(path.join(appIconSource, 'Contents.json')) ||
+      !existsSync(appIconDestination)) {
+    throw new Error('[ios-bootstrap] NEXUS AppIcon source or generated catalog is missing.');
+  }
+  rmSync(appIconDestination, {recursive: true, force: true});
+  cpSync(appIconSource, appIconDestination, {recursive: true});
+
   const infoPlistPath = path.join(iosRoot, APP_NAME, 'Info.plist');
   let infoPlist = readFileSync(infoPlistPath, 'utf8');
   const schemeMarker = `<string>${NEXA_URL_SCHEME}</string>`;
