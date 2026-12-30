@@ -20,7 +20,7 @@ git_clean() {
   env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     git --no-replace-objects -C "$repo" "$@"
 }
-test "$(git_clean rev-parse --verify "$source_commit^{commit}")" = "$source_commit" || {
+[[ "$(git_clean rev-parse --verify "$source_commit^{commit}")" == "$source_commit" ]] || {
   echo 'Pinned source commit missing or unresolved; no automatic fetch' >&2
   exit 2
 }
@@ -29,9 +29,9 @@ trap 'rm -rf -- "$kit"' EXIT
 count=0
 while read -r blob digest path; do
   filename="${path##*/}"
-  test "$(git_clean rev-parse "$source_commit:$path")" = "$blob"
+  [[ "$(git_clean rev-parse "$source_commit:$path")" == "$blob" ]]
   git_clean cat-file blob "$source_commit:$path" > "$kit/$filename"
-  test "$(git_clean hash-object --no-filters "$kit/$filename")" = "$blob"
+  [[ "$(git_clean hash-object --no-filters "$kit/$filename")" == "$blob" ]]
   (cd "$kit" && printf '%s  %s\n' "$digest" "$filename" | sha256sum --check --status)
   printf 'VERIFIED %s %s\n' "$filename" "$blob"
   count=$((count+1))
@@ -44,8 +44,8 @@ be13413053e47dcbac7bdf1de16f9f89375beca8 bf41e60d9c739ade184d939942e82fbbbf82d10
 25570791246ee1ae53985416c71dd3389370b0ba 99cf91cb9b3178a1628ad042ba7a10147c4bb9b8ca2e071d840561fde0d58dcf apps/backend/scripts/rc01-backup-source-manifest.json
 86629224b75b288fa4d810392837e8946806b921 98a3a8fbe80c94dda53e1a64d4be28ee8fae848a1e4a6490fae8b419bb4e9c07 apps/backend/scripts/inf-09b-managed-baseline.json
 PINNED
-test "$count" = 7
-test "$(find "$kit" -mindepth 1 -maxdepth 1 -type f | wc -l)" = 7
+[[ "$count" == 7 ]]
+[[ "$(find "$kit" -mindepth 1 -maxdepth 1 -type f | wc -l)" == 7 ]]
 bash -n "$kit/inside.sh"
 bash -n "$kit/run-local.sh"
 echo "RC14_P12_SOURCE_COMMIT=$source_commit"
@@ -67,8 +67,8 @@ case "$endpoint" in
   *) echo 'Remote Docker context rejected' >&2; exit 2 ;;
 esac
 # Exact historical image IDs must already exist. Never pull or substitute.
-test "$(docker_clean image inspect "$pg_image" --format '{{.Id}}')" = "$pg_image"
-test "$(docker_clean image inspect "$node_image" --format '{{.Id}}')" = "$node_image"
+[[ "$(docker_clean image inspect "$pg_image" --format '{{.Id}}')" == "$pg_image" ]]
+[[ "$(docker_clean image inspect "$node_image" --format '{{.Id}}')" == "$node_image" ]]
 # The kit contains only the seven verified synthetic source files.
 chmod 0755 "$kit"
 chmod 0644 "$kit"/*
