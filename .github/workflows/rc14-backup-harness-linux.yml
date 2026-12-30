@@ -76,3 +76,12 @@ jobs:
               apps/backend/scripts/rc01-backup-harness.test.cjs \
               apps/backend/scripts/rc01-backup-capture-adapter.test.cjs \
               apps/backend/scripts/staging-logical-archive.test.cjs
+      - name: Checkout pinned disposable replay source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b9361470b1b717511be15625edaf9b15a9ce28d4
+          path: rc14-p12-pinned
+          persist-credentials: false
+      - name: Verify isolated replay kit (no Docker execution)
+        shell: bash
+        run: bash docs/qa/rc14-p1.2-local/replay.sh --verify-only "$PWD/rc14-p12-pinned"
