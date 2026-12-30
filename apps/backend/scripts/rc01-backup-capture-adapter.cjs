@@ -8,7 +8,7 @@ const { mkdtemp, writeFile, rm, lstat, realpath } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, isAbsolute, resolve } = require('node:path');
 const { Readable } = require('node:stream');
-const { validateManifest, reviewSnapshot, sealReviewedArchiveStream } = require('./rc01-backup-harness.cjs');
+const { compareNames, validateManifest, reviewSnapshot, sealReviewedArchiveStream } = require('./rc01-backup-harness.cjs');
 const catalog = require('./inf-09b-managed-baseline.json');
 
 const PROJECT = 'dvpgvchvackudnjyosag';
@@ -18,7 +18,7 @@ const PG_DUMP = '/usr/bin/pg_dump';
 const BEGIN = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
 const FRAME_MAGIC = Buffer.from('NEXUS-RC01-PGDUMP-BUNDLE-V1\n', 'ascii');
 const DUMP_MAGIC = Buffer.from('PGDMP', 'ascii');
-const TABLES = catalog.relations.filter((r) => r.kind === 'r').map((r) => r.relation).sort();
+const TABLES = catalog.relations.filter((r) => r.kind === 'r').map((r) => r.relation).sort(compareNames);
 const SNAPSHOT_RE = /^[a-fA-F0-9]+-[a-fA-F0-9]+-\d+$/;
 const SAFE_NAME = /^[a-z][a-z0-9_]*$/;
 const MAX_CHUNK = 1024 * 1024;
@@ -101,7 +101,8 @@ function validateCatalog(rows) {
   for (const expected of catalog.relations) {
     const row = actual.get(expected.relation);
     check(row?.kind === expected.kind && row.owner === ROLE && Array.isArray(row.columns) &&
-      JSON.stringify([...row.columns].sort()) === JSON.stringify([...expected.columns].sort()),
+      row.columns.every((column) => typeof column === 'string') &&
+      JSON.stringify([...row.columns].sort(compareNames)) === JSON.stringify([...expected.columns].sort(compareNames)),
     'Catalog object identity mismatch');
   }
   return rows.map((r) => r.relation);
@@ -199,6 +200,8 @@ async function captureCandidate({ manifest, target, directory, key }, dependenci
       if (begun) await session.client.query('ROLLBACK');
     } finally { await session.close(); }
   }
+  let result;
+  let failure;
   try {
     session = await dependencies.open(config);
     await session.client.query(BEGIN);
@@ -213,13 +216,16 @@ async function captureCandidate({ manifest, target, directory, key }, dependenci
       // source transaction and credentials/session have been closed.
       await finish();
     })());
-    return await sealReviewedArchiveStream(plan, source, directory, key);
+    result = await sealReviewedArchiveStream(plan, source, directory, key);
   } catch {
     // Prevent pg errors, command details, password or endpoint from escaping.
-    throw new Error('Staging capture stopped (details redacted)');
-  } finally {
-    try { await finish(); } catch { throw new Error('Staging capture cleanup failed (details redacted)'); }
+    failure = new Error('Staging capture stopped (details redacted)');
   }
+  // Always attempt cleanup; preserve the prior cleanup-failure precedence
+  // without throwing from finally. finish() is idempotent and closes once.
+  try { await finish(); } catch { throw new Error('Staging capture cleanup failed (details redacted)'); }
+  if (failure) throw failure;
+  return result;
 }
 
 function assertDumpArgs(args) {
@@ -232,7 +238,7 @@ function assertDumpArgs(args) {
 
 function escapePgpass(value) {
   check(typeof value === 'string' && !BAD_SECRET.test(value), 'Invalid credential field');
-  return value.replace(/[\\:]/g, '\\$&');
+  return value.replace(/[\\:]/g, String.raw`\$&`);
 }
 
 function consumeDumpChild(child) {
@@ -319,4 +325,4 @@ if (require.main === module) {
   process.exitCode = 2;
 }
 
-module.exports = { captureCandidate, buildDumpArgs, createPgDependencies, consumeDumpChild };
+module.exports = { captureCandidate, buildDumpArgs, createPgDependencies, consumeDumpChild, escapePgpass };

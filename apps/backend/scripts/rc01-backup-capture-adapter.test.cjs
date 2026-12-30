@@ -7,7 +7,7 @@ const { mkdtemp, chmod, readFile, readdir, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { captureCandidate, buildDumpArgs } = require('./rc01-backup-capture-adapter.cjs');
+const { captureCandidate, buildDumpArgs, escapePgpass } = require('./rc01-backup-capture-adapter.cjs');
 const manifest = require('./rc01-backup-source-manifest.json');
 const catalog = require('./inf-09b-managed-baseline.json');
 
@@ -16,7 +16,7 @@ const SYNTHETIC_CA = '-----BEGIN CERTIFICATE-----\nSYNTHETIC-FIXTURE-NOT-A-CERT\
 const TARGET = {
   projectRef: 'dvpgvchvackudnjyosag', host: 'db.dvpgvchvackudnjyosag.supabase.co',
   port: 5432, database: 'postgres', user: 'nexus_staging_migrator',
-  password: 'synthetic-not-a-credential', caPem: SYNTHETIC_CA,
+  password: randomBytes(24).toString('hex'), caPem: SYNTHETIC_CA,
 };
 const SCHEMA = Buffer.from('PGDMP synthetic schema-only fixture');
 const LEDGER = Buffer.from('PGDMP synthetic ledger-only fixture');
@@ -121,6 +121,14 @@ function unframe(plain) {
   return sections;
 }
 
+test('pgpass escaping preserves literal backslashes and colons and rejects control characters', () => {
+  assert.equal(escapePgpass('synthetic:field\\tail'), String.raw`synthetic\:field\\tail`);
+  assert.equal(escapePgpass('plain'), 'plain');
+  for (const field of ['bad\nfield', 'bad\rfield', 'bad\0field']) {
+    assert.throws(() => escapePgpass(field), /Invalid credential field/);
+  }
+});
+
 test('two positive-scope dump arguments bind the same exported snapshot', () => {
   const schema = buildDumpArgs(SNAP, 'schema');
   const ledger = buildDumpArgs(SNAP, 'ledger');
@@ -194,6 +202,34 @@ test('catalog drift, ledger drift or nonempty/unknown data refuses before snapsh
     assert.deepEqual(deps.dumpArgs, []);
   }
   assert.deepEqual(await readdir(options.directory), []);
+});
+
+test('catalog accepts reordered string columns but rejects non-string column metadata', async (t) => {
+  const valid = catalog.relations.map((r) =>
+    ({ ...r, owner: TARGET.user, columns: [...r.columns].reverse() }));
+  const options = await setup(t);
+  const invalid = structuredClone(valid);
+  invalid.find((r) => r.columns.length > 0).columns[0] = 123;
+  const rejected = fake({ relations: invalid });
+  await assert.rejects(captureCandidate(options, rejected), /redacted/);
+  assert.deepEqual(rejected.events, ['open','begin','identity','catalog','rollback','close']);
+  assert.deepEqual(await readdir(options.directory), []);
+  const accepted = fake({ relations: valid });
+  const result = await captureCandidate(options, accepted);
+  assert.equal(result.disposition, 'ENCRYPTED_CANDIDATE_NOT_RESTORE_VERIFIED');
+  assert.deepEqual(accepted.events.slice(-2), ['rollback','close']);
+});
+
+test('early guard failure plus cleanup failure closes once and redacts both errors', async (t) => {
+  const options = await setup(t);
+  for (const fixture of [{ failRollback: true }, { failClose: true }, { failRollback: true, failClose: true }]) {
+    const deps = fake({ identity: { read_only: false }, ...fixture });
+    await assert.rejects(captureCandidate(options, deps),
+      (error) => error.message === 'Staging capture cleanup failed (details redacted)');
+    assert.deepEqual(deps.events, ['open','begin','identity','rollback','close']);
+    assert.deepEqual(deps.dumpArgs, []);
+    assert.deepEqual(await readdir(options.directory), []);
+  }
 });
 
 test('malformed exported snapshot never reaches dump', async (t) => {

@@ -32,10 +32,16 @@ function requireCheck(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+// Preserve the original UTF-16 code-unit ordering; do not use locale-dependent collation.
+function compareNames(left, right) {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
 function sameNames(actual, expected) {
   return Array.isArray(actual) && actual.every((value) => typeof value === 'string') &&
     actual.length === expected.length && new Set(actual).size === actual.length &&
-    [...actual].sort().every((value, index) => value === expected[index]);
+    [...actual].sort(compareNames).every((value, index) => value === expected[index]);
 }
 
 function validateManifest(manifest) {
@@ -47,7 +53,7 @@ function validateManifest(manifest) {
   for (let i = 0; i < reference.files.length; i++) {
     const given = manifest.files[i];
     const expected = reference.files[i];
-    requireCheck(given && given.filename === expected.filename && given.gitBlob === expected.gitBlob &&
+    requireCheck(given?.filename === expected.filename && given.gitBlob === expected.gitBlob &&
       given.sha256 === expected.sha256 && given.bytes === expected.bytes &&
       /^\d{4}_[a-zA-Z0-9_.-]+\.sql$/.test(given.filename) &&
       /^[a-f0-9]{40}$/.test(given.gitBlob) && /^[a-f0-9]{64}$/.test(given.sha256) &&
@@ -76,10 +82,10 @@ function reviewSnapshot(manifest, snapshot) {
   requireCheck(sameNames(snapshot.ledger, expectedLedger), 'Staging migration ledger mismatch');
   requireCheck(catalog.sourceMigrationCount === 71 && catalog.relations.length === 62,
     'Historical catalog fixture mismatch');
-  const expectedRelations = catalog.relations.map((entry) => entry.relation).sort();
+  const expectedRelations = catalog.relations.map((entry) => entry.relation).sort(compareNames);
   requireCheck(sameNames(snapshot.relations, expectedRelations), 'Staging relation scope mismatch');
   const expectedTables = catalog.relations.filter((entry) => entry.kind === 'r')
-    .map((entry) => entry.relation).sort();
+    .map((entry) => entry.relation).sort(compareNames);
   const counts = snapshot.applicationTableCounts;
   requireCheck(counts && typeof counts === 'object' && !Array.isArray(counts) &&
     sameNames(Object.keys(counts), expectedTables), 'Application inventory incomplete');
@@ -161,4 +167,4 @@ if (require.main === module) {
   process.exitCode = 2;
 }
 
-module.exports = { validateManifest, reviewSnapshot, sealSyntheticStream, sealReviewedArchiveStream };
+module.exports = { compareNames, validateManifest, reviewSnapshot, sealSyntheticStream, sealReviewedArchiveStream };

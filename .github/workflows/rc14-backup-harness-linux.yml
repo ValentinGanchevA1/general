@@ -1,0 +1,78 @@
+name: RC14 backup harness Linux qualification
+
+# Qualification is deliberately isolated from master and release workflows.
+on:
+  push:
+    branches:
+      - qa/release-rc01-05-c3b-backup-harness
+
+permissions:
+  contents: read
+
+jobs:
+  offline-backup-harness:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/qa/release-rc01-05-c3b-backup-harness'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify exact revision and frozen migration manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(node -p process.platform)" = linux
+          test "$(node --version)" = v24.24.0
+          test "$(git rev-parse HEAD:apps/backend/scripts/rc01-backup-source-manifest.json)" = 25570791246ee1ae53985416c71dd3389370b0ba
+          test "$(git rev-parse HEAD:apps/backend/scripts/inf-09b-managed-baseline.json)" = 86629224b75b288fa4d810392837e8946806b921
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { execFileSync } = require('node:child_process');
+          const { readFileSync } = require('node:fs');
+          const { createHash } = require('node:crypto');
+          const manifest = require('./apps/backend/scripts/rc01-backup-source-manifest.json');
+          const root = 'apps/backend/migrations/';
+          const entries = execFileSync('git', ['ls-tree', '-r', 'HEAD', '--', root], { encoding: 'utf8' })
+            .trim().split('\n').map(line => {
+              const [metadata, path] = line.split('\t');
+              const [mode, type, blob] = metadata.split(' ');
+              return { mode, type, blob, path };
+            }).filter(entry => entry.path.endsWith('.sql'));
+          assert.equal(entries.length, 74);
+          assert.equal(manifest.files.length, 74);
+          const byPath = new Map(entries.map(entry => [entry.path, entry]));
+          for (const entry of manifest.files) {
+            const path = root + entry.filename;
+            const actual = byPath.get(path);
+            assert.equal(actual?.type, 'blob');
+            assert.equal(actual.mode, '100644');
+            assert.equal(actual.blob, entry.gitBlob);
+            const bytes = readFileSync(path);
+            assert.equal(bytes.length, entry.bytes);
+            assert.equal(createHash('sha256').update(bytes).digest('hex'), entry.sha256);
+          }
+          console.log('RC14_MIGRATION_BLOBS_74_OF_74_PASS');
+          NODE
+          echo "QUALIFIED_HEAD=$(git rev-parse HEAD)"
+      - name: Syntax-check isolated local fixture
+        shell: bash
+        run: node --check docs/qa/rc01-c3d-local/integration.cjs
+      - name: Run credential-free synthetic tests only
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Strip inherited environment: no database URLs, keys, or provider inputs.
+          # The test suite injects in-memory sessions; managed pg factory and
+          # the local PostgreSQL integration runner are not invoked.
+          env -i PATH="$PATH" HOME="$HOME" CI=true \
+            NEXUS_ARCHIVE_TEST_MANIFEST="$PWD/apps/backend/scripts/rc01-backup-source-manifest.json" \
+            node --test \
+              apps/backend/scripts/rc01-backup-harness.test.cjs \
+              apps/backend/scripts/rc01-backup-capture-adapter.test.cjs \
+              apps/backend/scripts/staging-logical-archive.test.cjs

@@ -8,6 +8,7 @@ const { readFileSync, writeFileSync, lstatSync, realpathSync } = require('node:f
 const { join } = require('node:path');
 const { createInterface } = require('node:readline');
 const { captureCandidate, consumeDumpChild } = require('./rc01-backup-capture-adapter.cjs');
+const { compareNames } = require('./rc01-backup-harness.cjs');
 const manifest = require('./rc01-backup-source-manifest.json');
 const catalog = require('./inf-09b-managed-baseline.json');
 const root = process.env.NEXUS_LOCAL_ROOT;
@@ -50,9 +51,12 @@ function fixtureSql() {
   for (const r of catalog.relations) {
     const relation = 'public.' + name(r.relation);
     if (r.kind === 'r') {
-      const cols = r.columns.map((c) => name(c) +
-        (r.relation === 'schema_migrations' && c === 'applied_at' ? ' timestamptz NOT NULL' :
-         r.relation === 'schema_migrations' && c === 'filename' ? ' text PRIMARY KEY' : ' text'));
+      const cols = r.columns.map((c) => {
+        let type = ' text';
+        if (r.relation === 'schema_migrations' && c === 'applied_at') type = ' timestamptz NOT NULL';
+        else if (r.relation === 'schema_migrations' && c === 'filename') type = ' text PRIMARY KEY';
+        return name(c) + type;
+      });
       commands.push('CREATE TABLE ' + relation + '(' + cols.join(',') + ');');
     } else if (r.kind === 'S') commands.push('CREATE SEQUENCE ' + relation + ';');
     else if (r.kind === 'v') commands.push('CREATE VIEW ' + relation + ' AS SELECT ' +
@@ -77,10 +81,10 @@ function localSession() {
   let active;
   let closed = false;
   const ended = new Promise((resolve) => {
-    proc.once('error', () => { if (active) { active.reject(Error('local psql error')); active = null; } });
+    proc.once('error', () => { if (active) { active.reject(new Error('local psql error')); active = null; } });
     proc.once('close', (code) => {
       closed = true;
-      if (active) { active.reject(Error('local psql exited')); active = null; }
+      if (active) { active.reject(new Error('local psql exited')); active = null; }
       resolve(code);
     });
   });
@@ -89,7 +93,7 @@ function localSession() {
     if (line === active.marker) {
       const current = active; active = null;
       try { current.resolve({ rows: current.select ? JSON.parse(current.lines.join('\n')) : [] }); }
-      catch { current.reject(Error('invalid local query response')); }
+      catch { current.reject(new Error('invalid local query response')); }
     } else active.lines.push(line);
   });
   return {
@@ -161,7 +165,7 @@ async function main() {
       // Candidate identity is a fixture marker. The dependency below always
       // dials 127.0.0.1:55432 in the network-none container, never the stated host.
       target: { projectRef:'dvpgvchvackudnjyosag', host:'db.dvpgvchvackudnjyosag.supabase.co',
-        port:5432, database:'postgres', user:ROLE, password:'synthetic-marker', caPem:ca },
+        port:5432, database:'postgres', user:ROLE, password, caPem:ca },
     }, { async open() { return localSession(); } });
     const archive=readFileSync(join(root,'out',result.archiveName));
     assert.equal(createHash('sha256').update(archive).digest('hex'),result.archiveSha256);
@@ -212,8 +216,8 @@ async function main() {
       WHERE n.nspname='public' AND c.relkind IN ('r','p','v','S','m','f')
         AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e')
     ) q;`));
-    const expected=catalog.relations.map(r=>({relation:r.relation,kind:r.kind,owner:ROLE,columns:[...r.columns].sort()}))
-      .sort((a,b)=>a.relation<b.relation?-1:a.relation>b.relation?1:0);
+    const expected=catalog.relations.map(r=>({relation:r.relation,kind:r.kind,owner:ROLE,columns:[...r.columns].sort(compareNames)}))
+      .sort((a,b)=>compareNames(a.relation,b.relation));
     assert.deepEqual(restoredCatalog,expected);
     stage = 'verify-empty-tables';
     for (const r of catalog.relations.filter(r=>r.kind==='r' && r.relation!=='schema_migrations')) {

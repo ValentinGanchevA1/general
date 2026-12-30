@@ -8,7 +8,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { Readable } = require('node:stream');
 const { execFileSync } = require('node:child_process');
-const { validateManifest, reviewSnapshot, sealSyntheticStream } = require('./rc01-backup-harness.cjs');
+const { compareNames, validateManifest, reviewSnapshot, sealSyntheticStream } = require('./rc01-backup-harness.cjs');
 const manifest = require('./rc01-backup-source-manifest.json');
 const catalog = require('./inf-09b-managed-baseline.json');
 
@@ -45,6 +45,13 @@ function decryptForTest(archive, key) {
   decipher.setAuthTag(archive.subarray(-16));
   return Buffer.concat([decipher.update(archive.subarray(header.length + 12, -16)), decipher.final()]);
 }
+
+test('explicit name comparator preserves code-unit ordering without locale dependence', () => {
+  const values = ['a_', 'a-', 'a', 'A', '0079_z.sql', '0079_A.sql', '0079_a.sql', 'a.', 'a0'];
+  assert.deepEqual([...values].sort(compareNames),
+    ['0079_A.sql', '0079_a.sql', '0079_z.sql', 'A', 'a', 'a-', 'a.', 'a0', 'a_']);
+  assert.equal(compareNames('same', 'same'), 0);
+});
 
 test('exact manifest binds 74 entries and the 71-name baseline', () => {
   assert.equal(validateManifest(manifest).length, 71);
