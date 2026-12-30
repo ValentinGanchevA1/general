@@ -1,5 +1,7 @@
 # NEXUS Worlds 2.0 — Mobile acceptance and device QA
 
+> **MW-P0.3 checkpoint (2026-12-06):** See [exact-head evidence and Device Acceptance Gate](MANY_WORLDS_MW_P0_3_DEVICE_ACCEPTANCE.md). Portal/Fusion/combined offline CI and Sonar quality gates pass on pinned revisions; connected QA, iOS acceptance and STG-05 remain blocked. Earlier CI and infrastructure observations below are historical where superseded. No dispatch or release approval.
+
 Historical implementation baseline: [PR #1147](https://github.com/ValentinGanchevA1/general/pull/1147). Current World Fusion candidate: [#1198](https://github.com/ValentinGanchevA1/general/pull/1198), open draft; see [QA checklist](../worlds/W2-6-ANDROID-QA-CHECKLIST.md).
 
 ## Release safety
