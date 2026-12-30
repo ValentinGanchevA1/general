@@ -11,8 +11,22 @@ export function extractMessage(e: unknown, fallback: string): string {
     return 'Too many requests — try again shortly';
   }
 
-  if (raw && isTransientNetwork(raw)) {
-    return 'Server is waking up — try again in a few seconds';
+  // A transport failure does not establish that the server is sleeping.
+  // Prefer normalized status/code over text heuristics; do not interpret
+  // numbers in product-authored API messages as HTTP response codes.
+  const code = readCode(e);
+  if (statusCode === 0 || statusCode === null) {
+    if (code === 'timeout' || (raw && isTimeout(raw))) {
+      return 'Connection timed out — try again';
+    }
+    if (statusCode === 0 || code === 'network' || (raw && isNetworkFailure(raw))) {
+      return 'Unable to reach the server — check your connection and try again';
+    }
+  }
+
+  if ((statusCode === 502 || statusCode === 503 || statusCode === 504) &&
+      (!raw || isTransportMessage(raw))) {
+    return 'Service temporarily unavailable — try again shortly';
   }
 
   if (raw && isTransportMessage(raw)) {
@@ -64,19 +78,15 @@ function isTransportMessage(msg: string): boolean {
   );
 }
 
-function isTransientNetwork(msg: string): boolean {
-  const m = msg.toLowerCase();
-  return (
-    m.includes('timeout') ||
-    m.includes('network error') ||
-    m.includes('network request failed') ||
-    m.includes('econnaborted') ||
-    m.includes('econnrefused') ||
-    m.includes('etimedout') ||
-    m.includes('socket hang up') ||
-    m.includes('503') ||
-    m.includes('502') ||
-    m.includes('504') ||
-    m === 'failed to fetch'
-  );
+function readCode(e: unknown): string | null {
+  if (typeof e !== 'object' || e === null || !('code' in e)) return null;
+  return typeof e.code === 'string' ? e.code.toLowerCase() : null;
+}
+
+function isTimeout(msg: string): boolean {
+  return /^(?:timeout(?: of \d+\s*ms)?(?: exceeded)?|connection timed out|etimedout|econnaborted)$/i.test(msg.trim());
+}
+
+function isNetworkFailure(msg: string): boolean {
+  return /^(?:network error|network request failed|failed to fetch|econnrefused|socket hang up)$/i.test(msg.trim());
 }
