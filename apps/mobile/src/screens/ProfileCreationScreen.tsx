@@ -17,18 +17,18 @@ import { NexaDiscoveryHero } from '@/components/Brand/NexaDiscoveryHero';
 import { BirthDateField, CityAutocompleteField } from '@/components/Profile/ProfileOriginFields';
 import { FormField } from '@/components/FormField';
 import { INTEREST_OPTIONS } from '@/features/profile/interestOptions';
+import { MAX_INTERESTS, toggleInterest } from '@/features/profile/interestSelection';
 import { PURPOSE_OPTIONS } from '@/features/profile/goalOptions';
 import { fetchProfile, updateProfile } from '@/features/profile/profileSlice';
 import { registrationBirthDateError } from '@/features/auth/registrationAge';
 import { useAppDispatch, useAppSelector } from '@/hooks/redux';
+import { getOnboardingContinueLabel, TOTAL_STEPS } from '@/features/profile/onboardingNavigation';
 import { fontSize, radius, spacing, useAppTheme } from '@/theme';
-
-const TOTAL_STEPS = 5;
-const MIN_INTERESTS = 3;
 
 interface OnboardingState {
   displayName: string;
   interests: string[];
+  interestCap: boolean;
   dateOfBirth: string;
   hometownCity: string;
   hometownCountry: string;
@@ -129,18 +129,31 @@ function SelectableGrid({
   );
 }
 
-function StepInterests({ selected, onToggle }: { selected: string[]; onToggle: (value: string) => void }): React.JSX.Element {
+function StepInterests({
+  selected,
+  onToggle,
+  atCap,
+}: Readonly<{
+  selected: string[];
+  onToggle: (value: string) => void;
+  atCap: boolean;
+}>): React.JSX.Element {
   const { colors } = useAppTheme();
   return (
     <View style={styles.stepBody}>
       <StepHeader
         eyebrow="INTERESTS"
-        title="What are you into?"
-        subtitle="Pick at least 3. Shared interests help NEXUS find better people, activities and conversations for you."
+        title="Choose your interests"
+        subtitle="Optional. Used to show relevant people and events near you. You can change these later."
       />
       <SelectableGrid options={INTEREST_OPTIONS} selected={selected} onToggle={onToggle} tone="interest" />
-      <Text style={[styles.selectionCount, { color: colors.textTertiary }]}>
-        {selected.length} selected · minimum {MIN_INTERESTS}
+      <Text
+        style={[styles.selectionCount, { color: atCap ? colors.warning : colors.textTertiary }]}
+        accessibilityLiveRegion="polite"
+      >
+        {atCap
+          ? `You can choose up to ${MAX_INTERESTS}.`
+          : `Selected (${selected.length}/${MAX_INTERESTS})`}
       </Text>
     </View>
   );
@@ -283,6 +296,46 @@ function StepVisibility({ value, onChange }: { value: 'public' | 'private'; onCh
   );
 }
 
+function OnboardingFooter({
+  step,
+  interestCount,
+  allowAdvance,
+  loading,
+  onBack,
+  onAdvance,
+}: Readonly<{
+  step: number;
+  interestCount: number;
+  allowAdvance: boolean;
+  loading: boolean;
+  onBack: () => void;
+  onAdvance: () => void;
+}>): React.JSX.Element {
+  const { colors } = useAppTheme();
+  const continueLabel = getOnboardingContinueLabel(step, interestCount);
+  return (
+    <View style={[styles.footer, { backgroundColor: colors.canvas, borderTopColor: colors.borderSubtle }]}>
+      <TouchableOpacity style={[styles.backButton, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle }]} onPress={onBack} activeOpacity={0.8}>
+        <Icon name="arrow-left" size={24} color={colors.textSecondary} />
+        <Text style={[styles.backText, { color: colors.textSecondary }]}>Back</Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={[styles.continueButton, { backgroundColor: colors.actionPrimary, opacity: allowAdvance && !loading ? 1 : 0.45 }]}
+        onPress={onAdvance}
+        disabled={!allowAdvance || loading}
+        activeOpacity={0.82}
+      >
+        {loading ? <ActivityIndicator color={colors.onPrimary} /> : <>
+          <Text style={[styles.continueText, { color: colors.onPrimary }]}>
+            {continueLabel}
+          </Text>
+          <Icon name="arrow-right" size={24} color={colors.onPrimary} />
+        </>}
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 export function ProfileCreationScreen(): React.JSX.Element {
   const { colors } = useAppTheme();
   const dispatch = useAppDispatch();
@@ -296,6 +349,7 @@ export function ProfileCreationScreen(): React.JSX.Element {
   const [form, setForm] = useState<OnboardingState>({
     displayName: authUser?.displayName ?? '',
     interests: [],
+    interestCap: false,
     dateOfBirth: '',
     hometownCity: '',
     hometownCountry: '',
@@ -313,18 +367,25 @@ export function ProfileCreationScreen(): React.JSX.Element {
     if (authUser?.id) void dispatch(fetchProfile());
   }, [authUser?.id, dispatch]);
 
-  const toggleArrayValue = (key: 'interests' | 'goals', value: string): void => {
+  const toggleGoal = (value: string): void => {
     setForm((current) => ({
       ...current,
-      [key]: current[key].includes(value)
-        ? current[key].filter((item) => item !== value)
-        : [...current[key], value],
+      goals: current.goals.includes(value)
+        ? current.goals.filter((item) => item !== value)
+        : [...current.goals, value],
     }));
+  };
+
+  const toggleInterestValue = (value: string): void => {
+    setForm((current) => {
+      const result = toggleInterest(current.interests, value);
+      return { ...current, interests: result.next, interestCap: result.atCap };
+    });
   };
 
   const canAdvance = (): boolean => {
     if (step === 1) return form.displayName.trim().length > 0;
-    if (step === 2) return form.interests.length >= MIN_INTERESTS;
+    if (step === 2) return true;
     if (step === 3) {
       const dob = birthDateForForm.trim();
       return registrationBirthDateError(dob) === null;
@@ -383,7 +444,6 @@ export function ProfileCreationScreen(): React.JSX.Element {
     );
   }
 
-  const isLastStep = step === TOTAL_STEPS;
   const allowAdvance = canAdvance();
 
   return (
@@ -402,30 +462,21 @@ export function ProfileCreationScreen(): React.JSX.Element {
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         {step === 1 ? <StepName value={form.displayName} onChange={(displayName) => setForm((current) => ({ ...current, displayName }))} /> : null}
-        {step === 2 ? <StepInterests selected={form.interests} onToggle={(value) => toggleArrayValue('interests', value)} /> : null}
+        {step === 2 ? <StepInterests selected={form.interests} atCap={form.interestCap} onToggle={toggleInterestValue} /> : null}
         {step === 3 ? <StepOrigin dateOfBirth={birthDateForForm} hometownCity={form.hometownCity} hometownCountry={form.hometownCountry} showAge={form.showAge} showHometown={form.showHometown} error={originError} onChange={(patch) => setForm((current) => ({ ...current, ...patch }))} /> : null}
-        {step === 4 ? <StepPurpose selected={form.goals} onToggle={(value) => toggleArrayValue('goals', value)} /> : null}
+        {step === 4 ? <StepPurpose selected={form.goals} onToggle={toggleGoal} /> : null}
         {step === 5 ? <StepVisibility value={form.visibility} onChange={(visibility) => setForm((current) => ({ ...current, visibility }))} /> : null}
         {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
       </ScrollView>
 
-      <View style={[styles.footer, { backgroundColor: colors.canvas, borderTopColor: colors.borderSubtle }]}>
-        <TouchableOpacity style={[styles.backButton, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle }]} onPress={() => setStep((current) => Math.max(0, current - 1))} activeOpacity={0.8}>
-          <Icon name="arrow-left" size={24} color={colors.textSecondary} />
-          <Text style={[styles.backText, { color: colors.textSecondary }]}>Back</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.continueButton, { backgroundColor: colors.actionPrimary, opacity: allowAdvance && !loading ? 1 : 0.45 }]}
-          onPress={advance}
-          disabled={!allowAdvance || loading}
-          activeOpacity={0.82}
-        >
-          {loading ? <ActivityIndicator color={colors.onPrimary} /> : <>
-            <Text style={[styles.continueText, { color: colors.onPrimary }]}>{isLastStep ? 'Enter NEXUS' : 'Continue'}</Text>
-            <Icon name="arrow-right" size={24} color={colors.onPrimary} />
-          </>}
-        </TouchableOpacity>
-      </View>
+      <OnboardingFooter
+        step={step}
+        interestCount={form.interests.length}
+        allowAdvance={allowAdvance}
+        loading={loading}
+        onBack={() => setStep((current) => Math.max(0, current - 1))}
+        onAdvance={advance}
+      />
     </KeyboardAvoidingView>
   );
 }

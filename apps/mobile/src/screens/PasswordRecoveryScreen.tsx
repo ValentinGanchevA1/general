@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NexaWordmark } from '@/components/Brand/NexaWordmark';
 import { FormField } from '@/components/FormField';
 import { clearPasswordRecovery, clearRecoveryError, requestPasswordReset, resetPassword } from '@/features/auth/passwordResetSlice';
+import { passwordRuleError } from '@/features/auth/passwordRules';
 import { useAppDispatch, useAppSelector } from '@/hooks/redux';
 import { fontSize, radius, spacing, useAppTheme } from '@/theme';
 
@@ -24,20 +25,9 @@ function isRecoveryEmailValid(email: string): boolean {
   return dot !== -1 && dot < email.length - 1;
 }
 
-function utf8CodePointBytes(point: number): number {
-  if (point <= 0x7f) return 1;
-  if (point <= 0x7ff) return 2;
-  if (point <= 0xffff) return 3;
-  return 4;
-}
-
 function validateReset(resetCode: string, password: string, confirmation: string): string | null {
   if (!/^\d{8}$/.test(resetCode)) return 'Enter the 8-digit code from your email.';
-  let bytes = 0;
-  for (const char of password) {
-    bytes += utf8CodePointBytes(char.codePointAt(0) ?? 0);
-  }
-  if (password.length < 8 || bytes > 72) return 'Use at least 8 characters and no more than 72 UTF-8 bytes.';
+  if (passwordRuleError(password)) return 'Use at least 8 characters and no more than 72 UTF-8 bytes.';
   if (password !== confirmation) return 'Passwords do not match.';
   return null;
 }
