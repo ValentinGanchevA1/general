@@ -1,0 +1,49 @@
+name: PROD-R05 Disposable Production Shape
+on:
+  pull_request:
+    paths:
+      - 'apps/backend/scripts/production-reconciliation-evidence*'
+      - 'apps/backend/scripts/production-shape-rehearsal.pg.test.cjs'
+      - 'apps/backend/scripts/fixtures/prod-r05-synthetic-shape.sql'
+      - 'apps/backend/scripts/migrate.js'
+      - 'apps/backend/scripts/migration-history-guard.js'
+      - 'apps/backend/migrations/**'
+      - 'docs/qa/NEXUS_G88_PRODUCTION_RECONCILIATION_EVIDENCE_2026-12-06.json'
+      - '.github/workflows/prod-r05-disposable-rehearsal.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-production-shape:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: nexus_r05_ci
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: nexus_prod_r05_ci
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nexus_r05_ci -d nexus_prod_r05_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
+        with:
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+      - name: Install frozen dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Validate offline evidence
+        run: node --test apps/backend/scripts/production-reconciliation-evidence.test.cjs
+      - name: Rehearse exact historical ledger and synthetic schema
+        env:
+          NEXUS_PROD_R05_DISPOSABLE: '1'
+          NEXUS_PROD_R05_TOKEN: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: node --test apps/backend/scripts/production-shape-rehearsal.pg.test.cjs

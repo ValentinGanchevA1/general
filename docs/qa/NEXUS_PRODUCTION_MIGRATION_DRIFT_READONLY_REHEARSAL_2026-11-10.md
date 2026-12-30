@@ -238,3 +238,8 @@ Use the [dedicated read-only SQL file](./NEXUS_PRODUCTION_SCHEMA_POSTCONDITIONS_
 | Approval | Owner explicitly approves the production deployment and rollback window |
 
 **If any required evidence is missing, release = NO-GO.** Keep `NEXUS_REQUIRE_ADULT_AGE` rollout OFF until app and backend checks are verified. In particular, the SQL column default `users.visibility='public'` remains a separate security issue, even if application registrations explicitly set `private`.
+
+
+## 2026-12-06 evidence checkpoint
+
+See the [current G88 production reconciliation evidence](./NEXUS_G88_PRODUCTION_RECONCILIATION_EVIDENCE_2026-12-06.md) and its machine-readable manifest for 85/72/71/14/1, 0076 restored and 0079 missing. The November observations above remain historical. All 15 historical candidate Git blobs were re-fetched and matched; notably archived 0054 is byte-identical to current 0062, while 0051 differs from 0052. Actual production execution bytes, Render target binding and verified backup/restore remain unknown. No historical ledger edits, aliases, migration replay or deployment authorization.

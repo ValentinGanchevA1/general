@@ -84,3 +84,8 @@ COMMIT;
 - Do not automatically run production migrations at build time or retry the failed Render deploy to test the guard.
 - Do not remove the guard or make it accept these names solely based on matching the offline snapshot.
 - **CI success does not certify staging or production compatibility**; keep release **NO-GO** pending verification and explicit authorization.
+
+
+## 2026-12-06 evidence checkpoint
+
+See the [current G88 production reconciliation evidence](./NEXUS_G88_PRODUCTION_RECONCILIATION_EVIDENCE_2026-12-06.md) and its machine-readable manifest for 85/72/71/14/1, 0076 restored and 0079 missing. The November observations above remain historical. All 15 historical candidate Git blobs were re-fetched and matched; notably archived 0054 is byte-identical to current 0062, while 0051 differs from 0052. Actual production execution bytes, Render target binding and verified backup/restore remain unknown. No historical ledger edits, aliases, migration replay or deployment authorization.
