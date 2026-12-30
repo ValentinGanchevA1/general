@@ -11,6 +11,13 @@
 - Reduced Motion replaces orbit/ray motion with a short crossfade while preserving the final NEXUS composition.
 - No additional animation dependency is required; the sequence uses React Native `Animated` plus the existing `react-native-linear-gradient` package.
 
+## Android launcher icon (December 10, 2026)
+
+- Approved artwork source: `apps/mobile/assets/branding/nexus-play-icon-512.png` (512 × 512 PNG, 269737 bytes, SHA-256 `a32f4a2671b1ed03004c5f5370378e8b352a7790295f01d4ffc626d3a13b78ea`).
+- Normal and round legacy launcher PNGs cover mdpi–xxxhdpi (48, 72, 96, 144, 192 px). Android API 26+ uses density-specific 108dp adaptive foregrounds with artwork scaled to 70% of the layer and a navy background; API 33+ also supplies a simplified monochrome vector. The old unqualified anydpi launcher vectors are removed so they cannot override the legacy raster resources.
+- Launcher branding is deliberately independent of the native blank splash, runtime NEXUS v4 animation, and notification icon. These remain unchanged. No native iOS asset catalog is tracked.
+- Acceptance: build Android, install the resulting APK, inspect normal/round launcher masks and themed icons on API 33+ where supported, confirm cold-start splash and notifications are unchanged. Google Play listing upload is a separate manual action; a repository change does not update the listing.
+
 ## Animation intent
 
 1. Native launch displays a seamless dark canvas only.
