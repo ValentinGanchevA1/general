@@ -1,6 +1,6 @@
 # RC14-P1.2 — exact-source disposable PostgreSQL replay
 
-**Status: RUNTIME HOLD** — the local Docker Desktop Linux Engine denied access in the agent session. No PostgreSQL execution, managed session, capture or restore was attempted. This procedure does not supersede historical C.3-D/R2 evidence.
+**Status: OPERATOR_REPORTED_SYNTHETIC_LOCAL_PASS (2026-12-30)** — the operator subsequently ran the pinned replay on WSL with the two exact local images and supplied its terminal transcript. The agent session itself was denied Docker Engine access; this is operator-provided evidence, not an independently witnessed runtime. Managed capture/restore and release remain HOLD. This result is distinct from historical C.3-D/R2 evidence.
 
 - Runtime source revision: `b9361470b1b717511be15625edaf9b15a9ce28d4` (R1 Linux qualification: 31/31; 74 migration blobs; SonarCloud PASS).
 - Source manifest commit: `49caa8c7a188337ea856a996b35a791226dedb5c`; manifest remains 74 candidate files, 71 ledger entries for the fixture.
@@ -34,7 +34,7 @@ The verify-only mode reconstructs seven files in a private temporary directory, 
 | `rc01-backup-source-manifest.json` | `25570791246ee1ae53985416c71dd3389370b0ba` | `99cf91cb9b3178a1628ad042ba7a10147c4bb9b8ca2e071d840561fde0d58dcf` |
 | `inf-09b-managed-baseline.json` | `86629224b75b288fa4d810392837e8946806b921` | `98a3a8fbe80c94dda53e1a64d4be28ee8fae848a1e4a6490fae8b419bb4e9c07` |
 
-## Required runtime evidence (not yet obtained for this revision)
+## Required runtime evidence
 
 - `RC14_P12_SOURCE_COMMIT=b9361470b1b717511be15625edaf9b15a9ce28d4` and `RC14_P12_KIT_BLOBS_7_OF_7_PASS`.
 - Exact local image identities and PG17.12+ version, only loopback inside the network-none container.
@@ -42,8 +42,30 @@ The verify-only mode reconstructs seven files in a private temporary directory, 
 - Final `SYNTHETIC_LOCAL_PASS` JSON and `RC14_P12_REPLAY_COMPLETED`, zero exit code. Record only sanitized stage markers, no archive, keys, row values or credentials.
 - No failures may be waived. Historical R2 operator attestation is not a new exact-source runtime result.
 
+## Operator replay evidence — 2026-12-30
+
+The operator-provided terminal transcript was reconciled with the exact script at PR #1287 head `df099c8e4fe2b7e0487744aeae4f4bb4ce6be8af` (script blob `f52caea205f08fb14e69ca4ae8158f84325e350e`). Both verify-only and run modes reported all seven pinned blobs. The two image IDs matched the pins above.
+
+```text
+RC14_P12_SOURCE_COMMIT=b9361470b1b717511be15625edaf9b15a9ce28d4
+RC14_P12_KIT_BLOBS_7_OF_7_PASS
+v24.11.1
+pg_dump (PostgreSQL) 17.12
+LOCAL_PG_POSTGIS_FIXTURE PASS 170012 3.7.0
+LOCAL_CAPTURE_AUTHENTICATED PASS 29887
+LOCAL_PUBLIC_SCHEMA_TOC PASS owner=pg_database_owner skipped=1
+LOCAL_PUBLIC_SCHEMA_ACL PASS
+LOCAL_RESTORE_SCHEMA_LEDGER PASS 62/62 relations; 71/71 ledger; 59/59 empty app tables
+{"status":"SYNTHETIC_LOCAL_PASS","network":"none","managedConnection":false,"productionData":false,"source":"49caa8c7a188337ea856a996b35a791226dedb5c","restoredRelations":62,"restoredLedger":71,"elapsedMs":2455,"scope":"schema shape and ledger transport, not real migration/managed driver acceptance"}
+RC14_P12_REPLAY_COMPLETED source=b9361470b1b717511be15625edaf9b15a9ce28d4
+```
+
+All required stage and completion markers are present; the script reached its final success echo. The operator did not separately print the process exit code. The malformed outer terminal-paste closing token occurred after the completion marker, not during the replay. Earlier terminal shell errors and the separate failed direct staging connection (IPv6 network unreachable) are not part of this runtime acceptance. No managed connection was established by the replay, and the direct staging attempt is not evidence of TLS or authentication acceptance.
+
+Pre-existing exact-head CI at the operator script revision: [Linux 31/31, migrations 74/74 and replay 7/7](https://github.com/ValentinGanchevA1/general/actions/runs/52771565091), [Render build](https://github.com/ValentinGanchevA1/general/actions/runs/52771572971) and SonarCloud PASS. The operator result certifies only the disposable local synthetic schema/ledger transport scope stated below. Do not equate it with actual migration or managed-driver acceptance.
+
 ### Acceptance boundary
 
 The existing fixture exercises real local TLS, an exported repeatable-read snapshot and two real pg_dump streams, authenticated capture and a disposable destination database. The R1 synthetic unit suite covers failure/rollback handling and same-snapshot argument binding. This replay alone does **not** independently demonstrate concurrent-writer snapshot visibility, server-observed rollback after injected failure, full schema/ACL/ledger-timestamp parity, application migration execution, managed driver, provider recovery or actual data integrity. Those remain separate test/readiness items. C.3-F4 count privilege blocker remains HOLD; do not broaden grants, select user data or connect as an elevated role.
 
-No merge or release authorization follows from source verification alone. STG-05 BLOCKED; Production NO-GO.
+No merge or release authorization follows from source verification or this synthetic replay. PR #1287 remains draft, dependent on draft PR #1284 and the unresolved connected/managed acceptance gates. STG-05 BLOCKED; Production NO-GO.
