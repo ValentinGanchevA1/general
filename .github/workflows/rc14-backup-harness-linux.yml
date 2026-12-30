@@ -85,3 +85,18 @@ jobs:
       - name: Verify isolated replay kit (no Docker execution)
         shell: bash
         run: bash docs/qa/rc14-p1.2-local/replay.sh --verify-only "$PWD/rc14-p12-pinned"
+      - name: Syntax-check P1.3 fixture and run in-memory probe tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check docs/qa/rc14-p1.3-local/probes.cjs
+          env -i PATH="$PATH" HOME="$HOME" CI=true node --test docs/qa/rc14-p1.3-local/probes.test.cjs
+      - name: Checkout pinned P1.3 disposable replay source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 5d3f30c5a47e4936e7478c9b9996cac48058a4e4
+          path: rc14-p13-pinned
+          persist-credentials: false
+      - name: Verify P1.3 isolated replay kit (no Docker execution)
+        shell: bash
+        run: bash docs/qa/rc14-p1.3-local/replay.sh --verify-only "$PWD/rc14-p13-pinned"
