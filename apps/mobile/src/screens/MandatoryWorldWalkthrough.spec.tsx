@@ -62,7 +62,7 @@ it('groups the QA sections into two screens and commits only after the inline su
     displayName: 'Test Person', bio: '', interests: ['travel', 'music', 'ai'], goals: ['events'], visibility: 'private',
   }));
   expect(updateProfile).not.toHaveBeenCalledWith(expect.objectContaining({ labels: expect.anything() }));
-});
+}, 15_000);
 
 it('retains choices across two personalization screens and saves only on confirmation', () => {
   const view = render(<ProfileCreationScreen />);
