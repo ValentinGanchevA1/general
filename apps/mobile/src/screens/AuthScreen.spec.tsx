@@ -1,14 +1,19 @@
 import React from 'react';
-import { Linking } from 'react-native';
+import { Image, Linking, StyleSheet } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 
 import { clearError, login, loginWithGoogle, register } from '@/features/auth/authSlice';
 import { PRIVACY_POLICY_URL, TERMS_OF_SERVICE_URL } from '@/constants/app';
+import { OrbitHeader, OrbitalHorizon } from '@/components/Brand/OrbitalHorizon';
 import { AuthScreen } from './AuthScreen';
 
 jest.mock('./PasswordRecoveryScreen', () => ({ PasswordRecoveryScreen: 'PasswordRecoveryScreen' }));
 jest.mock('@/components/Profile/ProfileOriginFields', () => ({ BirthDateField: 'BirthDateField' }));
 
+let mockMandatoryWalkthrough = false;
+jest.mock('@/features/onboarding/walkthrough', () => ({
+  get MANY_WORLDS_WALKTHROUGH_ENABLED() { return mockMandatoryWalkthrough; },
+}));
 const mockDispatch = jest.fn();
 let mockAuth = { loading: false, error: null as string | null };
 jest.mock('@/hooks/redux', () => ({
@@ -31,6 +36,7 @@ jest.mock('react-native-vector-icons/MaterialCommunityIcons', () => 'Icon');
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockMandatoryWalkthrough = false;
   mockAuth = { loading: false, error: null };
 });
 
@@ -117,4 +123,42 @@ it('opens configured legal links and enters password recovery', () => {
   fireEvent.press(screen.getByLabelText('Forgot password?'));
   expect(screen.UNSAFE_getByType('PasswordRecoveryScreen' as unknown as React.ComponentType).props.initialEmail).toBe('');
   openURL.mockRestore();
+});
+
+it('requires matching password confirmation for QA registration before submitting', () => {
+  mockMandatoryWalkthrough = true;
+  const screen = render(<AuthScreen />);
+  fireEvent.press(screen.getByText('Create account'));
+  fireEvent.changeText(screen.getByLabelText('Display name'), 'Test Person');
+  fireEvent.changeText(screen.getByLabelText('Email'), 'person@example.com');
+  fireEvent.changeText(screen.getByLabelText('Password'), 'password123');
+  fireEvent(screen.UNSAFE_getByType('BirthDateField' as unknown as React.ComponentType), 'change', '2000-01-01');
+  fireEvent.changeText(screen.getByLabelText('Confirm password'), 'wrong');
+  fireEvent.press(screen.getByLabelText('Join NEXUS'));
+  expect(register).not.toHaveBeenCalled();
+  expect(screen.getByText('Passwords must match')).toBeTruthy();
+  fireEvent.changeText(screen.getByLabelText('Confirm password'), 'password123');
+  fireEvent.press(screen.getByLabelText('Join NEXUS'));
+  expect(register).toHaveBeenCalledWith({ email: 'person@example.com', password: 'password123', displayName: 'Test Person', dateOfBirth: '2000-01-01' });
+});
+
+it('switches forms without submitting and keeps typed email when returning', () => {
+  const view = render(<AuthScreen />);
+  fireEvent.changeText(view.getByLabelText('Email'), 'me@example.org');
+  fireEvent.press(view.getByRole('tab', { name: 'Create account form' }));
+  expect(view.UNSAFE_getByType(OrbitHeader).props.registration).toBe(true);
+  expect(view.getByRole('tab', { selected: true }).props.accessibilityLabel).toBe('Create account form');
+  fireEvent.press(view.getByRole('tab', { name: 'Sign in form' }));
+  expect(view.UNSAFE_getByType(OrbitHeader).props.registration).toBe(false);
+  expect(view.queryByLabelText('Display name')).toBeNull();
+  expect(view.getByLabelText('Email').props.value).toBe('me@example.org');
+  expect(login).not.toHaveBeenCalled();
+  expect(register).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('bounds the bundled Earth image to its parent (launch=%s)', (launch) => {
+  const view = render(<OrbitalHorizon launch={launch} />);
+  const image = view.UNSAFE_getByType(Image);
+  expect(StyleSheet.flatten(image.props.style)).toMatchObject({ width: '100%', height: '100%' });
+  expect(image.props.resizeMode).toBe('cover');
 });

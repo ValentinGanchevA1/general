@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StatusBar, StyleSheet, View } from 'react-native';
+import { StatusBar, StyleSheet, useWindowDimensions, View } from 'react-native';
 import BootSplash from 'react-native-bootsplash';
 import Animated, {
   Easing,
@@ -14,7 +14,7 @@ import Animated, {
 import { nexaDark } from '@/theme';
 
 import { NexaLaunchComposition } from './NexaLaunchComposition';
-import { NEXA_LAUNCH_VISUAL } from './nexaLaunchVisual';
+import { OrbitalHorizon } from './OrbitalHorizon';
 import { NEXA_REDUCED_MOTION_TIMING_MS as RT } from './nexaLaunchTiming';
 import { resolveLaunchReduceMotion } from './resolveLaunchReduceMotion';
 
@@ -121,6 +121,9 @@ export function NexaLaunchOverlay({
     visible,
   ]);
 
+  const { width, height } = useWindowDimensions();
+  const scale = Math.min(1, width / 380, (height * 0.53) / 338);
+
   const backdropStyle = useAnimatedStyle(() => ({
     opacity: interpolate(
       exit.value,
@@ -170,14 +173,17 @@ export function NexaLaunchOverlay({
       <Animated.View
         pointerEvents="none"
         style={[styles.backdrop, backdropStyle]}
-      />
+      >
+        <View style={styles.earth}>
+          <OrbitalHorizon launch />
+        </View>
+      </Animated.View>
 
       {nativeHidden && reduceMotion !== null ? (
         <Animated.View style={[styles.opticalCenter, compositionStyle]}>
-          <NexaLaunchComposition
-            reduceMotion={reduceMotion}
-            onComplete={handleEntranceComplete}
-          />
+          <View style={{ transform: [{ scale }] }}>
+            <NexaLaunchComposition reduceMotion={reduceMotion} onComplete={handleEntranceComplete} />
+          </View>
         </Animated.View>
       ) : null}
     </View>
@@ -196,13 +202,12 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: nexaDark.canvas,
   },
+  earth: { position: 'absolute', top: '39%', height: '61%', width: '100%' },
   opticalCenter: {
+    position: 'absolute',
+    top: '5%',
+    height: '53%',
     alignItems: 'center',
     justifyContent: 'center',
-    transform: [
-      {
-        translateY: NEXA_LAUNCH_VISUAL.opticalOffsetY,
-      },
-    ],
   },
 });

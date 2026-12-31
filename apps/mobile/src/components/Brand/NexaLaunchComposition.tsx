@@ -168,15 +168,16 @@ export function NexaLaunchComposition({
 
       <Animated.View style={[styles.wordmarkWrap, wordmarkStyle]}>
         <Text
+          allowFontScaling={false}
           style={[styles.wordmark, styles.wordmarkBloom]}
           accessibilityElementsHidden
         >
           NEXUS
         </Text>
-        <Text style={styles.wordmark} accessibilityElementsHidden>
+        <Text allowFontScaling={false} style={styles.wordmark} accessibilityElementsHidden>
           NEXUS
         </Text>
-        <View style={styles.wordmarkFlare} />
+        <Text allowFontScaling={false} style={styles.worlds}>MANY WORLDS</Text>
       </Animated.View>
     </Animated.View>
   );
@@ -250,15 +251,10 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 18,
   },
-  wordmarkFlare: {
-    marginTop: 8,
-    width: 62,
-    height: 1,
-    backgroundColor: 'rgba(146,120,255,0.36)',
-    shadowColor: '#9278FF',
-    shadowOpacity: 0.8,
-    shadowRadius: 9,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 2,
+  worlds: {
+    marginTop: 6,
+    color: '#D5DBED',
+    fontSize: 11,
+    letterSpacing: 4,
   },
 });

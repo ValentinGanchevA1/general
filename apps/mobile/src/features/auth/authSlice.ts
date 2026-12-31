@@ -310,7 +310,9 @@ const authSlice = createSlice({
           action.type === 'profile/fetch/fulfilled' ||
           action.type === 'profile/update/fulfilled',
         (state, action: PayloadAction<UserProfile>) => {
-          state.profileSetupComplete = action.payload.profileComplete;
+          if (state.user?.id === action.payload.id && typeof action.payload.profileComplete === 'boolean') {
+            state.profileSetupComplete = action.payload.profileComplete;
+          }
         },
       );
   },

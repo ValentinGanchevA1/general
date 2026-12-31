@@ -17,7 +17,8 @@ import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { NexaWordmark } from '@/components/Brand/NexaWordmark';
+import { MANY_WORLDS_WALKTHROUGH_ENABLED } from '@/features/onboarding/walkthrough';
+import { OrbitHeader } from '@/components/Brand/OrbitalHorizon';
 import { GoogleMark } from '@/components/GoogleMark';
 import { PasswordRecoveryScreen } from './PasswordRecoveryScreen';
 import { clearPasswordRecovery } from '@/features/auth/passwordResetSlice';
@@ -35,13 +36,14 @@ const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const MIN_PASSWORD_LEN = 8;
 
 const MODE_LABELS = {
-  login: { primary: 'Sign in', prompt: 'New to NEXUS?', switchMode: 'Create account', autoComplete: 'current-password' },
-  register: { primary: 'Join NEXUS', prompt: 'Already on NEXUS?', switchMode: 'Sign in', autoComplete: 'new-password' },
+  login: { primary: 'Sign in', autoComplete: 'current-password' },
+  register: { primary: 'Join NEXUS', autoComplete: 'new-password' },
 } as const;
 
 interface FieldErrors {
   email?: string;
   password?: string;
+  confirmPassword?: string;
   displayName?: string;
   dateOfBirth?: string;
 }
@@ -88,6 +90,7 @@ export function AuthScreen(): React.JSX.Element {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('');
   const [phone, setPhone] = useState('');
@@ -112,6 +115,9 @@ export function AuthScreen(): React.JSX.Element {
       if (loading) return;
       dispatch(clearError());
       const nextErrors = validate(mode, email, password, displayName, dateOfBirth);
+      if (MANY_WORLDS_WALKTHROUGH_ENABLED && mode === 'register' && confirmPassword !== password) {
+        nextErrors.confirmPassword = 'Passwords must match';
+      }
       setFieldErrors(nextErrors);
       if (Object.keys(nextErrors).length > 0) return;
 
@@ -138,6 +144,7 @@ export function AuthScreen(): React.JSX.Element {
     dispatch(clearError());
     setFieldErrors({});
     setPasswordVisible(false);
+    setConfirmPassword('');
     setDateOfBirth(''); // Never retain a previous registration DOB when switching modes.
     setMode((m) => (m === 'login' ? 'register' : 'login'));
   };
@@ -181,21 +188,34 @@ export function AuthScreen(): React.JSX.Element {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
+        <OrbitHeader registration={!isLogin} />
         <View style={styles.content}>
-          <View style={styles.heroBlock}>
-            <NexaWordmark />
-            <Text style={[styles.tagline, { color: colors.textSecondary }]}>
-              a gateway to your local world.
-            </Text>
+          <Text accessibilityRole="header" style={[styles.title, !isLogin && styles.tightSpacing, { color: colors.textPrimary }]}>
+            {isLogin ? 'Welcome to NEXUS' : 'Create your NEXUS account'}
+          </Text>
+          <View style={[styles.tabs, !isLogin && styles.tightSpacing, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderDefault }]}>
+            {(['login', 'register'] as const).map((value) => {
+              const active = mode === value;
+              const title = value === 'login' ? 'Sign in' : 'Create account';
+              return (
+                <TouchableOpacity
+                  key={value}
+                  accessibilityRole="tab"
+                  accessibilityLabel={title + ' form'}
+                  accessibilityState={{ selected: active, disabled: loading }}
+                  disabled={loading}
+                  onPress={() => { if (!active) toggleMode(); }}
+                  style={[styles.tab, active && { backgroundColor: colors.actionSoft, borderColor: colors.actionPrimary }]}
+                >
+                  <Text style={[styles.tabText, { color: active ? colors.textPrimary : colors.textSecondary }]}>{title}</Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
-
-          <View style={styles.form}>
-            {!isLogin ? (
-              <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>
-                Create your NEXUS account
-              </Text>
-            ) : null}
-
+          {!isLogin ? (
+            <Text style={[styles.step, { color: colors.textSecondary }]}>1 / 3  ·  Account</Text>
+          ) : null}
+          <View style={[styles.form, !isLogin && styles.registrationForm]}>
             {mode === 'register' ? (
               <FormField
                 placeholder="Display name"
@@ -257,7 +277,7 @@ export function AuthScreen(): React.JSX.Element {
                   onComplete={() => passwordRef.current?.focus()}
                   error={fieldErrors.dateOfBirth}
                 />
-                <Text style={[styles.birthDateHint, { color: colors.textTertiary }]}>
+                <Text style={[styles.birthDateHint, { color: colors.textSecondary }]}>
                   NEXUS Social is for adults aged 18+. Your date of birth stays private.
                 </Text>
               </View>
@@ -293,6 +313,12 @@ export function AuthScreen(): React.JSX.Element {
               accessibilityLabel="Password"
             />
 
+            {MANY_WORLDS_WALKTHROUGH_ENABLED && !isLogin ? (
+              <FormField placeholder="Confirm password" value={confirmPassword}
+                onChangeText={(text) => { setConfirmPassword(text); clearFieldError('confirmPassword'); }}
+                secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="new-password"
+                accessibilityLabel="Confirm password" error={fieldErrors.confirmPassword} onSubmitEditing={submit} />
+            ) : null}
             {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
 
             <TouchableOpacity
@@ -305,7 +331,7 @@ export function AuthScreen(): React.JSX.Element {
               accessibilityLabel={labels.primary}
             >
               <LinearGradient
-                colors={[colors.brandViolet, colors.brandVioletBright]}
+                colors={['#5944C6', '#7543C8']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
                 style={styles.primaryFill}
@@ -327,14 +353,14 @@ export function AuthScreen(): React.JSX.Element {
                 accessibilityRole="button"
                 accessibilityLabel="Forgot password?"
               >
-                <Text style={[styles.linkText, { color: colors.actionPrimary }]}>Forgot password?</Text>
+                <Text style={[styles.linkText, { color: colors.textSecondary }]}>Forgot password?</Text>
               </TouchableOpacity>
             ) : null}
           </View>
 
           <View style={styles.dividerRow}>
             <View style={[styles.dividerLine, { backgroundColor: colors.borderDefault }]} />
-            <Text style={[styles.dividerText, { color: colors.textTertiary }]}>or</Text>
+            <Text style={[styles.dividerText, { color: colors.textSecondary }]}>or</Text>
             <View style={[styles.dividerLine, { backgroundColor: colors.borderDefault }]} />
           </View>
 
@@ -364,30 +390,13 @@ export function AuthScreen(): React.JSX.Element {
             </Text>
           </TouchableOpacity>
 
-          <View style={styles.accountBlock}>
-            <Text style={[styles.accountPrompt, { color: colors.textTertiary }]}>
-              {labels.prompt}
-            </Text>
-            <TouchableOpacity
-              onPress={toggleMode}
-              disabled={loading}
-              style={styles.textButton}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: loading }}
-            >
-              <Text style={[styles.accountLink, { color: colors.actionPrimary }]}>
-                {labels.switchMode}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
           <View style={styles.legalRow}>
             <TouchableOpacity accessibilityRole="link" onPress={() => openLink(TERMS_OF_SERVICE_URL)} style={styles.legalButton}>
-              <Text style={[styles.legalLink, { color: colors.textTertiary }]}>Terms of Service</Text>
+              <Text style={[styles.legalLink, { color: colors.textSecondary }]}>Terms of Service</Text>
             </TouchableOpacity>
-            <Text accessible={false} style={{ color: colors.textTertiary }}>·</Text>
+            <Text accessible={false} style={{ color: colors.textSecondary }}>·</Text>
             <TouchableOpacity accessibilityRole="link" onPress={() => openLink(PRIVACY_POLICY_URL)} style={styles.legalButton}>
-              <Text style={[styles.legalLink, { color: colors.textTertiary }]}>Privacy Policy</Text>
+              <Text style={[styles.legalLink, { color: colors.textSecondary }]}>Privacy Policy</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -398,32 +407,33 @@ export function AuthScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: spacing.xxl },
-  content: { width: '100%', maxWidth: 400, alignSelf: 'center' },
-  heroBlock: { alignItems: 'center', marginTop: 24, marginBottom: 56, gap: spacing.md },
-  tagline: { fontSize: fontSize.sm, textAlign: 'center', letterSpacing: 1.1 },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 0 },
+  content: { width: '100%', maxWidth: 460, paddingHorizontal: spacing.xl, alignSelf: 'center' },
+  tabs: { flexDirection: 'row', borderWidth: 1, borderRadius: 28, padding: 3, marginBottom: 18 },
+  tab: { flex: 1, borderWidth: 1, borderColor: 'transparent', borderRadius: 24, minHeight: 46, justifyContent: 'center', paddingHorizontal: 6 },
+  tabText: { fontWeight: '600', textAlign: 'center', fontSize: 15 },
+  tightSpacing: { marginBottom: 10 },
+  registrationForm: { gap: 8 },
+  step: { marginBottom: 8, fontWeight: '600', letterSpacing: 1 },
   form: { gap: spacing.md },
-  title: { fontSize: fontSize.lg, fontWeight: '600', textAlign: 'center', marginBottom: spacing.sm },
+  title: { fontSize: 25, letterSpacing: -0.5, fontWeight: '600', textAlign: 'center', marginBottom: 18 },
   fieldIcon: { marginLeft: spacing.lg },
   birthDateSection: { gap: spacing.xs },
   birthDateHint: { fontSize: fontSize.xs, lineHeight: 18 },
   visibilityButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   error: { fontSize: fontSize.sm, lineHeight: 19, textAlign: 'center' },
-  primaryButton: { borderRadius: radius.md, overflow: 'hidden', marginTop: spacing.sm },
+  primaryButton: { borderRadius: radius.pill, overflow: 'hidden', marginTop: spacing.sm },
   primaryFill: { minHeight: 52, alignItems: 'center', justifyContent: 'center', padding: spacing.md },
   primaryButtonText: { fontSize: fontSize.lg, fontWeight: '500' },
   disabled: { opacity: 0.55 },
   textButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
-  linkText: { fontSize: fontSize.md },
-  dividerRow: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.xl, marginBottom: spacing.xl, gap: spacing.lg },
+  linkText: { fontSize: fontSize.md, textDecorationLine: 'underline' },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.md, marginBottom: spacing.md, gap: spacing.lg },
   dividerLine: { flex: 1, height: StyleSheet.hairlineWidth },
   dividerText: { fontSize: fontSize.sm },
-  googleButton: { minHeight: 52, borderRadius: radius.md, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.md },
+  googleButton: { minHeight: 52, borderRadius: radius.pill, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.md },
   googleButtonText: { fontWeight: '500', fontSize: fontSize.md, flexShrink: 1 },
-  accountBlock: { marginTop: spacing.xl, alignItems: 'center' },
-  accountPrompt: { fontSize: fontSize.md },
-  accountLink: { fontSize: fontSize.lg, fontWeight: '600' },
-  legalRow: { marginTop: 28, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', columnGap: spacing.sm },
+  legalRow: { marginTop: 12, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', columnGap: spacing.sm },
   legalButton: { minHeight: 44, justifyContent: 'center' },
   legalLink: { fontSize: fontSize.xs, textDecorationLine: 'underline' },
 });

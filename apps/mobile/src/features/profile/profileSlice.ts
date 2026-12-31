@@ -2,11 +2,14 @@ import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 
 import type { UserProfile, UpdateProfileRequest } from '@g88/shared';
 
-import { getJson, patchJson } from '@/api/client';
+import type { RootState } from '@/store';
+import { getJson, patchJson, type SessionRequestConfig } from '@/api/client';
 import { logout } from '@/features/auth/authSlice';
 import { extractMessage } from '@/utils/extractMessage';
 
 interface ProfileState {
+  fetchId?: string;
+  updateId?: string;
   profile: UserProfile | null;
   /** Initial / pull fetch only — never flipped by optimistic updates. */
   loading: boolean;
@@ -68,9 +71,25 @@ function applyOptimistic(profile: UserProfile, req: UpdateProfileRequest): UserP
   };
 }
 
-export const fetchProfile = createAsyncThunk('profile/fetch', async (_, { rejectWithValue }) => {
+async function requestProfile(getState: () => unknown, patch?: UpdateProfileRequest): Promise<UserProfile> {
+  const auth = () => (getState() as RootState).auth;
+  const { user, sessionGeneration } = auth();
+  if (!user || sessionGeneration == null) throw new Error('Sign in to access your profile');
+  const config: SessionRequestConfig = { sessionGeneration };
+  const path = '/users/me/profile';
+  const profile = patch
+    ? await patchJson<UpdateProfileRequest, UserProfile>(path, patch, config)
+    : await getJson<UserProfile>(path, config);
+  if (auth().sessionGeneration !== sessionGeneration || auth().user?.id !== user.id ||
+      profile?.id !== user.id || typeof profile.profileComplete !== 'boolean') {
+    throw new Error('Could not verify your profile');
+  }
+  return profile;
+}
+
+export const fetchProfile = createAsyncThunk('profile/fetch', async (_, { getState, rejectWithValue }) => {
   try {
-    return await getJson<UserProfile>('/users/me/profile');
+    return await requestProfile(getState);
   } catch (e) {
     return rejectWithValue(extractMessage(e, 'Failed to load profile'));
   }
@@ -78,9 +97,9 @@ export const fetchProfile = createAsyncThunk('profile/fetch', async (_, { reject
 
 export const updateProfile = createAsyncThunk(
   'profile/update',
-  async (req: UpdateProfileRequest, { rejectWithValue }) => {
+  async (req: UpdateProfileRequest, { getState, rejectWithValue }) => {
     try {
-      return await patchJson<UpdateProfileRequest, UserProfile>('/users/me/profile', req);
+      return await requestProfile(getState, req);
     } catch (e) {
       return rejectWithValue(extractMessage(e, 'Failed to update profile'));
     }
@@ -93,16 +112,21 @@ const profileSlice = createSlice({
   reducers: {},
   extraReducers: (builder) => {
     builder
-      .addCase(fetchProfile.pending, (state) => {
+      .addCase(fetchProfile.pending, (state, action) => {
+        state.fetchId = action.meta.requestId;
         state.loading = true;
         state.error = null;
       })
       .addCase(fetchProfile.fulfilled, (state, action) => {
+        if (state.fetchId !== action.meta.requestId) return;
+        delete state.fetchId;
         state.loading = false;
         state.initialized = true;
         state.profile = action.payload;
       })
       .addCase(fetchProfile.rejected, (state, action) => {
+        if (state.fetchId !== action.meta.requestId) return;
+        delete state.fetchId;
         state.loading = false;
         state.initialized = true;
         state.error = action.payload as string;
@@ -110,6 +134,7 @@ const profileSlice = createSlice({
 
       // Optimistic: patch local profile immediately; do NOT set `loading` (avoids full-screen flash).
       .addCase(updateProfile.pending, (state, action) => {
+        state.updateId = action.meta.requestId;
         state.saving = true;
         state.error = null;
         if (state.profile) {
@@ -118,11 +143,15 @@ const profileSlice = createSlice({
         }
       })
       .addCase(updateProfile.fulfilled, (state, action) => {
+        if (state.updateId !== action.meta.requestId) return;
+        delete state.updateId;
         state.saving = false;
         state.rollback = null;
         state.profile = action.payload;
       })
       .addCase(updateProfile.rejected, (state, action) => {
+        if (state.updateId !== action.meta.requestId) return;
+        delete state.updateId;
         state.saving = false;
         if (state.rollback) {
           state.profile = state.rollback;
@@ -131,6 +160,7 @@ const profileSlice = createSlice({
         state.error = action.payload as string;
       })
 
+      .addCase('auth/sessionEnded', () => initialState)
       .addCase(logout.fulfilled, () => initialState)
       .addCase(logout.rejected, () => initialState);
   },
