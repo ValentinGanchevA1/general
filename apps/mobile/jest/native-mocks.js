@@ -183,3 +183,5 @@ jest.mock('react-native-blob-util', () => {
     ...api,
   };
 });
+
+jest.mock('../assets/earth-orbit.jpg', () => 1);

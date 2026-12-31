@@ -1,5 +1,5 @@
 // apps/mobile/src/navigation/AppNavigator.tsx
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Linking, Text, TouchableOpacity, View } from 'react-native';
 import { BrandLogo } from '@/components/Brand/BrandLogo';
 import { useNexaLaunchInteractionsReady } from '@/components/Brand/NexaLaunchSurfaceContext';
@@ -23,7 +23,7 @@ import { PulseScreen } from '@/features/pulse/PulseScreen';
 import { ProfileScreen } from '@/screens/ProfileScreen';
 import { UserProfileScreen } from '@/screens/UserProfileScreen';
 import { MutualFriendsScreen } from '@/screens/MutualFriendsScreen';
-import { ProfileCreationScreen } from '@/screens/ProfileCreationScreen';
+import { ProfileCreationScreen, MandatoryWorldWalkthrough } from '@/screens/ProfileCreationScreen';
 import { ProfileEditScreen } from '@/screens/ProfileEditScreen';
 import { PhotosScreen } from '@/screens/PhotosScreen';
 import { ChatScreen } from '@/screens/ChatScreen';
@@ -63,7 +63,9 @@ import { AuthScreen } from '@/screens/AuthScreen';
 import { AgeEligibilityScreen } from '@/screens/AgeEligibilityScreen';
 import { TermsAcceptanceScreen } from '@/screens/TermsAcceptanceScreen';
 import { useAppDispatch, useAppSelector } from '@/hooks/redux';
-import { restoreSession } from '@/features/auth/authSlice';
+import { restoreSession, logout } from '@/features/auth/authSlice';
+import { fetchProfile } from '@/features/profile/profileSlice';
+import { MANY_WORLDS_WALKTHROUGH_ENABLED } from '@/features/onboarding/walkthrough';
 import { canEnterSocial, checkAgeEligibility } from '@/features/auth/ageEligibilitySlice';
 import { canContinueWithTerms, checkUgcTermsAcceptance, deferTermsForSession } from '@/features/auth/termsAcceptanceSlice';
 import { placeDeepLinkQueue } from '@/features/places/placeDeepLink';
@@ -318,6 +320,7 @@ function MainTabs(): React.JSX.Element {
 
   return (
     <Tab.Navigator
+        initialRouteName="Map"
       screenOptions={({ route, navigation }) => {
         const navigationState = navigation.getState();
         const mapHostActive =
@@ -390,9 +393,33 @@ export function AppNavigator(): React.JSX.Element {
 	const ageReady = canEnterSocial(userId, ageGate);
 	const termsGate = useAppSelector((s) => s.termsAcceptance);
 	const termsReady = canContinueWithTerms(userId, termsGate);
-	const termsDeferred = termsGate.deferredForSession;
+	const termsDeferred = termsGate.userId === userId && termsGate.deferredForSession;
+	const sessionGeneration = useAppSelector((s) => s.auth.sessionGeneration);
+	// A lens belongs to one signed-in session, including when the same user returns.
+	useLayoutEffect(() => {
+		nexaSpatialLensStore.set('map');
+	}, [userId, sessionGeneration]);
 	const worldModes = useAppSelector((s) => s.worldModes);
 	const launchInteractionsReady = useNexaLaunchInteractionsReady();
+	const [profileRetry, setProfileRetry] = useState(0);
+	const profileOwner = !restoring && ageReady && termsReady ? userId : null;
+	// Each eligibility interval gets a fresh request, including re-entry with the same account.
+	const request = useMemo(() => profileOwner ? { owner: profileOwner, retry: profileRetry, sessionGeneration } : null,
+		[profileOwner, profileRetry, sessionGeneration]);
+	const [verification, setVerification] = useState<{ request: NonNullable<typeof request>; valid: boolean } | null>(null);
+	const current = verification?.request === request ? verification : null;
+	const profileError = current?.valid === false;
+	const profileCheckedFor = current?.valid ? current.request.owner : null;
+	const setupPending = termsReady &&
+		(profileCheckedFor !== userId || !profileSetupComplete);
+
+	// Remember an explicit decision only for the session that displayed it.
+	const [checkedAccount, setCheckedAccount] = useState<string | null>(null);
+	const requiresDecision = (ageGate.userId === userId && ageGate.phase === 'required') ||
+		(termsGate.userId === userId && termsGate.phase === 'required');
+	const condensed = !!userId && (requiresDecision || checkedAccount === userId);
+	const decisionOwner = condensed ? userId : null;
+	if (checkedAccount !== decisionOwner) setCheckedAccount(decisionOwner);
 	const prevUserRef = useRef<string | null>(null);
 	const [readyNavigation, setReadyNavigation] = useState<typeof navigationRef.current>(null);
 	const isNavigationReady = useCallback(
@@ -411,6 +438,18 @@ export function AppNavigator(): React.JSX.Element {
 	const navigationTheme = useMemo(() => buildNavigationTheme(themeColors, scheme === 'dark'), [themeColors, scheme]);
 
 	useEffect(() => { void dispatch(restoreSession()); }, [dispatch]);
+	// Verify the current account's server profile before the initial Map mount,
+	// including re-login after an interrupted new-account walkthrough.
+	useEffect(() => {
+		if (!request) return;
+		let active = true;
+		void dispatch(fetchProfile()).unwrap().then((profile) => {
+			if (active) setVerification({ request, valid: profile.id === request.owner && typeof profile.profileComplete === 'boolean' });
+		}).catch(() => {
+			if (active) setVerification({ request, valid: false });
+		});
+		return () => { active = false; };
+	}, [dispatch, request]);
 	useEffect(() => {
 		if (!userId || restoring || (ageGate.userId === userId && ageGate.phase !== 'idle')) return;
 		void dispatch(checkAgeEligibility(userId));
@@ -447,24 +486,63 @@ export function AppNavigator(): React.JSX.Element {
 		};
 	}, []);
 	useEffect(() => {
-		if (!userId || !ageReady || !termsReady || !profileSetupComplete || pendingPlaceDeepLinkId == null || !isNavigationReady()) return;
+		if (!userId || !ageReady || !termsReady || !profileSetupComplete || setupPending || pendingPlaceDeepLinkId == null || !isNavigationReady()) return;
 		openViaRef('PlaceDetail', { placeId: pendingPlaceDeepLinkId });
 		placeDeepLinkQueue.clear(pendingPlaceDeepLinkId);
-	}, [isNavigationReady, pendingPlaceDeepLinkId, ageReady, termsReady, profileSetupComplete, userId]);
-	useEffect(() => { if (!userId || !ageReady || !termsReady) return; return setupNotificationHandlers((screen, params) => { openViaRef(screen as Parameters<typeof openViaRef>[0], params); }); }, [userId, ageReady, termsReady]);
-	useEffect(() => { if (!userId) prevUserRef.current = null; if (!launchInteractionsReady || !ageReady || !termsReady) return; if (userId && prevUserRef.current !== userId) { prevUserRef.current = userId; void registerPushToken(); void pingGamification(); } }, [launchInteractionsReady, userId, ageReady, termsReady]);
-	useEffect(() => { if (!launchInteractionsReady || !userId || !ageReady || !termsReady || restoring) return; let cancelled = false; const t = setTimeout(() => { void (async () => { const phone = await takePendingPhoneVerify(); if (cancelled || !phone) return; openViaRef('Verification', { initialPhone: phone }); })(); }, 700); return () => { cancelled = true; clearTimeout(t); }; }, [launchInteractionsReady, userId, ageReady, termsReady, restoring]);
+	}, [isNavigationReady, pendingPlaceDeepLinkId, ageReady, termsReady, profileSetupComplete, setupPending, userId]);
+	useEffect(() => { if (!userId || !ageReady || !termsReady || setupPending) return; return setupNotificationHandlers((screen, params) => { openViaRef(screen as Parameters<typeof openViaRef>[0], params); }); }, [userId, ageReady, termsReady, setupPending]);
+	useEffect(() => { if (!userId) prevUserRef.current = null; if (!launchInteractionsReady || !ageReady || !termsReady || setupPending) return; if (userId && prevUserRef.current !== userId) { prevUserRef.current = userId; void registerPushToken(); void pingGamification(); } }, [launchInteractionsReady, userId, ageReady, termsReady, setupPending]);
+	useEffect(() => {
+		if (!launchInteractionsReady || !userId || !ageReady || !termsReady || restoring ||
+			!profileSetupComplete || setupPending) return;
+		let cancelled = false;
+		const timer = setTimeout(() => {
+			void (async () => {
+				const phone = await takePendingPhoneVerify();
+				if (!cancelled && phone) openViaRef('Verification', { initialPhone: phone });
+			})();
+		}, 700);
+		return () => { cancelled = true; clearTimeout(timer); };
+	}, [launchInteractionsReady, userId, ageReady, termsReady, restoring, profileSetupComplete, setupPending]);
 	if (restoring && user === null) return <View style={{ flex: 1, backgroundColor: themeColors.bg, alignItems: 'center', justifyContent: 'center' }} accessibilityLabel="Loading" accessibilityRole="progressbar"><BrandLogo size={120} /></View>;
 	const worldModeHydratedForUser = ageReady && termsReady && userId != null && worldModes.ownerId === userId && worldModes.hydrated;
 	if (userId && ageReady && termsReady && profileSetupComplete && WORLD_MODES_ENABLED && !worldModeHydratedForUser) {
 		return <View style={{ flex: 1, backgroundColor: themeColors.bg, alignItems: 'center', justifyContent: 'center' }} accessibilityLabel="Loading your NEXUS preferences" accessibilityRole="progressbar"><BrandLogo size={120} /></View>;
 	}
+	if (userId && ageReady && termsReady && profileCheckedFor !== userId) {
+		return <View style={{ flex: 1, backgroundColor: themeColors.bg, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+			<BrandLogo size={120} />
+			<Text style={{ color: themeColors.textPrimary }}>{profileError ? 'Could not verify your profile.' : 'Loading your NEXUS profile'}</Text>
+			{profileError ? <TouchableOpacity accessibilityRole="button" onPress={() => setProfileRetry((count) => count + 1)}><Text style={{ color: themeColors.textPrimary, padding: 20 }}>Try again</Text></TouchableOpacity> : null}
+			<TouchableOpacity accessibilityRole="button" onPress={() => void dispatch(logout())}><Text style={{ color: themeColors.textPrimary, padding: 20 }}>Sign out</Text></TouchableOpacity>
+		</View>;
+	}
+	const renderSetup = (): React.JSX.Element => MANY_WORLDS_WALKTHROUGH_ENABLED
+		? <MandatoryWorldWalkthrough key={userId} condensed={condensed} />
+		: <ProfileCreationScreen key={userId} condensed={condensed} />;
+	// Keep both decisions on the same account screen. Terms are mounted only
+	// after eligibility is confirmed for this user, never while age is pending.
+	const renderAccountChecks = (): React.JSX.Element => (
+		<View key={userId} style={{ flex: 1, backgroundColor: themeColors.canvas }}>
+			<View style={{ paddingHorizontal: 24, paddingTop: 32, paddingBottom: 8 }}>
+				<Text accessibilityRole="header" style={{ fontWeight: '600', color: themeColors.textPrimary }}>
+					{profileSetupComplete ? 'Account checks' : '2 / 3  ·  Account checks'}
+				</Text>
+				<Text accessibilityLiveRegion="polite" style={{ marginTop: 6, color: themeColors.textSecondary }}>
+					{ageReady ? 'Age confirmed  ·  Terms of Service' : 'Age verification'}
+				</Text>
+			</View>
+			{ageReady
+				? <TermsAcceptanceScreen onContinueWithoutPosting={() => dispatch(deferTermsForSession())} />
+				: <AgeEligibilityScreen />}
+		</View>
+	);
 	const renderTermsAcceptance = (): React.JSX.Element => (
 		<TermsAcceptanceScreen onContinueWithoutPosting={() => dispatch(deferTermsForSession())} />
 	);
 	return <View style={{ flex: 1 }}><NavigationContainer ref={navigationRef} theme={navigationTheme} onReady={onNavigationReady}><BottomSheetModalProvider>
 		<Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: themeColors.bg } }}>
-			{user ? (ageReady ? (termsReady || termsDeferred ? <>{!profileSetupComplete ? <Stack.Screen name="ProfileCreation" component={ProfileCreationScreen} /> : null}{profileSetupComplete && WORLD_MODES_ENABLED && worldModes.firstRunPending ? <Stack.Screen name="WorldSelection" component={WorldSelectionScreen} /> : null}<Stack.Screen name="Main" component={MainTabs} /><Stack.Screen name="Chat" component={ChatScreen} /><Stack.Screen name="AlertComposer" component={AlertComposerScreen} /><Stack.Screen name="UserProfile" component={UserProfileScreen} /><Stack.Screen name="MutualFriends" component={MutualFriendsScreen} options={{ headerShown: false }} /><Stack.Screen name="PlaceDetail" component={PlaceDetailScreen} /><Stack.Screen name="GiftsInbox" component={GiftsInboxScreen} /><Stack.Screen name="Interactions" component={InteractionsScreen} options={{ headerShown: false }} /><Stack.Screen name="Gamification" component={GamificationNavigator} options={{ headerShown: false }} /><Stack.Screen name="Commerce" component={CommerceNavigator} options={{ headerShown: false }} /><Stack.Screen name="Account" component={AccountNavigator} options={{ headerShown: false }} /><Stack.Screen name="Social" component={SocialNavigator} options={{ headerShown: false }} /><Stack.Screen name="Events" component={EventsNavigator} options={{ headerShown: false }} /><Stack.Screen name="TermsAcceptance">{renderTermsAcceptance}</Stack.Screen></> : <Stack.Screen name="TermsAcceptance">{renderTermsAcceptance}</Stack.Screen>) : <Stack.Screen name="AgeEligibility" component={AgeEligibilityScreen} />) : <Stack.Screen name="Auth" component={AuthScreen} />}
+			{user ? (ageReady && (termsReady || termsDeferred) ? (setupPending ? <Stack.Screen name="ProfileCreation">{renderSetup}</Stack.Screen> : <><Stack.Screen name="Main" component={MainTabs} />{termsReady && profileSetupComplete && WORLD_MODES_ENABLED && worldModes.firstRunPending ? <Stack.Screen name="WorldSelection" component={WorldSelectionScreen} /> : null}<Stack.Screen name="Chat" component={ChatScreen} /><Stack.Screen name="AlertComposer" component={AlertComposerScreen} /><Stack.Screen name="UserProfile" component={UserProfileScreen} /><Stack.Screen name="MutualFriends" component={MutualFriendsScreen} options={{ headerShown: false }} /><Stack.Screen name="PlaceDetail" component={PlaceDetailScreen} /><Stack.Screen name="GiftsInbox" component={GiftsInboxScreen} /><Stack.Screen name="Interactions" component={InteractionsScreen} options={{ headerShown: false }} /><Stack.Screen name="Gamification" component={GamificationNavigator} options={{ headerShown: false }} /><Stack.Screen name="Commerce" component={CommerceNavigator} options={{ headerShown: false }} /><Stack.Screen name="Account" component={AccountNavigator} options={{ headerShown: false }} /><Stack.Screen name="Social" component={SocialNavigator} options={{ headerShown: false }} /><Stack.Screen name="Events" component={EventsNavigator} options={{ headerShown: false }} /><Stack.Screen name="TermsAcceptance">{renderTermsAcceptance}</Stack.Screen></>) : <Stack.Screen name="AgeEligibility">{renderAccountChecks}</Stack.Screen>) : <Stack.Screen name="Auth" component={AuthScreen} />}
 		</Stack.Navigator>{user && ageReady ? <AmbientToastHost /> : null}<AppAlertHost />
 	</BottomSheetModalProvider></NavigationContainer>{user && ageReady && termsDeferred && !termsReady ? <TermsAcceptanceBanner colors={themeColors} onPress={() => {
 		if (isNavigationReady()) navigationRef.navigate('TermsAcceptance');
