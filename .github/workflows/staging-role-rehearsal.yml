@@ -112,7 +112,7 @@ jobs:
         if: github.event_name == 'push'
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
@@ -240,7 +240,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
@@ -274,7 +274,7 @@ jobs:
           EXPECTED_CHECKOUT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_CHECKOUT"
       - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
@@ -308,7 +308,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@5eea8caf49c844361c1e9ddc1324e179c54b58e9
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: '.nvmrc'
           cache: pnpm
