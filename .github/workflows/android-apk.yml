@@ -306,18 +306,16 @@ jobs:
           set -euo pipefail
           APK=android/app/build/outputs/apk/release/app-release.apk
           test -f "$APK"
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)"
-          test -x "$APKSIGNER"
-          CERT_OUTPUT="$(LC_ALL=C "$APKSIGNER" verify --print-certs "$APK")"
-          APK_SHA256="$(printf '%s\n' "$CERT_OUTPUT" | sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p')"
+          JAR="$(find "$ANDROID_HOME/build-tools" -type f -path '*/lib/apksigner.jar' | sort -V | tail -n1)"
+          test -r "$JAR" || { echo "::error::Missing Android SDK apksigner.jar"; exit 1; }
+          APK_SHA256="$(java -cp "$JAR" ../../scripts/ci/ApkSignerDigest.java "$APK")"
           KEY_SHA256="$(keytool -exportcert -keystore android/app/upload.keystore -storepass:env ANDROID_UPLOAD_STORE_PASSWORD -alias "$ANDROID_UPLOAD_KEY_ALIAS" | sha256sum | awk '{print $1}')"
           DEBUG_SHA256="$(keytool -exportcert -keystore android/app/debug.keystore -storepass android -alias androiddebugkey | sha256sum | awk '{print $1}')"
-          [[ "$APK_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$KEY_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$DEBUG_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$APK_SHA256" == "$KEY_SHA256" ]]
-          [[ "$APK_SHA256" != "$DEBUG_SHA256" ]]
-          [[ "$(printf '%s\n' "$CERT_OUTPUT" | grep -c '^Signer #[0-9][0-9]* certificate SHA-256 digest:')" == 1 ]]
+          for digest in "$APK_SHA256" "$KEY_SHA256" "$DEBUG_SHA256"; do
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid certificate digest"; exit 1; }
+          done
+          [[ "$APK_SHA256" != "$DEBUG_SHA256" ]] || { echo "::error::APK signed with debug key"; exit 1; }
+          [[ "$APK_SHA256" == "$KEY_SHA256" ]] || { echo "::error::APK signer differs from upload key"; exit 1; }
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
