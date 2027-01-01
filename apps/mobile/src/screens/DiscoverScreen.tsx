@@ -1,3 +1,4 @@
+import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
 import { WorldCue } from '@/features/worldModes/WorldCue';
 import React, { useCallback, useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -88,8 +89,9 @@ export function DiscoverScreen(): React.JSX.Element {
       <ScreenHeader title="Discover" bordered />
       <ScrollView contentContainerStyle={styles.content}>
         <View style={[styles.hero, worldVisuals.active ? { borderColor: worldVisuals.accent } : undefined]} accessibilityRole="summary">
+          {worldVisuals.id ? <WorldBackdrop id={worldVisuals.id} radius={radius.xl} animated /> : null}
           <View style={[styles.heroGlyph, worldVisuals.active ? { backgroundColor: worldVisuals.glow, borderColor: worldVisuals.accent } : undefined]}>
-            <MaterialCommunityIcons name="compass-outline" size={24} color={colors.discovery} />
+            {worldVisuals.id ? <WorldIcon id={worldVisuals.id} /> : <MaterialCommunityIcons name="compass-outline" size={24} color={colors.discovery} />}
           </View>
           <View style={styles.heroCopy}>
             <Text style={[styles.eyebrow, worldVisuals.active ? { color: worldVisuals.accent } : undefined]}>

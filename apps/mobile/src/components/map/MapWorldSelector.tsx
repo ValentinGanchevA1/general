@@ -1,3 +1,4 @@
+import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
 import { WorldReveal } from '@/features/worldModes/WorldReveal';
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -21,7 +22,7 @@ export function MapWorldSelector(props: SelectorProps): React.JSX.Element | null
 }
 
 function AccountWorldSelector({ userId, onOpenFusion }: SelectorProps & Readonly<{ userId: string }>): React.JSX.Element {
-  const { colors, scheme } = useAppTheme();
+  const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dispatch = useAppDispatch();
   const { selectedId, saving, error } = useAppSelector((state) => state.worldModes);
@@ -66,9 +67,7 @@ function AccountWorldSelector({ userId, onOpenFusion }: SelectorProps & Readonly
         accessibilityHint="Choose a different World context"
       >
         <WorldReveal identity={selectedId + (discovery ?? '')}>
-          <Text style={[styles.symbol, { color: scheme === 'dark' ? worldModePalettes[selectedId].accent : colors.textPrimary }]}>
-            {WORLD_MODES[selectedId].symbol}
-          </Text>
+          <WorldIcon id={selectedId} size={19} />
         </WorldReveal>
         <Text style={styles.triggerLabel}>{discovery && discovery !== selectedId ? 'Fusion' : 'World'}</Text>
         <Icon name="chevron-down" size={16} color={colors.textSecondary} />
@@ -106,6 +105,7 @@ function AccountWorldSelector({ userId, onOpenFusion }: SelectorProps & Readonly
                 WORLD_MODES[secondary ?? candidate].label + ', suggested map focus: ' + (discoveryPreset?.label ?? 'Shared NEXUS map') +
                 (mapContext.spatialSuggestion ? ', suggested lens: ' + mapContext.spatialSuggestion.lens : '')
               }>
+                <WorldBackdrop id={candidate} radius={radius.lg} compact animated />
                 <Text style={styles.contextEyebrow}>{changed ? 'PREVIEW' : 'ACTIVE'} · {WORLD_MODES[secondary ?? candidate].label}</Text>
                 <Text style={styles.contextLabel}>{discoveryPreset?.label ?? 'Shared NEXUS map'}</Text>
                 {mapContext.spatialSuggestion ? (
@@ -140,7 +140,7 @@ function AccountWorldSelector({ userId, onOpenFusion }: SelectorProps & Readonly
                     style={({ pressed }) => [styles.worldRow, candidate === id ? { borderColor: palette.accent, backgroundColor: palette.glow } : undefined, pressed && styles.pressed]}
                   >
                     <View style={[styles.iconBox, { borderColor: palette.accent }]}>
-                      <Text style={[styles.worldSymbol, { color: palette.accent }]}>{world.symbol}</Text>
+                      <WorldIcon id={id} />
                     </View>
                     <View style={styles.copy}>
                       <Text style={styles.worldName}>{world.label}</Text>
@@ -178,7 +178,6 @@ function createStyles(colors: ReturnType<typeof useAppTheme>['colors']) {
   return StyleSheet.create({
     trigger: { minWidth: 70, height: 44, paddingHorizontal: 9, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.borderDefault, backgroundColor: colors.surfacePrimary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
     triggerLabel: { color: colors.textPrimary, fontSize: fontSize.xs, fontWeight: '800' },
-    symbol: { fontSize: 16, fontWeight: '800' },
     pressed: { opacity: 0.72, transform: [{ scale: 0.97 }] },
     backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.68)', justifyContent: 'center', padding: spacing.lg },
     sheet: { maxHeight: '88%', borderRadius: radius.xl, borderWidth: 1, borderColor: colors.borderStrong, padding: spacing.lg, backgroundColor: colors.surfacePrimary },
@@ -197,7 +196,6 @@ function createStyles(colors: ReturnType<typeof useAppTheme>['colors']) {
     list: { gap: spacing.sm, paddingVertical: spacing.xs },
     worldRow: { minHeight: 68, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.borderDefault, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     iconBox: { width: 44, height: 44, borderRadius: radius.md, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-    worldSymbol: { fontSize: 23, fontWeight: '800' },
     copy: { flex: 1 },
     worldName: { color: colors.textPrimary, fontSize: fontSize.md, fontWeight: '800' },
     worldSubtitle: { color: colors.textSecondary, fontSize: fontSize.xs, marginTop: 3 },

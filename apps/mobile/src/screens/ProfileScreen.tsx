@@ -1,3 +1,4 @@
+import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
 import { WorldCue } from '@/features/worldModes/WorldCue';
 // apps/mobile/src/screens/ProfileScreen.tsx
 // Profile v3 — self identity surface, not a settings/dashboard duplicate.
@@ -204,8 +205,12 @@ export function ProfileScreen(): React.JSX.Element {
       showsVerticalScrollIndicator={false}
     >
       <View style={S.hero}>
-        <View style={[S.heroGlowAction, worldVisuals.active ? { backgroundColor: worldVisuals.glow } : undefined]} />
-        <View style={S.heroGlowDiscovery} />
+        {worldVisuals.id ? <WorldBackdrop id={worldVisuals.id} animated /> : (
+          <>
+            <View style={S.heroGlowAction} />
+            <View style={S.heroGlowDiscovery} />
+          </>
+        )}
         <View style={[S.heroHeader, { paddingTop: insets.top + 14 }]}>
           <View style={S.heroCopy}>
             <Text style={[S.eyebrow, worldVisuals.active ? { color: worldVisuals.accent } : undefined]}>NEXUS</Text>
@@ -247,8 +252,9 @@ export function ProfileScreen(): React.JSX.Element {
           accessibilityRole="button"
           accessibilityLabel={'World Mode ' + WORLD_MODES[worldVisuals.id].label + '. Change mode.'}
         >
+          <WorldIcon id={worldVisuals.id} size={20} />
           <Text style={[S.worldChipText, { color: worldVisuals.accent }]}>
-            {WORLD_MODES[worldVisuals.id].symbol + '  ' + WORLD_MODES[worldVisuals.id].label.toUpperCase()}
+            {WORLD_MODES[worldVisuals.id].label.toUpperCase()}
           </Text>
           <Text style={S.worldChipAction}>Change ›</Text>
         </Pressable>
