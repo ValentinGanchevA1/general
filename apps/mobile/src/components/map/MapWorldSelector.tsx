@@ -9,22 +9,40 @@ import { activateWorldMode, clearWorldModeError } from '@/features/worldModes/wo
 import { WORLD_MODES, WORLD_MODE_IDS, type WorldModeId } from '@/features/worldModes/worldModes';
 import { resolveWorldMapContext } from '@/features/worldModes/worldMapContext';
 
-export function MapWorldSelector(): React.JSX.Element {
+export function MapWorldSelector(): React.JSX.Element | null {
+  const userId = useAppSelector((state) => state.auth.user?.id ?? null);
+  const ready = useAppSelector(({ worldModes }) => worldModes.hydrated && worldModes.ownerId === userId);
+  if (!userId || !ready) return null;
+
+  return <AccountWorldSelector key={userId} userId={userId} />;
+}
+
+function AccountWorldSelector({ userId }: { userId: string }): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dispatch = useAppDispatch();
-  const userId = useAppSelector((state) => state.auth.user?.id ?? null);
-  const { selectedId, ownerId, hydrated, saving, error } = useAppSelector((state) => state.worldModes);
-  const [open, setOpen] = useState(false);
-  const mapContext = resolveWorldMapContext(selectedId);
+  const { selectedId, saving, error } = useAppSelector((state) => state.worldModes);
+  const [previewId, setPreviewId] = useState<WorldModeId | null>(null);
+  const list = React.useRef<ScrollView>(null);
+  const candidate = previewId ?? selectedId;
+  const changed = candidate !== selectedId;
+  const mapContext = resolveWorldMapContext(candidate);
+  const close = () => {
+    if (!saving) setPreviewId(null);
+  };
+  const preview = (id: WorldModeId) => {
+    if (error) dispatch(clearWorldModeError());
+    setPreviewId(id);
+    list.current?.scrollTo({ y: 0, animated: false });
+  };
   const discoveryPreset = mapContext.discoveryPreset;
   const suggestedActions = mapContext.actions;
 
-  const choose = async (id: WorldModeId): Promise<void> => {
-    if (!userId || ownerId !== userId || !hydrated || saving || id === selectedId) return;
+  const apply = async (): Promise<void> => {
+    if (saving || !changed) return;
     try {
-      await dispatch(activateWorldMode({ userId, id })).unwrap();
-      setOpen(false);
+      await dispatch(activateWorldMode({ userId, id: candidate })).unwrap();
+      setPreviewId(null);
     } catch {
       // Redux error state is surfaced in the modal.
     }
@@ -34,7 +52,7 @@ export function MapWorldSelector(): React.JSX.Element {
     <>
       <Pressable
         testID="map-world-selector-open"
-        onPress={() => { dispatch(clearWorldModeError()); setOpen(true); }}
+        onPress={() => { dispatch(clearWorldModeError()); setPreviewId(selectedId); }}
         style={({ pressed }) => [styles.trigger, pressed && styles.pressed]}
         accessibilityRole="button"
         accessibilityLabel={'World context, ' + WORLD_MODES[selectedId].label}
@@ -44,41 +62,41 @@ export function MapWorldSelector(): React.JSX.Element {
         <Text style={styles.triggerLabel}>World</Text>
         <Icon name="chevron-down" size={16} color={colors.textSecondary} />
       </Pressable>
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+      <Modal visible={previewId !== null} transparent animationType="fade" onRequestClose={close}>
         <View style={styles.backdrop}>
           <View style={styles.sheet}>
             <View style={styles.header}>
-              <View>
+              <View style={styles.copy}>
                 <Text style={styles.title}>World context</Text>
-                <Text style={styles.subtitle}>Same map and people. Change your perspective.</Text>
+                <Text style={styles.subtitle}>Tap a World to preview it. Your privacy and filters stay the same.</Text>
               </View>
-              <Pressable onPress={() => setOpen(false)} style={styles.close} accessibilityRole="button" accessibilityLabel="Close World selector">
+              <Pressable onPress={close} disabled={saving} style={styles.close} accessibilityRole="button" accessibilityLabel="Close World selector">
                 <Icon name="close" size={20} color={colors.textSecondary} />
               </Pressable>
             </View>
-            <View testID="map-world-context-preview" style={styles.contextPreview} accessibilityLabel={
-              'Suggested map focus: ' + (discoveryPreset?.label ?? 'Shared NEXUS map') +
-              (mapContext.spatialSuggestion ? ', suggested lens: ' + mapContext.spatialSuggestion.lens : '')
-            }>
-              <Text style={styles.contextEyebrow}>SUGGESTED MAP FOCUS</Text>
-              <Text style={styles.contextLabel}>{discoveryPreset?.label ?? 'Shared NEXUS map'}</Text>
-              {mapContext.spatialSuggestion ? (
-                <Text style={styles.contextLens}>
-                  Suggested lens: {mapContext.spatialSuggestion.lens === 'experiences' ? 'Experiences' : 'Opportunities'}
-                </Text>
-              ) : null}
-              {discoveryPreset?.emphasis.length ? (
-                <Text style={styles.contextEmphasis}>{discoveryPreset.emphasis.map(formatEmphasisLabel).join(' · ')}</Text>
-              ) : null}
-              {suggestedActions.length > 0 ? (
-                <Text style={styles.contextActions}>
-                  Suggested actions: {suggestedActions.map((action) => action.label).join(' · ')}
-                </Text>
-              ) : (
-                <Text style={styles.contextActions}>Use the shared map controls for discovery</Text>
-              )}
-            </View>
-            <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+            <ScrollView ref={list} contentContainerStyle={styles.list}>
+              <View accessibilityLiveRegion="polite" testID="map-world-context-preview" style={styles.contextPreview} accessibilityLabel={
+                WORLD_MODES[candidate].label + ', suggested map focus: ' + (discoveryPreset?.label ?? 'Shared NEXUS map') +
+                (mapContext.spatialSuggestion ? ', suggested lens: ' + mapContext.spatialSuggestion.lens : '')
+              }>
+                <Text style={styles.contextEyebrow}>{changed ? 'PREVIEW' : 'ACTIVE'} · {WORLD_MODES[candidate].label}</Text>
+                <Text style={styles.contextLabel}>{discoveryPreset?.label ?? 'Shared NEXUS map'}</Text>
+                {mapContext.spatialSuggestion ? (
+                  <Text style={styles.contextLens}>
+                    Suggested lens: {mapContext.spatialSuggestion.lens === 'experiences' ? 'Experiences' : 'Opportunities'}
+                  </Text>
+                ) : null}
+                {discoveryPreset?.emphasis.length ? (
+                  <Text style={styles.contextEmphasis}>{discoveryPreset.emphasis.map(formatEmphasisLabel).join(' · ')}</Text>
+                ) : null}
+                {suggestedActions.length > 0 ? (
+                  <Text style={styles.contextActions}>
+                    Suggested actions: {suggestedActions.map((action) => action.label).join(' · ')}
+                  </Text>
+                ) : (
+                  <Text style={styles.contextActions}>Use the shared map controls for discovery</Text>
+                )}
+              </View>
               {WORLD_MODE_IDS.map((id) => {
                 const world = WORLD_MODES[id];
                 const palette = worldModePalettes[id];
@@ -87,12 +105,12 @@ export function MapWorldSelector(): React.JSX.Element {
                   <Pressable
                     key={id}
                     testID={'map-world-' + id}
-                    onPress={() => { void choose(id); }}
-                    disabled={!userId || ownerId !== userId || !hydrated || saving}
+                    onPress={() => { preview(id); }}
+                    disabled={saving}
                     accessibilityRole="button"
-                    accessibilityState={{ selected: active, disabled: !userId || ownerId !== userId || !hydrated || saving }}
+                    accessibilityState={{ selected: candidate === id, disabled: saving }}
                     accessibilityLabel={world.label + ', ' + world.subtitle + (active ? ', active' : '')}
-                    style={({ pressed }) => [styles.worldRow, active ? { borderColor: palette.accent, backgroundColor: palette.glow } : undefined, pressed && styles.pressed]}
+                    style={({ pressed }) => [styles.worldRow, candidate === id ? { borderColor: palette.accent, backgroundColor: palette.glow } : undefined, pressed && styles.pressed]}
                   >
                     <View style={[styles.iconBox, { borderColor: palette.accent }]}>
                       <Text style={[styles.worldSymbol, { color: palette.accent }]}>{world.symbol}</Text>
@@ -105,9 +123,19 @@ export function MapWorldSelector(): React.JSX.Element {
                   </Pressable>
                 );
               })}
+              <Text style={styles.disclaimer}>These are suggestions only. Your map layers, filters, ranking, privacy, permissions and discovery access do not change automatically.</Text>
             </ScrollView>
             {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-            <Text style={styles.disclaimer}>These are suggestions only. Your map layers, filters, ranking, privacy, permissions and discovery access do not change automatically.</Text>
+            {changed ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={saving}
+                onPress={() => { void apply(); }}
+                style={({ pressed }) => [styles.apply, pressed && styles.pressed]}
+              >
+                <Text style={styles.worldName}>{saving ? 'Saving…' : 'Apply ' + WORLD_MODES[candidate].label}</Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
       </Modal>
@@ -137,6 +165,7 @@ function createStyles(colors: ReturnType<typeof useAppTheme>['colors']) {
     contextLens: { color: colors.discovery, fontSize: fontSize.xs, fontWeight: '700' },
     contextEmphasis: { color: colors.textSecondary, fontSize: fontSize.xs, lineHeight: 16 },
     contextActions: { color: colors.textSecondary, fontSize: fontSize.xs, lineHeight: 16 },
+    apply: { minHeight: 48, marginTop: spacing.sm, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.surfaceSecondary },
     list: { gap: spacing.sm, paddingVertical: spacing.xs },
     worldRow: { minHeight: 68, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.borderDefault, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     iconBox: { width: 44, height: 44, borderRadius: radius.md, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },

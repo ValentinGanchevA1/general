@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 
 import type { WorldModeId } from '@/features/worldModes/worldModes';
 import { MapWorldSelector } from './MapWorldSelector';
@@ -43,7 +43,62 @@ jest.mock('react-native-vector-icons/MaterialCommunityIcons', () => 'Icon');
 describe('MapWorldSelector context preview (W2-8)', () => {
   beforeEach(() => {
     mockState.worldModes.selectedId = 'pathfinder';
+    mockState.auth.user.id = 'user-1';
+    Object.assign(mockState.worldModes, { ownerId: 'user-1', hydrated: true, saving: false, error: null });
+    mockDispatch.mockReset();
+  });
+
+  function previewBazaar() {
+    const screen = render(<MapWorldSelector />);
+    fireEvent.press(screen.getByTestId('map-world-selector-open'));
     mockDispatch.mockClear();
+    fireEvent.press(screen.getByTestId('map-world-bazaar'));
+    return screen;
+  }
+
+  it('previews locally and discards the draft on close', () => {
+    const screen = previewBazaar();
+    expect(screen.getByText('Local marketplace')).toBeTruthy();
+    expect(mockDispatch).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText('Close World selector'));
+    fireEvent.press(screen.getByTestId('map-world-selector-open'));
+    expect(screen.getByText('Places & experiences')).toBeTruthy();
+    expect(screen.queryByText('Apply Bazaar')).toBeNull();
+  });
+
+  it('retains a failed draft and closes after a successful retry', async () => {
+    const screen = previewBazaar();
+    const unwrap = jest.fn().mockRejectedValueOnce(new Error('storage')).mockResolvedValueOnce(undefined);
+    mockDispatch.mockReturnValue({ unwrap });
+    await act(async () => { fireEvent.press(screen.getByText('Apply Bazaar')); });
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: 'worldModes/activate', payload: { userId: 'user-1', id: 'bazaar' },
+    });
+    await act(async () => { fireEvent.press(screen.getByText('Apply Bazaar')); });
+    expect(unwrap).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('map-world-context-preview')).toBeNull();
+  });
+
+  it('drops the draft when the account changes', () => {
+    const screen = previewBazaar();
+    mockState.auth.user.id = 'user-2';
+    screen.rerender(<MapWorldSelector />);
+    expect(screen.queryByTestId('map-world-selector-open')).toBeNull();
+    mockState.worldModes.ownerId = 'user-2';
+    screen.rerender(<MapWorldSelector />);
+    expect(screen.queryByText('Apply Bazaar')).toBeNull();
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it('locks the pending choice during a save', () => {
+    const screen = previewBazaar();
+    mockState.worldModes.saving = true;
+    screen.rerender(<MapWorldSelector />);
+    fireEvent.press(screen.getByTestId('map-world-nexus'));
+    fireEvent.press(screen.getByText(/Saving/));
+    expect(screen.getByText('Local marketplace')).toBeTruthy();
+    expect(mockDispatch).not.toHaveBeenCalled();
   });
 
   it('shows Pathfinder focus and action suggestions without making them controls', () => {

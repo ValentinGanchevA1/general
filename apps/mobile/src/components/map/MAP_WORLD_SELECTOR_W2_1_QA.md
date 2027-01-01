@@ -6,10 +6,11 @@ A compact selector on the existing Map chrome activates the account-scoped World
 ## Acceptance / manual QA
 - [ ] Selector is visible only where the existing DEV World Mode gate allows it.
 - [ ] Modal lists the existing registry IDs, labels and palette symbols.
-- [ ] Current World is marked selected.
-- [ ] Selecting a different World persists through the existing activateWorldMode thunk and closes the modal only on success.
+- [ ] The checkmark stays on the active World. The highlighted row and suggestions follow the preview.
+- [ ] Closing or using Android Back discards the preview. Reopening shows the active World.
+- [ ] Only Apply persists the preview through the existing activateWorldMode thunk and closes the modal only on success.
 - [ ] Persistence failure remains in Redux error state and the modal stays open.
-- [ ] Selector disabled while hydration is incomplete, ownership mismatch, or save in progress.
+- [ ] Selector hidden until hydration and ownership match. Changes and dismissal disabled while saving.
 - [ ] Account switch cannot activate using stale account ownership.
 - [ ] Map camera and selected entity remain unchanged after World switch.
 - [ ] Spatial lens remains unchanged.
