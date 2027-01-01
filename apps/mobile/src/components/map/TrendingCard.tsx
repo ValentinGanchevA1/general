@@ -1,3 +1,4 @@
+import { WorldBackdrop } from '@/features/worldModes/WorldArt';
 // Compact "Trending nearby" card from viewport points (client-only).
 // Collapsed: title + activity counters. Expanded: ranked entity rows.
 
@@ -86,6 +87,7 @@ export function TrendingCard({ items, onPressItem, top, visible, collapsed = tru
 	return (
 		<View style={[styles.wrap, { top }]} pointerEvents="box-none">
 			<View style={[styles.card, shadow(0.12), worldVisuals.active ? { borderColor: worldVisuals.accent } : undefined]}>
+				{worldVisuals.id ? <WorldBackdrop id={worldVisuals.id} radius={16} compact animated /> : null}
 				<Pressable
 					onPress={canToggle ? onToggleCollapse : undefined}
 					style={({ pressed }) => [styles.headerBlock, pressed && canToggle && styles.pressed]}

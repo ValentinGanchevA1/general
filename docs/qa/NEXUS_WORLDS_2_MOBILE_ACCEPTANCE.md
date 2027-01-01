@@ -20,6 +20,13 @@ Historical implementation baseline: [PR #1147](https://github.com/ValentinGanche
 - Remove Fusion and select Nexus to restore the default appearance and hints. The current lens remains under manual control.
 - On Android and iOS, check small screens, large text, light and dark modes, screen reader labels, Back and persistence failure. Record device results separately.
 
+## World artwork on regular builds
+
+- Compare all ten World cards with their previews. Check distinct icons, gradient backgrounds and line illustrations. Previewing a card must leave the saved appearance unchanged.
+- Choose Pathfinder appearance and Bazaar discovery. The map controls, Trending nearby, Discover, Pulse, Connections and Identity should use the Pathfinder compass and terrain where artwork is shown. Bazaar supplies the discovery suggestion and its own Fusion preview.
+- Verify that illustrated surfaces never intercept touches or create extra accessibility targets. In light mode use neutral theme inks. Verify legibility with large text.
+- Switch Worlds quickly, then repeat with Reduce Motion enabled. Check that the old artwork disappears, animation stops, and the map camera and semantic marker colors remain unchanged.
+
 ## World shortcuts on regular builds
 
 - With Nexus and no Fusion, Connections shows the original introduction. No personalized shortcuts appear.

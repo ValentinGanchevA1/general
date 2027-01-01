@@ -1,3 +1,4 @@
+import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -66,7 +67,6 @@ function createStyles(colors: ThemeColors) {
       padding: 12,
       gap: 7,
     },
-    worldSymbol: { fontSize: 27, fontWeight: '800' },
     worldLabel: { fontSize: 13, fontWeight: '800', color: colors.textPrimary },
     worldRole: { fontSize: 11, color: colors.textSecondary, lineHeight: 16 },
     sectionTitle: { fontSize: 16, fontWeight: '800', color: colors.textPrimary },
@@ -334,9 +334,8 @@ function FusionPair({ model, styles, colors }: FusionSectionProps): React.JSX.El
           style={[styles.worldCard, { borderColor: appearancePalette.accent }]}
           testID="fusion-appearance-world"
         >
-          <Text style={[styles.worldSymbol, { color: appearancePalette.accent }]}>
-            {WORLD_MODES[appearanceWorld].symbol}
-          </Text>
+          <WorldBackdrop id={appearanceWorld} radius={14} />
+          <WorldIcon id={appearanceWorld} size={28} />
           <Text style={styles.worldLabel}>{WORLD_MODES[appearanceWorld].label}</Text>
           <Text style={styles.worldRole}>A · Appearance</Text>
         </View>
@@ -347,9 +346,12 @@ function FusionPair({ model, styles, colors }: FusionSectionProps): React.JSX.El
           ]}
           testID="fusion-discovery-world"
         >
-          <Text style={[styles.worldSymbol, { color: discoveryPalette?.accent ?? colors.textSecondary }]}>
-            {secondary == null ? '＋' : WORLD_MODES[secondary].symbol}
-          </Text>
+          {secondary ? (
+            <>
+              <WorldBackdrop id={secondary} radius={14} animated />
+              <WorldIcon id={secondary} size={28} />
+            </>
+          ) : <Icon name="plus" size={28} color={colors.textSecondary} />}
           <Text style={styles.worldLabel}>
             {secondary == null ? 'Choose World B' : WORLD_MODES[secondary].label}
           </Text>
@@ -389,9 +391,7 @@ function FusionOptions({ model, styles, colors, selectWorld }: FusionSectionProp
                   : undefined,
               ]}
             >
-              <Text style={[styles.worldSymbol, { color: palette.accent }]}>
-                {WORLD_MODES[id].symbol}
-              </Text>
+              <WorldIcon id={id} />
               <Text style={styles.optionName}>{WORLD_MODES[id].label}</Text>
               {selected ? <Icon name="check-circle" size={18} color={colors.textPrimary} /> : null}
             </TouchableOpacity>

@@ -1,3 +1,4 @@
+import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -53,10 +54,10 @@ function createStyles(colors: ThemeColors) {
     filterLabelActive: { color: colors.textPrimary },
     grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.md },
     card: { width: '48%', minHeight: 166, backgroundColor: colors.surfaceSecondary, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.borderSubtle },
-    cardSymbol: { fontSize: 28, fontWeight: '700', marginBottom: spacing.sm },
+    cardSymbol: { marginBottom: spacing.sm },
     cardName: { color: colors.textPrimary, fontSize: fontSize.md, fontWeight: '800' },
     cardSubtitle: { color: colors.textSecondary, fontSize: fontSize.xs, marginTop: 5, lineHeight: 17 },
-    tag: { color: colors.textFaint, fontSize: 10, textTransform: 'uppercase', fontWeight: '800', letterSpacing: 0.7, marginTop: spacing.md },
+    tag: { color: colors.textSecondary, fontSize: 10, textTransform: 'uppercase', fontWeight: '800', letterSpacing: 0.7, marginTop: spacing.md },
     preview: { marginTop: spacing.xl, backgroundColor: colors.surfaceSecondary, borderRadius: radius.xl, borderWidth: 1, padding: spacing.lg },
     previewTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     previewTitle: { color: colors.textPrimary, fontSize: fontSize.xl, fontWeight: '800', marginTop: spacing.sm },
@@ -80,7 +81,7 @@ export interface WorldModesScreenProps {
 }
 
 export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): React.JSX.Element {
-  const { colors } = useAppTheme();
+  const { colors, scheme } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const dispatch = useAppDispatch();
@@ -96,7 +97,7 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
     [filter],
   );
   const preview = WORLD_MODES[previewId];
-  const accent = worldModePalettes[previewId];
+  const accent = scheme === 'dark' ? worldModePalettes[previewId].accent : colors.textPrimary;
   const isActive = selectedId === previewId;
 
   const activate = async (): Promise<void> => {
@@ -126,7 +127,6 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
     onComplete();
   };
 
-
   return (
     <View style={styles.root}>
       <ScreenHeader title={onComplete ? "Choose Your World" : "World Modes"} bordered />
@@ -134,7 +134,7 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
         <Text style={[styles.eyebrow, { marginTop: spacing.xl }]}>NEXUS WORLDS 2.0</Text>
         <Text style={styles.heroTitle}>Choose your world.</Text>
         <Text style={styles.intro}>{onComplete ? "Choose the world that best fits your experience. You can switch worlds later in Identity." : "Same people. Same places. A new perspective. Preview freely. Your privacy and access stay the same."}</Text>
-        <Text style={styles.scopeNote}>Early version: World Modes personalize visual accents and portal entry. They do not change visibility, permissions, trust, ranking or feature access.</Text>
+        <Text style={styles.scopeNote}>Select a card to preview its artwork. Activate the World to use it across the app.</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
           {FILTERS.map((item) => (
             <TouchableOpacity
@@ -159,15 +159,16 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
               <TouchableOpacity
                 key={id}
                 testID={'world-mode-' + id}
-                disabled={!hydrated || !userId}
+                disabled={!hydrated || !userId || saving}
                 onPress={() => { dispatch(clearWorldModeError()); setRequestedPreviewId(id); }}
-                style={[styles.card, selected ? { borderColor: palette.accent, backgroundColor: palette.glow } : undefined]}
+                style={[styles.card, selected ? { borderWidth: 2, borderColor: scheme === 'dark' ? palette.accent : colors.textPrimary } : undefined]}
                 accessibilityRole="button"
-                accessibilityState={{ selected, disabled: !hydrated || !userId }}
+                accessibilityState={{ selected, disabled: !hydrated || !userId || saving }}
                 accessibilityLabel={mode.label + ', ' + mode.subtitle + (selectedId === id ? ', currently active' : '')}
                 accessibilityHint="Preview this World Mode. Does not change your preference."
               >
-                <Text style={[styles.cardSymbol, { color: palette.accent }]}>{mode.symbol}</Text>
+                <WorldBackdrop id={id} radius={radius.lg} />
+                <View style={styles.cardSymbol}><WorldIcon id={id} size={32} /></View>
                 <Text style={styles.cardName}>{mode.label}</Text>
                 <Text style={styles.cardSubtitle}>{mode.subtitle}</Text>
                 <Text style={styles.tag}>{selectedId === id ? 'ACTIVE WORLD' : mode.category}</Text>
@@ -175,10 +176,11 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
             );
           })}
         </View>
-        <View style={[styles.preview, { borderColor: accent.accent }]}>
+        <View style={[styles.preview, { borderColor: accent }]}>
+          <WorldBackdrop id={previewId} radius={radius.xl} animated />
           <View style={styles.previewTop}>
-            <Text style={[styles.eyebrow, { color: accent.accent }]}>MODE PREVIEW</Text>
-            {isActive ? <Text style={[styles.activeLabel, { color: accent.accent }]}>● ACTIVE</Text> : null}
+            <Text style={[styles.eyebrow, { color: accent }]}>MODE PREVIEW</Text>
+            {isActive ? <Text style={[styles.activeLabel, { color: accent }]}>● ACTIVE</Text> : null}
           </View>
           <Text style={styles.previewTitle}>{preview.label}</Text>
           <Text style={styles.previewBody}>{preview.description}</Text>
@@ -199,7 +201,7 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
             <Text style={styles.filterLabel}>Explore World Fusion · Combine two Worlds</Text>
           </TouchableOpacity>
         ) : null}
-        <Text style={styles.hint}>This mode changes only your saved World Mode preference. Theme and Premium controls remain independent.</Text>
+        <Text style={styles.hint}>Your World changes artwork and shortcuts on this device. Privacy and Premium settings stay the same.</Text>
       </ScrollView>
       <View style={styles.footer}>
         {onComplete ? (
@@ -222,7 +224,7 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
           disabled={saving || !hydrated || !userId || (!onComplete && isActive)}
           accessibilityRole="button"
           accessibilityState={{ disabled: saving || !hydrated || !userId || (!onComplete && isActive) }}
-          style={[styles.cta, { backgroundColor: accent.accent, opacity: saving || !hydrated || !userId || (!onComplete && isActive) ? 0.55 : 1 }]}
+          style={[styles.cta, { backgroundColor: accent, opacity: saving || !hydrated || !userId || (!onComplete && isActive) ? 0.55 : 1 }]}
         >
           {saving ? <ActivityIndicator color={colors.bg} /> : (
             <Text style={styles.ctaText}>{!hydrated ? 'Loading…' : onComplete && isActive ? 'Enter ' + preview.label : isActive ? 'Current World' : 'Activate ' + preview.label}</Text>

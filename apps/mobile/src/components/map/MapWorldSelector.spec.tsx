@@ -55,6 +55,8 @@ describe('MapWorldSelector context preview (W2-8)', () => {
     const screen = render(<MapWorldSelector />);
     fireEvent.press(screen.getByTestId('map-world-selector-open'));
     expect(screen.getByText('Pathfinder appearance + Bazaar discovery')).toBeTruthy();
+    expect(screen.getByTestId('world-art-pathfinder', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.queryByTestId('world-art-bazaar', { includeHiddenElements: true })).toBeNull();
     expect(screen.getByText('Local marketplace')).toBeTruthy();
     mockState.worldFusion.ownerId = 'user-2';
     screen.rerender(<MapWorldSelector />);

@@ -1,3 +1,4 @@
+import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -70,11 +71,12 @@ export function WorldCue({ surface, children }: Props): React.JSX.Element {
         onPress={() => action.open(navigation)}
         style={({ pressed }) => [
           styles.row,
-          { backgroundColor: visuals.active ? visuals.glow : colors.surfaceSecondary,
+          { backgroundColor: colors.surfaceSecondary,
             borderColor: visuals.active ? accent : colors.borderDefault, opacity: pressed ? 0.75 : 1 },
         ]}
       >
-        <Text style={[styles.symbol, { color: accent }]}>{primary.symbol}</Text>
+        <WorldBackdrop id={primary.id} radius={16} compact />
+        <WorldIcon id={primary.id} />
         <View style={styles.copy}>
           <Text style={[styles.label, { color: accent }]}>{label}</Text>
           <Text style={[styles.action, { color: colors.textPrimary }]}>{action.label}</Text>
@@ -88,7 +90,6 @@ export function WorldCue({ surface, children }: Props): React.JSX.Element {
 const styles = StyleSheet.create({
   row: { marginHorizontal: 16, marginVertical: 8, minHeight: 60, borderWidth: 1, borderRadius: 16,
     paddingHorizontal: 14, paddingVertical: 10, flexDirection: 'row', gap: 12, alignItems: 'center' },
-  symbol: { fontSize: 24 },
   copy: { flex: 1 },
   label: { fontSize: 12, fontWeight: '700', letterSpacing: 0.6 },
   action: { fontSize: 15, fontWeight: '600', marginTop: 2 },
