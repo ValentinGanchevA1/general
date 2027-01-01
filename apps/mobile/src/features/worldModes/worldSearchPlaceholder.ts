@@ -1,3 +1,4 @@
+import type { NexaSpatialLens } from '@/features/map/nexaSpatialLens.store';
 import type { WorldModeId } from './worldModes';
 
 const WORLD_SEARCH_PLACEHOLDERS: Partial<Record<WorldModeId, string>> = {
@@ -11,6 +12,9 @@ const WORLD_SEARCH_PLACEHOLDERS: Partial<Record<WorldModeId, string>> = {
 };
 
 /** Copy-only hint: does not apply a lens, filter, query or access policy. */
-export function resolveWorldSearchPlaceholder(id: WorldModeId | null): string {
-  return id == null ? 'Search nearby' : WORLD_SEARCH_PLACEHOLDERS[id] ?? 'Search nearby';
+export function resolveWorldSearchPlaceholder(id: WorldModeId | null, lens: NexaSpatialLens = 'map'): string {
+  if (id == null || id === 'nexus' || lens === 'custom') return 'Search nearby';
+  if (lens === 'experiences') return id === 'nocturne' ? 'Search events and venues' : 'Search events';
+  if (lens === 'opportunities') return 'Search listings';
+  return WORLD_SEARCH_PLACEHOLDERS[id] ?? 'Search nearby';
 }

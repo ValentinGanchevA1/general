@@ -1,3 +1,5 @@
+import worldModes from '@/features/worldModes/worldModesSlice';
+import worldFusion from '@/features/worldModes/worldFusionSlice';
 // apps/mobile/src/features/pulse/__tests__/PulseScreen.spec.tsx
 import React from 'react';
 import { render, fireEvent } from '@testing-library/react-native';
@@ -75,6 +77,8 @@ function wrap(children: React.ReactElement) {
   const store = configureStore({
     reducer: {
       auth: authReducer,
+      worldModes,
+      worldFusion,
       profile: profileReducer,
       chat: chatReducer,
       pulse: pulseReducer,

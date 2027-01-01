@@ -1,3 +1,4 @@
+import { WorldCue } from '@/features/worldModes/WorldCue';
 // apps/mobile/src/screens/ProfileScreen.tsx
 // Profile v3 — self identity surface, not a settings/dashboard duplicate.
 
@@ -237,6 +238,7 @@ export function ProfileScreen(): React.JSX.Element {
         <SummaryCell value={levelValue} label="Level" divided />
       </View>
 
+      <WorldCue surface="Identity" />
       {worldVisuals.id ? (
         <Pressable
           testID="profile-world-mode-chip"

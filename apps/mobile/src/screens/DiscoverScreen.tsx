@@ -1,3 +1,4 @@
+import { WorldCue } from '@/features/worldModes/WorldCue';
 import React, { useCallback, useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -101,6 +102,7 @@ export function DiscoverScreen(): React.JSX.Element {
           </View>
         </View>
 
+        <WorldCue surface="Discover" />
         <Text style={styles.sectionTitle}>Explore nearby</Text>
         <View style={styles.grid}>
           {LANES.map((lane) => {

@@ -962,6 +962,7 @@ export function MapScreen(): React.JSX.Element {
 			/>
 
 			<MapFilterRow
+				lens={activeLens}
 				value={searchQuery}
 				onChangeText={setSearchQuery}
 				layers={layers}

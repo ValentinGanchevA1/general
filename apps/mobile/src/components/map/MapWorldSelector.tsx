@@ -1,3 +1,4 @@
+import { WorldReveal } from '@/features/worldModes/WorldReveal';
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -20,7 +21,7 @@ export function MapWorldSelector(props: SelectorProps): React.JSX.Element | null
 }
 
 function AccountWorldSelector({ userId, onOpenFusion }: SelectorProps & Readonly<{ userId: string }>): React.JSX.Element {
-  const { colors } = useAppTheme();
+  const { colors, scheme } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dispatch = useAppDispatch();
   const { selectedId, saving, error } = useAppSelector((state) => state.worldModes);
@@ -64,7 +65,11 @@ function AccountWorldSelector({ userId, onOpenFusion }: SelectorProps & Readonly
         accessibilityLabel={'World context, ' + WORLD_MODES[selectedId].label}
         accessibilityHint="Choose a different World context"
       >
-        <Text style={[styles.symbol, { color: worldModePalettes[selectedId].accent }]}>{WORLD_MODES[selectedId].symbol}</Text>
+        <WorldReveal identity={selectedId + (discovery ?? '')}>
+          <Text style={[styles.symbol, { color: scheme === 'dark' ? worldModePalettes[selectedId].accent : colors.textPrimary }]}>
+            {WORLD_MODES[selectedId].symbol}
+          </Text>
+        </WorldReveal>
         <Text style={styles.triggerLabel}>{discovery && discovery !== selectedId ? 'Fusion' : 'World'}</Text>
         <Icon name="chevron-down" size={16} color={colors.textSecondary} />
       </Pressable>
