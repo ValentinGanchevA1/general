@@ -113,6 +113,9 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
     await db.query("INSERT INTO conversations(id,kind,participant_ids,status) VALUES ($1,'dm',ARRAY[$2,$3]::uuid[],'accepted'),($4,'dm',ARRAY[$3,$5]::uuid[],'accepted')", [dm, low, subject, randomUUID(), high]);
   });
 
+  // Include messages inserted with PostgreSQL NOW() on every run, even after a year boundary.
+  const historyCursor = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
   const recipients = () => service.listAuthorizedPresenceRecipients(subject);
 
   it('allows both orientations of a live friendship and preserves the existing NULL preference default', async () => {
@@ -213,7 +216,7 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
   });
 
   it('reads and marks an empty authorized page, denies outsiders and skips receipt on cursor pages', async () => {
-    await expect(chat.findMessages(dm, subject, '2027-01-01T00:00:00Z')).resolves.toEqual({ messages: [], nextCursor: null });
+    await expect(chat.findMessages(dm, subject, historyCursor)).resolves.toEqual({ messages: [], nextCursor: null });
     expect(await db.query('SELECT * FROM conversation_reads')).toEqual([]);
     await expect(chat.findMessages(dm, high)).rejects.toBeInstanceOf(ForbiddenException);
     expect(await db.query('SELECT * FROM conversation_reads')).toEqual([]);
@@ -234,10 +237,10 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       await writer.startTransaction();
       await writer.query(sql, params);
       // The uncommitted revocation is invisible to a separate statement snapshot.
-      expect((await chat.findMessages(dm, subject, '2027-01-01T00:00:00Z')).messages).toHaveLength(1);
+      expect((await chat.findMessages(dm, subject, historyCursor)).messages).toHaveLength(1);
       await writer.commitTransaction();
       await expect(chat.findMessages(dm, subject)).rejects.toBeInstanceOf(ForbiddenException);
-      await expect(chat.findMessages(dm, subject, '2027-01-01T00:00:00Z')).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(chat.findMessages(dm, subject, historyCursor)).rejects.toBeInstanceOf(ForbiddenException);
       await expect(chat.markConversationRead(dm, subject)).rejects.toBeInstanceOf(ForbiddenException);
       expect(await chat.isDmParticipant(dm, subject)).toBe(false);
       expect(await realtimeAccess.getRecipientIds(dm)).toEqual([]);
@@ -274,7 +277,7 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
   it('redacts historical location on first and cursor pages after unfriend', async () => {
     await db.query("INSERT INTO messages(conversation_id,sender_id,body,type,location,location_session_id) VALUES ($1,$2,'synthetic','location_session',$3::jsonb,$4)", [dm, low, JSON.stringify({ lat: 43.2, lng: 27.9 }), randomUUID()]);
     await db.query('DELETE FROM friendships WHERE user_low_id=$1 AND user_high_id=$2', [low, subject]);
-    for (const cursor of [undefined, '2027-01-01T00:00:00Z']) {
+    for (const cursor of [undefined, historyCursor]) {
       const page = await chat.findMessages(dm, subject, cursor);
       expect(page.messages).toHaveLength(1);
       expect(page.messages[0]?.location).toBeNull();
@@ -294,13 +297,13 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
     await db.query("INSERT INTO conversations(id,kind,participant_ids,status) VALUES ($1,'group',ARRAY[]::uuid[],'accepted')", [group]);
     await db.query('INSERT INTO conversation_members(conversation_id,user_id) VALUES ($1,$2),($1,$3)', [group, subject, low]);
     await db.query("INSERT INTO messages(conversation_id,sender_id,body) VALUES ($1,$2,'group fixture')", [group, low]);
-    expect((await chat.findMessages(group, subject, '2027-01-01T00:00:00Z')).messages).toHaveLength(1);
+    expect((await chat.findMessages(group, subject, historyCursor)).messages).toHaveLength(1);
     const writer = db.createQueryRunner();
     await writer.connect();
     try {
       await writer.startTransaction();
       await writer.query('UPDATE conversation_members SET left_at=NOW() WHERE conversation_id=$1 AND user_id=$2', [group, subject]);
-      expect((await chat.findMessages(group, subject, '2027-01-01T00:00:00Z')).messages).toHaveLength(1);
+      expect((await chat.findMessages(group, subject, historyCursor)).messages).toHaveLength(1);
       await writer.commitTransaction();
       await expect(chat.findMessages(group, subject)).rejects.toBeInstanceOf(ForbiddenException);
       expect(await db.query('SELECT * FROM conversation_reads')).toEqual([]);
@@ -324,7 +327,7 @@ suite('Friends presence recipient snapshot on disposable PostgreSQL', () => {
       await chat.findMessages(dm, subject);
       expect(spy).toHaveBeenCalledTimes(1);
       spy.mockClear();
-      await chat.findMessages(dm, subject, '2027-01-01T00:00:00Z');
+      await chat.findMessages(dm, subject, historyCursor);
       expect(spy).toHaveBeenCalledTimes(1);
     } finally { spy.mockRestore(); }
   });
