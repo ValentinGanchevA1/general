@@ -1,7 +1,6 @@
 import { useAppSelector } from '@/hooks/redux';
 import { useAppTheme } from '@/theme';
 
-import { WORLD_MODES_ENABLED } from './worldModes';
 import { resolveWorldModeVisuals, type WorldModeVisuals } from './worldModeVisuals';
 
 export function useWorldModeVisuals(): WorldModeVisuals {
@@ -14,7 +13,7 @@ export function useWorldModeVisuals(): WorldModeVisuals {
     ownerId,
     userId,
     hydrated,
-    enabled: WORLD_MODES_ENABLED,
+    enabled: selectedId !== 'nexus',
     scheme,
     colors,
   });

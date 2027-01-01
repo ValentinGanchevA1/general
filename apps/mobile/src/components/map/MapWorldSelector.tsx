@@ -9,15 +9,17 @@ import { activateWorldMode, clearWorldModeError } from '@/features/worldModes/wo
 import { WORLD_MODES, WORLD_MODE_IDS, type WorldModeId } from '@/features/worldModes/worldModes';
 import { resolveWorldMapContext } from '@/features/worldModes/worldMapContext';
 
-export function MapWorldSelector(): React.JSX.Element | null {
+type SelectorProps = Readonly<{ onOpenFusion?: () => void }>;
+
+export function MapWorldSelector(props: SelectorProps): React.JSX.Element | null {
   const userId = useAppSelector((state) => state.auth.user?.id ?? null);
   const ready = useAppSelector(({ worldModes }) => worldModes.hydrated && worldModes.ownerId === userId);
   if (!userId || !ready) return null;
 
-  return <AccountWorldSelector key={userId} userId={userId} />;
+  return <AccountWorldSelector key={userId} userId={userId} {...props} />;
 }
 
-function AccountWorldSelector({ userId }: { userId: string }): React.JSX.Element {
+function AccountWorldSelector({ userId, onOpenFusion }: SelectorProps & Readonly<{ userId: string }>): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dispatch = useAppDispatch();
@@ -26,7 +28,11 @@ function AccountWorldSelector({ userId }: { userId: string }): React.JSX.Element
   const list = React.useRef<ScrollView>(null);
   const candidate = previewId ?? selectedId;
   const changed = candidate !== selectedId;
-  const mapContext = resolveWorldMapContext(candidate);
+  const discovery = useAppSelector(({ worldFusion }) =>
+    worldFusion.ownerId === userId && worldFusion.hydrated ? worldFusion.discoveryWorld : null,
+  );
+  const secondary = discovery === candidate ? null : discovery;
+  const mapContext = resolveWorldMapContext(secondary ?? candidate);
   const close = () => {
     if (!saving) setPreviewId(null);
   };
@@ -59,7 +65,7 @@ function AccountWorldSelector({ userId }: { userId: string }): React.JSX.Element
         accessibilityHint="Choose a different World context"
       >
         <Text style={[styles.symbol, { color: worldModePalettes[selectedId].accent }]}>{WORLD_MODES[selectedId].symbol}</Text>
-        <Text style={styles.triggerLabel}>World</Text>
+        <Text style={styles.triggerLabel}>{discovery && discovery !== selectedId ? 'Fusion' : 'World'}</Text>
         <Icon name="chevron-down" size={16} color={colors.textSecondary} />
       </Pressable>
       <Modal visible={previewId !== null} transparent animationType="fade" onRequestClose={close}>
@@ -75,11 +81,27 @@ function AccountWorldSelector({ userId }: { userId: string }): React.JSX.Element
               </Pressable>
             </View>
             <ScrollView ref={list} contentContainerStyle={styles.list}>
+              {onOpenFusion && !changed ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={saving}
+                  style={styles.fusion}
+                  onPress={() => { close(); onOpenFusion(); }}
+                >
+                  <Text style={styles.worldName}>{discovery ? 'Manage World Fusion' : 'Combine two Worlds'}</Text>
+                  <Icon name="chevron-right" size={18} color={colors.textSecondary} />
+                </Pressable>
+              ) : null}
+              {secondary ? (
+                <Text style={styles.contextActions}>
+                  {WORLD_MODES[candidate].label} appearance + {WORLD_MODES[secondary].label} discovery
+                </Text>
+              ) : null}
               <View accessibilityLiveRegion="polite" testID="map-world-context-preview" style={styles.contextPreview} accessibilityLabel={
-                WORLD_MODES[candidate].label + ', suggested map focus: ' + (discoveryPreset?.label ?? 'Shared NEXUS map') +
+                WORLD_MODES[secondary ?? candidate].label + ', suggested map focus: ' + (discoveryPreset?.label ?? 'Shared NEXUS map') +
                 (mapContext.spatialSuggestion ? ', suggested lens: ' + mapContext.spatialSuggestion.lens : '')
               }>
-                <Text style={styles.contextEyebrow}>{changed ? 'PREVIEW' : 'ACTIVE'} · {WORLD_MODES[candidate].label}</Text>
+                <Text style={styles.contextEyebrow}>{changed ? 'PREVIEW' : 'ACTIVE'} · {WORLD_MODES[secondary ?? candidate].label}</Text>
                 <Text style={styles.contextLabel}>{discoveryPreset?.label ?? 'Shared NEXUS map'}</Text>
                 {mapContext.spatialSuggestion ? (
                   <Text style={styles.contextLens}>
@@ -165,6 +187,7 @@ function createStyles(colors: ReturnType<typeof useAppTheme>['colors']) {
     contextLens: { color: colors.discovery, fontSize: fontSize.xs, fontWeight: '700' },
     contextEmphasis: { color: colors.textSecondary, fontSize: fontSize.xs, lineHeight: 16 },
     contextActions: { color: colors.textSecondary, fontSize: fontSize.xs, lineHeight: 16 },
+    fusion: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     apply: { minHeight: 48, marginTop: spacing.sm, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.surfaceSecondary },
     list: { gap: spacing.sm, paddingVertical: spacing.xs },
     worldRow: { minHeight: 68, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.borderDefault, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.md },

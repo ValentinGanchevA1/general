@@ -1,10 +1,10 @@
 # W2-1 Map World Context Selector QA
 
 ## Scope
-A compact selector on the existing Map chrome activates the account-scoped World preference using the existing Redux thunk. It does not alter onboarding, navigation, map viewport, spatial lens, discovery query parameters, authorization, or realtime subscriptions.
+A compact selector on the existing Map chrome activates the account-scoped World preference using the existing Redux thunk. It leaves onboarding, map viewport, spatial lens, discovery query parameters, authorization, and realtime subscriptions unchanged. The Fusion link opens the account editor.
 
 ## Acceptance / manual QA
-- [ ] Selector is visible only where the existing DEV World Mode gate allows it.
+- [ ] Selector appears in regular builds for a hydrated account. Open Combine two Worlds and verify Back returns to Map.
 - [ ] Modal lists the existing registry IDs, labels and palette symbols.
 - [ ] The checkmark stays on the active World. The highlighted row and suggestions follow the preview.
 - [ ] Closing or using Android Back discards the preview. Reopening shows the active World.

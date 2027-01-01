@@ -2,7 +2,9 @@
 
 ## Candidate evidence — 2026-12-04
 
-Canonical World Fusion candidate [#1198](https://github.com/ValentinGanchevA1/general/pull/1198) remains open draft. Its reported head `54cc940c59eef4117363073b33bdbd35dffc3bba` has a failed [Android QA preflight](https://github.com/ValentinGanchevA1/general/actions/runs/47145608309/job/144409280890) for missing `NEXA_MAPTILER_API_KEY` mapped from `NEXA_MAPTILER_API_KEY_QA`. This is not a demonstrated compile failure. Use separately restricted QA credentials, verify other QA inputs, rerun and complete physical acceptance. Do not use production credentials or remove fail-closed checks. All unchecked acceptance items remain unchecked; no production enablement.
+For regular builds see [mobile acceptance](../qa/NEXUS_WORLDS_2_MOBILE_ACCEPTANCE.md). The following concerns the isolated QA build only.
+
+Historical World Fusion candidate [#1198](https://github.com/ValentinGanchevA1/general/pull/1198) remains open draft. Its reported head `54cc940c59eef4117363073b33bdbd35dffc3bba` has a failed [Android QA preflight](https://github.com/ValentinGanchevA1/general/actions/runs/47145608309/job/144409280890) for missing `NEXA_MAPTILER_API_KEY` mapped from `NEXA_MAPTILER_API_KEY_QA`. This is not a demonstrated compile failure. Use separately restricted QA credentials, verify other QA inputs, rerun and complete physical acceptance. Do not use production credentials or remove fail-closed checks. All unchecked acceptance items remain unchecked; no production enablement.
 
 ## Test environment
 - Device: Huawei Nova 11 (record OS/build, app version and commit)

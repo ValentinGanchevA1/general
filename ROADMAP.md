@@ -9,7 +9,9 @@
 
 ## Status snapshot
 
-**2026-12-04 gate reconciliation:** STG-04J-C2 open / STG-05 blocked ([#1228](https://github.com/ValentinGanchevA1/general/pull/1228)); Corepack source fix #1234 merged. World Fusion [#1198](https://github.com/ValentinGanchevA1/general/pull/1198) remains draft: reported Android QA preflight lacks dedicated MapTiler QA secret, physical acceptance outstanding. No production Worlds enablement. See [live status](docs/STATUS_CURRENT.md).
+**2027-01-01 Many Worlds:** Regular mobile builds include optional World Modes and World Fusion. Verify appearance, persistence, accessibility and lens switching on devices before publication. The QA walkthrough remains separate. See [mobile acceptance](docs/qa/NEXUS_WORLDS_2_MOBILE_ACCEPTANCE.md).
+
+**2026-12-04 gate reconciliation (historical):** STG-04J-C2 open / STG-05 blocked ([#1228](https://github.com/ValentinGanchevA1/general/pull/1228)); Corepack source fix #1234 merged. World Fusion [#1198](https://github.com/ValentinGanchevA1/general/pull/1198) remains draft: reported Android QA preflight lacks dedicated MapTiler QA secret, physical acceptance outstanding. No production Worlds enablement. See [live status](docs/STATUS_CURRENT.md).
 
 | Phase / track | Status | Gate |
 |---|---|---|

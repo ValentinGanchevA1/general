@@ -1,17 +1,26 @@
 # NEXUS Worlds 2.0 — Mobile acceptance and device QA
 
-Historical implementation baseline: [PR #1147](https://github.com/ValentinGanchevA1/general/pull/1147). Current World Fusion candidate: [#1198](https://github.com/ValentinGanchevA1/general/pull/1198), open draft; see [QA checklist](../worlds/W2-6-ANDROID-QA-CHECKLIST.md).
+Historical implementation baseline: [PR #1147](https://github.com/ValentinGanchevA1/general/pull/1147). Historical Fusion source: [#1198](https://github.com/ValentinGanchevA1/general/pull/1198), open draft; see [QA checklist](../worlds/W2-6-ANDROID-QA-CHECKLIST.md).
 
 ## Release safety
 
-- Pinned master [worldModes.ts](../../apps/mobile/src/features/worldModes/worldModes.ts) enables the selector only for `__DEV__` or explicit `NEXUS_WORLDS_QA=1`. The normal production build must omit the QA flag; the isolated QA package is not a production artifact.
+- Regular mobile builds expose optional World Modes and World Fusion after account checks. Leave NEXUS_WORLDS_QA unset. The separate QA build retains its own package, API configuration and walkthrough.
 - World selection is a local, account-scoped preference. It does not grant trust, identity verification, subscription entitlement, visibility or access.
-- Early-version scope is disclosed in the selector: decorative accents and portal entry only; no ranking, visibility, permissions or access changes.
+- Appearance controls decorative accents. Discovery controls local suggestions and search hints. Only an explicit second action may switch the map lens.
 - World accents are dark-appearance-only until every palette is separately contrast-validated for light appearance.
 - Keep semantic discovery/action, trust, verification, privacy, danger, success and premium colors unchanged.
 - Do not capture or commit screenshots with real precise locations, private avatars, identifiers or tokens.
 
-## First-run acceptance
+## Regular build acceptance
+
+- Sign in with QA flags off. Complete normal setup and reach Map without a World decision.
+- Open World on Map or World Fusion in Settings. Preview a pair, leave and reopen. Only Apply Fusion saves it.
+- Combine Pathfinder appearance with Bazaar discovery. Verify the marketplace hint and unchanged lens. Restart, switch accounts and return. Confirm local isolation.
+- Open Opportunities explicitly from a saved pair. Verify custom filters, active searches and non-default lenses prevent the shortcut. Confirm the camera does not move.
+- Remove Fusion and select Nexus to restore the default appearance and hints. The current lens remains under manual control.
+- On Android and iOS, check small screens, large text, light and dark modes, screen reader labels, Back and persistence failure. Record device results separately.
+
+## Historical first-run acceptance (experimental flow only)
 
 | ID | Procedure | Expected |
 |---|---|---|

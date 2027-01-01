@@ -1,3 +1,4 @@
+import { hydrateWorldFusion } from '@/features/worldModes/worldFusionSlice';
 // apps/mobile/src/navigation/AppNavigator.tsx
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Linking, Text, TouchableOpacity, View } from 'react-native';
@@ -28,6 +29,7 @@ import { ProfileEditScreen } from '@/screens/ProfileEditScreen';
 import { PhotosScreen } from '@/screens/PhotosScreen';
 import { ChatScreen } from '@/screens/ChatScreen';
 import { SettingsScreen } from '@/screens/SettingsScreen';
+import { WorldFusionScreen } from '@/features/worldModes/WorldFusionScreen';
 import { WorldModesScreen } from '@/features/worldModes/WorldModesScreen';
 import { WorldSelectionScreen } from '@/features/worldModes/WorldSelectionScreen';
 import { WORLD_MODES_ENABLED } from '@/features/worldModes/worldModes';
@@ -143,6 +145,7 @@ function AccountNavigator(): React.JSX.Element {
 	return <AccountStack.Navigator screenOptions={screenOptions}>
 		<AccountStack.Screen name="Settings" component={SettingsScreen} />
 		<AccountStack.Screen name="WorldModes" component={WorldModesScreen} options={{ headerShown: false }} />
+		<AccountStack.Screen name="WorldFusion" component={WorldFusionScreen} options={{ headerShown: false }} />
 		<AccountStack.Screen name="TrustCenter" component={TrustCenterScreen} options={{ headerShown: false, title: 'Trust' }} />
 		<AccountStack.Screen name="Privacy" component={PrivacyScreen} /><AccountStack.Screen name="Help" component={HelpScreen} /><AccountStack.Screen name="About" component={AboutScreen} /><AccountStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} /><AccountStack.Screen name="BlockedUsers" component={BlockedUsersScreen} /><AccountStack.Screen name="Verification" component={VerificationScreen} />
 		<AccountStack.Screen name="EmailVerification" component={EmailVerificationScreen} options={{ title: 'Verify email', presentation: 'modal' }} />
@@ -468,8 +471,9 @@ export function AppNavigator(): React.JSX.Element {
 		}
 	}, [isNavigationReady, userId, ageReady, termsReady, termsDeferred, profileSetupComplete]);
 	useEffect(() => {
-		if (WORLD_MODES_ENABLED && userId && ageReady && termsReady && !restoring) {
+		if (userId && ageReady && termsReady && !restoring) {
 			void dispatch(hydrateWorldMode(userId));
+			void dispatch(hydrateWorldFusion(userId));
 		}
 	}, [dispatch, userId, ageReady, termsReady, restoring]);
 	useEffect(() => {
