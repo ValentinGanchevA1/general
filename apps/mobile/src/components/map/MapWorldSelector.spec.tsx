@@ -6,6 +6,7 @@ import { MapWorldSelector } from './MapWorldSelector';
 
 const mockState = {
   auth: { user: { id: 'user-1' } },
+  worldFusion: { ownerId: 'user-1', hydrated: true, discoveryWorld: null as WorldModeId | null },
   worldModes: {
     selectedId: 'pathfinder' as WorldModeId,
     ownerId: 'user-1',
@@ -45,7 +46,31 @@ describe('MapWorldSelector context preview (W2-8)', () => {
     mockState.worldModes.selectedId = 'pathfinder';
     mockState.auth.user.id = 'user-1';
     Object.assign(mockState.worldModes, { ownerId: 'user-1', hydrated: true, saving: false, error: null });
+    mockState.worldFusion.discoveryWorld = null;
     mockDispatch.mockReset();
+  });
+
+  it('uses the saved discovery World for hints and keeps the appearance independent', () => {
+    mockState.worldFusion.discoveryWorld = 'bazaar';
+    const screen = render(<MapWorldSelector />);
+    fireEvent.press(screen.getByTestId('map-world-selector-open'));
+    expect(screen.getByText('Pathfinder appearance + Bazaar discovery')).toBeTruthy();
+    expect(screen.getByText('Local marketplace')).toBeTruthy();
+    mockState.worldFusion.ownerId = 'user-2';
+    screen.rerender(<MapWorldSelector />);
+    expect(screen.getByText('Places & experiences')).toBeTruthy();
+    mockState.worldFusion.ownerId = 'user-1';
+  });
+
+  it('opens Fusion from Map without saving a World', () => {
+    const open = jest.fn();
+    const screen = render(<MapWorldSelector onOpenFusion={open} />);
+    fireEvent.press(screen.getByTestId('map-world-selector-open'));
+    mockDispatch.mockClear();
+    fireEvent.press(screen.getByText('Combine two Worlds'));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('map-world-context-preview')).toBeNull();
   });
 
   function previewBazaar() {

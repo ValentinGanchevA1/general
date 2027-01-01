@@ -29,8 +29,8 @@ import { fontSize, radius, spacing, useAppTheme, type ThemeColors } from '@/them
 import { MAP_LAYER_ROW_HEIGHT, MAP_SEARCH_BAR_HEIGHT } from './mapChromeLayout';
 import { useWorldModeVisuals } from '@/features/worldModes/useWorldModeVisuals';
 import { resolveWorldSearchPlaceholder } from '@/features/worldModes/worldSearchPlaceholder';
+import { useAppSelector } from '@/hooks/redux';
 import { MapWorldSelector } from './MapWorldSelector';
-import { WORLD_MODES_ENABLED } from '@/features/worldModes/worldModes';
 import { NEXA_MAP_CHROME_PROTOTYPE_ENABLED } from '@/features/map/mapChromePrototype';
 
 export type ListingModeFilterValue = 'all' | ListingMode;
@@ -105,7 +105,10 @@ export function MapFilterRow({
 	const navigation = useNavigation<Nav>();
 	const { colors, shadow } = useAppTheme();
 	const worldVisuals = useWorldModeVisuals();
-	const searchPlaceholder = suppliedPlaceholder ?? resolveWorldSearchPlaceholder(worldVisuals.id);
+	const discovery = useAppSelector(({ auth, worldFusion }) =>
+		worldFusion.ownerId === auth.user?.id && worldFusion.hydrated ? worldFusion.discoveryWorld : null,
+	);
+	const searchPlaceholder = suppliedPlaceholder ?? resolveWorldSearchPlaceholder(discovery ?? worldVisuals.id);
 	const styles = useMemo(() => createStyles(colors), [colors]);
 	const [moreOpen, setMoreOpen] = useState(false);
 	const [searchFocused, setSearchFocused] = useState(false);
@@ -217,6 +220,7 @@ export function MapFilterRow({
 					) : null}
 				</View>
 
+				<MapWorldSelector onOpenFusion={() => navigation.navigate('Account', { screen: 'WorldFusion' })} />
 				<Pressable
 					onPress={recenterMap}
 					style={({ pressed }) => [styles.locateButton, shadow(0.1), worldVisuals.active ? { borderColor: worldVisuals.accent } : undefined, pressed && styles.pressed]}
@@ -276,8 +280,6 @@ export function MapFilterRow({
 						<Text numberOfLines={1} style={[styles.layerText, { color: publicPlacesEnabled ? colors.discovery : colors.textSecondary }]}>Places</Text>
 					</Pressable>
 				</View>
-
-				{WORLD_MODES_ENABLED ? <MapWorldSelector /> : null}
 
 				<Pressable
 					onPress={() => setMoreOpen(true)}

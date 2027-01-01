@@ -13,10 +13,7 @@ export type WorldModeConfig = Readonly<{
   highlights: readonly [string, string, string];
 }>;
 
-/**
- * Pre-release gate: selector is visible on development builds only.
- * Do not enable in production until Android/iOS a11y + persistence QA passes.
- */
+/** Only the experimental first-run flow is gated. Map and Settings are opt-in on all builds. */
 export const WORLD_MODES_ENABLED = __DEV__ || process.env.NEXUS_WORLDS_QA === '1';
 
 /** No capabilities or permissions live in this manifest. */

@@ -18,7 +18,6 @@ import { worldModePalettes } from '@/theme/worldModePalettes';
 
 import {
   WORLD_MODES,
-  WORLD_MODES_ENABLED,
   WORLD_MODE_IDS,
   type WorldModeCategory,
   type WorldModeId,
@@ -86,7 +85,8 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const dispatch = useAppDispatch();
   const userId = useAppSelector((state) => state.auth.user?.id ?? null);
-  const { selectedId, hydrated, saving, error } = useAppSelector((state) => state.worldModes);
+  const { selectedId, ownerId, hydrated: loaded, saving, error } = useAppSelector((state) => state.worldModes);
+  const hydrated = loaded && ownerId === userId;
   const [filter, setFilter] = useState<CategoryFilter>('all');
   const [requestedPreviewId, setRequestedPreviewId] = useState<WorldModeId | null>(null);
   const previewId = requestedPreviewId ?? selectedId;
@@ -126,16 +126,6 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
     onComplete();
   };
 
-  if (!WORLD_MODES_ENABLED) {
-    return (
-      <View style={styles.root}>
-        <ScreenHeader title="World Modes" />
-        <View style={styles.content}>
-          <Text style={styles.intro}>World Modes are not available in this release.</Text>
-        </View>
-      </View>
-    );
-  }
 
   return (
     <View style={styles.root}>
@@ -143,7 +133,7 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={[styles.eyebrow, { marginTop: spacing.xl }]}>NEXUS WORLDS 2.0</Text>
         <Text style={styles.heroTitle}>Choose your world.</Text>
-        <Text style={styles.intro}>{onComplete ? "Choose the world that best fits your experience. You can switch worlds later in Identity." : "Same people. Same places. A new perspective. Preview freely; activate without changing your privacy or access."}</Text>
+        <Text style={styles.intro}>{onComplete ? "Choose the world that best fits your experience. You can switch worlds later in Identity." : "Same people. Same places. A new perspective. Preview freely. Your privacy and access stay the same."}</Text>
         <Text style={styles.scopeNote}>Early version: World Modes personalize visual accents and portal entry. They do not change visibility, permissions, trust, ranking or feature access.</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
           {FILTERS.map((item) => (
@@ -196,6 +186,19 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
             <Text key={highlight} style={styles.bullet}>✦  {highlight}</Text>
           ))}
         </View>
+        {!onComplete ? (
+          <TouchableOpacity
+            testID="world-fusion-open"
+            accessibilityRole="button"
+            accessibilityLabel="Open World Fusion"
+            accessibilityState={{ disabled: !userId || !hydrated || saving }}
+            onPress={() => navigation.navigate('WorldFusion')}
+            disabled={!userId || !hydrated || saving}
+            style={[styles.filter, { marginTop: spacing.xl, alignSelf: 'stretch' }]}
+          >
+            <Text style={styles.filterLabel}>Explore World Fusion · Combine two Worlds</Text>
+          </TouchableOpacity>
+        ) : null}
         <Text style={styles.hint}>This mode changes only your saved World Mode preference. Theme and Premium controls remain independent.</Text>
       </ScrollView>
       <View style={styles.footer}>
