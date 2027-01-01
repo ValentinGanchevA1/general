@@ -1,3 +1,4 @@
+import { WorldCue } from '@/features/worldModes/WorldCue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -483,17 +484,19 @@ export function InteractionsScreen(): React.JSX.Element {
     <View style={styles.root}>
       <ScreenHeader title="Connections" bordered />
 
-      <View style={styles.identityStrip} accessibilityRole="summary">
-        <View style={styles.identityGlyph}>
-          <Icon name="account-multiple-outline" size={20} color={colors.actionPrimary} />
+      <WorldCue surface="Connections">
+        <View style={styles.identityStrip} accessibilityRole="summary">
+          <View style={styles.identityGlyph}>
+            <Icon name="account-multiple-outline" size={20} color={colors.actionPrimary} />
+          </View>
+          <View style={styles.identityCopy}>
+            <Text style={styles.identityTitle}>People you can return to</Text>
+            <Text style={styles.identityBody} numberOfLines={2}>
+              Requests, mutual signals and conversations stay together here — not in a feed.
+            </Text>
+          </View>
         </View>
-        <View style={styles.identityCopy}>
-          <Text style={styles.identityTitle}>People you can return to</Text>
-          <Text style={styles.identityBody} numberOfLines={2}>
-            Requests, mutual signals and conversations stay together here — not in a feed.
-          </Text>
-        </View>
-      </View>
+      </WorldCue>
 
       <View style={styles.tabs} accessibilityRole="tablist">
         {(Object.keys(NEXA_CONNECTIONS_VIEWS) as NexaConnectionsView[]).map((value) => {

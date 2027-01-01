@@ -1,6 +1,13 @@
 import { resolveWorldSearchPlaceholder } from './worldSearchPlaceholder';
 
 describe('World-aware map search placeholder (W2-9)', () => {
+  it('respects manual lenses over a conflicting discovery World', () => {
+    expect(resolveWorldSearchPlaceholder('bazaar', 'experiences')).toBe('Search events');
+    expect(resolveWorldSearchPlaceholder('nocturne', 'opportunities')).toBe('Search listings');
+    expect(resolveWorldSearchPlaceholder('pathfinder', 'custom')).toBe('Search nearby');
+    expect(resolveWorldSearchPlaceholder(null, 'experiences')).toBe('Search nearby');
+  });
+
   it.each([
     ['pathfinder', 'Search places'],
     ['nocturne', 'Search events and venues'],

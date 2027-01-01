@@ -20,6 +20,14 @@ Historical implementation baseline: [PR #1147](https://github.com/ValentinGanche
 - Remove Fusion and select Nexus to restore the default appearance and hints. The current lens remains under manual control.
 - On Android and iOS, check small screens, large text, light and dark modes, screen reader labels, Back and persistence failure. Record device results separately.
 
+## World shortcuts on regular builds
+
+- With Nexus and no Fusion, Connections shows the original introduction. No personalized shortcuts appear.
+- Select Pathfinder and open Discover. Check that the shortcut opens Saved Places only on tap. In Identity, use Customize World Fusion to add Bazaar.
+- On Pulse, verify the Pathfinder + Bazaar shortcut opens Marketplace. On Connections, try Diplomat discovery and confirm that the shortcut opens suggestions without sending a request.
+- Switch between Map, Experiences and Opportunities. Search hints follow the chosen lens. Custom layers use neutral copy. World changes must preserve the camera, query, filters and active lens.
+- Switch accounts and check for stale labels. With Reduce Motion on, World changes are immediate. In light mode, labels use the theme text color. Check large text and screen readers on a device.
+
 ## Historical first-run acceptance (experimental flow only)
 
 | ID | Procedure | Expected |

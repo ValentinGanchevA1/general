@@ -1,3 +1,4 @@
+import type { NexaSpatialLens } from '@/features/map/nexaSpatialLens.store';
 // NEXUS primary map chrome: search + locate, semantic public layers + private overlays.
 // Keep high-frequency controls visible without horizontal scrolling or duplicate floating actions.
 
@@ -84,6 +85,7 @@ export interface MapFilterRowProps {
 	onPressCreate: () => void;
 	top: number;
 	placeholder?: string;
+	lens?: NexaSpatialLens;
 }
 
 export function MapFilterRow({
@@ -101,6 +103,7 @@ export function MapFilterRow({
 	onRankByChange,
 	top,
 	placeholder: suppliedPlaceholder,
+	lens,
 }: MapFilterRowProps): React.JSX.Element {
 	const navigation = useNavigation<Nav>();
 	const { colors, shadow } = useAppTheme();
@@ -108,7 +111,7 @@ export function MapFilterRow({
 	const discovery = useAppSelector(({ auth, worldFusion }) =>
 		worldFusion.ownerId === auth.user?.id && worldFusion.hydrated ? worldFusion.discoveryWorld : null,
 	);
-	const searchPlaceholder = suppliedPlaceholder ?? resolveWorldSearchPlaceholder(discovery ?? worldVisuals.id);
+	const searchPlaceholder = suppliedPlaceholder ?? resolveWorldSearchPlaceholder(discovery ?? worldVisuals.id, lens);
 	const styles = useMemo(() => createStyles(colors), [colors]);
 	const [moreOpen, setMoreOpen] = useState(false);
 	const [searchFocused, setSearchFocused] = useState(false);
