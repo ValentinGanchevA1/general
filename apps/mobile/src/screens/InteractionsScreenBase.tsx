@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import { WorldCue } from '@/features/worldModes/WorldCue';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -90,6 +91,7 @@ function InboxRow({
   onOpenProfile: (userId: string) => void;
   onViewOnMap: (item: InboxItem) => void;
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const item = aggregated.primary;
@@ -131,12 +133,12 @@ function InboxRow({
             accessibilityLabel={`View ${item.fromUser.displayName} on map`}
           >
             <Icon name="map-marker-outline" size={16} color={colors.textSecondary} />
-            <Text style={styles.secondaryActionText}>Map</Text>
+            <Text style={styles.secondaryActionText}>{translate("Map")}</Text>
           </TouchableOpacity>
           {item.isMutual ? (
             <View style={styles.mutualBadge} accessibilityRole="text">
               <Icon name="check" size={15} color={colors.verified} />
-              <Text style={styles.mutualText}>Mutual</Text>
+              <Text style={styles.mutualText}>{translate("Mutual")}</Text>
             </View>
           ) : (
             <TouchableOpacity
@@ -151,7 +153,7 @@ function InboxRow({
               accessibilityLabel={`Wave back to ${item.fromUser.displayName}`}
               accessibilityState={{ disabled: busy }}
             >
-              <Text style={styles.primaryActionText}>Wave back</Text>
+              <Text style={styles.primaryActionText}>{translate("Wave back")}</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -171,7 +173,7 @@ function InboxRow({
             accessibilityLabel={`Decline request from ${item.fromUser.displayName}`}
             accessibilityState={{ disabled: busy }}
           >
-            <Text style={styles.secondaryActionText}>Decline</Text>
+            <Text style={styles.secondaryActionText}>{translate("Decline")}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.primaryAction}
@@ -185,7 +187,7 @@ function InboxRow({
             accessibilityLabel={`Accept request from ${item.fromUser.displayName}`}
             accessibilityState={{ disabled: busy }}
           >
-            <Text style={styles.primaryActionText}>Accept</Text>
+            <Text style={styles.primaryActionText}>{translate("Accept")}</Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -193,7 +195,7 @@ function InboxRow({
       {item.type === 'follow' && (item.isFollowingBack ? (
         <View style={styles.mutualBadge}>
           <Icon name="check" size={15} color={colors.verified} />
-          <Text style={styles.mutualText}>Following</Text>
+          <Text style={styles.mutualText}>{translate("Following")}</Text>
         </View>
       ) : (
         <TouchableOpacity
@@ -208,7 +210,7 @@ function InboxRow({
           accessibilityLabel={`Follow back ${item.fromUser.displayName}`}
           accessibilityState={{ disabled: busy }}
         >
-          <Text style={styles.primaryActionText}>Follow back</Text>
+          <Text style={styles.primaryActionText}>{translate("Follow back")}</Text>
         </TouchableOpacity>
       ))}
     </TouchableOpacity>
@@ -224,6 +226,7 @@ function ChatRow({
   myUserId: string;
   onOpen: (conversation: ConversationSummary) => void;
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const peer = peerOf(conversation, myUserId);
@@ -251,12 +254,12 @@ function ChatRow({
     >
       <View style={styles.avatarWrap}>
         <Avatar uri={peer?.avatarUrl ?? null} name={name} size={50} />
-        {online ? <View style={styles.onlineDot} accessibilityLabel="Online" /> : null}
+        {online ? <View style={styles.onlineDot} accessibilityLabel={translate("Online")} /> : null}
       </View>
       <View style={styles.info}>
         <View style={styles.nameRow}>
           <Text style={[styles.name, unread && styles.nameUnread]} numberOfLines={1}>{name}</Text>
-          {conversation.isFriend ? <Text style={styles.friendHint}>Connected</Text> : null}
+          {conversation.isFriend ? <Text style={styles.friendHint}>{translate("Connected")}</Text> : null}
         </View>
         <Text style={[styles.preview, unread && styles.previewUnread]} numberOfLines={2}>{preview}</Text>
       </View>
@@ -267,7 +270,7 @@ function ChatRow({
             <Text style={styles.unreadBadgeText}>{badge}</Text>
           </View>
         ) : conversation.status === 'pending' ? (
-          <View style={styles.pendingBadge}><Text style={styles.pendingText}>Request</Text></View>
+          <View style={styles.pendingBadge}><Text style={styles.pendingText}>{translate("Request")}</Text></View>
         ) : null}
       </View>
     </TouchableOpacity>
@@ -275,6 +278,7 @@ function ChatRow({
 }
 
 export function InteractionsScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<Nav>();
@@ -482,7 +486,7 @@ export function InteractionsScreen(): React.JSX.Element {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Connections" bordered />
+      <ScreenHeader title={translate("Connections")} bordered />
 
       <WorldCue surface="Connections">
         <View style={styles.identityStrip} accessibilityRole="summary">
@@ -490,10 +494,9 @@ export function InteractionsScreen(): React.JSX.Element {
             <Icon name="account-multiple-outline" size={20} color={colors.actionPrimary} />
           </View>
           <View style={styles.identityCopy}>
-            <Text style={styles.identityTitle}>People you can return to</Text>
+            <Text style={styles.identityTitle}>{translate("People you can return to")}</Text>
             <Text style={styles.identityBody} numberOfLines={2}>
-              Requests, mutual signals and conversations stay together here — not in a feed.
-            </Text>
+              {translate("Requests, mutual signals and conversations stay together here — not in a feed.")} </Text>
           </View>
         </View>
       </WorldCue>
@@ -518,7 +521,7 @@ export function InteractionsScreen(): React.JSX.Element {
                 size={18}
                 color={selected ? colors.actionPrimary : colors.textTertiary}
               />
-              <Text style={[styles.tabText, selected && styles.tabTextActive]}>{identity.label}</Text>
+              <Text style={[styles.tabText, selected && styles.tabTextActive]}>{translate(identity.label)}</Text>
               {badge ? (
                 <View style={styles.tabBadge}><Text style={styles.tabBadgeText}>{badge}</Text></View>
               ) : showAttentionDot ? (
@@ -530,10 +533,10 @@ export function InteractionsScreen(): React.JSX.Element {
       </View>
 
       {showInboxSoftError ? (
-        <SoftErrorBanner message="Couldn't refresh connection activity — showing the last known signals" onRetry={() => void refresh()} />
+        <SoftErrorBanner message={translate("Couldn't refresh connection activity — showing the last known signals")} onRetry={() => void refresh()} />
       ) : null}
       {showChatSoftError ? (
-        <SoftErrorBanner message="Couldn't refresh chats — showing recent conversations" onRetry={() => void loadChats()} />
+        <SoftErrorBanner message={translate("Couldn't refresh chats — showing recent conversations")} onRetry={() => void loadChats()} />
       ) : null}
 
       {coldLoading ? (
@@ -559,18 +562,18 @@ export function InteractionsScreen(): React.JSX.Element {
             <EmptyState
               variant="plain"
               icon="cloud-alert-outline"
-              title={tab === 'chats' ? "Chats didn't refresh" : "Connections didn't refresh"}
-              body="Your existing connections are unchanged. Try again without changing your profile or discovery settings."
-              actionLabel={tab === 'chats' ? 'Retry chats' : 'Retry activity'}
+              title={tab === 'chats' ? translate("Chats didn't refresh") : translate("Connections didn't refresh")}
+              body={translate("Your existing connections are unchanged. Try again without changing your profile or discovery settings.")}
+              actionLabel={tab === 'chats' ? translate("Retry chats") : translate("Retry activity")}
               onAction={onRefresh}
             />
           ) : (
             <EmptyState
               variant="plain"
               icon={emptyCopy.icon}
-              title={emptyCopy.title}
-              body={emptyCopy.body}
-              actionLabel={emptyCopy.actionLabel}
+              title={translate(emptyCopy.title)}
+              body={translate(emptyCopy.body)}
+              actionLabel={emptyCopy.actionLabel ? translate(emptyCopy.actionLabel) : emptyCopy.actionLabel}
               onAction={openMapDiscovery}
             />
           )}

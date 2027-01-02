@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/features/pulse/components/ActivityCard.tsx
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -35,6 +36,7 @@ interface Props {
 }
 
 export function ActivityCard({ item, onPress, onView }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const { colors } = useAppTheme();
 	const styles = useMemo(() => createStyles(colors), [colors]);
 	const accentByType = useMemo(() => getAccentByType(colors), [colors]);
@@ -95,7 +97,7 @@ export function ActivityCard({ item, onPress, onView }: Props): React.JSX.Elemen
 							}}
 							hitSlop={8}
 						>
-							<Text style={styles.ctaText}>View</Text>
+							<Text style={styles.ctaText}>{translate("View")}</Text>
 						</Pressable>
 					) : (
 						<MCI name={ICON_BY_TYPE[item.type]} size={18} color={colors.textMuted} />

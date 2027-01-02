@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -24,6 +25,7 @@ export function TrustNextCard({
   onContinue,
   onOpenDetails,
 }: TrustNextCardProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const next = useMemo(
     () =>
@@ -58,11 +60,11 @@ export function TrustNextCard({
         >
           <Icon name="shield-check" size={22} color={colors.verified} />
           <View style={styles.body}>
-            <Text style={[styles.kicker, { color: colors.discovery }]}>TRUST</Text>
-            <Text style={[styles.title, { color: colors.textPrimary }]}>{trust.label}</Text>
+            <Text style={[styles.kicker, { color: colors.discovery }]}>{translate("TRUST")}</Text>
+            <Text style={[styles.title, { color: colors.textPrimary }]}>{translate(trust.label)}</Text>
             <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={2}>
               {needsSupportingProfile
-                ? 'Government ID verified. Add a connected profile as an optional supporting signal.'
+                ? translate("Government ID verified. Add a connected profile as an optional supporting signal.")
                 : trust.detail}
             </Text>
           </View>
@@ -84,7 +86,7 @@ export function TrustNextCard({
               onPress={onOpenDetails}
               hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel="Open verification details"
+              accessibilityLabel={translate("Open verification details")}
             >
               <Icon name="chevron-right" size={20} color={colors.textTertiary} />
             </Pressable>
@@ -119,7 +121,7 @@ export function TrustNextCard({
           color={accent}
         />
         <View style={styles.body}>
-          <Text style={[styles.kicker, { color: colors.textTertiary }]}>TRUST</Text>
+          <Text style={[styles.kicker, { color: colors.textTertiary }]}>{translate("TRUST")}</Text>
           <Text style={[styles.title, { color: colors.textPrimary }]}>
             {isPending ? next.title : `Next: ${next.title}`}
           </Text>
@@ -133,7 +135,7 @@ export function TrustNextCard({
               onPress={onOpenDetails}
               hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel="Open verification details"
+              accessibilityLabel={translate("Open verification details")}
             >
               <Icon name="chevron-right" size={20} color={colors.textTertiary} />
             </Pressable>

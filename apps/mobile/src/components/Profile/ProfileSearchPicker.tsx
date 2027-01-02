@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo, useState } from 'react';
 import {
   FlatList,
@@ -44,6 +45,7 @@ export function ProfileSearchPicker({
   onClose,
   onSelect,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [query, setQuery] = useState('');
@@ -90,7 +92,7 @@ export function ProfileSearchPicker({
             style={styles.searchInput}
           />
           {query ? (
-            <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityRole="button" accessibilityLabel="Clear search">
+            <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityRole="button" accessibilityLabel={translate("Clear search")}>
               <Icon name="close-circle" size={18} color={colors.textMuted} />
             </Pressable>
           ) : null}
@@ -122,7 +124,7 @@ export function ProfileSearchPicker({
               </TouchableOpacity>
             );
           }}
-          ListEmptyComponent={<Text style={styles.empty}>No matches. Keep typing or use a custom value where available.</Text>}
+          ListEmptyComponent={<Text style={styles.empty}>{translate("No matches. Keep typing or use a custom value where available.")}</Text>}
         />
       </SafeAreaView>
     </Modal>

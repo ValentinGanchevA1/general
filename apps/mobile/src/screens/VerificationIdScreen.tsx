@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -64,6 +65,7 @@ const STEPS: VerificationStep[] = [
 ];
 
 export default function VerificationIdScreen(): React.ReactElement {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
   const dispatch = useAppDispatch();
@@ -174,7 +176,7 @@ export default function VerificationIdScreen(): React.ReactElement {
   if (status === 'verified') {
     return (
       <View style={[styles.root, { backgroundColor: colors.canvas }]}>
-        <ScreenHeader title="Identity verification" bordered onBack={() => navigation.goBack()} />
+        <ScreenHeader title={translate("Identity verification")} bordered onBack={() => navigation.goBack()} />
         <View style={[styles.body, styles.centered]}>
           <View
             style={[
@@ -184,17 +186,16 @@ export default function VerificationIdScreen(): React.ReactElement {
           >
             <Icon name="shield-check" size={38} color={colors.verified} />
           </View>
-          <Text style={[styles.title, { color: colors.textPrimary }]}>Identity verified</Text>
+          <Text style={[styles.title, { color: colors.textPrimary }]}>{translate("Identity verified")}</Text>
           <Text style={[styles.stateDetail, { color: colors.textSecondary }]}> 
-            Your government ID verification is complete. Public surfaces show the verification state, not your submitted document images.
-          </Text>
+            {translate("Your government ID verification is complete. Public surfaces show the verification state, not your submitted document images.")} </Text>
           <TouchableOpacity
             style={[styles.primary, { backgroundColor: colors.actionPrimary }]}
             onPress={() => navigation.goBack()}
             accessibilityRole="button"
-            accessibilityLabel="Done"
+            accessibilityLabel={translate("Done")}
           >
-            <Text style={[styles.primaryText, { color: colors.onPrimary }]}>Done</Text>
+            <Text style={[styles.primaryText, { color: colors.onPrimary }]}>{translate("Done")}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -204,7 +205,7 @@ export default function VerificationIdScreen(): React.ReactElement {
   if (status === 'pending') {
     return (
       <View style={[styles.root, { backgroundColor: colors.canvas }]}>
-        <ScreenHeader title="Identity verification" bordered onBack={() => navigation.goBack()} />
+        <ScreenHeader title={translate("Identity verification")} bordered onBack={() => navigation.goBack()} />
         <View style={[styles.body, styles.centered]}>
           <View
             style={[
@@ -214,17 +215,16 @@ export default function VerificationIdScreen(): React.ReactElement {
           >
             <Icon name="clock-outline" size={38} color={colors.warning} />
           </View>
-          <Text style={[styles.title, { color: colors.textPrimary }]}>Under review</Text>
+          <Text style={[styles.title, { color: colors.textPrimary }]}>{translate("Under review")}</Text>
           <Text style={[styles.stateDetail, { color: colors.textSecondary }]}> 
-            Your submission is being reviewed. You cannot submit another verification while this review is pending.
-          </Text>
+            {translate("Your submission is being reviewed. You cannot submit another verification while this review is pending.")} </Text>
           <TouchableOpacity
             style={[styles.primary, { backgroundColor: colors.actionPrimary }]}
             onPress={() => navigation.goBack()}
             accessibilityRole="button"
-            accessibilityLabel="Done"
+            accessibilityLabel={translate("Done")}
           >
-            <Text style={[styles.primaryText, { color: colors.onPrimary }]}>Done</Text>
+            <Text style={[styles.primaryText, { color: colors.onPrimary }]}>{translate("Done")}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -234,7 +234,7 @@ export default function VerificationIdScreen(): React.ReactElement {
   return (
     <View style={[styles.root, { backgroundColor: colors.canvas }]}>
       <ScreenHeader
-        title="Identity verification"
+        title={translate("Identity verification")}
         bordered
         onBack={() => navigation.goBack()}
         right={
@@ -269,8 +269,7 @@ export default function VerificationIdScreen(): React.ReactElement {
           >
             <Icon name="alert-circle-outline" size={20} color={colors.danger} />
             <Text style={[styles.noticeText, { color: colors.textSecondary }]}> 
-              The previous submission needs attention. Review each photo and submit a clearer set.
-            </Text>
+              {translate("The previous submission needs attention. Review each photo and submit a clearer set.")} </Text>
           </View>
         ) : (
           <View
@@ -281,18 +280,17 @@ export default function VerificationIdScreen(): React.ReactElement {
           >
             <Icon name="shield-lock-outline" size={20} color={colors.discovery} />
             <Text style={[styles.noticeText, { color: colors.textSecondary }]}> 
-              These images are submitted for identity review. Your public profile exposes verification status, not the document images.
-            </Text>
+              {translate("These images are submitted for identity review. Your public profile exposes verification status, not the document images.")} </Text>
           </View>
         )}
 
-        <Text style={[styles.eyebrow, { color: colors.discovery }]}>{currentStep.eyebrow}</Text>
-        <Text style={[styles.stepTitle, { color: colors.textPrimary }]}>{currentStep.title}</Text>
+        <Text style={[styles.eyebrow, { color: colors.discovery }]}>{translate(currentStep.eyebrow)}</Text>
+        <Text style={[styles.stepTitle, { color: colors.textPrimary }]}>{translate(currentStep.title)}</Text>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}> 
-          {currentStep.description}
+          {translate(currentStep.description)}
         </Text>
         {currentStep.optional ? (
-          <Text style={[styles.optionalHint, { color: colors.textTertiary }]}>Optional — you can skip this step</Text>
+          <Text style={[styles.optionalHint, { color: colors.textTertiary }]}>{translate("Optional — you can skip this step")}</Text>
         ) : null}
 
         <View
@@ -313,7 +311,7 @@ export default function VerificationIdScreen(): React.ReactElement {
                 size={42}
                 color={colors.textTertiary}
               />
-              <Text style={[styles.placeholderText, { color: colors.textTertiary }]}>No photo selected</Text>
+              <Text style={[styles.placeholderText, { color: colors.textTertiary }]}>{translate("No photo selected")}</Text>
             </View>
           )}
         </View>
@@ -332,10 +330,10 @@ export default function VerificationIdScreen(): React.ReactElement {
             />
             <Text style={[styles.buttonText, { color: colors.onPrimary }]}> 
               {images[currentStep.key]
-                ? 'Replace photo'
+                ? translate("Replace photo")
                 : currentStep.key === 'selfie'
-                  ? 'Open camera'
-                  : 'Choose photo'}
+                  ? translate("Open camera")
+                  : translate("Choose photo")}
             </Text>
           </TouchableOpacity>
 
@@ -344,9 +342,9 @@ export default function VerificationIdScreen(): React.ReactElement {
               style={[styles.removeButton, { borderColor: colors.borderStrong }]}
               onPress={() => setImageForStep(currentStep.key, null)}
               accessibilityRole="button"
-              accessibilityLabel="Remove selected photo"
+              accessibilityLabel={translate("Remove selected photo")}
             >
-              <Text style={[styles.removeText, { color: colors.textPrimary }]}>Remove</Text>
+              <Text style={[styles.removeText, { color: colors.textPrimary }]}>{translate("Remove")}</Text>
             </TouchableOpacity>
           ) : null}
         </View>
@@ -357,7 +355,7 @@ export default function VerificationIdScreen(): React.ReactElement {
             onPress={previous}
             disabled={currentStepIndex === 0 || uploading}
             accessibilityRole="button"
-            accessibilityLabel="Previous verification step"
+            accessibilityLabel={translate("Previous verification step")}
           >
             <Text
               style={[
@@ -370,8 +368,7 @@ export default function VerificationIdScreen(): React.ReactElement {
                 },
               ]}
             >
-              Back
-            </Text>
+              {translate("Back")} </Text>
           </TouchableOpacity>
 
           {currentStepIndex < STEPS.length - 1 ? (
@@ -381,7 +378,7 @@ export default function VerificationIdScreen(): React.ReactElement {
               disabled={uploading}
               accessibilityRole="button"
             >
-              <Text style={[styles.primaryText, { color: colors.onPrimary }]}>Next</Text>
+              <Text style={[styles.primaryText, { color: colors.onPrimary }]}>{translate("Next")}</Text>
             </TouchableOpacity>
           ) : (
             <TouchableOpacity
@@ -389,12 +386,12 @@ export default function VerificationIdScreen(): React.ReactElement {
               onPress={() => void uploadAll()}
               disabled={uploading}
               accessibilityRole="button"
-              accessibilityLabel="Submit identity verification"
+              accessibilityLabel={translate("Submit identity verification")}
             >
               {uploading ? (
                 <ActivityIndicator color={colors.onPrimary} size="small" />
               ) : (
-                <Text style={[styles.primaryText, { color: colors.onPrimary }]}>Submit for review</Text>
+                <Text style={[styles.primaryText, { color: colors.onPrimary }]}>{translate("Submit for review")}</Text>
               )}
             </TouchableOpacity>
           )}

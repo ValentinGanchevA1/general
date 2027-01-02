@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -41,6 +42,7 @@ type R = RouteProp<RootStackParamList, 'PlaceDetail'>;
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
 export function PlaceDetailScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const route = useRoute<R>();
@@ -129,22 +131,22 @@ export function PlaceDetailScreen(): React.JSX.Element {
 
   if (!place) {
     return <View style={styles.container}>
-      <ScreenHeader title="Place" />
+      <ScreenHeader title={translate("Place")} />
       <View style={styles.center}>
         {loading ? <ActivityIndicator color={colors.primary} /> : error ?
           <EmptyState
             variant="plain"
             icon="map-marker-alert-outline"
-            title="Couldn't load place"
+            title={translate("Couldn't load place")}
             body={error}
-            actionLabel="Retry"
+            actionLabel={translate("Retry")}
             onAction={retry}
           /> :
           <EmptyState
             variant="plain"
             icon="map-marker-off-outline"
-            title="Place not found"
-            body="This place may have been merged or is no longer available."
+            title={translate("Place not found")}
+            body={translate("This place may have been merged or is no longer available.")}
           />}
       </View>
     </View>;
@@ -163,7 +165,7 @@ export function PlaceDetailScreen(): React.JSX.Element {
 
   return <View style={styles.container}>
     <ScreenHeader
-      title="Place"
+      title={translate("Place")}
       right={
         <TouchableOpacity
           onPress={shareCurrentPlace}
@@ -184,7 +186,7 @@ export function PlaceDetailScreen(): React.JSX.Element {
         <View
           style={[styles.statusPill, place.trending && styles.statusPillActive]}
           accessible
-          accessibilityLabel={place.trending ? 'Recent anonymous local activity' : 'Local place'}
+          accessibilityLabel={place.trending ? translate("Recent anonymous local activity") : translate("Local place")}
         >
           <View style={[styles.statusDot, place.trending && styles.statusDotActive]} />
           <Text style={[styles.statusText, place.trending && styles.statusTextActive]}>
@@ -196,10 +198,9 @@ export function PlaceDetailScreen(): React.JSX.Element {
       <View style={styles.card}>
         <Icon name="shield-map-outline" size={22} color={colors.textSecondary} />
         <View style={styles.cardText}>
-          <Text style={styles.cardTitle}>Approximate map location</Text>
+          <Text style={styles.cardTitle}>{translate("Approximate map location")}</Text>
           <Text style={styles.cardBody}>
-            NEXUS focuses the coarse local area for this place. Exact venue coordinates are not stored in the place catalog.
-          </Text>
+            {translate("NEXUS focuses the coarse local area for this place. Exact venue coordinates are not stored in the place catalog.")} </Text>
         </View>
       </View>
 
@@ -226,13 +227,12 @@ export function PlaceDetailScreen(): React.JSX.Element {
           size={21}
           color={colors.onPrimary}
         />
-        <Text style={styles.checkInButtonText}>{checkInLabel}</Text>
+        <Text style={styles.checkInButtonText}>{translate(checkInLabel)}</Text>
       </TouchableOpacity>
 
       {checkInCooldownActive && !checkedIn ? (
         <Text style={styles.cooldownHint}>
-          Check-in becomes available after the {PULSE_CHECK_IN_COOLDOWN_MINUTES}-minute cooldown from your last check-in.
-        </Text>
+          {translate("Check-in becomes available after the")} {PULSE_CHECK_IN_COOLDOWN_MINUTES}{translate("-minute cooldown from your last check-in.")} </Text>
       ) : null}
 
       <View style={styles.actionRow}>
@@ -253,7 +253,7 @@ export function PlaceDetailScreen(): React.JSX.Element {
               color={colors.discovery}
             />
           )}
-          <Text style={styles.secondaryButtonText}>{place.saved ? 'Saved' : 'Save'}</Text>
+          <Text style={styles.secondaryButtonText}>{place.saved ? translate("Saved") : translate("Save")}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -263,7 +263,7 @@ export function PlaceDetailScreen(): React.JSX.Element {
           accessibilityLabel={`View ${place.canonicalLabel} on map`}
         >
           <Icon name="map-outline" size={20} color={colors.onPrimary} />
-          <Text style={styles.primaryButtonText}>View on map</Text>
+          <Text style={styles.primaryButtonText}>{translate("View on map")}</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -279,10 +279,9 @@ export function PlaceDetailScreen(): React.JSX.Element {
           <View style={styles.modalIcon}>
             <Icon name="map-marker-check-outline" size={26} color={colors.discovery} />
           </View>
-          <Text style={styles.modalTitle}>Check in at {place.canonicalLabel}</Text>
+          <Text style={styles.modalTitle}>{translate("Check in at")} {place.canonicalLabel}</Text>
           <Text style={styles.modalBody}>
-            Choose who can see this explicit check-in. NEXUS uses your current location only to verify that you're near this place; exact coordinates are not stored.
-          </Text>
+            {translate("Choose who can see this explicit check-in. NEXUS uses your current location only to verify that you're near this place; exact coordinates are not stored.")} </Text>
 
           {checkInError ? (
             <View style={styles.modalError} accessibilityRole="alert">
@@ -292,8 +291,8 @@ export function PlaceDetailScreen(): React.JSX.Element {
           ) : null}
 
           <AudienceButton
-            label="Friends"
-            description="Visible only to your friends."
+            label={translate("Friends")}
+            description={translate("Visible only to your friends.")}
             icon="account-group-outline"
             loading={checkInSubmitting}
             onPress={() => void submitCheckIn('friends')}
@@ -301,8 +300,8 @@ export function PlaceDetailScreen(): React.JSX.Element {
             styles={styles}
           />
           <AudienceButton
-            label="Nearby"
-            description="Visible in local Pulse; may contribute to anonymous place trends."
+            label={translate("Nearby")}
+            description={translate("Visible in local Pulse; may contribute to anonymous place trends.")}
             icon="radar"
             loading={checkInSubmitting}
             onPress={() => void submitCheckIn('nearby')}
@@ -316,7 +315,7 @@ export function PlaceDetailScreen(): React.JSX.Element {
             disabled={checkInSubmitting}
             accessibilityRole="button"
           >
-            <Text style={styles.cancelButtonText}>Cancel</Text>
+            <Text style={styles.cancelButtonText}>{translate("Cancel")}</Text>
           </TouchableOpacity>
         </Pressable>
       </Pressable>

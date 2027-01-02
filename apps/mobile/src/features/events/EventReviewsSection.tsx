@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, AppState, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SvgXml } from 'react-native-svg';
@@ -19,6 +20,7 @@ const REPORT_LABELS: Record<EventReviewReportReason, string> = {
 };
 
 export function EventReviewsSection({ event, isHost, onEnded }: { event: EventDetail; isHost: boolean; onEnded: () => void }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const dispatch = useAppDispatch();
   const e = useAppSelector(s => s.eventReviews.entries[event.id]);
   const { colors } = useAppTheme();
@@ -60,38 +62,38 @@ export function EventReviewsSection({ event, isHost, onEnded }: { event: EventDe
   ]);
   return <View style={styles.section}>
     {isHost ? <View style={styles.card}>
-      <Text style={styles.heading}>Attendance</Text>
-      {!running ? <Text style={styles.secondary}>{serverNow < Date.parse(event.startsAt) ? 'Confirmation opens when the event starts.' : 'Event ended. Attendance confirmation is closed.'}</Text> : null}
-      <Text style={styles.secondary}>Confirm people who attended during the event. Confirmations cannot be undone here.</Text>
+      <Text style={styles.heading}>{translate("Attendance")}</Text>
+      {!running ? <Text style={styles.secondary}>{serverNow < Date.parse(event.startsAt) ? translate("Confirmation opens when the event starts.") : translate("Event ended. Attendance confirmation is closed.")}</Text> : null}
+      <Text style={styles.secondary}>{translate("Confirm people who attended during the event. Confirmations cannot be undone here.")}</Text>
       {e?.attendance?.items.map(a => <View key={a.userId} style={styles.attendee}>
         <Text style={[styles.body, styles.flex]}>{a.displayName}</Text>
-        {a.confirmedAt ? <Text style={styles.verified}>Confirmed</Text> : <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Confirm attendance for ${a.displayName}`} disabled={busy || !running} style={styles.smallButton}
+        {a.confirmedAt ? <Text style={styles.verified}>{translate("Confirmed")}</Text> : <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Confirm attendance for ${a.displayName}`} disabled={busy || !running} style={styles.smallButton}
           onPress={() => appAlert('Confirm attendance?', `Confirm that ${a.displayName} attended this event.`, [
             { text: 'Cancel', style: 'cancel' }, { text: 'Confirm', onPress: () => { void mutate({ kind: 'confirm', eventId: event.id, userId: a.userId }); } },
-          ])}><Text style={styles.action}>Confirm</Text></TouchableOpacity>}
+          ])}><Text style={styles.action}>{translate("Confirm")}</Text></TouchableOpacity>}
       </View>)}
-      {e?.attendance && e.attendance.items.length === 0 ? <Text style={styles.secondary}>No Going participants to confirm.</Text> : null}
-      {e?.attendance?.nextCursor ? <TouchableOpacity style={styles.smallButton} disabled={busy} accessibilityRole="button" onPress={() => { void dispatch(moreEventReviews({ eventId: event.id, kind: 'attendance' })); }}><Text style={styles.action}>More participants</Text></TouchableOpacity> : null}
+      {e?.attendance && e.attendance.items.length === 0 ? <Text style={styles.secondary}>{translate("No Going participants to confirm.")}</Text> : null}
+      {e?.attendance?.nextCursor ? <TouchableOpacity style={styles.smallButton} disabled={busy} accessibilityRole="button" onPress={() => { void dispatch(moreEventReviews({ eventId: event.id, kind: 'attendance' })); }}><Text style={styles.action}>{translate("More participants")}</Text></TouchableOpacity> : null}
       <TouchableOpacity style={styles.smallButton} disabled={busy || !running} accessibilityRole="button" onPress={() => appAlert('End event?', 'Confirm attendance first. Ending the event opens reviews and closes attendance confirmation.', [
         { text: 'Cancel', style: 'cancel' }, { text: 'End event', onPress: () => { void mutate({ kind: 'end', eventId: event.id }); } },
-      ])}><Text style={styles.action}>End event</Text></TouchableOpacity>
+      ])}><Text style={styles.action}>{translate("End event")}</Text></TouchableOpacity>
     </View> : null}
     <View style={styles.card}>
-      <Text style={styles.verified}>{myReview ? 'YOUR REVIEW' : 'AFTER THE EVENT'}</Text>
-      <Text style={styles.heading}>How was the event?</Text>
+      <Text style={styles.verified}>{myReview ? translate("YOUR REVIEW") : translate("AFTER THE EVENT")}</Text>
+      <Text style={styles.heading}>{translate("How was the event?")}</Text>
       <Text style={styles.body}>{event.title}</Text>
       {e?.context ? <Text style={eligible ? styles.verified : styles.secondary}>{REASONS[e.context.eligibility]}</Text> : null}
-      {e?.loadId ? <ActivityIndicator accessibilityLabel="Loading reviews" color={colors.actionPrimary} /> : null}
+      {e?.loadId ? <ActivityIndicator accessibilityLabel={translate("Loading reviews")} color={colors.actionPrimary} /> : null}
       {form && e ? <>
-        <View style={styles.stars} accessibilityLabel="Event rating">
+        <View style={styles.stars} accessibilityLabel={translate("Event rating")}>
           {[1, 2, 3, 4, 5].map(value => <TouchableOpacity key={value} accessibilityRole="radio" accessibilityLabel={`Rate ${value} of 5 stars`}
             accessibilityState={{ selected: value === e.draft.rating, disabled: busy }} disabled={busy} style={styles.star}
             onPress={() => dispatch(changeReviewDraft({ eventId: event.id, draft: { ...e.draft, rating: value } }))}>
             <SvgXml xml={value <= e.draft.rating ? filledReviewStar : emptyReviewStar} />
           </TouchableOpacity>)}
         </View>
-        <Text style={styles.secondary}>{e.draft.rating ? `${e.draft.rating} of 5` : 'Choose a rating'}</Text>
-        <Text style={styles.body}>What stood out?</Text>
+        <Text style={styles.secondary}>{e.draft.rating ? `${e.draft.rating} of 5` : translate("Choose a rating")}</Text>
+        <Text style={styles.body}>{translate("What stood out?")}</Text>
         <View style={styles.tags}>
           {EVENT_REVIEW_TAGS.map(tag => {
             const selected = e.draft.tags.includes(tag);
@@ -103,39 +105,39 @@ export function EventReviewsSection({ event, isHost, onEnded }: { event: EventDe
             </TouchableOpacity>;
           })}
         </View>
-        <Text style={styles.secondary}>Optional · select up to 3 tags</Text>
+        <Text style={styles.secondary}>{translate("Optional · select up to 3 tags")}</Text>
         <View style={styles.comment}>
-          <TextInput style={styles.input} accessibilityLabel="Review comment, optional" placeholder="Share a helpful detail…" placeholderTextColor={colors.textSecondary} multiline editable={!busy}
+          <TextInput style={styles.input} accessibilityLabel={translate("Review comment, optional")} placeholder={translate("Share a helpful detail…")} placeholderTextColor={colors.textSecondary} multiline editable={!busy}
             value={e.draft.comment} onChangeText={comment => dispatch(changeReviewDraft({ eventId: event.id, draft: { ...e.draft, comment: Array.from(comment).slice(0, EVENT_REVIEW_LIMITS.commentMax).join('') } }))} />
-          <Text style={styles.secondary}>Optional · {Array.from(e.draft.comment).length}/500 characters</Text>
+          <Text style={styles.secondary}>{translate("Optional ·")} {Array.from(e.draft.comment).length}{translate("/500 characters")}</Text>
         </View>
         <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: busy || !e.draft.rating, busy: Boolean(e.saveId) }} disabled={busy || !e.draft.rating}
           style={[styles.publish, (busy || !e.draft.rating) && styles.disabled]} onPress={() => { void publish(); }}>
-          <Text style={styles.onPrimary}>{e.saveId ? 'Saving…' : myReview ? 'Save changes' : 'Publish review'}</Text>
+          <Text style={styles.onPrimary}>{e.saveId ? translate("Saving…") : myReview ? translate("Save changes") : translate("Publish review")}</Text>
         </TouchableOpacity>
-        <Text style={styles.secondary}>{myReview ? `Editable until ${new Date(myReview.editableUntil).toLocaleString()}` : 'You can edit for 24 hours after publishing.'}</Text>
+        <Text style={styles.secondary}>{myReview ? `Editable until ${new Date(myReview.editableUntil).toLocaleString()}` : translate("You can edit for 24 hours after publishing.")}</Text>
       </> : myReview ? <>
-        <Text style={styles.body}>{myReview.rating} of 5 stars</Text>
+        <Text style={styles.body}>{myReview.rating} {translate("of 5 stars")}</Text>
         <Text style={styles.secondary}>{myReview.tags.map(t => EVENT_REVIEW_TAG_LABELS[t]).join(' · ')}</Text>
         {myReview.comment ? <Text style={styles.body}>{myReview.comment}</Text> : null}
-        <Text style={styles.secondary}>{locked ? 'Editing period ended' : `Editable until ${new Date(myReview.editableUntil).toLocaleString()}`}</Text>
-        {!locked && eligible ? <TouchableOpacity disabled={busy} style={styles.smallButton} accessibilityRole="button" onPress={() => dispatch(editEventReview(event.id))}><Text style={styles.action}>Edit review</Text></TouchableOpacity> : null}
+        <Text style={styles.secondary}>{locked ? translate("Editing period ended") : `Editable until ${new Date(myReview.editableUntil).toLocaleString()}`}</Text>
+        {!locked && eligible ? <TouchableOpacity disabled={busy} style={styles.smallButton} accessibilityRole="button" onPress={() => dispatch(editEventReview(event.id))}><Text style={styles.action}>{translate("Edit review")}</Text></TouchableOpacity> : null}
       </> : null}
-      {e?.context && !eligible ? <TouchableOpacity style={styles.smallButton} accessibilityRole="button" onPress={() => openViaRef('Help')}><Text style={styles.action}>Attendance or review issue? Get help</Text></TouchableOpacity> : null}
+      {e?.context && !eligible ? <TouchableOpacity style={styles.smallButton} accessibilityRole="button" onPress={() => openViaRef('Help')}><Text style={styles.action}>{translate("Attendance or review issue? Get help")}</Text></TouchableOpacity> : null}
       {e?.error ? <Text accessibilityRole="alert" style={styles.error}>{e.error}</Text> : null}
-      {e?.error ? <TouchableOpacity disabled={busy} style={styles.smallButton} accessibilityRole="button" onPress={refresh}><Text style={styles.action}>Reload status</Text></TouchableOpacity> : null}
+      {e?.error ? <TouchableOpacity disabled={busy} style={styles.smallButton} accessibilityRole="button" onPress={refresh}><Text style={styles.action}>{translate("Reload status")}</Text></TouchableOpacity> : null}
       {e?.notice ? <Text accessibilityLiveRegion="polite" style={styles.verified}>{e.notice}</Text> : null}
     </View>
     <View style={styles.card}>
-      <Text style={styles.heading}>Event reviews</Text>
-      {e?.page ? <Text style={styles.secondary}>{e.page.count ? `${e.page.average?.toFixed(1)} of 5 · ${e.page.count} reviews` : 'No reviews yet.'}</Text> : null}
+      <Text style={styles.heading}>{translate("Event reviews")}</Text>
+      {e?.page ? <Text style={styles.secondary}>{e.page.count ? `${e.page.average?.toFixed(1)} of 5 · ${e.page.count} reviews` : translate("No reviews yet.")}</Text> : null}
       {e?.page?.items.map(review => <View key={review.id} style={styles.review}>
-        <Text style={styles.body}>{review.displayName} · {review.rating} of 5</Text>
+        <Text style={styles.body}>{review.displayName} · {review.rating} {translate("of 5")}</Text>
         <Text style={styles.secondary}>{review.tags.map(t => EVENT_REVIEW_TAG_LABELS[t]).join(' · ')}</Text>
         {review.comment ? <Text style={styles.body}>{review.comment}</Text> : null}
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Report review by ${review.displayName}`} disabled={busy} style={styles.smallButton} onPress={() => report(review)}><Text style={styles.action}>Report</Text></TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Report review by ${review.displayName}`} disabled={busy} style={styles.smallButton} onPress={() => report(review)}><Text style={styles.action}>{translate("Report")}</Text></TouchableOpacity>
       </View>)}
-      {e?.page?.nextCursor ? <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.smallButton} onPress={() => { void dispatch(moreEventReviews({ eventId: event.id, kind: 'reviews' })); }}><Text style={styles.action}>More reviews</Text></TouchableOpacity> : null}
+      {e?.page?.nextCursor ? <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.smallButton} onPress={() => { void dispatch(moreEventReviews({ eventId: event.id, kind: 'reviews' })); }}><Text style={styles.action}>{translate("More reviews")}</Text></TouchableOpacity> : null}
     </View>
   </View>;
 }

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -33,6 +34,7 @@ function InitialsAvatar({ name }: { name: string }): React.JSX.Element {
 }
 
 export function BlockedUsersScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [users, setUsers] = useState<BlockedUser[]>([]);
@@ -71,7 +73,7 @@ export function BlockedUsersScreen(): React.JSX.Element {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Blocked users" bordered />
+      <ScreenHeader title={translate("Blocked users")} bordered />
       {loading ? (
         <View style={styles.centered}>
           <ActivityIndicator color={colors.primary} size="large" />
@@ -85,8 +87,8 @@ export function BlockedUsersScreen(): React.JSX.Element {
             <EmptyState
               variant="plain"
               icon="account-cancel-outline"
-              title="No blocked users"
-              body="Blocked users don't appear on your map and can't message you."
+              title={translate("No blocked users")}
+              body={translate("Blocked users don't appear on your map and can't message you.")}
             />
           }
           renderItem={({ item }) => (
@@ -103,7 +105,7 @@ export function BlockedUsersScreen(): React.JSX.Element {
                 {pendingIds.has(item.id) ? (
                   <ActivityIndicator color={colors.primary} size="small" />
                 ) : (
-                  <Text style={styles.unblockText}>Unblock</Text>
+                  <Text style={styles.unblockText}>{translate("Unblock")}</Text>
                 )}
               </TouchableOpacity>
             </View>

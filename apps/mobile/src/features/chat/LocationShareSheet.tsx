@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -32,6 +33,7 @@ export function LocationShareSheet({
   onClose,
   onShare,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const insets = useSafeAreaInsets();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -49,10 +51,9 @@ export function LocationShareSheet({
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable style={[styles.sheet, { paddingBottom: bottomPad + 16 }]} onPress={() => {}}>
           <View style={styles.handle} />
-          <Text style={styles.title}>Share live location</Text>
+          <Text style={styles.title}>{translate("Share live location")}</Text>
           <Text style={styles.subtitle}>
-            They will see your exact location while sharing is on.
-          </Text>
+            {translate("They will see your exact location while sharing is on.")} </Text>
 
           <View style={styles.options}>
             {OPTIONS.map((opt) => {
@@ -68,8 +69,8 @@ export function LocationShareSheet({
                     {selected ? <View style={styles.radioDot} /> : null}
                   </View>
                   <View style={styles.optionText}>
-                    <Text style={styles.optionLabel}>{opt.label}</Text>
-                    <Text style={styles.optionHint}>{opt.hint}</Text>
+                    <Text style={styles.optionLabel}>{translate(opt.label)}</Text>
+                    <Text style={styles.optionHint}>{translate(opt.hint)}</Text>
                   </View>
                 </TouchableOpacity>
               );
@@ -78,7 +79,7 @@ export function LocationShareSheet({
 
           <View style={styles.actions}>
             <TouchableOpacity style={styles.cancelBtn} onPress={onClose} disabled={starting}>
-              <Text style={styles.cancelText}>Cancel</Text>
+              <Text style={styles.cancelText}>{translate("Cancel")}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.shareBtn, starting && styles.shareBtnDisabled]}
@@ -88,7 +89,7 @@ export function LocationShareSheet({
               {starting ? (
                 <ActivityIndicator color={colors.onPrimary} size="small" />
               ) : (
-                <Text style={styles.shareText}>Share</Text>
+                <Text style={styles.shareText}>{translate("Share")}</Text>
               )}
             </TouchableOpacity>
           </View>

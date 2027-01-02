@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -44,6 +45,7 @@ export function PlaceMapPreviewSheet({
   saveLoading: boolean;
   saveError: string | null;
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const dispatch = useAppDispatch();
   const { getCurrentLocation } = useUserLocation();
   const { colors } = useAppTheme();
@@ -156,7 +158,7 @@ export function PlaceMapPreviewSheet({
     <>
       <NexaPlaceSheet
         title={point.meta.canonicalLabel}
-        subtitle="NEXA shows only a coarse map area for this place."
+        subtitle={translate("NEXA shows only a coarse map area for this place.")}
         meta={meta}
         primaryAction={{
           id: 'check-in',
@@ -220,10 +222,9 @@ export function PlaceMapPreviewSheet({
             <View style={styles.modalIcon}>
               <Icon name="map-marker-check-outline" size={26} color={colors.discovery} />
             </View>
-            <Text style={styles.modalTitle}>Check in at {point.meta.canonicalLabel}</Text>
+            <Text style={styles.modalTitle}>{translate("Check in at")} {point.meta.canonicalLabel}</Text>
             <Text style={styles.modalBody}>
-              Choose who can see this explicit check-in. NEXA uses your current location only after you choose an audience to verify that you're near this place; exact coordinates are not stored.
-            </Text>
+              {translate("Choose who can see this explicit check-in. NEXA uses your current location only after you choose an audience to verify that you're near this place; exact coordinates are not stored.")} </Text>
 
             {checkInError ? (
               <View style={styles.modalError} accessibilityRole="alert">
@@ -234,18 +235,18 @@ export function PlaceMapPreviewSheet({
                     onPress={continueInDetails}
                     disabled={checkInSubmitting}
                     accessibilityRole="button"
-                    accessibilityLabel="Continue check-in in place details"
+                    accessibilityLabel={translate("Continue check-in in place details")}
                     style={styles.fallbackButton}
                   >
-                    <Text style={styles.fallbackButtonText}>Continue in details</Text>
+                    <Text style={styles.fallbackButtonText}>{translate("Continue in details")}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
             ) : null}
 
             <AudienceButton
-              label="Friends"
-              description="Visible only to your friends."
+              label={translate("Friends")}
+              description={translate("Visible only to your friends.")}
               icon="account-group-outline"
               loading={checkInSubmitting}
               onPress={() => void submitCheckIn('friends')}
@@ -253,8 +254,8 @@ export function PlaceMapPreviewSheet({
               styles={styles}
             />
             <AudienceButton
-              label="Nearby"
-              description="Visible in local Pulse; may contribute to anonymous place trends."
+              label={translate("Nearby")}
+              description={translate("Visible in local Pulse; may contribute to anonymous place trends.")}
               icon="radar"
               loading={checkInSubmitting}
               onPress={() => void submitCheckIn('nearby')}
@@ -268,7 +269,7 @@ export function PlaceMapPreviewSheet({
               disabled={checkInSubmitting}
               accessibilityRole="button"
             >
-              <Text style={styles.cancelButtonText}>Cancel</Text>
+              <Text style={styles.cancelButtonText}>{translate("Cancel")}</Text>
             </TouchableOpacity>
           </Pressable>
         </Pressable>

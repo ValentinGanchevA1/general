@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useMemo } from 'react';
 import {
   FlatList,
@@ -54,6 +55,7 @@ export function PulseStrip({
   canCreate = true,
   gateReason,
 }: Props) {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const stories = useAppSelector((s) => s.stories.nearby);
@@ -138,7 +140,7 @@ export function PulseStrip({
           loading ? null : (
             <View style={styles.emptyWrap}>
               <Text style={styles.empty}>
-                {canCreate ? 'Be the first nearby' : 'No stories nearby'}
+                {canCreate ? translate("Be the first nearby") : translate("No stories nearby")}
               </Text>
             </View>
           )

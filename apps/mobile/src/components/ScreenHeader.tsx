@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import {
   StyleSheet,
@@ -79,6 +80,7 @@ export function ScreenHeader({
   bordered = false,
   transparent = false,
 }: ScreenHeaderProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { colors } = useAppTheme();
@@ -112,7 +114,7 @@ export function ScreenHeader({
           style={styles.back}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel={translate("Go back")}
         >
           <Icon name="chevron-left" size={28} color={colors.textPrimary} />
         </TouchableOpacity>

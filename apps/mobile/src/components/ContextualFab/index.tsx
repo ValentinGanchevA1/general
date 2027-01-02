@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/components/ContextualFab/index.tsx
 //
 // Stable speed-dial FAB (Phase-1 UX pass) — PRODUCT DECISION A (2026-10-06):
@@ -47,6 +48,7 @@ const ITEM_SIZE = 48;
 const ITEM_GAP = 14;
 
 export function ContextualFab(props: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { zoom, points, nearestUserId, onAction, bottomOffset = 0 } = props;
   const { colors, shadow } = useAppTheme();
   const S = useMemo(() => createStyles(colors, shadow(0.22)), [colors, shadow]);
@@ -146,13 +148,13 @@ export function ContextualFab(props: Props): React.JSX.Element {
             style={[S.itemRow, { bottom, opacity, transform: [{ translateY }] }]}
             pointerEvents="box-none"
           >
-            <Text style={S.itemLabel}>{def.label}</Text>
+            <Text style={S.itemLabel}>{translate(def.label)}</Text>
             <Pressable
               testID={`fab-secondary-${id}`}
               style={S.item}
               onPress={() => { void runAction(id); }}
               accessibilityRole="button"
-              accessibilityLabel={def.label}
+              accessibilityLabel={translate(def.label)}
             >
               <MCI name={def.icon} size={20} color={colors.primary} />
             </Pressable>
@@ -166,10 +168,10 @@ export function ContextualFab(props: Props): React.JSX.Element {
         testID="contextual-fab"
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        accessibilityLabel={open ? 'Close actions menu' : 'Create. Opens the actions menu.'}
+        accessibilityLabel={open ? translate("Close actions menu") : translate("Create. Opens the actions menu.")}
         hitSlop={8}
       >
-        <Text style={S.fabLabel}>{open ? 'Close' : 'Create'}</Text>
+        <Text style={S.fabLabel}>{open ? translate("Close") : translate("Create")}</Text>
         <View style={S.fab}>
           <MCI name={open ? 'close' : 'plus'} size={28} color={colors.onPrimary} />
         </View>

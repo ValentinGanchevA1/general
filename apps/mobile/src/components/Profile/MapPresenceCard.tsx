@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, Switch, Pressable, ActivityIndicator } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -16,6 +17,7 @@ export function MapPresenceCard({
   onToggle,
   onViewPin,
 }: MapPresenceCardProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -23,17 +25,17 @@ export function MapPresenceCard({
     <View style={[styles.card, isVisible ? styles.cardOn : styles.cardOff]}>
       <View style={styles.titleRow}>
         <View style={[styles.statusDot, { backgroundColor: isVisible ? colors.success : colors.textFaint }]} />
-        <Text style={styles.title}>How others see you</Text>
+        <Text style={styles.title}>{translate("How others see you")}</Text>
         {saving ? <ActivityIndicator size="small" color={colors.primary} style={styles.saving} /> : null}
       </View>
 
       <View style={styles.row}>
         <View style={styles.left}>
-          <Text style={styles.label}>Visible on map</Text>
+          <Text style={styles.label}>{translate("Visible on map")}</Text>
           <Text style={styles.subtitle}>
             {isVisible
-              ? 'People nearby can see your photo and wave you'
-              : 'You are currently hidden from the map'}
+              ? translate("People nearby can see your photo and wave you")
+              : translate("You are currently hidden from the map")}
           </Text>
         </View>
         <Switch
@@ -49,7 +51,7 @@ export function MapPresenceCard({
       {isVisible && onViewPin ? (
         <Pressable onPress={onViewPin} style={styles.viewPinButton} accessibilityRole="button">
           <Icon name="map-marker" size={16} color={colors.primary} />
-          <Text style={styles.viewPinText}>View my pin on map</Text>
+          <Text style={styles.viewPinText}>{translate("View my pin on map")}</Text>
         </Pressable>
       ) : null}
     </View>

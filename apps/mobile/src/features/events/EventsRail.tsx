@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // Compact “Events Near You” map overlay.
 // The right side intentionally stays clear for MapScreen's GPS recenter control.
 
@@ -53,6 +54,7 @@ function formatDistance(meters: number): string {
 }
 
 export function EventsRail({ location }: { location: LatLng | null }): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
 	const navigation = useNavigation<Nav>();
 	const { colors, shadow } = useAppTheme();
 	const styles = useMemo(() => createStyles(colors), [colors]);
@@ -70,15 +72,15 @@ export function EventsRail({ location }: { location: LatLng | null }): React.JSX
 			<View style={styles.header}>
 				<View style={styles.headerLabel}>
 					<NexaEntityGlyph kind="event" size={15} color={colors.entityEvent} />
-					<Text style={styles.headerTitle}>Events Near You</Text>
+					<Text style={styles.headerTitle}>{translate("Events Near You")}</Text>
 				</View>
 				<Pressable
 					onPress={() => navigation.navigate('Main', { screen: 'Pulse', params: { filter: 'events' } })}
 					hitSlop={8}
 					accessibilityRole="button"
-					accessibilityLabel="See all nearby events"
+					accessibilityLabel={translate("See all nearby events")}
 				>
-					<Text style={styles.seeAll}>See all</Text>
+					<Text style={styles.seeAll}>{translate("See all")}</Text>
 				</Pressable>
 			</View>
 
@@ -103,6 +105,7 @@ function EventCard({ event, distanceLabel, onPress, styles }: {
 	onPress: () => void;
 	styles: RailStyles;
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const { colors } = useAppTheme();
 	const attendeeDots = Math.min(3, Math.max(1, event.attendeeCount));
 
@@ -133,7 +136,7 @@ function EventCard({ event, distanceLabel, onPress, styles }: {
 							</View>
 						))}
 					</View>
-					<Text style={styles.going}>{event.attendeeCount} going</Text>
+					<Text style={styles.going}>{event.attendeeCount} {translate("going")}</Text>
 				</View>
 			</View>
 		</TouchableOpacity>

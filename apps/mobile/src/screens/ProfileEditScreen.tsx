@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -134,6 +135,7 @@ function VisibilityLine({
   onChange: (value: boolean) => void;
   sensitive?: boolean;
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const switchTrack = { false: colors.borderStrong, true: colors.primaryTrack };
@@ -141,7 +143,7 @@ function VisibilityLine({
     <View style={styles.visibilityLine}>
       <Icon name={value ? 'eye-outline' : 'lock-outline'} size={16} color={value ? colors.primary : colors.textMuted} />
       <Text style={styles.visibilityContext}>{label}</Text>
-      <Text style={[styles.visibilityState, value && styles.visibilityStateOn]}>{value ? 'Public' : 'Private'}</Text>
+      <Text style={[styles.visibilityState, value && styles.visibilityStateOn]}>{value ? translate("Public") : translate("Private")}</Text>
       <Switch
         value={value}
         onValueChange={onChange}
@@ -149,7 +151,7 @@ function VisibilityLine({
         thumbColor={value ? colors.primary : colors.textFaint}
         accessibilityLabel={`${label}: ${value ? 'public' : 'private'}`}
       />
-      {sensitive && !value ? <Text style={styles.sensitiveDefault}>Default</Text> : null}
+      {sensitive && !value ? <Text style={styles.sensitiveDefault}>{translate("Default")}</Text> : null}
     </View>
   );
 }
@@ -187,6 +189,7 @@ function PickerField({
 }
 
 export function ProfileEditScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<Nav>();
@@ -323,94 +326,94 @@ export function ProfileEditScreen(): React.JSX.Element {
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScreenHeader
-        title="Edit profile"
+        title={translate("Edit profile")}
         bordered
         onBack={() => navigation.goBack()}
         right={
-          <TouchableOpacity onPress={() => { void save(); }} disabled={loading} hitSlop={8} accessibilityRole="button" accessibilityLabel="Save profile">
-            {loading ? <ActivityIndicator size="small" color={colors.primary} /> : <Text style={styles.saveLink}>Save</Text>}
+          <TouchableOpacity onPress={() => { void save(); }} disabled={loading} hitSlop={8} accessibilityRole="button" accessibilityLabel={translate("Save profile")}>
+            {loading ? <ActivityIndicator size="small" color={colors.primary} /> : <Text style={styles.saveLink}>{translate("Save")}</Text>}
           </TouchableOpacity>
         }
       />
 
       <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <Text style={styles.section}>PROFILE</Text>
-        <FormField label="Display name" value={displayName} onChangeText={(t) => { setDisplayName(t); clear('displayName'); }} placeholder="Your name" maxLength={50} returnKeyType="next" onSubmitEditing={() => bioRef.current?.focus()} error={errors.displayName} testID="profile-edit-display-name" />
-        <FormField ref={bioRef} label="Bio" value={bio} onChangeText={setBio} placeholder="A short intro" multiline maxLength={160} style={styles.bioInput} testID="profile-edit-bio" />
+        <Text style={styles.section}>{translate("PROFILE")}</Text>
+        <FormField label={translate("Display name")} value={displayName} onChangeText={(t) => { setDisplayName(t); clear('displayName'); }} placeholder={translate("Your name")} maxLength={50} returnKeyType="next" onSubmitEditing={() => bioRef.current?.focus()} error={errors.displayName} testID="profile-edit-display-name" />
+        <FormField ref={bioRef} label={translate("Bio")} value={bio} onChangeText={setBio} placeholder={translate("A short intro")} multiline maxLength={160} style={styles.bioInput} testID="profile-edit-bio" />
         <Text style={styles.charCount}>{bio.length}/160</Text>
 
-        <Text style={styles.section}>INTERESTS</Text>
-        <Text style={styles.hint}>What you enjoy. Shared interests power suggestions and matching signals.</Text>
+        <Text style={styles.section}>{translate("INTERESTS")}</Text>
+        <Text style={styles.hint}>{translate("What you enjoy. Shared interests power suggestions and matching signals.")}</Text>
         <MultiSelectOptions options={INTEREST_OPTIONS} selected={interests} onToggle={(value) => toggle(setInterests, value)} />
 
-        <Text style={styles.section}>PURPOSE</Text>
-        <Text style={styles.hint}>Your core reasons for using NEXUS. Stored in the existing goals field for compatibility.</Text>
+        <Text style={styles.section}>{translate("PURPOSE")}</Text>
+        <Text style={styles.hint}>{translate("Your core reasons for using NEXUS. Stored in the existing goals field for compatibility.")}</Text>
         <MultiSelectOptions options={PURPOSE_OPTIONS} selected={goals} onToggle={(value) => toggle(setGoals, value)} />
 
-        <Text style={styles.section}>ORIGIN</Text>
-        <Text style={styles.hint}>Your exact birth date stays private. City, country and nationality can be shown independently.</Text>
+        <Text style={styles.section}>{translate("ORIGIN")}</Text>
+        <Text style={styles.hint}>{translate("Your exact birth date stays private. City, country and nationality can be shown independently.")}</Text>
 
         <TouchableOpacity style={styles.compactCard} onPress={() => setDatePickerOpen(true)} testID="profile-edit-dob" accessibilityRole="button">
           <View style={styles.compactMain}>
-            <Text style={styles.compactLabel}>Date of birth</Text>
-            <Text style={[styles.compactValue, !dateOfBirth && styles.pickerFieldPlaceholder]}>{dateOfBirth ? formatProfileDate(dateOfBirth) : 'Select date'}</Text>
-            <Text style={styles.compactHint}>Private exact date · 18+ required</Text>
+            <Text style={styles.compactLabel}>{translate("Date of birth")}</Text>
+            <Text style={[styles.compactValue, !dateOfBirth && styles.pickerFieldPlaceholder]}>{dateOfBirth ? formatProfileDate(dateOfBirth) : translate("Select date")}</Text>
+            <Text style={styles.compactHint}>{translate("Private exact date · 18+ required")}</Text>
           </View>
           <Icon name="calendar-outline" size={22} color={colors.primary} />
         </TouchableOpacity>
         {errors.dateOfBirth ? <Text style={styles.fieldError}>{errors.dateOfBirth}</Text> : null}
-        <VisibilityLine label="Age on profile" value={showAge} onChange={setShowAge} />
+        <VisibilityLine label={translate("Age on profile")} value={showAge} onChange={setShowAge} />
 
         <View style={styles.originPair}>
-          <PickerField label="City" value={hometownCity} placeholder="Choose city" onPress={() => setPickerKind('city')} testID="profile-edit-city" />
-          <PickerField label="Country" value={countryName(hometownCountry)} placeholder="Choose country" onPress={() => setPickerKind('country')} testID="profile-edit-country" />
+          <PickerField label={translate("City")} value={hometownCity} placeholder={translate("Choose city")} onPress={() => setPickerKind('city')} testID="profile-edit-city" />
+          <PickerField label={translate("Country")} value={countryName(hometownCountry)} placeholder={translate("Choose country")} onPress={() => setPickerKind('country')} testID="profile-edit-country" />
         </View>
-        <VisibilityLine label="Where I’m from" value={showHometown} onChange={setShowHometown} />
+        <VisibilityLine label={translate("Where I’m from")} value={showHometown} onChange={setShowHometown} />
 
-        <PickerField label="Nationality" value={nationality} placeholder="Choose nationality" onPress={() => setPickerKind('nationality')} testID="profile-edit-nationality" />
-        <VisibilityLine label="Nationality" value={showNationality} onChange={setShowNationality} />
+        <PickerField label={translate("Nationality")} value={nationality} placeholder={translate("Choose nationality")} onPress={() => setPickerKind('nationality')} testID="profile-edit-nationality" />
+        <VisibilityLine label={translate("Nationality")} value={showNationality} onChange={setShowNationality} />
 
-        <Text style={styles.section}>ABOUT YOU</Text>
-        <Text style={styles.hint}>Optional profile details. Visibility stays next to the information it controls.</Text>
-        <FormField label="Occupation" value={occupation} onChangeText={setOccupation} placeholder="e.g. Software engineer" maxLength={80} testID="profile-edit-occupation" />
-        <VisibilityLine label="Occupation" value={showOccupation} onChange={setShowOccupation} />
+        <Text style={styles.section}>{translate("ABOUT YOU")}</Text>
+        <Text style={styles.hint}>{translate("Optional profile details. Visibility stays next to the information it controls.")}</Text>
+        <FormField label={translate("Occupation")} value={occupation} onChangeText={setOccupation} placeholder={translate("e.g. Software engineer")} maxLength={80} testID="profile-edit-occupation" />
+        <VisibilityLine label={translate("Occupation")} value={showOccupation} onChange={setShowOccupation} />
 
-        <Text style={styles.fieldLabel}>Gender</Text>
+        <Text style={styles.fieldLabel}>{translate("Gender")}</Text>
         <ChipRow options={GENDERS} labels={GENDER_LABELS} value={gender} onChange={setGender} />
-        {gender === 'self_describe' ? <FormField label="Describe gender" value={genderSelfDescribe} onChangeText={setGenderSelfDescribe} placeholder="Your terms" maxLength={40} testID="profile-edit-gender-self" /> : null}
-        <VisibilityLine label="Gender" value={showGender} onChange={setShowGender} />
+        {gender === 'self_describe' ? <FormField label={translate("Describe gender")} value={genderSelfDescribe} onChangeText={setGenderSelfDescribe} placeholder={translate("Your terms")} maxLength={40} testID="profile-edit-gender-self" /> : null}
+        <VisibilityLine label={translate("Gender")} value={showGender} onChange={setShowGender} />
 
-        <Text style={styles.fieldLabel}>Sexual orientation</Text>
+        <Text style={styles.fieldLabel}>{translate("Sexual orientation")}</Text>
         <ChipRow options={SEXUAL_ORIENTATIONS} labels={ORIENTATION_LABELS} value={sexualOrientation} onChange={setSexualOrientation} />
-        {sexualOrientation === 'self_describe' ? <FormField label="Describe orientation" value={orientationSelfDescribe} onChangeText={setOrientationSelfDescribe} placeholder="Your terms" maxLength={40} testID="profile-edit-orientation-self" /> : null}
-        <VisibilityLine label="Orientation" value={showOrientation} onChange={setShowOrientation} sensitive />
+        {sexualOrientation === 'self_describe' ? <FormField label={translate("Describe orientation")} value={orientationSelfDescribe} onChangeText={setOrientationSelfDescribe} placeholder={translate("Your terms")} maxLength={40} testID="profile-edit-orientation-self" /> : null}
+        <VisibilityLine label={translate("Orientation")} value={showOrientation} onChange={setShowOrientation} sensitive />
 
         {DATING_ENABLED ? <View onLayout={(e) => { datingYRef.current = e.nativeEvent.layout.y; }}>
-          <Text style={styles.section}>DATING</Text>
-          <Text style={styles.hint}>Opt in to appear when others use the Dating map filter. Seeking is private.</Text>
-          <View style={styles.toggleRow}><View style={styles.toggleText}><Text style={styles.toggleLabel}>Open to dating</Text></View>{themedSwitch(openToDating, setOpenToDating)}</View>
+          <Text style={styles.section}>{translate("DATING")}</Text>
+          <Text style={styles.hint}>{translate("Opt in to appear when others use the Dating map filter. Seeking is private.")}</Text>
+          <View style={styles.toggleRow}><View style={styles.toggleText}><Text style={styles.toggleLabel}>{translate("Open to dating")}</Text></View>{themedSwitch(openToDating, setOpenToDating)}</View>
           {openToDating ? <>
-            <Text style={styles.fieldLabel}>Interested in</Text>
+            <Text style={styles.fieldLabel}>{translate("Interested in")}</Text>
             <View style={styles.chipRow}>{GENDERS.filter((g) => g !== 'self_describe').map((g) => {
               const on = seekingGenders.includes(g);
               return <TouchableOpacity key={g} style={[styles.chip, on && styles.chipOn]} onPress={() => setSeekingGenders((prev) => on ? prev.filter((x) => x !== g) : [...prev, g])}><Text style={[styles.chipText, on && styles.chipTextOn]}>{GENDER_LABELS[g]}</Text></TouchableOpacity>;
             })}</View>
-            <Text style={styles.hint}>Leave empty to match any gender.</Text>
+            <Text style={styles.hint}>{translate("Leave empty to match any gender.")}</Text>
           </> : null}
         </View> : null}
 
-        <Text style={styles.section}>PHONE</Text>
-        <Text style={styles.hint}>{profile?.phone ? profile.badges?.phone ? 'Verified — changing it requires re-verification.' : 'Saved but not verified yet.' : 'Add and verify a phone number to strengthen trust.'}</Text>
+        <Text style={styles.section}>{translate("PHONE")}</Text>
+        <Text style={styles.hint}>{profile?.phone ? profile.badges?.phone ? translate("Verified — changing it requires re-verification.") : translate("Saved but not verified yet.") : translate("Add and verify a phone number to strengthen trust.")}</Text>
         <View style={styles.phoneRow}>
           <Text style={[styles.phoneText, !profile?.phone && styles.phoneMuted]}>{profile?.phone ?? 'No phone on file'}</Text>
           <TouchableOpacity style={styles.phoneBtn} onPress={() => openRootScreen(navigation, 'Verification', { initialPhone: profile?.phone ?? undefined })}>
-            <Text style={styles.phoneBtnText}>{profile?.phone ? (profile.badges?.phone ? 'Change' : 'Verify') : 'Add phone'}</Text>
+            <Text style={styles.phoneBtnText}>{profile?.phone ? (profile.badges?.phone ? translate("Change") : translate("Verify")) : translate("Add phone")}</Text>
           </TouchableOpacity>
         </View>
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
-        <TouchableOpacity style={styles.btn} onPress={() => { void save(); }} disabled={loading}>{loading ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.btnText}>Save</Text>}</TouchableOpacity>
-        <TouchableOpacity style={styles.cancelBtn} onPress={() => navigation.goBack()}><Text style={styles.cancelText}>Cancel</Text></TouchableOpacity>
+        <TouchableOpacity style={styles.btn} onPress={() => { void save(); }} disabled={loading}>{loading ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.btnText}>{translate("Save")}</Text>}</TouchableOpacity>
+        <TouchableOpacity style={styles.cancelBtn} onPress={() => navigation.goBack()}><Text style={styles.cancelText}>{translate("Cancel")}</Text></TouchableOpacity>
       </ScrollView>
 
       <ProfileDatePicker
@@ -424,8 +427,8 @@ export function ProfileEditScreen(): React.JSX.Element {
       />
       <ProfileSearchPicker
         visible={pickerKind === 'city'}
-        title="City"
-        placeholder="Search city or country"
+        title={translate("City")}
+        placeholder={translate("Search city or country")}
         options={cityOptions}
         selectedValue={selectedCityValue}
         allowCustom
@@ -435,8 +438,8 @@ export function ProfileEditScreen(): React.JSX.Element {
       />
       <ProfileSearchPicker
         visible={pickerKind === 'country'}
-        title="Country"
-        placeholder="Search country"
+        title={translate("Country")}
+        placeholder={translate("Search country")}
         options={countryOptions}
         selectedValue={hometownCountry}
         onClose={() => setPickerKind(null)}
@@ -444,8 +447,8 @@ export function ProfileEditScreen(): React.JSX.Element {
       />
       <ProfileSearchPicker
         visible={pickerKind === 'nationality'}
-        title="Nationality"
-        placeholder="Search nationality"
+        title={translate("Nationality")}
+        placeholder={translate("Search nationality")}
         options={nationalityOptions}
         selectedValue={nationality}
         onClose={() => setPickerKind(null)}

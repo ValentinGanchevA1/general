@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -9,12 +10,13 @@ export function ProfileChallengesCard({
 }: {
   challenges: ChallengeToday[];
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   return (
     <View style={styles.card}>
-      <Text style={styles.cardHeader}>Today's challenges</Text>
+      <Text style={styles.cardHeader}>{translate("Today's challenges")}</Text>
       {challenges.map((c) => (
         <View key={c.id} style={styles.challengeRow}>
           <Text style={[styles.checkbox, c.completed && styles.checkboxDone]}>

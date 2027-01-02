@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -58,6 +59,7 @@ function Feature({ icon, entityGlyph, title, body, styles, colors }: FeatureProp
 }
 
 export function AboutScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<Nav>();
@@ -73,110 +75,105 @@ export function AboutScreen(): React.JSX.Element {
           <View style={styles.wordmark}>
             <NexaWordmark />
           </View>
-          <Text style={styles.tagline}>a gateway to your local world.</Text>
-          <Text style={styles.version}>Version {APP_VERSION}</Text>
+          <Text style={styles.tagline}>{translate("a gateway to your local world.")}</Text>
+          <Text style={styles.version}>{translate("Version")} {APP_VERSION}</Text>
         </View>
 
         <Text style={styles.about}>
-          NEXUS brings nearby people, events, stories, and local listings into one live map.
-          Discover what is happening around you, then interact directly through waves, messages,
-          RSVPs, and offers — without a global feed. Public nearby discovery uses
-          privacy-coarsened map presence. Separately, you may opt into sharing
-          your precise location with one person in a direct chat.
-        </Text>
+          {translate("NEXUS brings nearby people, events, stories, and local listings into one live map. Discover what is happening around you, then interact directly through waves, messages, RSVPs, and offers — without a global feed. Public nearby discovery uses privacy-coarsened map presence. Separately, you may opt into sharing your precise location with one person in a direct chat.")} </Text>
 
-        <Text style={styles.sectionTitle}>What you can do</Text>
+        <Text style={styles.sectionTitle}>{translate("What you can do")}</Text>
         <View style={styles.featureGroup}>
           <Feature
             styles={styles}
             colors={colors}
             icon="map"
-            title="Map & discovery"
-            body="Explore nearby people, events, stories, and listings from a live map with filters, clustering, search, and presence controls."
+            title={translate("Map & discovery")}
+            body={translate("Explore nearby people, events, stories, and listings from a live map with filters, clustering, search, and presence controls.")}
           />
           <Feature
             styles={styles}
             colors={colors}
             icon="pulse"
-            title="Pulse"
-            body="See local activity as it happens and act directly from each card — wave back, message, view, RSVP, or open the map context."
+            title={translate("Pulse")}
+            body={translate("See local activity as it happens and act directly from each card — wave back, message, view, RSVP, or open the map context.")}
           />
           <Feature
             styles={styles}
             colors={colors}
             icon="circle-outline"
-            title="Stories"
-            body="Share temporary photo or short-video updates with people nearby and react without turning NEXUS into a global follower feed."
+            title={translate("Stories")}
+            body={translate("Share temporary photo or short-video updates with people nearby and react without turning NEXUS into a global follower feed.")}
           />
           <Feature
             styles={styles}
             colors={colors}
             icon="hand-wave"
-            title="Waves & chat"
-            body="Start with lightweight signals, then move into 1:1 chat when the interaction makes sense. Blocking, rate limits, and safety controls protect the flow."
+            title={translate("Waves & chat")}
+            body={translate("Start with lightweight signals, then move into 1:1 chat when the interaction makes sense. Blocking, rate limits, and safety controls protect the flow.")}
           />
           <Feature
             styles={styles}
             colors={colors}
             icon="account-group"
-            title="Friends & connections"
-            body="Manage requests, suggestions, mutual friends, and optional friends-only online presence without exposing private contact details."
+            title={translate("Friends & connections")}
+            body={translate("Manage requests, suggestions, mutual friends, and optional friends-only online presence without exposing private contact details.")}
           />
           <Feature
             styles={styles}
             colors={colors}
             entityGlyph="event"
-            title="Events"
-            body="Create, discover, join, and follow nearby events from the map, with RSVP and host interaction built into the local flow."
+            title={translate("Events")}
+            body={translate("Create, discover, join, and follow nearby events from the map, with RSVP and host interaction built into the local flow.")}
           />
           <Feature
             styles={styles}
             colors={colors}
             entityGlyph="listing"
-            title="Marketplace"
-            body="Post local listings, wanted requests, offers, and counters. User-to-user settlement remains outside the app unless a future flow explicitly says otherwise."
+            title={translate("Marketplace")}
+            body={translate("Post local listings, wanted requests, offers, and counters. User-to-user settlement remains outside the app unless a future flow explicitly says otherwise.")}
           />
           <Feature
             styles={styles}
             colors={colors}
             icon="shield-check"
-            title="Verification & trust"
-            body="Progressive checks — email, phone, selfie, and optional ID review — add context to interactions without treating a badge as a guarantee of safety."
+            title={translate("Verification & trust")}
+            body={translate("Progressive checks — email, phone, selfie, and optional ID review — add context to interactions without treating a badge as a guarantee of safety.")}
           />
           <Feature
             styles={styles}
             colors={colors}
             icon="map-marker-radius-outline"
-            title="Privacy by design"
-            body="Public map presence is coarsened before storage and can be turned off from Settings. Optional 1:1 live-location sharing sends your exact location only to your chosen chat partner."
+            title={translate("Privacy by design")}
+            body={translate("Public map presence is coarsened before storage and can be turned off from Settings. Optional 1:1 live-location sharing sends your exact location only to your chosen chat partner.")}
           />
         </View>
 
-        <Text style={styles.sectionTitle}>Legal & support</Text>
+        <Text style={styles.sectionTitle}>{translate("Legal & support")}</Text>
         <View style={styles.group}>
           <ListRow
             variant="inset"
             icon="file-document-outline"
-            title="Terms of Service"
+            title={translate("Terms of Service")}
             onPress={openTerms}
             trailing={<Icon name="open-in-new" size={18} color={colors.textFaint} />}
           />
           <ListRow
             variant="inset"
             icon="shield-lock"
-            title="Privacy Policy"
+            title={translate("Privacy Policy")}
             onPress={() => navigation.navigate('Privacy')}
           />
           <ListRow
             variant="inset"
             last
             icon="help-circle"
-            title="Help & Support"
+            title={translate("Help & Support")}
             onPress={() => navigation.navigate('Help')}
           />
         </View>
 
-        <Text style={styles.copyright}>© {new Date().getFullYear()} NEXUS. All rights reserved.</Text>
+        <Text style={styles.copyright}>© {new Date().getFullYear()} {translate("NEXUS. All rights reserved.")}</Text>
       </ScrollView>
     </View>
   );

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // Map chrome: unified chip row — listing mode (All | For sale | Wanted) + Friends toggle.
 // Same discovery params as the previous separate filters; visual composition only.
 
@@ -34,6 +35,7 @@ export function CategoryFilterBar({
 	top,
 	showListingMode,
 }: CategoryFilterBarProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const { colors } = useAppTheme();
 	const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -55,7 +57,7 @@ export function CategoryFilterBar({
 									<Text
 										style={[styles.chipText, active && styles.chipTextActive]}
 									>
-										{opt.label}
+										{translate(opt.label)}
 									</Text>
 								</Pressable>
 							);
@@ -68,14 +70,13 @@ export function CategoryFilterBar({
 					accessibilityRole="button"
 					accessibilityState={{ selected: friendsOnly }}
 					accessibilityLabel={
-						friendsOnly ? 'Show everyone nearby' : 'Show friends only'
+						friendsOnly ? translate("Show everyone nearby") : translate("Show friends only")
 					}
 				>
 					<Text
 						style={[styles.chipText, friendsOnly && styles.chipTextActive]}
 					>
-						Friends
-					</Text>
+						{translate("Friends")}</Text>
 				</Pressable>
 			</View>
 		</View>

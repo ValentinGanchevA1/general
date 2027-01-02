@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, {useCallback, useMemo, useState} from 'react';
 import {ActivityIndicator, Image, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {useNavigation, useRoute} from '@react-navigation/native';
@@ -40,6 +41,7 @@ function useListingDetailTheme() {
 }
 
 export function ListingDetailScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const {colors, styles: S} = useListingDetailTheme();
 	const route = useRoute<R>();
 	const navigation = useNavigation<NativeStackNavigationProp<CommerceStackParamList>>();
@@ -55,11 +57,11 @@ export function ListingDetailScreen(): React.JSX.Element {
 
 	if (!listing) {
 		return <View style={S.container}>
-			<ScreenHeader title="Listing"/>
+			<ScreenHeader title={translate("Listing")}/>
 			<View style={[S.container, S.center]}>
 				{loading ? <ActivityIndicator color={colors.primary}/> : error != null ?
-					<EmptyState variant="plain" icon="alert-circle-outline" title="Couldn't load listing" body="Check your connection and try again." actionLabel={resolveNexaRetryActionLabel('listing')} onAction={refresh}/> :
-					<EmptyState variant="plain" icon="tag-off-outline" title="Listing not found" body="This listing may have been removed or the link is invalid."/>}
+					<EmptyState variant="plain" icon="alert-circle-outline" title={translate("Couldn't load listing")} body={translate("Check your connection and try again.")} actionLabel={resolveNexaRetryActionLabel('listing')} onAction={refresh}/> :
+					<EmptyState variant="plain" icon="tag-off-outline" title={translate("Listing not found")} body={translate("This listing may have been removed or the link is invalid.")}/>}
 			</View>
 		</View>;
 	}
@@ -68,7 +70,7 @@ export function ListingDetailScreen(): React.JSX.Element {
 	const marketplaceLabel = marketplaceKindLabel(listing.marketplaceKind);
 	const displayedPrice = `${marketplacePricePrefix(listing.marketplaceKind)}${formatPrice(listing.priceCents, listing.currency)}`;
 	return <ScrollView style={S.container} contentContainerStyle={S.content} refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={colors.primary} colors={[colors.primary]} progressBackgroundColor={colors.surfaceRaised}/> }>
-		<ScreenHeader title={marketplaceLabel == null ? 'Listing' : 'Marketplace'} right={<TouchableOpacity onPress={() => void onToggleFav()} disabled={favBusy} hitSlop={8} accessibilityRole="button" accessibilityLabel={listing.favoritedByMe ? 'Remove from saved' : 'Save listing'}>
+		<ScreenHeader title={marketplaceLabel == null ? translate("Listing") : translate("Marketplace")} right={<TouchableOpacity onPress={() => void onToggleFav()} disabled={favBusy} hitSlop={8} accessibilityRole="button" accessibilityLabel={listing.favoritedByMe ? translate("Remove from saved") : translate("Save listing")}>
 			<Icon name={listing.favoritedByMe ? 'heart' : 'heart-outline'} size={24} color={listing.favoritedByMe ? colors.danger : colors.textPrimary}/>
 		</TouchableOpacity>}/>
 		{listing.thumbnailUrl ? <Image source={{uri: listing.thumbnailUrl}} style={S.image}/> : <View style={[S.image, S.imagePlaceholder]}><Icon name="image-off-outline" size={40} color={colors.borderStrong}/></View>}
@@ -76,11 +78,11 @@ export function ListingDetailScreen(): React.JSX.Element {
 			<Text style={S.title}>{listing.title}</Text>
 			<Text style={S.price}>{displayedPrice}</Text>
 			<View style={S.metaRow}>
-				{marketplaceLabel != null ? <View style={S.marketplacePill}><Text style={S.marketplaceText}>{marketplaceLabel}</Text></View> : null}
+				{marketplaceLabel != null ? <View style={S.marketplacePill}><Text style={S.marketplaceText}>{translate(marketplaceLabel)}</Text></View> : null}
 				<View style={S.categoryPill}><Text style={S.categoryText}>{listing.category}</Text></View>
 				{listing.status !== 'active' ? <View style={S.statusPill}><Text style={S.statusText}>{listing.status}</Text></View> : null}
 				{formatListingExpiry(listing.expiresAt) ? <Text style={S.favCount}>{formatListingExpiry(listing.expiresAt)}</Text> : null}
-				<Text style={S.favCount}>{listing.favoriteCount} saved</Text>
+				<Text style={S.favCount}>{listing.favoriteCount} {translate("saved")}</Text>
 			</View>
 			<View style={S.sellerRow}>
 				<TouchableOpacity style={S.sellerIdentity} activeOpacity={0.7} onPress={() => openRootScreen(navigation, 'UserProfile', {userId: listing.sellerId})}>
@@ -96,12 +98,13 @@ export function ListingDetailScreen(): React.JSX.Element {
 }
 
 function SellerContactButtons({sellerId, sellerName}: {sellerId: string; sellerName: string}): React.JSX.Element {
+	const { t: translate } = useLanguage();
 	const {colors, styles: S} = useListingDetailTheme();
 	const navigation = useNavigation<NativeStackNavigationProp<CommerceStackParamList>>();
 	const [waving, setWaving] = useState(false);
 	const [messaging, setMessaging] = useState(false);
-	const messageLabel = resolveNexaConnectActionLabel('message');
-	const waveLabel = resolveNexaConnectActionLabel('wave');
+	const messageLabel = translate(resolveNexaConnectActionLabel('message'));
+	const waveLabel = translate(resolveNexaConnectActionLabel('wave'));
 	const onMessage = useCallback(async () => {
 		if (messaging) return;
 		setMessaging(true);
@@ -120,7 +123,7 @@ function SellerContactButtons({sellerId, sellerName}: {sellerId: string; sellerN
 		finally { setWaving(false); }
 	}, [sellerId]);
 	return <View style={S.contactRow}>
-		<TouchableOpacity style={S.messageBtn} onPress={() => void onMessage()} disabled={messaging} accessibilityRole="button" accessibilityLabel={`${messageLabel} seller`}>
+		<TouchableOpacity style={S.messageBtn} onPress={() => void onMessage()} disabled={messaging} accessibilityRole="button" accessibilityLabel={`${messageLabel} ${translate('seller')}`}>
 			{messaging ? <ActivityIndicator size="small" color={colors.onPrimary}/> : <Icon name="message-text-outline" size={16} color={colors.onPrimary}/>}<Text style={S.waveText}>{messaging ? '…' : messageLabel}</Text>
 		</TouchableOpacity>
 		<TouchableOpacity style={S.waveBtn} onPress={() => void onWave()} disabled={waving} accessibilityRole="button" accessibilityLabel={`${waveLabel} to seller`}>{waving ? <ActivityIndicator size="small" color={colors.onPrimary}/> : <Icon name="hand-wave" size={16} color={colors.onPrimary}/>}<Text style={S.waveText}>{waveLabel}</Text></TouchableOpacity>
@@ -128,6 +131,7 @@ function SellerContactButtons({sellerId, sellerName}: {sellerId: string; sellerN
 }
 
 function BuyerOffer({listingId, disabled, myOffer, askingCents, currency, onChanged}: {listingId: string; disabled: boolean; myOffer: ListingOffer | null; askingCents: number; currency: string; onChanged: () => void}): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const {colors, styles: S} = useListingDetailTheme();
 	const [amount, setAmount] = useState('');
 	const [message, setMessage] = useState('');
@@ -147,32 +151,34 @@ function BuyerOffer({listingId, disabled, myOffer, askingCents, currency, onChan
 		const onAcceptCounter = async () => { setBusy(true); try { await respondToOffer(myOffer.id, 'accepted'); onChanged(); } catch (e) { appAlert('Could not accept', extractMessage(e, 'Try again.')); } finally { setBusy(false); } };
 		const onDeclineCounter = async () => { setBusy(true); try { await respondToOffer(myOffer.id, 'declined'); onChanged(); } catch (e) { appAlert('Could not decline', extractMessage(e, 'Try again.')); } finally { setBusy(false); } };
 		if (isSellerCounter && reofferOpen) return <View style={S.card}>
-			<Text style={S.cardTitle}>Counter offer</Text><Text style={S.counterHint}>Seller offered {myOffer.offerCents != null ? formatPrice(myOffer.offerCents, currency) : 'asking'}. Send a new amount.</Text>
+			<Text style={S.cardTitle}>{translate("Counter offer")}</Text><Text style={S.counterHint}>{translate("Seller offered")} {myOffer.offerCents != null ? formatPrice(myOffer.offerCents, currency) : 'asking'}{translate(". Send a new amount.")}</Text>
 			<OfferInputs amount={amount} message={message} askingCents={askingCents} currency={currency} onAmount={setAmount} onMessage={setMessage}/>
-			<TouchableOpacity style={[S.primaryBtn, busy && S.btnDisabled]} disabled={busy} onPress={() => void submit()} accessibilityRole="button" accessibilityLabel={resolveNexaOfferActionLabel('counter')}>{busy ? <ActivityIndicator size="small" color={colors.onPrimary}/> : <Text style={S.primaryBtnText}>{resolveNexaOfferActionLabel('counter')}</Text>}</TouchableOpacity>
-			<TouchableOpacity style={[S.secondaryBtn, S.topGap]} disabled={busy} onPress={() => setReofferOpen(false)}><Text style={S.secondaryBtnText}>Cancel</Text></TouchableOpacity>
+			<TouchableOpacity style={[S.primaryBtn, busy && S.btnDisabled]} disabled={busy} onPress={() => void submit()} accessibilityRole="button" accessibilityLabel={translate(resolveNexaOfferActionLabel('counter'))}>{busy ? <ActivityIndicator size="small" color={colors.onPrimary}/> : <Text style={S.primaryBtnText}>{translate(resolveNexaOfferActionLabel('counter'))}</Text>}</TouchableOpacity>
+			<TouchableOpacity style={[S.secondaryBtn, S.topGap]} disabled={busy} onPress={() => setReofferOpen(false)}><Text style={S.secondaryBtnText}>{translate("Cancel")}</Text></TouchableOpacity>
 		</View>;
 		return <View style={S.card}>
-			<Text style={S.cardTitle}>Your offer</Text>{isSellerCounter ? <Text style={S.counterHint}>Seller countered — accept their price, decline, or counter back.</Text> : null}
-			<Text style={S.offerLine}>{myOffer.offerCents != null ? formatPrice(myOffer.offerCents, currency) : 'At asking price'}{'  ·  '}<Text style={S.offerStatus}>{isSellerCounter ? 'seller countered' : myOffer.status}</Text></Text>
+			<Text style={S.cardTitle}>{translate("Your offer")}</Text>{isSellerCounter ? <Text style={S.counterHint}>{translate("Seller countered — accept their price, decline, or counter back.")}</Text> : null}
+			<Text style={S.offerLine}>{myOffer.offerCents != null ? formatPrice(myOffer.offerCents, currency) : translate("At asking price")}{'  ·  '}<Text style={S.offerStatus}>{isSellerCounter ? 'seller countered' : myOffer.status}</Text></Text>
 			{myOffer.message ? <Text style={S.offerMsg}>{myOffer.message}</Text> : null}
 			{myOffer.status === 'pending' ? isSellerCounter ? <View style={S.counterStack}>
-				<TouchableOpacity style={[S.primaryBtn, busy && S.btnDisabled]} disabled={busy} onPress={() => void onAcceptCounter()} accessibilityLabel="Accept counter offer">{busy ? <ActivityIndicator size="small" color={colors.onPrimary}/> : <Text style={S.primaryBtnText}>Accept counter</Text>}</TouchableOpacity>
-				<TouchableOpacity style={[S.secondaryBtn, busy && S.btnDisabled]} disabled={busy} onPress={() => {setAmount(myOffer.offerCents != null ? String(myOffer.offerCents / 100) : ''); setMessage(''); setReofferOpen(true);}}><Text style={S.secondaryBtnText}>Counter</Text></TouchableOpacity>
-				<TouchableOpacity style={[S.secondaryBtn, busy && S.btnDisabled]} disabled={busy} onPress={() => void onDeclineCounter()}><Text style={S.secondaryBtnText}>Decline</Text></TouchableOpacity>
-			</View> : <TouchableOpacity style={[S.secondaryBtn, S.topGap]} disabled={busy} onPress={() => void onWithdraw()}><Text style={S.secondaryBtnText}>{resolveNexaOfferActionLabel('withdraw')}</Text></TouchableOpacity> : null}
+				<TouchableOpacity style={[S.primaryBtn, busy && S.btnDisabled]} disabled={busy} onPress={() => void onAcceptCounter()} accessibilityLabel={translate("Accept counter offer")}>{busy ? <ActivityIndicator size="small" color={colors.onPrimary}/> : <Text style={S.primaryBtnText}>{translate("Accept counter")}</Text>}</TouchableOpacity>
+				<TouchableOpacity style={[S.secondaryBtn, busy && S.btnDisabled]} disabled={busy} onPress={() => {setAmount(myOffer.offerCents != null ? String(myOffer.offerCents / 100) : ''); setMessage(''); setReofferOpen(true);}}><Text style={S.secondaryBtnText}>{translate("Counter")}</Text></TouchableOpacity>
+				<TouchableOpacity style={[S.secondaryBtn, busy && S.btnDisabled]} disabled={busy} onPress={() => void onDeclineCounter()}><Text style={S.secondaryBtnText}>{translate("Decline")}</Text></TouchableOpacity>
+			</View> : <TouchableOpacity style={[S.secondaryBtn, S.topGap]} disabled={busy} onPress={() => void onWithdraw()}><Text style={S.secondaryBtnText}>{translate(resolveNexaOfferActionLabel('withdraw'))}</Text></TouchableOpacity> : null}
 		</View>;
 	}
-	if (disabled) return <View style={S.card}><Text style={S.emptyHint}>This listing is no longer accepting offers.</Text></View>;
-	return <View style={S.card}><Text style={S.cardTitle}>{resolveNexaOfferActionLabel('start')}</Text><OfferInputs amount={amount} message={message} askingCents={askingCents} currency={currency} onAmount={setAmount} onMessage={setMessage}/><TouchableOpacity style={[S.primaryBtn, busy && S.btnDisabled]} disabled={busy} onPress={() => void submit()} accessibilityRole="button" accessibilityLabel={resolveNexaOfferActionLabel('submit')}>{busy ? <ActivityIndicator size="small" color={colors.onPrimary}/> : <Text style={S.primaryBtnText}>{resolveNexaOfferActionLabel('submit')}</Text>}</TouchableOpacity></View>;
+	if (disabled) return <View style={S.card}><Text style={S.emptyHint}>{translate("This listing is no longer accepting offers.")}</Text></View>;
+	return <View style={S.card}><Text style={S.cardTitle}>{translate(resolveNexaOfferActionLabel('start'))}</Text><OfferInputs amount={amount} message={message} askingCents={askingCents} currency={currency} onAmount={setAmount} onMessage={setMessage}/><TouchableOpacity style={[S.primaryBtn, busy && S.btnDisabled]} disabled={busy} onPress={() => void submit()} accessibilityRole="button" accessibilityLabel={translate(resolveNexaOfferActionLabel('submit'))}>{busy ? <ActivityIndicator size="small" color={colors.onPrimary}/> : <Text style={S.primaryBtnText}>{translate(resolveNexaOfferActionLabel('submit'))}</Text>}</TouchableOpacity></View>;
 }
 
 function OfferInputs({amount, message, askingCents, currency, onAmount, onMessage}: {amount: string; message: string; askingCents: number; currency: string; onAmount: (value: string) => void; onMessage: (value: string) => void}): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const {colors, styles: S} = useListingDetailTheme();
-	return <><TextInput style={S.input} placeholder={`Your price (asking ${formatPrice(askingCents, currency)})`} placeholderTextColor={colors.textFaint} value={amount} onChangeText={(t) => onAmount(t.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad"/><TextInput style={[S.input, S.multiline]} placeholder="Add a message (optional)" placeholderTextColor={colors.textFaint} value={message} onChangeText={onMessage} multiline/></>;
+	return <><TextInput style={S.input} placeholder={`Your price (asking ${formatPrice(askingCents, currency)})`} placeholderTextColor={colors.textFaint} value={amount} onChangeText={(t) => onAmount(t.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad"/><TextInput style={[S.input, S.multiline]} placeholder={translate("Add a message (optional)")} placeholderTextColor={colors.textFaint} value={message} onChangeText={onMessage} multiline/></>;
 }
 
 function SellerControls({listingId, status, offers, currency, onChanged}: {listingId: string; status: string; offers: ListingOffer[]; currency: string; onChanged: () => void}): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const {colors, styles: S} = useListingDetailTheme();
 	const [counterFor, setCounterFor] = useState<string | null>(null);
 	const [counterAmount, setCounterAmount] = useState('');
@@ -188,11 +194,11 @@ function SellerControls({listingId, status, offers, currency, onChanged}: {listi
 	const onBump = useCallback(async () => { setBumping(true); try { await bumpListing(listingId); onChanged(); } catch (e) { appAlert('Could not bump', extractMessage(e, 'Try again.')); } finally { setBumping(false); } }, [listingId, onChanged]);
 	const pending = offers.filter((o) => o.status === 'pending');
 	return <View>
-		{status === 'active' ? <View style={S.sellerActions}><TouchableOpacity style={S.secondaryBtn} onPress={() => void onBump()} disabled={bumping}>{bumping ? <ActivityIndicator size="small" color={colors.primary}/> : <Text style={S.secondaryBtnText}>Bump listing</Text>}</TouchableOpacity><TouchableOpacity style={S.secondaryBtn} onPress={() => void setStatus('sold')}><Text style={S.secondaryBtnText}>Mark sold</Text></TouchableOpacity><TouchableOpacity style={S.secondaryBtn} onPress={() => void setStatus('withdrawn')}><Text style={S.secondaryBtnText}>Withdraw</Text></TouchableOpacity></View> : null}
-		<Text style={S.sectionTitle}>Offers ({pending.length} pending)</Text>
-		{offers.length === 0 ? <Text style={S.emptyHint}>No offers yet.</Text> : offers.map((o) => <View key={o.id} style={S.card}>
-			<Text style={S.offerLine}>{o.offerCents != null ? formatPrice(o.offerCents, currency) : 'At asking'}{'  ·  '}<Text style={S.offerStatus}>{o.status}{o.lastActor === 'seller' ? ' (you countered)' : ''}</Text></Text>{o.message ? <Text style={S.offerMsg}>{o.message}</Text> : null}
-			{o.status === 'pending' && o.lastActor !== 'seller' ? counterFor === o.id ? <View style={S.counterEditor}><TextInput style={S.input} placeholder="Counter amount" placeholderTextColor={colors.textFaint} value={counterAmount} onChangeText={(t) => setCounterAmount(t.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad"/><TextInput style={[S.input, S.multiline]} placeholder="Message (optional)" placeholderTextColor={colors.textFaint} value={counterMsg} onChangeText={setCounterMsg} multiline/><View style={S.offerActions}><TouchableOpacity style={S.acceptBtn} disabled={counterBusy} onPress={() => void submitCounter(o.id)} accessibilityLabel={resolveNexaOfferActionLabel('counter')}>{counterBusy ? <ActivityIndicator size="small" color={colors.onPrimary}/> : <Icon name="check" size={18} color={colors.onPrimary}/>}</TouchableOpacity><TouchableOpacity style={S.declineBtn} disabled={counterBusy} onPress={() => setCounterFor(null)}><Icon name="close" size={18} color={colors.textPrimary}/></TouchableOpacity></View></View> : <View style={[S.offerActions, S.topGap]}><TouchableOpacity style={S.acceptBtn} onPress={() => void respond(o.id, 'accepted')} accessibilityLabel={resolveNexaOfferActionLabel('accept')}><Icon name="check" size={18} color={colors.onPrimary}/></TouchableOpacity><TouchableOpacity style={S.counterBtn} onPress={() => {setCounterFor(o.id); setCounterAmount(o.offerCents != null ? String(o.offerCents / 100) : ''); setCounterMsg('');}}><Text style={S.counterBtnText}>Counter</Text></TouchableOpacity><TouchableOpacity style={S.declineBtn} onPress={() => void respond(o.id, 'declined')} accessibilityLabel={resolveNexaOfferActionLabel('decline')}><Icon name="close" size={18} color={colors.textPrimary}/></TouchableOpacity></View> : null}
+		{status === 'active' ? <View style={S.sellerActions}><TouchableOpacity style={S.secondaryBtn} onPress={() => void onBump()} disabled={bumping}>{bumping ? <ActivityIndicator size="small" color={colors.primary}/> : <Text style={S.secondaryBtnText}>{translate("Bump listing")}</Text>}</TouchableOpacity><TouchableOpacity style={S.secondaryBtn} onPress={() => void setStatus('sold')}><Text style={S.secondaryBtnText}>{translate("Mark sold")}</Text></TouchableOpacity><TouchableOpacity style={S.secondaryBtn} onPress={() => void setStatus('withdrawn')}><Text style={S.secondaryBtnText}>{translate("Withdraw")}</Text></TouchableOpacity></View> : null}
+		<Text style={S.sectionTitle}>{translate("Offers (")}{pending.length} {translate("pending)")}</Text>
+		{offers.length === 0 ? <Text style={S.emptyHint}>{translate("No offers yet.")}</Text> : offers.map((o) => <View key={o.id} style={S.card}>
+			<Text style={S.offerLine}>{o.offerCents != null ? formatPrice(o.offerCents, currency) : translate("At asking")}{'  ·  '}<Text style={S.offerStatus}>{o.status}{o.lastActor === 'seller' ? ' (you countered)' : ''}</Text></Text>{o.message ? <Text style={S.offerMsg}>{o.message}</Text> : null}
+			{o.status === 'pending' && o.lastActor !== 'seller' ? counterFor === o.id ? <View style={S.counterEditor}><TextInput style={S.input} placeholder={translate("Counter amount")} placeholderTextColor={colors.textFaint} value={counterAmount} onChangeText={(t) => setCounterAmount(t.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad"/><TextInput style={[S.input, S.multiline]} placeholder={translate("Message (optional)")} placeholderTextColor={colors.textFaint} value={counterMsg} onChangeText={setCounterMsg} multiline/><View style={S.offerActions}><TouchableOpacity style={S.acceptBtn} disabled={counterBusy} onPress={() => void submitCounter(o.id)} accessibilityLabel={translate(resolveNexaOfferActionLabel('counter'))}>{counterBusy ? <ActivityIndicator size="small" color={colors.onPrimary}/> : <Icon name="check" size={18} color={colors.onPrimary}/>}</TouchableOpacity><TouchableOpacity style={S.declineBtn} disabled={counterBusy} onPress={() => setCounterFor(null)}><Icon name="close" size={18} color={colors.textPrimary}/></TouchableOpacity></View></View> : <View style={[S.offerActions, S.topGap]}><TouchableOpacity style={S.acceptBtn} onPress={() => void respond(o.id, 'accepted')} accessibilityLabel={translate(resolveNexaOfferActionLabel('accept'))}><Icon name="check" size={18} color={colors.onPrimary}/></TouchableOpacity><TouchableOpacity style={S.counterBtn} onPress={() => {setCounterFor(o.id); setCounterAmount(o.offerCents != null ? String(o.offerCents / 100) : ''); setCounterMsg('');}}><Text style={S.counterBtnText}>{translate("Counter")}</Text></TouchableOpacity><TouchableOpacity style={S.declineBtn} onPress={() => void respond(o.id, 'declined')} accessibilityLabel={translate(resolveNexaOfferActionLabel('decline'))}><Icon name="close" size={18} color={colors.textPrimary}/></TouchableOpacity></View> : null}
 		</View>)}
 	</View>;
 }

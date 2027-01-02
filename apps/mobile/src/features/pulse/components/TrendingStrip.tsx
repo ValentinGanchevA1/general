@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/features/pulse/components/TrendingStrip.tsx
 //
 // Collapsible topic chips (Map TrendingCard density parity).
@@ -15,6 +16,7 @@ interface Props {
 }
 
 export function TrendingStrip(props: Props): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { topics, onTapTopic, collapsed = false, onToggleCollapse } = props;
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -22,10 +24,10 @@ export function TrendingStrip(props: Props): React.JSX.Element | null {
 
   const header = (
     <View style={styles.sectionHeader}>
-      <Text style={styles.sectionTitle}>{'🔥'} Trending nearby</Text>
+      <Text style={styles.sectionTitle}>{'🔥'} {translate("Trending nearby")}</Text>
       <Text style={styles.sectionCount}>{topics.length}</Text>
       {onToggleCollapse ? (
-        <Text style={styles.expandHint}>{collapsed ? 'Show' : 'Hide'}</Text>
+        <Text style={styles.expandHint}>{collapsed ? translate("Show") : translate("Hide")}</Text>
       ) : null}
     </View>
   );
@@ -39,7 +41,7 @@ export function TrendingStrip(props: Props): React.JSX.Element | null {
           accessibilityLabel={
             collapsed
               ? `Show trending topics, ${topics.length}`
-              : 'Hide trending topics'
+              : translate("Hide trending topics")
           }
           testID="pulse-trending-toggle"
         >

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo, useState } from 'react';
 import {
   Image,
@@ -37,6 +38,7 @@ function Avatar({ entry, styles }: { entry: LeaderboardEntry; styles: Leaderboar
 }
 
 function Row({ entry, styles }: { entry: LeaderboardEntry; styles: LeaderboardStyles }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   return (
     <View style={[styles.row, entry.isMe && styles.rowMe]}>
       <Text style={styles.rank}>{MEDALS[entry.rank] ?? entry.rank}</Text>
@@ -46,7 +48,7 @@ function Row({ entry, styles }: { entry: LeaderboardEntry; styles: LeaderboardSt
           {entry.displayName}
           {entry.isMe ? ' (you)' : ''}
         </Text>
-        <Text style={styles.level}>Level {entry.level}</Text>
+        <Text style={styles.level}>{translate("Level")} {entry.level}</Text>
       </View>
       <Text style={styles.xp}>{entry.xp.toLocaleString()} XP</Text>
     </View>
@@ -54,6 +56,7 @@ function Row({ entry, styles }: { entry: LeaderboardEntry; styles: LeaderboardSt
 }
 
 export function LeaderboardScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [scope, setScope] = useState<LeaderboardScope>('weekly');
@@ -65,7 +68,7 @@ export function LeaderboardScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title="Leaderboard" />
+      <ScreenHeader title={translate("Leaderboard")} />
 
       <View style={styles.tabs}>
         {(['weekly', 'all_time'] as LeaderboardScope[]).map((s) => (
@@ -75,7 +78,7 @@ export function LeaderboardScreen(): React.JSX.Element {
             onPress={() => setScope(s)}
           >
             <Text style={[styles.tabText, scope === s && styles.tabTextActive]}>
-              {s === 'weekly' ? 'This week' : 'All time'}
+              {s === 'weekly' ? translate("This week") : translate("All time")}
             </Text>
           </TouchableOpacity>
         ))}
@@ -110,17 +113,17 @@ export function LeaderboardScreen(): React.JSX.Element {
           <EmptyState
             variant="plain"
             icon="alert-circle-outline"
-            title="Couldn't load leaderboard"
-            body="Check your connection and try again."
-            actionLabel="Retry"
+            title={translate("Couldn't load leaderboard")}
+            body={translate("Check your connection and try again.")}
+            actionLabel={translate("Retry")}
             onAction={refresh}
           />
         ) : page && page.entries.length === 0 ? (
           <EmptyState
             variant="plain"
             icon="trophy-outline"
-            title="No ranked players yet"
-            body="Earn XP to climb the leaderboard."
+            title={translate("No ranked players yet")}
+            body={translate("Earn XP to climb the leaderboard.")}
           />
         ) : (
           page?.entries.map((e) => <Row key={e.userId} entry={e} styles={styles} />)

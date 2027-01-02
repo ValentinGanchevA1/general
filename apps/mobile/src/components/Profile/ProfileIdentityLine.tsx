@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -34,6 +35,7 @@ export function ProfileIdentityLine({
   emptyHint = 'Add gender, nationality · Edit',
   align = 'center',
 }: ProfileIdentityLineProps): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const hasContent = Boolean(identityLine || hometownLine);
@@ -44,17 +46,17 @@ export function ProfileIdentityLine({
         style={styles.selfBox}
         onPress={onPress}
         accessibilityRole="button"
-        accessibilityLabel="Edit public identity"
+        accessibilityLabel={translate("Edit public identity")}
       >
         {hasContent ? (
           <>
             {hometownLine ? <Text style={styles.line}>{hometownLine}</Text> : null}
             {identityLine ? <Text style={styles.line}>{identityLine}</Text> : null}
-            <Text style={styles.hint}>Visible on profile · Edit</Text>
+            <Text style={styles.hint}>{translate("Visible on profile · Edit")}</Text>
           </>
         ) : (
           <>
-            <Text style={styles.empty}>No public identity details</Text>
+            <Text style={styles.empty}>{translate("No public identity details")}</Text>
             <Text style={styles.hint}>{emptyHint}</Text>
           </>
         )}

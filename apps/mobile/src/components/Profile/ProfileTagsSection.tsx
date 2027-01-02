@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -23,6 +24,7 @@ export function ProfileTagsSection({
   goalsTitle,
   padded = true,
 }: Props): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const resolvedPurposeTitle = purposeTitle ?? (goalsTitle === 'Goals' ? 'Purpose' : goalsTitle) ?? 'Purpose';
@@ -33,7 +35,7 @@ export function ProfileTagsSection({
     <>
       {interests.length > 0 ? (
         <View style={[styles.section, padded && styles.padded]}>
-          <Text style={styles.sectionTitle}>Interests</Text>
+          <Text style={styles.sectionTitle}>{translate("Interests")}</Text>
           <View style={styles.tagsContainer}>
             {interests.map((interest) => (
               <View key={interest} style={styles.tag}>

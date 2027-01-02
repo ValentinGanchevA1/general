@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import {
   RefreshControl,
@@ -25,6 +26,7 @@ function iconForChallenge(id: string): string {
 }
 
 function ChallengeRow({ c }: { c: ChallengeToday }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const pct = c.target > 0 ? Math.min(100, Math.round((c.progress / c.target) * 100)) : 0;
@@ -46,7 +48,7 @@ function ChallengeRow({ c }: { c: ChallengeToday }): React.JSX.Element {
           </View>
         </View>
         {c.completed ? (
-          <Text style={styles.doneText}>Completed</Text>
+          <Text style={styles.doneText}>{translate("Completed")}</Text>
         ) : (
           <>
             <View style={styles.barTrack}>
@@ -63,6 +65,7 @@ function ChallengeRow({ c }: { c: ChallengeToday }): React.JSX.Element {
 }
 
 export function ChallengesScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { challenges, loading, error, refresh } = useChallenges();
@@ -71,7 +74,7 @@ export function ChallengesScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title="Challenges" />
+      <ScreenHeader title={translate("Challenges")} />
 
       <ScrollView
         style={styles.flex}
@@ -85,8 +88,7 @@ export function ChallengesScreen(): React.JSX.Element {
         ) : null}
         {challenges.length > 0 ? (
           <Text style={styles.summary}>
-            {completedCount} of {challenges.length} completed today · resets at midnight
-          </Text>
+            {completedCount} {translate("of")} {challenges.length} {translate("completed today · resets at midnight")} </Text>
         ) : loading ? (
           <>
             <SkeletonListRow />
@@ -98,17 +100,17 @@ export function ChallengesScreen(): React.JSX.Element {
           <EmptyState
             variant="plain"
             icon="alert-circle-outline"
-            title="Couldn't load challenges"
-            body="Check your connection and try again."
-            actionLabel="Retry"
+            title={translate("Couldn't load challenges")}
+            body={translate("Check your connection and try again.")}
+            actionLabel={translate("Retry")}
             onAction={refresh}
           />
         ) : (
           <EmptyState
             variant="plain"
             icon="flag-outline"
-            title="No challenges right now"
-            body="Check back tomorrow for new daily goals."
+            title={translate("No challenges right now")}
+            body={translate("Check back tomorrow for new daily goals.")}
           />
         )}
 

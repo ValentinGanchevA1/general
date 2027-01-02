@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import { hydrateWorldFusion } from '@/features/worldModes/worldFusionSlice';
 // apps/mobile/src/navigation/AppNavigator.tsx
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -166,12 +167,13 @@ function EventsNavigator(): React.JSX.Element {
 
 /** Direct deep links to lens destinations resolve to the single existing Map surface. */
 function MapLensRedirectScreen({ lens }: Readonly<{ lens: 'experiences' | 'opportunities' }>): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const navigation = useNavigation<BottomTabNavigationProp<TabParamList>>();
   useFocusEffect(useCallback(() => {
     nexaSpatialLensStore.set(lens);
     navigation.navigate('Map');
   }, [lens, navigation]));
-  return <View style={{ flex: 1 }} accessibilityLabel="Opening map lens" />;
+  return <View style={{ flex: 1 }} accessibilityLabel={translate("Opening map lens")} />;
 }
 
 function ExperiencesLens(): React.JSX.Element {
@@ -236,6 +238,7 @@ function createMainTabOptions(
   colors: ThemeColors,
   selectedLens: NexaSpatialLens,
   mapHostActive: boolean,
+  t: (source: string) => string,
 ): BottomTabNavigationOptions {
   const common: BottomTabNavigationOptions = {
     headerShown: false,
@@ -277,7 +280,7 @@ function createMainTabOptions(
       />
     ),
     tabBarActiveTintColor: activeTint,
-    tabBarAccessibilityLabel: visual.accessibilityLabel,
+    tabBarAccessibilityLabel: t(visual.accessibilityLabel),
     tabBarLabel: ({ focused }) => (
       <Text
         numberOfLines={1}
@@ -291,7 +294,7 @@ function createMainTabOptions(
           marginTop: 2,
         }}
       >
-        {visual.label}
+        {t(visual.label)}
       </Text>
     ),
     tabBarIcon: ({ focused }) => (
@@ -301,6 +304,7 @@ function createMainTabOptions(
 }
 
 function MainTabs(): React.JSX.Element {
+  const { t } = useLanguage();
   const { colors } = useAppTheme();
   const selectedLens = useSyncExternalStore(
     nexaSpatialLensStore.subscribe,
@@ -328,7 +332,7 @@ function MainTabs(): React.JSX.Element {
         const navigationState = navigation.getState();
         const mapHostActive =
           navigationState.routes[navigationState.index]?.name === 'Map';
-        return createMainTabOptions(route.name, colors, selectedLens, mapHostActive);
+        return createMainTabOptions(route.name, colors, selectedLens, mapHostActive, t);
       }}
     >
       <Tab.Screen
@@ -369,23 +373,24 @@ function buildNavigationTheme(colors: ThemeColors, dark: boolean): NavigationThe
 }
 
 function TermsAcceptanceBanner({ colors, onPress }: Readonly<{ colors: ThemeColors; onPress: () => void }>): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	return (
 		<View style={{ position: 'absolute', top: 48, left: 16, right: 16, zIndex: 20, elevation: 20 }}>
 			<TouchableOpacity
 				accessibilityRole="button"
-				accessibilityLabel="Review Terms before creating or uploading content"
+				accessibilityLabel={translate("Review Terms before creating or uploading content")}
 				style={{ minHeight: 44, borderRadius: 12, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }}
 				onPress={onPress}
 			>
 				<Text style={{ color: colors.textPrimary, textAlign: 'center', fontWeight: '600' }}>
-					Accept Terms before posting or sending content
-				</Text>
+					{translate("Accept Terms before posting or sending content")}</Text>
 			</TouchableOpacity>
 		</View>
 	);
 }
 
 export function AppNavigator(): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const { colors: themeColors, scheme } = useAppTheme();
 	const dispatch = useAppDispatch();
 	const user = useAppSelector((s) => s.auth.user);
@@ -508,17 +513,17 @@ export function AppNavigator(): React.JSX.Element {
 		}, 700);
 		return () => { cancelled = true; clearTimeout(timer); };
 	}, [launchInteractionsReady, userId, ageReady, termsReady, restoring, profileSetupComplete, setupPending]);
-	if (restoring && user === null) return <View style={{ flex: 1, backgroundColor: themeColors.bg, alignItems: 'center', justifyContent: 'center' }} accessibilityLabel="Loading" accessibilityRole="progressbar"><BrandLogo size={120} /></View>;
+	if (restoring && user === null) return <View style={{ flex: 1, backgroundColor: themeColors.bg, alignItems: 'center', justifyContent: 'center' }} accessibilityLabel={translate("Loading")} accessibilityRole="progressbar"><BrandLogo size={120} /></View>;
 	const worldModeHydratedForUser = ageReady && termsReady && userId != null && worldModes.ownerId === userId && worldModes.hydrated;
 	if (userId && ageReady && termsReady && profileSetupComplete && WORLD_MODES_ENABLED && !worldModeHydratedForUser) {
-		return <View style={{ flex: 1, backgroundColor: themeColors.bg, alignItems: 'center', justifyContent: 'center' }} accessibilityLabel="Loading your NEXUS preferences" accessibilityRole="progressbar"><BrandLogo size={120} /></View>;
+		return <View style={{ flex: 1, backgroundColor: themeColors.bg, alignItems: 'center', justifyContent: 'center' }} accessibilityLabel={translate("Loading your NEXUS preferences")} accessibilityRole="progressbar"><BrandLogo size={120} /></View>;
 	}
 	if (userId && ageReady && termsReady && profileCheckedFor !== userId) {
 		return <View style={{ flex: 1, backgroundColor: themeColors.bg, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
 			<BrandLogo size={120} />
-			<Text style={{ color: themeColors.textPrimary }}>{profileError ? 'Could not verify your profile.' : 'Loading your NEXUS profile'}</Text>
-			{profileError ? <TouchableOpacity accessibilityRole="button" onPress={() => setProfileRetry((count) => count + 1)}><Text style={{ color: themeColors.textPrimary, padding: 20 }}>Try again</Text></TouchableOpacity> : null}
-			<TouchableOpacity accessibilityRole="button" onPress={() => void dispatch(logout())}><Text style={{ color: themeColors.textPrimary, padding: 20 }}>Sign out</Text></TouchableOpacity>
+			<Text style={{ color: themeColors.textPrimary }}>{profileError ? translate("Could not verify your profile.") : translate("Loading your NEXUS profile")}</Text>
+			{profileError ? <TouchableOpacity accessibilityRole="button" onPress={() => setProfileRetry((count) => count + 1)}><Text style={{ color: themeColors.textPrimary, padding: 20 }}>{translate("Try again")}</Text></TouchableOpacity> : null}
+			<TouchableOpacity accessibilityRole="button" onPress={() => void dispatch(logout())}><Text style={{ color: themeColors.textPrimary, padding: 20 }}>{translate("Sign out")}</Text></TouchableOpacity>
 		</View>;
 	}
 	const renderSetup = (): React.JSX.Element => MANY_WORLDS_WALKTHROUGH_ENABLED
@@ -530,10 +535,10 @@ export function AppNavigator(): React.JSX.Element {
 		<View key={userId} style={{ flex: 1, backgroundColor: themeColors.canvas }}>
 			<View style={{ paddingHorizontal: 24, paddingTop: 32, paddingBottom: 8 }}>
 				<Text accessibilityRole="header" style={{ fontWeight: '600', color: themeColors.textPrimary }}>
-					{profileSetupComplete ? 'Account checks' : '2 / 3  ·  Account checks'}
+					{profileSetupComplete ? translate("Account checks") : '2 / 3  ·  Account checks'}
 				</Text>
 				<Text accessibilityLiveRegion="polite" style={{ marginTop: 6, color: themeColors.textSecondary }}>
-					{ageReady ? 'Age confirmed  ·  Terms of Service' : 'Age verification'}
+					{ageReady ? translate("Age confirmed  ·  Terms of Service") : translate("Age verification")}
 				</Text>
 			</View>
 			{ageReady

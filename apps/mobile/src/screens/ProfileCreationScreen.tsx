@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -87,17 +88,18 @@ function StepHeader({ eyebrow, title, subtitle }: StepHeaderProps): React.JSX.El
 }
 
 function StepName({ value, onChange }: { value: string; onChange: (value: string) => void }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   return (
     <View style={styles.stepBody}>
       <StepHeader
-        eyebrow="IDENTITY"
-        title="How should people know you?"
-        subtitle="This name appears with your profile across NEXUS."
+        eyebrow={translate("IDENTITY")}
+        title={translate("How should people know you?")}
+        subtitle={translate("This name appears with your profile across NEXUS.")}
       />
       <FormField
         value={value}
         onChangeText={onChange}
-        placeholder="Your name"
+        placeholder={translate("Your name")}
         autoCapitalize="words"
         maxLength={40}
         testID="onboarding-display-name"
@@ -118,6 +120,7 @@ function SelectableGrid({
   tone: 'interest' | 'purpose';
 }): React.JSX.Element {
   const { colors } = useAppTheme();
+  const { t: translate } = useLanguage();
   const activeBackground = tone === 'interest' ? colors.discoverySoft : colors.actionSoft;
   const activeBorder = tone === 'interest' ? colors.discovery : colors.actionPrimary;
 
@@ -139,7 +142,7 @@ function SelectableGrid({
             activeOpacity={0.72}
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
-            accessibilityLabel={option.label}
+            accessibilityLabel={translate(option.label)}
           >
             <Icon name={active ? 'check-circle' : 'circle-outline'} size={19}
               color={active ? activeBorder : colors.textSecondary} />
@@ -149,7 +152,7 @@ function SelectableGrid({
                 { color: active ? activeBorder : colors.textSecondary },
               ]}
             >
-              {option.label}
+              {translate(option.label)}
             </Text>
           </TouchableOpacity>
         );
@@ -159,17 +162,18 @@ function SelectableGrid({
 }
 
 function StepInterests({ selected, onToggle }: { selected: string[]; onToggle: (value: string) => void }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   return (
     <View style={styles.stepBody}>
       <StepHeader
-        eyebrow="INTERESTS"
-        title="What are you into?"
-        subtitle="Choose at least three interests to help you find people and activities nearby."
+        eyebrow={translate("INTERESTS")}
+        title={translate("What are you into?")}
+        subtitle={translate("Choose at least three interests to help you find people and activities nearby.")}
       />
       <SelectableGrid options={INTEREST_OPTIONS} selected={selected} onToggle={onToggle} tone="interest" />
       <Text style={[styles.selectionCount, { color: colors.textSecondary }]}>
-        {selected.length} selected · minimum {MIN_INTERESTS}
+        {selected.length} {translate("selected · minimum")} {MIN_INTERESTS}
       </Text>
     </View>
   );
@@ -192,15 +196,16 @@ function StepOrigin({
   onChange: (patch: Partial<OnboardingState>) => void;
   error: string;
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const cityRef = useRef<TextInput>(null);
 
   return (
     <View style={styles.stepBody}>
       <StepHeader
-        eyebrow="ABOUT YOU"
-        title="Age & origin"
-        subtitle="You must be 18+. Exact date of birth stays private; NEXUS can derive your age and zodiac from it."
+        eyebrow={translate("ABOUT YOU")}
+        title={translate("Age & origin")}
+        subtitle={translate("You must be 18+. Exact date of birth stays private; NEXUS can derive your age and zodiac from it.")}
       />
       <View style={styles.originFields}>
         <BirthDateField
@@ -219,8 +224,8 @@ function StepOrigin({
       </View>
       <View style={[styles.toggleRow, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderDefault }]}>
         <View style={styles.toggleCopy}>
-          <Text style={[styles.toggleLabel, { color: colors.textPrimary }]}>Show age</Text>
-          <Text style={[styles.toggleHint, { color: colors.textSecondary }]}>Others see age, never your exact birth date</Text>
+          <Text style={[styles.toggleLabel, { color: colors.textPrimary }]}>{translate("Show age")}</Text>
+          <Text style={[styles.toggleHint, { color: colors.textSecondary }]}>{translate("Others see age, never your exact birth date")}</Text>
         </View>
         <Switch
           value={showAge}
@@ -231,8 +236,8 @@ function StepOrigin({
       </View>
       <View style={[styles.toggleRow, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderDefault }]}>
         <View style={styles.toggleCopy}>
-          <Text style={[styles.toggleLabel, { color: colors.textPrimary }]}>Show where I’m from</Text>
-          <Text style={[styles.toggleHint, { color: colors.textSecondary }]}>City and country on your public profile</Text>
+          <Text style={[styles.toggleLabel, { color: colors.textPrimary }]}>{translate("Show where I’m from")}</Text>
+          <Text style={[styles.toggleHint, { color: colors.textSecondary }]}>{translate("City and country on your public profile")}</Text>
         </View>
         <Switch
           value={showHometown}
@@ -246,23 +251,24 @@ function StepOrigin({
 }
 
 function StepPurpose({ selected, onToggle }: { selected: string[]; onToggle: (value: string) => void }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   return (
     <View style={styles.stepBody}>
       <StepHeader
-        eyebrow="PURPOSE"
-        title="Why are you here?"
-        subtitle="Choose at least one goal. You can change it later."
+        eyebrow={translate("PURPOSE")}
+        title={translate("Why are you here?")}
+        subtitle={translate("Choose at least one goal. You can change it later.")}
       />
       <SelectableGrid options={PURPOSE_OPTIONS} selected={selected} onToggle={onToggle} tone="purpose" />
       <Text style={[styles.selectionCount, { color: colors.textSecondary }]}>
-        {selected.length} selected
-      </Text>
+        {selected.length} {translate("selected")} </Text>
     </View>
   );
 }
 
 function StepVisibility({ value, onChange }: { value: 'public' | 'private'; onChange: (value: 'public' | 'private') => void }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const optionStyle = (selected: boolean) => ({
     backgroundColor: selected ? colors.discoverySoft : colors.surfaceSecondary,
@@ -272,9 +278,9 @@ function StepVisibility({ value, onChange }: { value: 'public' | 'private'; onCh
   return (
     <View style={styles.stepBody}>
       <StepHeader
-        eyebrow="MAP VISIBILITY"
-        title="Choose how you appear on the map."
-        subtitle="Visibility can be changed any time in Settings."
+        eyebrow={translate("MAP VISIBILITY")}
+        title={translate("Choose how you appear on the map.")}
+        subtitle={translate("Visibility can be changed any time in Settings.")}
       />
       <TouchableOpacity
         style={[styles.visibilityCard, optionStyle(value === 'public')]}
@@ -287,8 +293,8 @@ function StepVisibility({ value, onChange }: { value: 'public' | 'private'; onCh
           <Icon name="map-marker-radius-outline" size={24} color={colors.discovery} />
         </View>
         <View style={styles.visibilityText}>
-          <Text style={[styles.visibilityTitle, { color: value === 'public' ? colors.discovery : colors.textPrimary }]}>Discoverable</Text>
-          <Text style={[styles.visibilitySub, { color: colors.textSecondary }]}>Nearby people can find your profile on the map</Text>
+          <Text style={[styles.visibilityTitle, { color: value === 'public' ? colors.discovery : colors.textPrimary }]}>{translate("Discoverable")}</Text>
+          <Text style={[styles.visibilitySub, { color: colors.textSecondary }]}>{translate("Nearby people can find your profile on the map")}</Text>
         </View>
         {value === 'public' ? <Icon name="check-circle" size={21} color={colors.discovery} /> : null}
       </TouchableOpacity>
@@ -303,8 +309,8 @@ function StepVisibility({ value, onChange }: { value: 'public' | 'private'; onCh
           <Icon name="eye-off-outline" size={24} color={colors.actionPrimary} />
         </View>
         <View style={styles.visibilityText}>
-          <Text style={[styles.visibilityTitle, { color: value === 'private' ? colors.actionPrimary : colors.textPrimary }]}>Private browsing</Text>
-          <Text style={[styles.visibilitySub, { color: colors.textSecondary }]}>Explore the map without being shown to others</Text>
+          <Text style={[styles.visibilityTitle, { color: value === 'private' ? colors.actionPrimary : colors.textPrimary }]}>{translate("Private browsing")}</Text>
+          <Text style={[styles.visibilitySub, { color: colors.textSecondary }]}>{translate("Explore the map without being shown to others")}</Text>
         </View>
         {value === 'private' ? <Icon name="check-circle" size={21} color={colors.actionPrimary} /> : null}
       </TouchableOpacity>
@@ -313,6 +319,7 @@ function StepVisibility({ value, onChange }: { value: 'public' | 'private'; onCh
 }
 
 export function ProfileCreationScreen({ condensed = false }: SetupProps = {}): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
@@ -396,7 +403,7 @@ export function ProfileCreationScreen({ condensed = false }: SetupProps = {}): R
 
   return (
     <KeyboardAvoidingView style={[styles.root, { backgroundColor: colors.canvas, paddingTop: insets.top, paddingBottom: insets.bottom }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <SetupProgress current={step} total={3} label="Profile setup" />
+      <SetupProgress current={step} total={3} label={translate("Profile setup")} />
       <ScrollView ref={scroll} pointerEvents={saving ? 'none' : 'auto'} key={step} style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={styles.horizon}><OrbitHeader compact /></View>
         {step === 2 || condensed ? <>
@@ -420,14 +427,14 @@ export function ProfileCreationScreen({ condensed = false }: SetupProps = {}): R
 
       {error ? (
         <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.requirement, { color: colors.danger }]}>
-          {error}
+          {translate(error)}
         </Text>
       ) : null}
       {missing && !loading ? (
         <TouchableOpacity
           accessibilityRole="button"
-          accessibilityLabel={missing.text}
-          accessibilityHint="Scroll to this section"
+          accessibilityLabel={translate(missing.text)}
+          accessibilityHint={translate("Scroll to this section")}
           style={styles.jump}
           onPress={() => {
             Keyboard.dismiss();
@@ -435,7 +442,7 @@ export function ProfileCreationScreen({ condensed = false }: SetupProps = {}): R
           }}
         >
           <Text style={[styles.requirement, { color: colors.discovery }]} accessibilityLiveRegion="polite">
-            {missing.text}
+            {translate(missing.text)}
           </Text>
           <Icon name="chevron-right" size={18} color={colors.discovery} />
         </TouchableOpacity>
@@ -449,7 +456,7 @@ export function ProfileCreationScreen({ condensed = false }: SetupProps = {}): R
           activeOpacity={0.8}
         >
           {canGoBack ? <Icon name="arrow-left" size={20} color={colors.textSecondary} /> : null}
-          <Text style={[styles.backText, { color: colors.textSecondary }]}>{canGoBack ? 'Back' : 'Sign out'}</Text>
+          <Text style={[styles.backText, { color: colors.textSecondary }]}>{canGoBack ? translate("Back") : translate("Sign out")}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           accessibilityRole="button" accessibilityState={{ disabled: !allowAdvance || loading, busy: loading }}
@@ -459,7 +466,7 @@ export function ProfileCreationScreen({ condensed = false }: SetupProps = {}): R
           activeOpacity={0.82}
         >
           {loading ? <ActivityIndicator color={colors.onPrimary} /> : <>
-            <Text style={[styles.continueText, { color: colors.onPrimary }]}>{isLastStep ? 'Enter NEXUS' : 'Continue'}</Text>
+            <Text style={[styles.continueText, { color: colors.onPrimary }]}>{isLastStep ? translate("Enter NEXUS") : translate("Continue")}</Text>
             <Icon name="arrow-right" size={24} color={colors.onPrimary} />
           </>}
         </TouchableOpacity>
@@ -470,6 +477,7 @@ export function ProfileCreationScreen({ condensed = false }: SetupProps = {}): R
 
 /** The grouped walkthrough, enabled only in the dedicated Many Worlds QA build. */
 export function MandatoryWorldWalkthrough({ condensed = false }: SetupProps = {}): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
@@ -555,18 +563,18 @@ export function MandatoryWorldWalkthrough({ condensed = false }: SetupProps = {}
 
   return (
     <KeyboardAvoidingView style={[styles.root, { backgroundColor: colors.canvas, paddingTop: insets.top, paddingBottom: insets.bottom }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <SetupProgress current={step} total={3} label="Personalization" />
+      <SetupProgress current={step} total={3} label={translate("Personalization")} />
       <ScrollView key={step} style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={styles.horizon}><OrbitHeader compact /></View>
         {!last || condensed ? <>
-          <StepHeader eyebrow="PROFILE" title="Tell us about yourself." subtitle="One account, one identity across every NEXUS world." />
-          <TouchableOpacity disabled={busy} onPress={() => { void photo(); }} accessibilityRole="button" accessibilityLabel="Choose optional profile photo"
+          <StepHeader eyebrow={translate("PROFILE")} title={translate("Tell us about yourself.")} subtitle={translate("One account, one identity across every NEXUS world.")} />
+          <TouchableOpacity disabled={busy} onPress={() => { void photo(); }} accessibilityRole="button" accessibilityLabel={translate("Choose optional profile photo")}
             style={[styles.visibilityCard, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderDefault, justifyContent: 'center' }]}>
             {avatar ? <Image source={{ uri: avatar }} style={{ width: 72, height: 72, borderRadius: 36 }} /> : <Icon name="account-circle-outline" size={64} color={colors.discovery} />}
-            <Text style={{ color: colors.textPrimary }}>Profile photo (optional)</Text>
+            <Text style={{ color: colors.textPrimary }}>{translate("Profile photo (optional)")}</Text>
           </TouchableOpacity>
-          <FormField label="Display name" value={form.displayName} onChangeText={(displayName) => setForm((old) => ({ ...old, displayName }))} maxLength={40} testID="walkthrough-name" />
-          <FormField label="Short bio (optional)" value={bio} onChangeText={setBio} multiline maxLength={240} testID="walkthrough-bio" />
+          <FormField label={translate("Display name")} value={form.displayName} onChangeText={(displayName) => setForm((old) => ({ ...old, displayName }))} maxLength={40} testID="walkthrough-name" />
+          <FormField label={translate("Short bio (optional)")} value={bio} onChangeText={setBio} multiline maxLength={240} testID="walkthrough-bio" />
           <StepOrigin dateOfBirth={form.dateOfBirth} hometownCity={form.hometownCity} hometownCountry={form.hometownCountry}
             showAge={form.showAge} showHometown={form.showHometown} error={dateError ?? ''} onChange={(patch) => setForm((old) => ({ ...old, ...patch }))} />
           <StepVisibility value={form.visibility} onChange={(visibility) => setForm((old) => ({ ...old, visibility }))} />
@@ -574,7 +582,7 @@ export function MandatoryWorldWalkthrough({ condensed = false }: SetupProps = {}
         {last ? <StepInterests selected={form.interests} onToggle={(value) => toggle('interests', value)} /> : null}
         {last ? <StepPurpose selected={form.goals} onToggle={(value) => toggle('goals', value)} /> : null}
         {last ? <>
-          <StepHeader eyebrow="LABELS" title="How would you describe yourself?" subtitle="These are your own labels. Choose any, or leave them empty. They stay private on this QA device." />
+          <StepHeader eyebrow={translate("LABELS")} title={translate("How would you describe yourself?")} subtitle={translate("These are your own labels. Choose any, or leave them empty. They stay private on this QA device.")} />
           <View style={styles.choiceGrid}>
             {LABEL_OPTIONS.map((label) => {
               const active = labels.includes(label);
@@ -582,54 +590,54 @@ export function MandatoryWorldWalkthrough({ condensed = false }: SetupProps = {}
                 onPress={() => setLabels((old) => active ? old.filter((item) => item !== label) : [...old, label])}
                 style={[styles.choiceChip, { backgroundColor: active ? colors.actionSoft : colors.surfaceSecondary, borderColor: active ? colors.actionPrimary : colors.borderDefault }]}>
                 {active ? <Icon name="check" size={18} color={colors.actionPrimary} /> : null}
-                <Text style={[styles.choiceLabel, { color: colors.textPrimary }]}>{labelTitle(label)}</Text>
+                <Text style={[styles.choiceLabel, { color: colors.textPrimary }]}>{translate(labelTitle(label))}</Text>
               </TouchableOpacity>;
             })}
           </View>
         </> : null}
         {last ? <>
-          <StepHeader eyebrow="WORLD GATEWAY" title="Choose your starting world." subtitle="Preview a world. Your choice changes presentation, not your privacy or permissions." />
+          <StepHeader eyebrow={translate("WORLD GATEWAY")} title={translate("Choose your starting world.")} subtitle={translate("Preview a world. Your choice changes presentation, not your privacy or permissions.")} />
           <View style={styles.choiceGrid}>
             {WORLD_MODE_IDS.map((id) => {
               const mode = WORLD_MODES[id];
               const active = selectedWorld === id;
               return <TouchableOpacity key={id} testID={'walkthrough-world-' + id} accessibilityRole="button" accessibilityState={{ selected: active }}
                 onPress={() => setSelectedWorld(id)} style={[styles.choiceChip, { minHeight: 88, flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', borderColor: active ? colors.actionPrimary : colors.borderDefault, backgroundColor: active ? colors.actionSoft : colors.surfaceSecondary }]}>
-                <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>{active ? '✓ ' : ''}{mode.label}</Text>
-                <Text style={{ color: colors.textSecondary, fontSize: fontSize.xs }}>{mode.subtitle}</Text>
+                <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>{active ? '✓ ' : ''}{translate(mode.label)}</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: fontSize.xs }}>{translate(mode.subtitle)}</Text>
               </TouchableOpacity>;
             })}
           </View>
-          {selectedWorld ? <Text style={[styles.stepSub, { color: colors.textSecondary }]}>{WORLD_MODES[selectedWorld].description}</Text> : null}
+          {selectedWorld ? <Text style={[styles.stepSub, { color: colors.textSecondary }]}>{translate(WORLD_MODES[selectedWorld].description)}</Text> : null}
         </> : null}
         {last && ready ? <>
-          <StepHeader eyebrow="SUMMARY" title="Review your choices" subtitle="Edit any selection before opening the map." />
+          <StepHeader eyebrow={translate("SUMMARY")} title={translate("Review your choices")} subtitle={translate("Edit any selection before opening the map.")} />
           {[
             ['Profile', form.displayName],
-            ['Interests', form.interests.map(interestLabel).join(', ')],
-            ['Goals', form.goals.map((goal) => PURPOSE_OPTIONS.find((option) => option.value === goal)?.label ?? goal).join(', ')],
-            ['Labels', labels.length ? labels.map(labelTitle).join(', ') : 'None selected'],
+            ['Interests', form.interests.map(interestLabel).map(translate).join(', ')],
+            ['Goals', form.goals.map((goal) => PURPOSE_OPTIONS.find((option) => option.value === goal)?.label ?? goal).map(translate).join(', ')],
+            ['Labels', labels.length ? labels.map(labelTitle).map(translate).join(', ') : 'None selected'],
             ['World', selectedWorld ? WORLD_MODES[selectedWorld].label : 'Not selected'],
             ['Map visibility', form.visibility === 'private' ? 'Private browsing' : 'Discoverable'],
           ].map(([title, value]) => <View key={title} style={[styles.visibilityCard, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderDefault }]}>
-            <View style={styles.visibilityText}><Text style={[styles.visibilityTitle, { color: colors.textPrimary }]}>{title}</Text>
-              <Text style={[styles.visibilitySub, { color: colors.textSecondary }]}>{value}</Text></View>
+            <View style={styles.visibilityText}><Text style={[styles.visibilityTitle, { color: colors.textPrimary }]}>{translate(title ?? '')}</Text>
+              <Text style={[styles.visibilitySub, { color: colors.textSecondary }]}>{title === 'Profile' ? value : translate(value ?? '')}</Text></View>
           </View>)}
         </> : null}
-        {error ? <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
+        {error ? <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{translate(error)}</Text> : null}
       </ScrollView>
       {last && !ready ? <Text style={[styles.requirement, { color: colors.textSecondary }]} accessibilityLiveRegion="polite">
-        {!canAdvanceWalkthroughStep('profile', draft) ? 'Check your name and birth date' :
-          form.interests.length < 3 ? 'Choose at least three interests' : !form.goals.length ? 'Choose a goal' : 'Choose a world'}
+        {!canAdvanceWalkthroughStep('profile', draft) ? translate("Check your name and birth date") :
+          form.interests.length < 3 ? translate("Choose at least three interests") : !form.goals.length ? translate("Choose a goal") : translate("Choose a world")}
       </Text> : null}
       <View style={[styles.footer, { backgroundColor: colors.canvas, borderTopColor: colors.borderSubtle }]}>
         <TouchableOpacity disabled={busy} onPress={() => condensed || !last ? void dispatch(logout()) : setStep(2)}
           style={[styles.backButton, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle }]} accessibilityRole="button">
-          <Text style={[styles.backText, { color: colors.textSecondary }]}>{condensed || !last ? 'Sign out' : 'Back'}</Text>
+          <Text style={[styles.backText, { color: colors.textSecondary }]}>{condensed || !last ? translate("Sign out") : translate("Back")}</Text>
         </TouchableOpacity>
         <TouchableOpacity disabled={!ready || busy} onPress={() => { void advance(); }} testID="walkthrough-continue"
           style={[styles.continueButton, { backgroundColor: colors.actionPrimary, opacity: ready && !busy ? 1 : 0.45 }]} accessibilityRole="button" accessibilityState={{ disabled: !ready || busy, busy }}>
-          {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={[styles.continueText, { color: colors.onPrimary }]}>{last ? 'Enter NEXUS' : 'Continue'}</Text>}
+          {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={[styles.continueText, { color: colors.onPrimary }]}>{last ? translate("Enter NEXUS") : translate("Continue")}</Text>}
         </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>

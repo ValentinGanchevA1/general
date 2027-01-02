@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -41,6 +42,7 @@ function SampleMap({ tab, appearance, phase }: Readonly<{ tab: NexaMainTab; appe
 
 /** Local, interactive facsimile. Never mounts a live screen or changes a map store. */
 export function WorldPortalPreview({ appearance, discovery }: Props) {
+  const { t: translate } = useLanguage();
   const [phase, setPhase] = useState(() => phaseAt(new Date().getHours()));
   const [tab, setTab] = useState<NexaMainTab>('Map');
   const { colors, scheme } = useAppTheme();
@@ -53,7 +55,7 @@ export function WorldPortalPreview({ appearance, discovery }: Props) {
 
   return (
     <View style={[styles.shell, { borderColor: colors.borderDefault, backgroundColor: colors.surfacePrimary }]}>
-      <Text style={[styles.note, { color: colors.textSecondary }]}>INTERACTIVE PREVIEW · SAMPLE DATA</Text>
+      <Text style={[styles.note, { color: colors.textSecondary }]}>{translate("INTERACTIVE PREVIEW · SAMPLE DATA")}</Text>
       <View style={styles.tabs}>
         {phases.map(period => (
           <Pressable key={period} accessibilityRole="button" accessibilityState={{ selected: phase === period }}
@@ -74,7 +76,7 @@ export function WorldPortalPreview({ appearance, discovery }: Props) {
           {spatial ? <SampleMap tab={tab} appearance={appearance} phase={phase} /> : (
             <View style={styles.row}>
               <Icon name={NEXA_TAB_VISUALS[tab].icon} size={40} color={accent} />
-              <Text style={[styles.title, { color: accent }]}>{world.label}</Text>
+              <Text style={[styles.title, { color: accent }]}>{translate(world.label)}</Text>
             </View>
           )}
           <Text style={{ color: colors.textPrimary }}>{tab === 'Map' ? worldHomes[appearance].title : samples[tab]}</Text>
@@ -95,7 +97,7 @@ export function WorldPortalPreview({ appearance, discovery }: Props) {
         })}
       </View>
       {discovery && discovery !== appearance ? (
-        <Text style={{ color: colors.textSecondary }}>Discovery · {WORLD_MODES[discovery].label}</Text>
+        <Text style={{ color: colors.textSecondary }}>{translate("Discovery ·")} {WORLD_MODES[discovery].label}</Text>
       ) : null}
     </View>
   );

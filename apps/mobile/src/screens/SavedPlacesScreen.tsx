@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useMemo } from 'react';
 import {
   ActivityIndicator,
@@ -26,6 +27,7 @@ import { spacing, useAppTheme, type ThemeColors } from '@/theme';
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
 export function SavedPlacesScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<Nav>();
@@ -97,10 +99,10 @@ export function SavedPlacesScreen(): React.JSX.Element {
               <View style={styles.metaRow}>
                 {item.trending ? <>
                   <View style={styles.activeDot} />
-                  <Text style={styles.activeText}>Getting active nearby</Text>
+                  <Text style={styles.activeText}>{translate("Getting active nearby")}</Text>
                 </> : <>
                   <Icon name="shield-map-outline" size={14} color={colors.textTertiary} />
-                  <Text style={styles.metaText}>Saved place · approximate area</Text>
+                  <Text style={styles.metaText}>{translate("Saved place · approximate area")}</Text>
                 </>}
               </View>
             </View>
@@ -151,7 +153,7 @@ export function SavedPlacesScreen(): React.JSX.Element {
         ) : null}
       </View>
     );
-  }, [
+  }, [translate, 
     colors.danger,
     colors.discovery,
     colors.textMuted,
@@ -168,7 +170,7 @@ export function SavedPlacesScreen(): React.JSX.Element {
       style={({ pressed }) => [styles.mapAction, pressed ? styles.mapActionPressed : null]}
       onPress={showSavedOnMap}
       accessibilityRole="button"
-      accessibilityLabel="Show saved places on map"
+      accessibilityLabel={translate("Show saved places on map")}
       hitSlop={8}
     >
       <Icon name="map-marker-multiple-outline" size={22} color={colors.discovery} />
@@ -177,7 +179,7 @@ export function SavedPlacesScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title="Saved places" right={mapAction} />
+      <ScreenHeader title={translate("Saved places")} right={mapAction} />
       {initialLoading ? (
         <View style={styles.center}>
           <ActivityIndicator color={colors.discovery} />
@@ -187,11 +189,11 @@ export function SavedPlacesScreen(): React.JSX.Element {
           <EmptyState
             variant="plain"
             icon={collection.error ? 'map-marker-alert-outline' : 'bookmark-map-outline'}
-            title={collection.error ? "Couldn't load saved places" : 'No saved places yet'}
+            title={collection.error ? translate("Couldn't load saved places") : translate("No saved places yet")}
             body={collection.error
               ? collection.error
-              : 'Save places from NEXUS Place Detail to keep a private local collection.'}
-            actionLabel={collection.error ? 'Retry' : 'Explore map'}
+              : translate("Save places from NEXUS Place Detail to keep a private local collection.")}
+            actionLabel={collection.error ? translate("Retry") : translate("Explore map")}
             onAction={collection.error ? refresh : exploreMap}
           />
         </View>
@@ -215,7 +217,7 @@ export function SavedPlacesScreen(): React.JSX.Element {
             <Pressable style={styles.errorBanner} onPress={refresh} accessibilityRole="button">
               <Icon name="alert-circle-outline" size={18} color={colors.danger} />
               <Text style={styles.errorText} numberOfLines={2}>{collection.error}</Text>
-              <Text style={styles.retryText}>Retry</Text>
+              <Text style={styles.retryText}>{translate("Retry")}</Text>
             </Pressable>
           ) : null}
           ListFooterComponent={loading && collection.receivedAt > 0 ? (

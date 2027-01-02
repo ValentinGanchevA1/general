@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -35,6 +36,7 @@ function roleLabel(role: GroupConversationMember['role']): string {
 }
 
 export function GroupManagementPanel({ active }: GroupManagementPanelProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const viewerId = useAppSelector((state) => state.auth.user?.id ?? null);
@@ -129,7 +131,7 @@ export function GroupManagementPanel({ active }: GroupManagementPanelProps): Rea
   if (viewerId == null) {
     return (
       <View style={styles.notice}>
-        <Text style={styles.noticeText}>Sign in again to manage group membership.</Text>
+        <Text style={styles.noticeText}>{translate("Sign in again to manage group membership.")}</Text>
       </View>
     );
   }
@@ -138,17 +140,16 @@ export function GroupManagementPanel({ active }: GroupManagementPanelProps): Rea
     <View style={styles.section}>
       <View style={styles.headerRow}>
         <View style={styles.headerCopy}>
-          <Text style={styles.title}>Manage groups</Text>
+          <Text style={styles.title}>{translate("Manage groups")}</Text>
           <Text style={styles.body}>
-            Leave a group or manage members according to your current role. Server authorization remains authoritative.
-          </Text>
+            {translate("Leave a group or manage members according to your current role. Server authorization remains authoritative.")} </Text>
         </View>
         <TouchableOpacity
           style={styles.refreshButton}
           onPress={() => void loadGroups()}
           disabled={loading || pendingKey != null}
           accessibilityRole="button"
-          accessibilityLabel="Refresh group membership"
+          accessibilityLabel={translate("Refresh group membership")}
           accessibilityState={{ busy: loading, disabled: loading || pendingKey != null }}
         >
           <Icon name="refresh" size={20} color={colors.textSecondary} />
@@ -156,24 +157,24 @@ export function GroupManagementPanel({ active }: GroupManagementPanelProps): Rea
       </View>
 
       {loading ? (
-        <View style={styles.loadingRow} accessibilityRole="progressbar" accessibilityLabel="Loading group membership">
+        <View style={styles.loadingRow} accessibilityRole="progressbar" accessibilityLabel={translate("Loading group membership")}>
           <ActivityIndicator color={colors.actionPrimary} />
-          <Text style={styles.loadingText}>Loading groups…</Text>
+          <Text style={styles.loadingText}>{translate("Loading groups…")}</Text>
         </View>
       ) : loadError ? (
         <TouchableOpacity
           style={styles.notice}
           onPress={() => void loadGroups()}
           accessibilityRole="button"
-          accessibilityLabel="Retry loading groups"
+          accessibilityLabel={translate("Retry loading groups")}
         >
           <Icon name="refresh" size={18} color={colors.textSecondary} />
-          <Text style={styles.noticeText}>Group membership did not load. Tap to retry.</Text>
+          <Text style={styles.noticeText}>{translate("Group membership did not load. Tap to retry.")}</Text>
         </TouchableOpacity>
       ) : groups.length === 0 ? (
         <View style={styles.notice}>
           <Icon name="account-group-outline" size={18} color={colors.textTertiary} />
-          <Text style={styles.noticeText}>You are not currently in any groups.</Text>
+          <Text style={styles.noticeText}>{translate("You are not currently in any groups.")}</Text>
         </View>
       ) : (
         <View style={styles.groupList}>
@@ -200,7 +201,7 @@ export function GroupManagementPanel({ active }: GroupManagementPanelProps): Rea
                   <View style={styles.groupCopy}>
                     <Text style={styles.groupTitle} numberOfLines={1}>{group.title}</Text>
                     <Text style={styles.groupMeta}>
-                      {group.members.length} members{viewer ? ` · You are ${roleLabel(viewer.role).toLowerCase()}` : ''}
+                      {group.members.length} {translate("members")}{viewer ? ` · You are ${roleLabel(viewer.role).toLowerCase()}` : ''}
                     </Text>
                   </View>
                   <Icon
@@ -250,7 +251,7 @@ export function GroupManagementPanel({ active }: GroupManagementPanelProps): Rea
                                 />
                               )}
                               <Text style={styles.memberActionText}>
-                                {action === 'leave' ? 'Leave' : 'Remove'}
+                                {action === 'leave' ? translate("Leave") : translate("Remove")}
                               </Text>
                             </TouchableOpacity>
                           ) : null}

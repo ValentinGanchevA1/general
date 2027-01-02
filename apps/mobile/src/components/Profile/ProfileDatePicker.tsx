@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo, useState } from 'react';
 import {
   Modal,
@@ -51,6 +52,7 @@ export function formatProfileDate(value: string): string {
 }
 
 export function ProfileDatePicker({ visible, value, onClose, onChange }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const initial = parseInitial(value);
@@ -88,30 +90,30 @@ export function ProfileDatePicker({ visible, value, onClose, onChange }: Props):
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <SafeAreaView style={styles.root}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close date picker">
+          <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel={translate("Close date picker")}>
             <Icon name="close" size={24} color={colors.textPrimary} />
           </TouchableOpacity>
-          <Text style={styles.title}>Date of birth</Text>
-          <TouchableOpacity onPress={apply} hitSlop={10} accessibilityRole="button" accessibilityLabel="Apply date">
-            <Text style={styles.done}>Done</Text>
+          <Text style={styles.title}>{translate("Date of birth")}</Text>
+          <TouchableOpacity onPress={apply} hitSlop={10} accessibilityRole="button" accessibilityLabel={translate("Apply date")}>
+            <Text style={styles.done}>{translate("Done")}</Text>
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.hint}>Your exact birth date stays private. NEXA only exposes your age when you enable it.</Text>
+        <Text style={styles.hint}>{translate("Your exact birth date stays private. NEXA only exposes your age when you enable it.")}</Text>
 
         <View style={styles.pickers}>
           <PickerColumn
-            label="Day"
+            label={translate("Day")}
             values={days.map((value) => ({ key: String(value), label: String(value), selected: value === safeDay, onPress: () => setDay(value) }))}
             styles={styles}
           />
           <PickerColumn
-            label="Month"
+            label={translate("Month")}
             values={MONTHS.map((label, index) => ({ key: label, label, selected: index === month, onPress: () => selectMonth(index) }))}
             styles={styles}
           />
           <PickerColumn
-            label="Year"
+            label={translate("Year")}
             values={years.map((value) => ({ key: String(value), label: String(value), selected: value === year, onPress: () => selectYear(value) }))}
             styles={styles}
           />

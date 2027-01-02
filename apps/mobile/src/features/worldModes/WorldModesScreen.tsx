@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import { AdaptiveWorlds } from './AdaptiveWorlds';
 import { WorldPortal } from './WorldPortal';
 import { NexaWorldPortalTransition } from './NexaWorldPortalTransition';
@@ -89,6 +90,7 @@ export function WorldModesScreen(props: WorldModesScreenProps = {}): React.JSX.E
 }
 
 function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors, scheme } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
@@ -151,7 +153,7 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title={onComplete ? "Choose Your World" : "World Modes"} bordered />
+      <ScreenHeader title={onComplete ? translate("Choose Your World") : translate("World Modes")} bordered />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {!onComplete && (
           <TouchableOpacity
@@ -164,7 +166,7 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
             }}
             style={[styles.filter, { marginTop: spacing.md }]}
           >
-            <Text style={styles.filterLabel}>{portal ? 'Cancel preview · Back to cards' : 'Open World Portal'}</Text>
+            <Text style={styles.filterLabel}>{portal ? translate("Cancel preview · Back to cards") : translate("Open World Portal")}</Text>
           </TouchableOpacity>
         )}
         {!onComplete && !portal && hydrated && userId && !saving && (
@@ -179,10 +181,10 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
             onSelect={(id) => { dispatch(clearWorldModeError()); setRequestedPreviewId(id); }} />
         ) : (
           <>
-            <Text style={[styles.eyebrow, { marginTop: spacing.xl }]}>NEXUS WORLDS 2.0</Text>
-            <Text style={styles.heroTitle}>Choose your world.</Text>
-            <Text style={styles.intro}>{onComplete ? "Choose the world that best fits your experience. You can switch worlds later in Identity." : "Same people. Same places. A new perspective. Preview freely. Your privacy and access stay the same."}</Text>
-            <Text style={styles.scopeNote}>Select a card to preview its artwork. Activate the World to use it across the app.</Text>
+            <Text style={[styles.eyebrow, { marginTop: spacing.xl }]}>{translate("NEXUS WORLDS 2.0")}</Text>
+            <Text style={styles.heroTitle}>{translate("Choose your world.")}</Text>
+            <Text style={styles.intro}>{onComplete ? translate("Choose the world that best fits your experience. You can switch worlds later in Identity.") : translate("Same people. Same places. A new perspective. Preview freely. Your privacy and access stay the same.")}</Text>
+            <Text style={styles.scopeNote}>{translate("Select a card to preview its artwork. Activate the World to use it across the app.")}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
               {FILTERS.map((item) => (
                 <TouchableOpacity
@@ -191,10 +193,10 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
                   style={[styles.filter, filter === item.id ? styles.filterActive : undefined]}
                   accessibilityRole="button"
                   accessibilityState={{ selected: filter === item.id }}
-                  accessibilityLabel={'Filter World Modes: ' + item.label}
+                  accessibilityLabel={translate('Filter World Modes') + ': ' + translate(item.label)}
                   testID={'world-filter-' + item.id}
                 >
-                  <Text style={[styles.filterLabel, filter === item.id ? styles.filterLabelActive : undefined]}>{item.label}</Text>
+                  <Text style={[styles.filterLabel, filter === item.id ? styles.filterLabelActive : undefined]}>{translate(item.label)}</Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -213,13 +215,13 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
                     accessibilityRole="button"
                     accessibilityState={{ selected, disabled: !hydrated || !userId || saving }}
                     accessibilityLabel={mode.label + ', ' + mode.subtitle + (selectedId === id ? ', currently active' : '')}
-                    accessibilityHint="Preview this World Mode. Does not change your preference."
+                    accessibilityHint={translate("Preview this World Mode. Does not change your preference.")}
                   >
                     <WorldBackdrop id={id} radius={radius.lg} />
                     <View style={styles.cardSymbol}><WorldIcon id={id} size={32} /></View>
-                    <Text style={styles.cardName}>{mode.label}</Text>
-                    <Text style={styles.cardSubtitle}>{mode.subtitle}</Text>
-                    <Text style={styles.tag}>{selectedId === id ? 'ACTIVE WORLD' : mode.category}</Text>
+                    <Text style={styles.cardName}>{translate(mode.label)}</Text>
+                    <Text style={styles.cardSubtitle}>{translate(mode.subtitle)}</Text>
+                    <Text style={styles.tag}>{selectedId === id ? translate("ACTIVE WORLD") : mode.category}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -227,11 +229,11 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
             <View style={[styles.preview, { borderColor: accent }]}>
               <WorldBackdrop id={previewId} radius={radius.xl} animated />
               <View style={styles.previewTop}>
-                <Text style={[styles.eyebrow, { color: accent }]}>MODE PREVIEW</Text>
-                {isActive ? <Text style={[styles.activeLabel, { color: accent }]}>● ACTIVE</Text> : null}
+                <Text style={[styles.eyebrow, { color: accent }]}>{translate("MODE PREVIEW")}</Text>
+                {isActive ? <Text style={[styles.activeLabel, { color: accent }]}>{translate("● ACTIVE")}</Text> : null}
               </View>
-              <Text style={styles.previewTitle}>{preview.label}</Text>
-              <Text style={styles.previewBody}>{preview.description}</Text>
+              <Text style={styles.previewTitle}>{translate(preview.label)}</Text>
+              <Text style={styles.previewBody}>{translate(preview.description)}</Text>
               {preview.highlights.map((highlight) => (
                 <Text key={highlight} style={styles.bullet}>✦  {highlight}</Text>
               ))}
@@ -242,16 +244,16 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
           <TouchableOpacity
             testID="world-fusion-open"
             accessibilityRole="button"
-            accessibilityLabel="Open World Fusion"
+            accessibilityLabel={translate("Open World Fusion")}
             accessibilityState={{ disabled: !userId || !hydrated || saving }}
             onPress={() => navigation.navigate('WorldFusion')}
             disabled={!userId || !hydrated || saving}
             style={[styles.filter, { marginTop: spacing.xl, alignSelf: 'stretch' }]}
           >
-            <Text style={styles.filterLabel}>Explore World Fusion · Combine two Worlds</Text>
+            <Text style={styles.filterLabel}>{translate("Explore World Fusion · Combine two Worlds")}</Text>
           </TouchableOpacity>
         ) : null}
-        <Text style={styles.hint}>Your World changes artwork and shortcuts on this device. Privacy and Premium settings stay the same.</Text>
+        <Text style={styles.hint}>{translate("Your World changes artwork and shortcuts on this device. Privacy and Premium settings stay the same.")}</Text>
       </ScrollView>
       <View style={styles.footer}>
         {onComplete ? (
@@ -261,10 +263,10 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
             onPress={() => { void skipFirstRun(); }}
             disabled={saving || !hydrated || !userId}
             accessibilityRole="button"
-            accessibilityLabel="Skip world selection and continue with NEXUS"
+            accessibilityLabel={translate("Skip world selection and continue with NEXUS")}
             accessibilityState={{ disabled: saving || !hydrated || !userId }}
           >
-            <Text style={styles.skipText}>Skip for now · Continue with NEXUS</Text>
+            <Text style={styles.skipText}>{translate("Skip for now · Continue with NEXUS")}</Text>
           </TouchableOpacity>
         ) : null}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
@@ -277,7 +279,7 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
           style={[styles.cta, { backgroundColor: accent, opacity: saving || !hydrated || !userId || (!onComplete && isActive) ? 0.55 : 1 }]}
         >
           {saving ? <ActivityIndicator color={colors.bg} /> : (
-            <Text style={styles.ctaText}>{!hydrated ? 'Loading…' : onComplete && isActive ? 'Enter ' + preview.label : isActive ? 'Current World' : 'Activate ' + preview.label}</Text>
+            <Text style={styles.ctaText}>{!hydrated ? translate("Loading…") : onComplete && isActive ? translate('Enter') + ' ' + preview.label : isActive ? translate("Current World") : translate('Activate') + ' ' + preview.label}</Text>
           )}
         </TouchableOpacity>
       </View>

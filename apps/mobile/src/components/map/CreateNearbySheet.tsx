@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/components/map/CreateNearbySheet.tsx
 //
 // Themed action sheet for map long-press "Create nearby".
@@ -70,6 +71,7 @@ export function CreateNearbySheet({
   onClose,
   onSelect,
 }: CreateNearbySheetProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const S = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
@@ -101,8 +103,8 @@ export function CreateNearbySheet({
           onPress={(e) => e.stopPropagation()}
         >
           <View style={S.handle} />
-          <Text style={S.title}>Create nearby</Text>
-          <Text style={S.subtitle}>What do you want to post at this location?</Text>
+          <Text style={S.title}>{translate("Create nearby")}</Text>
+          <Text style={S.subtitle}>{translate("What do you want to post at this location?")}</Text>
 
           <View style={S.list}>
             {OPTIONS.map((opt) => (
@@ -113,8 +115,8 @@ export function CreateNearbySheet({
                 activeOpacity={0.85}
                 testID={`create-nearby-${opt.key}`}
                 accessibilityRole="button"
-                accessibilityLabel={opt.title}
-                accessibilityHint={opt.hint}
+                accessibilityLabel={translate(opt.title)}
+                accessibilityHint={translate(opt.hint)}
               >
                 <View style={S.iconWrap}>
                   {opt.entityGlyph ? (
@@ -128,8 +130,8 @@ export function CreateNearbySheet({
                   ) : null}
                 </View>
                 <View style={S.rowText}>
-                  <Text style={S.rowTitle}>{opt.title}</Text>
-                  <Text style={S.rowHint}>{opt.hint}</Text>
+                  <Text style={S.rowTitle}>{translate(opt.title)}</Text>
+                  <Text style={S.rowHint}>{translate(opt.hint)}</Text>
                 </View>
                 <MCI name="chevron-right" size={20} color={colors.textMuted} />
               </TouchableOpacity>
@@ -142,9 +144,9 @@ export function CreateNearbySheet({
             activeOpacity={0.8}
             testID="create-nearby-cancel"
             accessibilityRole="button"
-            accessibilityLabel="Cancel"
+            accessibilityLabel={translate("Cancel")}
           >
-            <Text style={S.cancelText}>Cancel</Text>
+            <Text style={S.cancelText}>{translate("Cancel")}</Text>
           </TouchableOpacity>
         </Pressable>
       </Pressable>

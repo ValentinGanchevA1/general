@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // Map chrome: search bar — client-side filter on current viewport points only.
 
 import React from 'react';
@@ -27,6 +28,7 @@ export function MapSearchBar({
 	top,
 	placeholder = 'Search people, places, events, listings…',
 }: MapSearchBarProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const { colors, shadow } = useAppTheme();
 
 	return (
@@ -57,14 +59,14 @@ export function MapSearchBar({
 					autoCorrect={false}
 					autoCapitalize="none"
 					clearButtonMode="never"
-					accessibilityLabel="Search nearby people, events, and listings"
+					accessibilityLabel={translate("Search nearby people, events, and listings")}
 				/>
 				{value.length > 0 ? (
 					<Pressable
 						onPress={() => onChangeText('')}
 						hitSlop={10}
 						accessibilityRole="button"
-						accessibilityLabel="Clear search"
+						accessibilityLabel={translate("Clear search")}
 						style={styles.clear}
 					>
 						<Icon name="close-circle" size={18} color={colors.textMuted} />

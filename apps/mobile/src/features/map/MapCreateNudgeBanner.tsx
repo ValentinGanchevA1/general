@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -18,6 +19,7 @@ export function MapCreateNudgeBanner({
   onCreate,
   onDismiss,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const insets = useSafeAreaInsets();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -30,23 +32,23 @@ export function MapCreateNudgeBanner({
       <View style={styles.card} accessibilityRole="summary">
         <Icon name="map-marker-plus-outline" size={22} color={colors.primary} />
         <View style={styles.body}>
-          <Text style={styles.title}>Be the first nearby</Text>
-          <Text style={styles.subtitle}>Tap + in the filter bar or long-press the map.</Text>
+          <Text style={styles.title}>{translate("Be the first nearby")}</Text>
+          <Text style={styles.subtitle}>{translate("Tap + in the filter bar or long-press the map.")}</Text>
         </View>
         <TouchableOpacity
           style={styles.cta}
           onPress={onCreate}
           accessibilityRole="button"
-          accessibilityLabel="Create something here"
+          accessibilityLabel={translate("Create something here")}
         >
-          <Text style={styles.ctaText}>Create</Text>
+          <Text style={styles.ctaText}>{translate("Create")}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           hitSlop={10}
           style={styles.close}
           onPress={onDismiss}
           accessibilityRole="button"
-          accessibilityLabel="Dismiss create suggestion"
+          accessibilityLabel={translate("Dismiss create suggestion")}
         >
           <Icon name="close" size={16} color={colors.textMuted} />
         </TouchableOpacity>

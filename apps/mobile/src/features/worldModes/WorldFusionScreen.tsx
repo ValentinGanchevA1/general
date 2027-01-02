@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
@@ -325,10 +326,11 @@ function applyButtonLabel(model: FusionModel): string {
 }
 
 function FusionPair({ model, styles, colors }: FusionSectionProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { appearanceWorld, appearancePalette, secondary, discoveryPalette } = model;
   return (
     <View style={styles.card}>
-      <Text style={styles.eyebrow}>YOUR FUSION</Text>
+      <Text style={styles.eyebrow}>{translate("YOUR FUSION")}</Text>
       <View style={styles.pairRow}>
         <View
           style={[styles.worldCard, { borderColor: appearancePalette.accent }]}
@@ -337,7 +339,7 @@ function FusionPair({ model, styles, colors }: FusionSectionProps): React.JSX.El
           <WorldBackdrop id={appearanceWorld} radius={14} />
           <WorldIcon id={appearanceWorld} size={28} />
           <Text style={styles.worldLabel}>{WORLD_MODES[appearanceWorld].label}</Text>
-          <Text style={styles.worldRole}>A · Appearance</Text>
+          <Text style={styles.worldRole}>{translate("A · Appearance")}</Text>
         </View>
         <View
           style={[
@@ -353,23 +355,24 @@ function FusionPair({ model, styles, colors }: FusionSectionProps): React.JSX.El
             </>
           ) : <Icon name="plus" size={28} color={colors.textSecondary} />}
           <Text style={styles.worldLabel}>
-            {secondary == null ? 'Choose World B' : WORLD_MODES[secondary].label}
+            {secondary == null ? translate("Choose World B") : WORLD_MODES[secondary].label}
           </Text>
-          <Text style={styles.worldRole}>B · Discovery idea</Text>
+          <Text style={styles.worldRole}>{translate("B · Discovery idea")}</Text>
         </View>
       </View>
       <Text style={styles.detail} testID="fusion-saved-state">
-        {savedFusionLabel(model)}
+        {translate(savedFusionLabel(model))}
       </Text>
     </View>
   );
 }
 
 function FusionOptions({ model, styles, colors, selectWorld }: FusionSectionProps & Pick<FusionActions, 'selectWorld'>): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { appearanceWorld, secondary, ready, saving } = model;
   return (
     <>
-      <Text style={styles.sectionTitle} accessibilityRole="header">Choose your second World</Text>
+      <Text style={styles.sectionTitle} accessibilityRole="header">{translate("Choose your second World")}</Text>
       <View style={styles.options} testID="fusion-world-options">
         {WORLD_MODE_IDS.filter((id) => id !== appearanceWorld).map((id) => {
           const selected = secondary === id;
@@ -383,7 +386,7 @@ function FusionOptions({ model, styles, colors, selectWorld }: FusionSectionProp
               accessibilityRole="button"
               accessibilityState={{ selected, disabled: !ready || saving }}
               accessibilityLabel={`Preview ${WORLD_MODES[id].label} as discovery World`}
-              accessibilityHint="Previews only. Does not change settings until Apply Fusion."
+              accessibilityHint={translate("Previews only. Does not change settings until Apply Fusion.")}
               style={[
                 styles.option,
                 selected
@@ -403,18 +406,18 @@ function FusionOptions({ model, styles, colors, selectWorld }: FusionSectionProp
 }
 
 function FusionPreview({ model, styles, colors }: FusionSectionProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { appearanceWorld, appearancePalette, secondary, discoveryPalette, preview } = model;
   return (
     <View style={styles.card} testID="fusion-preview">
       <View style={styles.labelRow}>
         <Icon name="layers-triple-outline" size={20} color={appearancePalette.accent} />
-        <Text style={styles.sectionTitle}>Fusion preview</Text>
+        <Text style={styles.sectionTitle}>{translate("Fusion preview")}</Text>
       </View>
       <View style={[styles.previewLine, { borderLeftColor: appearancePalette.accent }]}>
         <Text style={styles.activeStatus}>
-          {WORLD_MODES[appearanceWorld].label} appearance
-        </Text>
-        <Text style={styles.detail}>Your World sets map accents in dark mode. Trust badges and your app theme stay the same.</Text>
+          {WORLD_MODES[appearanceWorld].label} {translate("appearance")} </Text>
+        <Text style={styles.detail}>{translate("Your World sets map accents in dark mode. Trust badges and your app theme stay the same.")}</Text>
       </View>
       <View style={[
         styles.previewLine,
@@ -422,22 +425,22 @@ function FusionPreview({ model, styles, colors }: FusionSectionProps): React.JSX
       ]}>
         <Text style={styles.activeStatus}>
           {secondary == null
-            ? 'No discovery World selected'
+            ? translate("No discovery World selected")
             : `${WORLD_MODES[secondary].label} discovery inspiration`}
         </Text>
-        {secondary ? <Text style={styles.detail}>{WORLD_MODES[secondary].description}</Text> : null}
+        {secondary ? <Text style={styles.detail}>{translate(WORLD_MODES[secondary].description)}</Text> : null}
         <Text style={styles.detail} testID="fusion-lens-suggestion">
-          {suggestedLensCopy(preview.suggestedLens)}
+          {translate(suggestedLensCopy(preview.suggestedLens))}
         </Text>
       </View>
       <Text style={styles.hint}>
-        Preview only: no live map data, new permissions, automatic RSVP, or hidden profiling.
-      </Text>
+        {translate("Preview only: no live map data, new permissions, automatic RSVP, or hidden profiling.")} </Text>
     </View>
   );
 }
 
 function FusionLensShortcut({ model, styles, openSuggestedLens }: Omit<FusionSectionProps, 'colors'> & Pick<FusionActions, 'openSuggestedLens'>): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { ready, unchanged, secondary, preview, canOpenLens, mapIntent, currentLens } = model;
   const suggestedLens = preview.suggestedLens;
   if (!ready || !unchanged || secondary == null || suggestedLens == null) return null;
@@ -448,7 +451,7 @@ function FusionLensShortcut({ model, styles, openSuggestedLens }: Omit<FusionSec
         testID="fusion-open-lens"
         accessibilityRole="button"
         accessibilityLabel={`Open ${lensLabel(suggestedLens)} on the existing map`}
-        accessibilityHint="Explicitly switches the map lens. Does not change location permissions or saved filters."
+        accessibilityHint={translate("Explicitly switches the map lens. Does not change location permissions or saved filters.")}
         accessibilityState={{ disabled: !canOpenLens }}
         disabled={!canOpenLens}
         onPress={openSuggestedLens}
@@ -459,13 +462,14 @@ function FusionLensShortcut({ model, styles, openSuggestedLens }: Omit<FusionSec
         </Text>
       </TouchableOpacity>
       {blockedMessage != null ? (
-        <Text testID="fusion-lens-blocked" style={styles.hint}>{blockedMessage}</Text>
+        <Text testID="fusion-lens-blocked" style={styles.hint}>{translate(blockedMessage)}</Text>
       ) : null}
     </View>
   );
 }
 
 function FusionFooter({ model, styles, colors, apply, remove, retryHydration }: FusionSectionProps & Pick<FusionActions, 'apply' | 'remove' | 'retryHydration'>): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { fusion, saving, canApply, canRemove, fusionReady, canRetryHydration } = model;
   return (
     <View style={styles.footer}>
@@ -478,11 +482,11 @@ function FusionFooter({ model, styles, colors, apply, remove, retryHydration }: 
         <TouchableOpacity
           onPress={retryHydration}
           accessibilityRole="button"
-          accessibilityLabel="Retry loading saved Fusion"
+          accessibilityLabel={translate("Retry loading saved Fusion")}
           style={styles.secondaryButton}
           testID="fusion-retry-hydration"
         >
-          <Text style={styles.secondaryText}>Retry</Text>
+          <Text style={styles.secondaryText}>{translate("Retry")}</Text>
         </TouchableOpacity>
       ) : null}
       <TouchableOpacity
@@ -490,7 +494,7 @@ function FusionFooter({ model, styles, colors, apply, remove, retryHydration }: 
         disabled={!canApply}
         accessibilityRole="button"
         accessibilityState={{ disabled: !canApply }}
-        accessibilityHint="Stores your choice on this device for your account. Does not change the active map."
+        accessibilityHint={translate("Stores your choice on this device for your account. Does not change the active map.")}
         style={[styles.primaryButton, { opacity: canApply ? 1 : 0.5 }]}
         testID="fusion-apply"
       >
@@ -498,7 +502,7 @@ function FusionFooter({ model, styles, colors, apply, remove, retryHydration }: 
           <>
             <Icon name="check-circle-outline" size={19} color={colors.onPrimary} />
             <Text style={styles.primaryText}>
-              {applyButtonLabel(model)}
+              {translate(applyButtonLabel(model))}
             </Text>
           </>
         )}
@@ -509,39 +513,37 @@ function FusionFooter({ model, styles, colors, apply, remove, retryHydration }: 
           disabled={!canRemove}
           accessibilityRole="button"
           accessibilityState={{ disabled: !canRemove }}
-          accessibilityLabel="Remove saved World Fusion"
+          accessibilityLabel={translate("Remove saved World Fusion")}
           style={[styles.secondaryButton, { opacity: canRemove ? 1 : 0.5 }]}
           testID="fusion-remove"
         >
-          <Text style={styles.secondaryText}>Remove Fusion</Text>
+          <Text style={styles.secondaryText}>{translate("Remove Fusion")}</Text>
         </TouchableOpacity>
       ) : null}
       <Text style={styles.hint}>
-        Your identity, friends, location visibility and manual map filters stay unchanged.
-      </Text>
+        {translate("Your identity, friends, location visibility and manual map filters stay unchanged.")} </Text>
     </View>
   );
 }
 
 export function WorldFusionScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { model, actions } = useFusionController();
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="World Fusion" bordered />
+      <ScreenHeader title={translate("World Fusion")} bordered />
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         testID="world-fusion-scroll"
       >
-        <Text style={styles.eyebrow}>NEXUS / WORLDS 2.0</Text>
-        <Text style={styles.heading} accessibilityRole="header">Combine two worlds.</Text>
+        <Text style={styles.eyebrow}>{translate("NEXUS / WORLDS 2.0")}</Text>
+        <Text style={styles.heading} accessibilityRole="header">{translate("Combine two worlds.")}</Text>
         <Text style={styles.body}>
-          Keep your active World for appearance. Choose a second World to
-          inspire discovery — without changing your map filters or privacy settings.
-        </Text>
+          {translate("Keep your active World for appearance. Choose a second World to inspire discovery — without changing your map filters or privacy settings.")} </Text>
         <FusionPair model={model} styles={styles} colors={colors} />
         <FusionOptions model={model} styles={styles} colors={colors} selectWorld={actions.selectWorld} />
         <FusionPreview model={model} styles={styles} colors={colors} />

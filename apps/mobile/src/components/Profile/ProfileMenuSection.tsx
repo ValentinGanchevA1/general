@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -23,6 +24,7 @@ const MENU: { label: string; icon: string; route: MenuRoute }[] = [
 ];
 
 export function ProfileMenuSection({ isPaid, onNavigate, onLogout }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -33,8 +35,8 @@ export function ProfileMenuSection({ isPaid, onNavigate, onLogout }: Props): Rea
           <View style={styles.upgradeContent}>
             <Icon name="crown" size={26} color={colors.premium} />
             <View style={styles.upgradeText}>
-              <Text style={styles.upgradeTitle}>Upgrade to Premium</Text>
-              <Text style={styles.upgradeSubtitle}>More reach · who viewed you</Text>
+              <Text style={styles.upgradeTitle}>{translate("Upgrade to Premium")}</Text>
+              <Text style={styles.upgradeSubtitle}>{translate("More reach · who viewed you")}</Text>
             </View>
           </View>
           <Icon name="chevron-right" size={22} color={colors.textMuted} />
@@ -48,19 +50,19 @@ export function ProfileMenuSection({ isPaid, onNavigate, onLogout }: Props): Rea
             variant="inset"
             last={index === MENU.length - 1}
             icon={item.icon}
-            title={item.label}
+            title={translate(item.label)}
             onPress={() => onNavigate(item.route)}
-            accessibilityLabel={item.label}
+            accessibilityLabel={translate(item.label)}
           />
         ))}
       </View>
 
       <TouchableOpacity style={styles.logoutButton} onPress={onLogout}>
         <Icon name="logout" size={18} color={colors.danger} />
-        <Text style={styles.logoutText}>Log out</Text>
+        <Text style={styles.logoutText}>{translate("Log out")}</Text>
       </TouchableOpacity>
 
-      <Text style={styles.version}>Version {APP_VERSION}</Text>
+      <Text style={styles.version}>{translate("Version")} {APP_VERSION}</Text>
     </>
   );
 }

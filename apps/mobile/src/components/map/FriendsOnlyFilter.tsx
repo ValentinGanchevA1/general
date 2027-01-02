@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // Map chrome: Friends toggle — discovery friendsOnly layer.
 
 import React, { useMemo } from 'react';
@@ -17,6 +18,7 @@ export function FriendsOnlyFilter({
   onChange,
   top,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -27,11 +29,10 @@ export function FriendsOnlyFilter({
         style={[styles.chip, active ? styles.chipActive : undefined]}
         accessibilityRole="button"
         accessibilityState={{ selected: active }}
-        accessibilityLabel={active ? 'Show everyone nearby' : 'Show friends only'}
+        accessibilityLabel={active ? translate("Show everyone nearby") : translate("Show friends only")}
       >
         <Text style={[styles.chipText, active ? styles.chipTextActive : undefined]}>
-          Friends
-        </Text>
+          {translate("Friends")} </Text>
       </Pressable>
     </View>
   );

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/components/AppAlertHost.tsx
 // Global themed alert modal. Mount once next to AmbientToastHost in AppNavigator.
 
@@ -63,6 +64,7 @@ function createStyles(colors: ThemeColors) {
 }
 
 export function AppAlertHost(): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [req, setReq] = useState<AppAlertRequest | null>(null);
@@ -95,8 +97,8 @@ export function AppAlertHost(): React.JSX.Element | null {
     <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={() => { if (cancelable) dismissAppAlert(); }}>
       <Pressable style={styles.backdrop} onPress={() => { if (cancelable) dismissAppAlert(); }}>
         <Pressable style={styles.card} onPress={(e) => e.stopPropagation()}>
-          <Text style={styles.title}>{req.title}</Text>
-          {req.message ? <Text style={styles.message}>{req.message}</Text> : null}
+          <Text style={styles.title}>{translate(req.title)}</Text>
+          {req.message ? <Text style={styles.message}>{translate(req.message)}</Text> : null}
           <ScrollView
             style={{ flexGrow: 0 }}
             contentContainerStyle={[styles.actions, useRow && styles.actionsRow]}
@@ -114,7 +116,7 @@ export function AppAlertHost(): React.JSX.Element | null {
                   onPress={() => onButton(btn)}
                 >
                   <Text style={[styles.btnText, isDestructive && styles.btnTextDestructive, !isCancel && !isDestructive && styles.btnTextPrimary, isCancel && styles.btnTextCancel]} numberOfLines={2}>
-                    {btn.text}
+                    {translate(btn.text)}
                   </Text>
                 </TouchableOpacity>
               );

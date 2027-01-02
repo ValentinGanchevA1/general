@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ScreenHeader } from '@/components/ScreenHeader';
@@ -9,17 +10,16 @@ import { spacing, useAppTheme, type ThemeColors } from '@/theme';
  * A future billing rollout requires a separate Play Billing / policy review.
  */
 export function SubscriptionScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.root}>
-      <ScreenHeader title="NEXUS Early Access" />
+      <ScreenHeader title={translate("NEXUS Early Access")} />
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>Free during early access</Text>
+        <Text style={styles.title}>{translate("Free during early access")}</Text>
         <Text style={styles.body}>
-          NEXUS is currently free. Paid plans and in-app purchases are not available
-          in this version. You can keep discovering and connecting without payment.
-        </Text>
+          {translate("NEXUS is currently free. Paid plans and in-app purchases are not available in this version. You can keep discovering and connecting without payment.")} </Text>
       </ScrollView>
     </View>
   );

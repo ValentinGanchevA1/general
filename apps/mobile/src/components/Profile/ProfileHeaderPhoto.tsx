@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React from 'react';
 import {
   Dimensions,
@@ -55,6 +56,7 @@ export function ProfileHeaderPhoto({
   onSelectPhoto,
   onPressVisibility,
 }: ProfileHeaderPhotoProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const insets = useSafeAreaInsets();
   const { colors: themeColors, mode } = useAppTheme();
   const isProtosNexus = mode === 'protos-nexus';
@@ -102,7 +104,7 @@ export function ProfileHeaderPhoto({
               style={styles.chromeBtn}
               hitSlop={10}
               accessibilityRole="button"
-              accessibilityLabel="Back"
+              accessibilityLabel={translate("Back")}
             >
               <Icon name="arrow-left" size={22} color={themeColors.textPrimary} />
             </Pressable>
@@ -120,7 +122,7 @@ export function ProfileHeaderPhoto({
             style={styles.chromeBtn}
             hitSlop={10}
             accessibilityRole="button"
-            accessibilityLabel="Settings"
+            accessibilityLabel={translate("Settings")}
           >
             <Icon name="cog" size={20} color={themeColors.textPrimary} />
           </Pressable>
@@ -173,7 +175,7 @@ export function ProfileHeaderPhoto({
                       borderColor: themeColors.primaryBorderSoft,
                     },
                   ]}
-                  accessibilityLabel="PROTOS NEXUS appearance active"
+                  accessibilityLabel={translate("PROTOS NEXUS appearance active")}
                 >
                   <Text style={[styles.nexusBadgeText, { color: themeColors.primary }]}>NEXUS ✦</Text>
                 </View>
@@ -189,7 +191,7 @@ export function ProfileHeaderPhoto({
               style={styles.visibilityRow}
               hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel={isVisibleOnMap ? 'Visible on map' : 'Hidden from map'}
+              accessibilityLabel={isVisibleOnMap ? translate("Visible on map") : translate("Hidden from map")}
             >
               <View
                 style={[
@@ -198,7 +200,7 @@ export function ProfileHeaderPhoto({
                 ]}
               />
               <Text style={[styles.visibilityText, { color: themeColors.textPrimary }]}>
-                {isVisibleOnMap ? 'Visible on map' : 'Hidden from map'}
+                {isVisibleOnMap ? translate("Visible on map") : translate("Hidden from map")}
               </Text>
             </Pressable>
           </View>
@@ -213,7 +215,7 @@ export function ProfileHeaderPhoto({
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel={
-              resolvedIdVerified ? 'Identity verified' : 'Open identity verification'
+              resolvedIdVerified ? translate("Identity verified") : translate("Open identity verification")
             }
           >
             <Icon
@@ -227,7 +229,7 @@ export function ProfileHeaderPhoto({
                 { color: resolvedIdVerified ? themeColors.verified : themeColors.textPrimary },
               ]}
             >
-              {resolvedIdVerified ? 'Verified' : 'Verify'}
+              {resolvedIdVerified ? translate("Verified") : translate("Verify")}
             </Text>
           </Pressable>
         </View>

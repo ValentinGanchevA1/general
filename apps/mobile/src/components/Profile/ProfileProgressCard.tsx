@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -9,6 +10,7 @@ export function ProfileProgressCard({
 }: {
   summary: GamificationSummary;
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const pct =
@@ -18,7 +20,7 @@ export function ProfileProgressCard({
   return (
     <View style={styles.card}>
       <View style={styles.progressRow}>
-        <Text style={styles.levelText}>Level {summary.level}</Text>
+        <Text style={styles.levelText}>{translate("Level")} {summary.level}</Text>
         <Text style={styles.xpText}>{summary.totalXp.toLocaleString()} XP</Text>
       </View>
       <View style={styles.barTrack}>
@@ -26,10 +28,10 @@ export function ProfileProgressCard({
       </View>
       <View style={styles.progressRow}>
         <Text style={styles.subText}>
-          {summary.xpIntoLevel}/{summary.xpForNextLevel} to Lvl {summary.level + 1}
+          {summary.xpIntoLevel}/{summary.xpForNextLevel} {translate("to Lvl")} {summary.level + 1}
         </Text>
         {summary.currentStreak > 0 ? (
-          <Text style={styles.streakText}>🔥 {summary.currentStreak}-day streak</Text>
+          <Text style={styles.streakText}>🔥 {summary.currentStreak}{translate("-day streak")}</Text>
         ) : null}
       </View>
     </View>

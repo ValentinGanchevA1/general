@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -69,6 +70,7 @@ export function FriendsSuggestionsRail({
   onOpenProfile,
   hideWhenEmpty = true,
 }: Props): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -202,7 +204,7 @@ export function FriendsSuggestionsRail({
     return (
       <View style={styles.wrap}>
         <View style={styles.header}>
-          <Text style={styles.title}>People you may know</Text>
+          <Text style={styles.title}>{translate("People you may know")}</Text>
         </View>
         <View style={styles.loadingRow}>
           <ActivityIndicator color={colors.primary} size="small" />
@@ -218,14 +220,14 @@ export function FriendsSuggestionsRail({
   return (
     <View style={styles.wrap}>
       <View style={styles.header}>
-        <Text style={styles.title}>People you may know</Text>
+        <Text style={styles.title}>{translate("People you may know")}</Text>
         <TouchableOpacity
           onPress={onSeeAll}
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel="See all suggestions"
+          accessibilityLabel={translate("See all suggestions")}
         >
-          <Text style={styles.seeAll}>See all</Text>
+          <Text style={styles.seeAll}>{translate("See all")}</Text>
         </TouchableOpacity>
       </View>
       {feedback ? (
@@ -293,7 +295,7 @@ export function FriendsSuggestionsRail({
                 </TouchableOpacity>
                 {item.hasPendingOutgoing ? (
                   <View style={styles.ghostBtn}>
-                    <Text style={styles.ghostText}>Sent</Text>
+                    <Text style={styles.ghostText}>{translate("Sent")}</Text>
                   </View>
                 ) : (
                   <TouchableOpacity
@@ -306,7 +308,7 @@ export function FriendsSuggestionsRail({
                     {busy ? (
                       <ActivityIndicator size="small" color={colors.onPrimary} />
                     ) : (
-                      <Text style={styles.addText}>Add</Text>
+                      <Text style={styles.addText}>{translate("Add")}</Text>
                     )}
                   </TouchableOpacity>
                 )}

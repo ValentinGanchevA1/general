@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
 	Image,
@@ -72,6 +73,7 @@ export function ProfileView({
 	selfSlots,
 	refreshControl,
 }: ProfileViewProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const { colors } = useAppTheme();
 	const styles = useMemo(() => createStyles(colors), [colors]);
 	const insets = useSafeAreaInsets();
@@ -179,12 +181,12 @@ export function ProfileView({
 						<ProfileIdentityLine mode="other" identityLine={profile.identityLine} hometownLine={profile.hometownLine} />
 						{profile.occupation ? <Text style={styles.occupationLine}>{profile.occupation}</Text> : null}
 						<View style={styles.placeRow}>
-							{profile.online ? <Text style={styles.onlineLabel}>Online now</Text> : null}
-							{profile.distanceMeters != null ? <>{profile.online ? <Text style={styles.placeDot}>·</Text> : null}<Text style={styles.distanceLabel}>{formatDistanceAway(profile.distanceMeters)}</Text></> : !profile.online ? <Text style={styles.offlineLabel}>Recently nearby</Text> : null}
+							{profile.online ? <Text style={styles.onlineLabel}>{translate("Online now")}</Text> : null}
+							{profile.distanceMeters != null ? <>{profile.online ? <Text style={styles.placeDot}>·</Text> : null}<Text style={styles.distanceLabel}>{formatDistanceAway(profile.distanceMeters)}</Text></> : !profile.online ? <Text style={styles.offlineLabel}>{translate("Recently nearby")}</Text> : null}
 							<Text style={styles.placeDot}>·</Text>
-							<TouchableOpacity onPress={actions.onPressViewOnMap} hitSlop={8} accessibilityRole="button"><Text style={styles.viewOnMap}>View on map</Text></TouchableOpacity>
+							<TouchableOpacity onPress={actions.onPressViewOnMap} hitSlop={8} accessibilityRole="button"><Text style={styles.viewOnMap}>{translate("View on map")}</Text></TouchableOpacity>
 						</View>
-						{mutualCount > 0 ? <View onLayout={onSectionLayout('mutual')}><TouchableOpacity onPress={actions.onPressMutual} accessibilityRole="button"><Text style={styles.mutualLine}>{mutualCount} mutual friend{mutualCount === 1 ? '' : 's'}</Text></TouchableOpacity></View> : null}
+						{mutualCount > 0 ? <View onLayout={onSectionLayout('mutual')}><TouchableOpacity onPress={actions.onPressMutual} accessibilityRole="button"><Text style={styles.mutualLine}>{mutualCount} {translate("mutual friend")}{mutualCount === 1 ? '' : 's'}</Text></TouchableOpacity></View> : null}
 					</View>
 				</View>
 				{primaryCta != null ? <ProfilePrimaryCtaRow primaryCta={primaryCta} onPress={() => actions.onPrimaryCta?.()} waving={waving} messaging={messaging} /> : null}

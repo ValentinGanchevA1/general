@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // Map chrome: All | For sale | Wanted — filters discovery listingMode only.
 
 import React, { useMemo } from 'react';
@@ -26,6 +27,7 @@ export function ListingModeFilter({
   onChange,
   top,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -44,7 +46,7 @@ export function ListingModeFilter({
               accessibilityLabel={`Show ${opt.label} listings`}
             >
               <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                {opt.label}
+                {translate(opt.label)}
               </Text>
             </Pressable>
           );

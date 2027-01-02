@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -19,6 +20,7 @@ export function ProfileTrustScoreCard({
   idVerified,
   onPress,
 }: ProfileTrustScoreCardProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const tone = idVerified ? colors.verified : colors.actionPrimary;
 
@@ -48,14 +50,14 @@ export function ProfileTrustScoreCard({
         />
       </View>
       <View style={styles.body}>
-        <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>IDENTITY</Text>
+        <Text style={[styles.eyebrow, { color: colors.textTertiary }]}>{translate("IDENTITY")}</Text>
         <Text style={[styles.title, { color: colors.textPrimary }]}>
-          {idVerified ? 'Identity verified' : 'Build your identity'}
+          {idVerified ? translate("Identity verified") : translate("Build your identity")}
         </Text>
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           {idVerified
-            ? 'Government ID verification is complete.'
-            : 'Verify your contact details and government ID.'}
+            ? translate("Government ID verification is complete.")
+            : translate("Verify your contact details and government ID.")}
         </Text>
       </View>
       {onPress != null ? (
@@ -70,7 +72,7 @@ export function ProfileTrustScoreCard({
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel="Open Trust and verification"
+      accessibilityLabel={translate("Open Trust and verification")}
       style={({ pressed }) => [pressed && styles.pressed]}
     >
       {body}

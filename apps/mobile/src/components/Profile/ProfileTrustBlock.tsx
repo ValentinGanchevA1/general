@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -45,6 +46,7 @@ export function ProfileTrustBlock({
   idVerified,
   onLayout,
 }: ProfileTrustBlockProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const chips = useMemo(
     () => buildTrustEarnedChips(verification, idVerified),
@@ -54,17 +56,17 @@ export function ProfileTrustBlock({
   return (
     <View style={styles.trustBlock} onLayout={onLayout}>
       <View style={styles.trustHeader}>
-        <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>Identity</Text>
+        <Text style={[styles.sectionLabel, { color: colors.textTertiary }]}>{translate("Identity")}</Text>
         {idVerified ? (
           <View style={styles.verifiedLabel}>
             <Icon name="shield-check" size={14} color={colors.verified} />
-            <Text style={[styles.verifiedText, { color: colors.verified }]}>Verified</Text>
+            <Text style={[styles.verifiedText, { color: colors.verified }]}>{translate("Verified")}</Text>
           </View>
         ) : null}
       </View>
       <View style={styles.trustBadges}>
         {chips.length === 0 ? (
-          <Text style={[styles.trustEmpty, { color: colors.textTertiary }]}>No verified identity signals yet</Text>
+          <Text style={[styles.trustEmpty, { color: colors.textTertiary }]}>{translate("No verified identity signals yet")}</Text>
         ) : (
           chips.map((chip) => (
             <View
@@ -83,7 +85,7 @@ export function ProfileTrustBlock({
                   { color: chip.strong ? colors.verified : colors.textSecondary },
                 ]}
               >
-                {chip.label}
+                {translate(chip.label)}
               </Text>
             </View>
           ))

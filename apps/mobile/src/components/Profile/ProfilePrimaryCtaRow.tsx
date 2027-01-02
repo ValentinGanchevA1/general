@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
@@ -27,6 +28,7 @@ export function ProfilePrimaryCtaRow({
   waving = false,
   messaging = false,
 }: ProfilePrimaryCtaRowProps): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -38,12 +40,12 @@ export function ProfilePrimaryCtaRow({
           onPress={onPress}
           disabled={messaging}
           accessibilityRole="button"
-          accessibilityLabel="Message"
+          accessibilityLabel={translate("Message")}
         >
           {messaging ? (
             <ActivityIndicator size="small" color={colors.onPrimary} />
           ) : (
-            <Text style={styles.primaryCtaText}>{primaryCta.label}</Text>
+            <Text style={styles.primaryCtaText}>{translate(primaryCta.label)}</Text>
           )}
         </TouchableOpacity>
       </View>
@@ -58,12 +60,12 @@ export function ProfilePrimaryCtaRow({
           onPress={onPress}
           disabled={waving}
           accessibilityRole="button"
-          accessibilityLabel="Wave"
+          accessibilityLabel={translate("Wave")}
         >
           {waving ? (
             <ActivityIndicator size="small" color={colors.onPrimary} />
           ) : (
-            <Text style={styles.primaryCtaText}>👋 {primaryCta.label}</Text>
+            <Text style={styles.primaryCtaText}>👋 {translate(primaryCta.label)}</Text>
           )}
         </TouchableOpacity>
       </View>

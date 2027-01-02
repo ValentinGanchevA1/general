@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/features/pulse/components/NearbyPeopleStrip.tsx
 //
 // Horizontal strip of nearby user avatars, reading from existing discovery
@@ -19,6 +20,7 @@ interface Props {
 }
 
 export function NearbyPeopleStrip(props: Props): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { points, onTapUser, maxVisible = 6 } = props;
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -46,10 +48,10 @@ export function NearbyPeopleStrip(props: Props): React.JSX.Element | null {
             : `Nearby ${users.length} people. Tap to expand.`
         }
       >
-        <Text style={styles.sectionTitle}>⭐ Nearby</Text>
+        <Text style={styles.sectionTitle}>{translate("⭐ Nearby")}</Text>
         <Text style={styles.sectionCount}>{users.length}</Text>
         {users.length > maxVisible ? (
-          <Text style={styles.expandHint}>{expanded ? 'Show less' : 'See all'}</Text>
+          <Text style={styles.expandHint}>{expanded ? translate("Show less") : translate("See all")}</Text>
         ) : null}
       </TouchableOpacity>
 
@@ -95,7 +97,7 @@ export function NearbyPeopleStrip(props: Props): React.JSX.Element | null {
             <View style={[styles.avatar, styles.overflowAvatar]}>
               <Text style={styles.overflowText}>+{overflow}</Text>
             </View>
-            <Text style={styles.name}>more</Text>
+            <Text style={styles.name}>{translate("more")}</Text>
           </TouchableOpacity>
         )}
       </ScrollView>

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -10,6 +11,7 @@ interface Props {
 
 /** Bottom-of-profile Premium upsell — free users only. */
 export function ProfilePremiumCard({ onPress }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -18,8 +20,8 @@ export function ProfilePremiumCard({ onPress }: Props): React.JSX.Element {
       <View style={styles.upgradeContent}>
         <Icon name="crown" size={26} color={colors.premium} />
         <View style={styles.upgradeText}>
-          <Text style={styles.upgradeTitle}>Upgrade to Premium</Text>
-          <Text style={styles.upgradeSubtitle}>More reach · who viewed you</Text>
+          <Text style={styles.upgradeTitle}>{translate("Upgrade to Premium")}</Text>
+          <Text style={styles.upgradeSubtitle}>{translate("More reach · who viewed you")}</Text>
         </View>
       </View>
       <Icon name="chevron-right" size={22} color={colors.textMuted} />

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
@@ -22,6 +23,7 @@ import { useAppDispatch, useAppSelector } from '@/hooks/redux';
 import { fontSize, radius, spacing, useAppTheme } from '@/theme';
 
 export function TermsAcceptanceScreen({ onContinueWithoutPosting }: Readonly<{ onContinueWithoutPosting?: () => void }>): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const dispatch = useAppDispatch();
   const userId = useAppSelector((state) => state.auth.user?.id ?? null);
@@ -64,23 +66,21 @@ export function TermsAcceptanceScreen({ onContinueWithoutPosting }: Readonly<{ o
     <ScrollView
       contentContainerStyle={[styles.content, { backgroundColor: colors.canvas }]}
       keyboardShouldPersistTaps="handled"
-      accessibilityLabel="NEXUS Terms acceptance"
+      accessibilityLabel={translate("NEXUS Terms acceptance")}
     >
       <NexaWordmark />
       <View style={styles.copy}>
         <Text accessibilityRole="header" style={[styles.heading, { color: colors.textPrimary }]}>
-          Before you post
-        </Text>
+          {translate("Before you post")} </Text>
         <Text style={[styles.description, { color: colors.textSecondary }]}>
-          Accept the current NEXUS Terms before creating or uploading content or sending messages. You can continue without accepting to browse, report content, block users, and manage your account; posting and uploads will remain blocked.
-        </Text>
+          {translate("Accept the current NEXUS Terms before creating or uploading content or sending messages. You can continue without accepting to browse, report content, block users, and manage your account; posting and uploads will remain blocked.")} </Text>
       </View>
 
       {busy ? (
         <View style={styles.loading}>
-          <ActivityIndicator accessibilityLabel="Checking Terms acceptance" size="large" color={colors.actionPrimary} />
+          <ActivityIndicator accessibilityLabel={translate("Checking Terms acceptance")} size="large" color={colors.actionPrimary} />
           <Text style={{ color: colors.textSecondary }}>
-            {phase === 'accepting' ? 'Saving your acceptance…' : 'Checking the current Terms…'}
+            {phase === 'accepting' ? translate("Saving your acceptance…") : translate("Checking the current Terms…")}
           </Text>
         </View>
       ) : null}
@@ -88,19 +88,19 @@ export function TermsAcceptanceScreen({ onContinueWithoutPosting }: Readonly<{ o
       {phase === 'required' ? (
         <View style={styles.form}>
           <Text style={[styles.version, { color: colors.textSecondary }]}>
-            Current Terms version: {gate.termsVersion}
+            {translate("Current Terms version:")} {gate.termsVersion}
           </Text>
           <TouchableOpacity
             accessibilityRole="link"
-            accessibilityLabel="Read NEXUS Terms of Service"
+            accessibilityLabel={translate("Read NEXUS Terms of Service")}
             style={styles.linkButton}
             onPress={() => openUrl(TERMS_OF_SERVICE_URL)}
           >
-            <Text style={[styles.linkText, { color: colors.actionPrimary }]}>Read Terms of Service</Text>
+            <Text style={[styles.linkText, { color: colors.actionPrimary }]}>{translate("Read Terms of Service")}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             accessibilityRole="checkbox"
-            accessibilityLabel="I have read and agree to the current NEXUS Terms of Service"
+            accessibilityLabel={translate("I have read and agree to the current NEXUS Terms of Service")}
             accessibilityState={{ checked, disabled: busy }}
             style={styles.checkRow}
             onPress={() => { setChecked((value) => !value); setLocalError(null); }}
@@ -114,23 +114,22 @@ export function TermsAcceptanceScreen({ onContinueWithoutPosting }: Readonly<{ o
               {checked ? <Text style={[styles.checkmark, { color: colors.onPrimary }]}>✓</Text> : null}
             </View>
             <Text style={[styles.checkLabel, { color: colors.textPrimary }]}>
-              I have read and agree to the current Terms of Service.
-            </Text>
+              {translate("I have read and agree to the current Terms of Service.")} </Text>
           </TouchableOpacity>
           {gate.error || localError ? (
             <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
-              {localError ?? gate.error}
+              {translate(localError ?? gate.error ?? '')}
             </Text>
           ) : null}
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel="Accept Terms and continue"
+            accessibilityLabel={translate("Accept Terms and continue")}
             accessibilityState={{ disabled: busy || !checked }}
             style={[styles.button, { backgroundColor: colors.actionPrimary }, (busy || !checked) && styles.disabled]}
             onPress={accept}
             disabled={busy || !checked}
           >
-            <Text style={[styles.buttonText, { color: colors.onPrimary }]}>Accept and continue</Text>
+            <Text style={[styles.buttonText, { color: colors.onPrimary }]}>{translate("Accept and continue")}</Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -138,74 +137,73 @@ export function TermsAcceptanceScreen({ onContinueWithoutPosting }: Readonly<{ o
       {phase === 'error' ? (
         <View style={styles.form}>
           <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
-            {gate.error ?? 'The current Terms could not be verified. Posting and uploads stay unavailable until verification succeeds.'}
+            {translate(gate.error ?? 'The current Terms could not be verified. Posting and uploads stay unavailable until verification succeeds.')}
           </Text>
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel="Retry Terms check"
+            accessibilityLabel={translate("Retry Terms check")}
             style={[styles.button, { backgroundColor: colors.actionPrimary }]}
             onPress={retry}
           >
-            <Text style={[styles.buttonText, { color: colors.onPrimary }]}>Try again</Text>
+            <Text style={[styles.buttonText, { color: colors.onPrimary }]}>{translate("Try again")}</Text>
           </TouchableOpacity>
         </View>
       ) : null}
 
       {localError && phase !== 'required' && phase !== 'error' ? (
-        <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>{localError}</Text>
+        <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>{translate(localError)}</Text>
       ) : null}
 
       <View style={styles.links}>
         <TouchableOpacity
           accessibilityRole="link"
-          accessibilityLabel="Report a child safety concern by email"
+          accessibilityLabel={translate("Report a child safety concern by email")}
           style={styles.linkButton}
           onPress={() => openUrl(`mailto:${SUPPORT_EMAIL}?subject=NEXUS%20Child%20Safety%20Report`)}
         >
-          <Text style={[styles.linkText, { color: colors.actionPrimary }]}>Report a safety concern</Text>
+          <Text style={[styles.linkText, { color: colors.actionPrimary }]}>{translate("Report a safety concern")}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           accessibilityRole="link"
-          accessibilityLabel="Read Privacy Policy"
+          accessibilityLabel={translate("Read Privacy Policy")}
           style={styles.linkButton}
           onPress={() => openUrl(PRIVACY_POLICY_URL)}
         >
-          <Text style={[styles.linkText, { color: colors.actionPrimary }]}>Privacy Policy</Text>
+          <Text style={[styles.linkText, { color: colors.actionPrimary }]}>{translate("Privacy Policy")}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           accessibilityRole="link"
-          accessibilityLabel="Read Child Safety Standards"
+          accessibilityLabel={translate("Read Child Safety Standards")}
           style={styles.linkButton}
           onPress={() => openUrl(CHILD_SAFETY_STANDARDS_URL)}
         >
-          <Text style={[styles.linkText, { color: colors.actionPrimary }]}>Child Safety Standards</Text>
+          <Text style={[styles.linkText, { color: colors.actionPrimary }]}>{translate("Child Safety Standards")}</Text>
         </TouchableOpacity>
       </View>
 
       <Text style={[styles.description, { color: colors.textSecondary, maxWidth: 420 }]}>
-        Do not attach or forward suspected illegal imagery. For immediate danger, contact local emergency services.
-      </Text>
+        {translate("Do not attach or forward suspected illegal imagery. For immediate danger, contact local emergency services.")} </Text>
       {onContinueWithoutPosting ? (
         <TouchableOpacity
           accessibilityRole="button"
-          accessibilityLabel="Continue without accepting Terms; posting stays disabled"
+          accessibilityLabel={translate("Continue without accepting Terms; posting stays disabled")}
           accessibilityState={{ disabled: phase === 'accepting' }}
           style={styles.secondaryButton}
           onPress={onContinueWithoutPosting}
           disabled={phase === 'accepting'}
         >
-          <Text style={[styles.secondaryText, { color: colors.textSecondary }]}>Continue without accepting</Text>
+          <Text style={[styles.secondaryText, { color: colors.textSecondary }]}>{translate("Continue without accepting")}</Text>
         </TouchableOpacity>
       ) : null}
       <TouchableOpacity
         accessibilityRole="button"
-        accessibilityLabel="Sign out"
+        accessibilityLabel={translate("Sign out")}
         accessibilityState={{ disabled: phase === 'accepting' }}
         style={styles.secondaryButton}
         onPress={signOut}
         disabled={phase === 'accepting'}
       >
-        <Text style={[styles.secondaryText, { color: colors.textSecondary }]}>Sign out</Text>
+        <Text style={[styles.secondaryText, { color: colors.textSecondary }]}>{translate("Sign out")}</Text>
       </TouchableOpacity>
     </ScrollView>
   );

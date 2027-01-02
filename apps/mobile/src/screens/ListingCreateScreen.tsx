@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/screens/ListingCreateScreen.tsx
 // Listing creation: Wanted posts use the legacy buy flow; sell-side Marketplace
 // creation writes an explicit first-class marketplace kind.
@@ -114,6 +115,7 @@ function copyForKind(kind: MarketplaceKind): {
 }
 
 export function ListingCreateScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const S = useMemo(() => createStyles(colors), [colors]);
   const nav = useNavigation<Nav>();
@@ -262,7 +264,7 @@ export function ListingCreateScreen(): React.JSX.Element {
   return (
     <KeyboardAvoidingView style={S.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScreenHeader
-        title={headerTitle}
+        title={translate(headerTitle)}
         bordered
         right={(
           <TouchableOpacity
@@ -270,12 +272,12 @@ export function ListingCreateScreen(): React.JSX.Element {
             disabled={!canSubmit}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel={submitLabel}
+            accessibilityLabel={translate(submitLabel)}
           >
             {submitting ? (
               <ActivityIndicator size="small" color={colors.primary} />
             ) : (
-              <Text style={[S.create, !canSubmit && S.createDisabled]}>{submitLabel}</Text>
+              <Text style={[S.create, !canSubmit && S.createDisabled]}>{translate(submitLabel)}</Text>
             )}
           </TouchableOpacity>
         )}
@@ -288,7 +290,7 @@ export function ListingCreateScreen(): React.JSX.Element {
       >
         {mode === 'sell' ? (
           <>
-            <Text style={S.label}>Type</Text>
+            <Text style={S.label}>{translate("Type")}</Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -298,7 +300,7 @@ export function ListingCreateScreen(): React.JSX.Element {
                 <Chip
                   key={option.key}
                   active={option.key === marketplaceKind}
-                  label={option.label}
+                  label={translate(option.label)}
                   onPress={() => onKindChange(option.key)}
                   styles={S}
                 />
@@ -307,7 +309,7 @@ export function ListingCreateScreen(): React.JSX.Element {
           </>
         ) : null}
 
-        <Text style={S.label}>Photo <Text style={S.optional}>(optional)</Text></Text>
+        <Text style={S.label}>{translate("Photo")} <Text style={S.optional}>{translate("(optional)")}</Text></Text>
         <TouchableOpacity
           style={S.photoWrap}
           onPress={() => void onPickPhoto()}
@@ -320,27 +322,27 @@ export function ListingCreateScreen(): React.JSX.Element {
               {!uploading ? (
                 <View style={S.photoEditBadge}>
                   <Icon name="camera" size={14} color="#FFFFFF" />
-                  <Text style={S.photoEditText}>Change</Text>
+                  <Text style={S.photoEditText}>{translate("Change")}</Text>
                 </View>
               ) : null}
             </>
           ) : !uploading ? (
             <View style={S.photoEmpty}>
               <Icon name="camera-plus-outline" size={28} color={colors.primary} />
-              <Text style={S.photoEmptyText}>Add a photo</Text>
+              <Text style={S.photoEmptyText}>{translate("Add a photo")}</Text>
             </View>
           ) : null}
           {uploading ? (
             <View style={S.photoUploading}>
               <ActivityIndicator color="#FFFFFF" />
-              <Text style={S.photoOverlayText}>Uploading…</Text>
+              <Text style={S.photoOverlayText}>{translate("Uploading…")}</Text>
             </View>
           ) : null}
         </TouchableOpacity>
 
         <FormField
-          label="Title"
-          placeholder={titlePlaceholder}
+          label={translate("Title")}
+          placeholder={translate(titlePlaceholder)}
           value={title}
           onChangeText={setTitle}
           maxLength={LISTING_LIMITS.titleMax}
@@ -350,7 +352,7 @@ export function ListingCreateScreen(): React.JSX.Element {
           testID="listing-create-title"
         />
 
-        <Text style={S.label}>{priceLabel}</Text>
+        <Text style={S.label}>{translate(priceLabel)}</Text>
         <View style={S.priceRow}>
           <TextInput
             ref={priceRef}
@@ -369,7 +371,7 @@ export function ListingCreateScreen(): React.JSX.Element {
           </View>
         </View>
 
-        <Text style={S.label}>Category</Text>
+        <Text style={S.label}>{translate("Category")}</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={S.chips}>
           {categories.map((item) => (
             <Chip
@@ -384,8 +386,8 @@ export function ListingCreateScreen(): React.JSX.Element {
 
         <FormField
           ref={descriptionRef}
-          label="Description (optional)"
-          placeholder={descriptionPlaceholder}
+          label={translate("Description (optional)")}
+          placeholder={translate(descriptionPlaceholder)}
           value={description}
           onChangeText={setDescription}
           maxLength={LISTING_LIMITS.descriptionMax}
@@ -395,7 +397,7 @@ export function ListingCreateScreen(): React.JSX.Element {
           testID="listing-create-description"
         />
 
-        <Text style={S.label}>Location <Text style={S.optional}>(drag the pin)</Text></Text>
+        <Text style={S.label}>{translate("Location")} <Text style={S.optional}>{translate("(drag the pin)")}</Text></Text>
         <View style={S.mapWrap}>
           <MapView
             ref={mapRef}
@@ -419,7 +421,7 @@ export function ListingCreateScreen(): React.JSX.Element {
         {error ? (
           <View style={S.errorBox}>
             <Icon name="alert-circle-outline" size={16} color={colors.danger} style={{ marginRight: 8 }} />
-            <Text style={S.errorText}>{error}</Text>
+            <Text style={S.errorText}>{translate(error)}</Text>
           </View>
         ) : null}
       </ScrollView>

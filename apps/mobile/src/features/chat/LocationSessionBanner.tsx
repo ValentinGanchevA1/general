@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -29,6 +30,7 @@ export function LocationSessionBanner({
   onStop,
   onOpenMap,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   // Tick clock drives re-renders; remaining is derived (no setState of label in effect).
@@ -69,9 +71,9 @@ export function LocationSessionBanner({
           onPress={onStop}
           activeOpacity={0.85}
           accessibilityRole="button"
-          accessibilityLabel="Stop sharing live location"
+          accessibilityLabel={translate("Stop sharing live location")}
         >
-          <Text style={styles.stopText}>Stop</Text>
+          <Text style={styles.stopText}>{translate("Stop")}</Text>
         </TouchableOpacity>
       ) : (
         <TouchableOpacity
@@ -79,9 +81,9 @@ export function LocationSessionBanner({
           onPress={onOpenMap}
           activeOpacity={0.85}
           accessibilityRole="button"
-          accessibilityLabel="Open shared live location on map"
+          accessibilityLabel={translate("Open shared live location on map")}
         >
-          <Text style={styles.mapText}>Open map</Text>
+          <Text style={styles.mapText}>{translate("Open map")}</Text>
         </TouchableOpacity>
       )}
     </View>

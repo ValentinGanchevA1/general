@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -17,6 +18,7 @@ export function ProfileFriendsCard({
   onPressSuggestions,
   pendingCount = 0,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const showBadge = pendingCount > 0;
@@ -28,13 +30,13 @@ export function ProfileFriendsCard({
         onPress={onPress}
         accessibilityRole="button"
         accessibilityLabel={
-          showBadge ? `Friends list, ${pendingCount} pending requests` : 'Friends list'
+          showBadge ? `Friends list, ${pendingCount} pending requests` : translate("Friends list")
         }
       >
         <Icon name="account-group" size={22} color={colors.primary} />
         <View style={styles.body}>
-          <Text style={styles.title}>Friends</Text>
-          <Text style={styles.subtitle}>Close friends · following · requests</Text>
+          <Text style={styles.title}>{translate("Friends")}</Text>
+          <Text style={styles.subtitle}>{translate("Close friends · following · requests")}</Text>
         </View>
         {showBadge ? (
           <View style={styles.badge}>
@@ -50,10 +52,10 @@ export function ProfileFriendsCard({
           style={styles.suggestRow}
           onPress={onPressSuggestions}
           accessibilityRole="button"
-          accessibilityLabel="People you may know"
+          accessibilityLabel={translate("People you may know")}
         >
           <Icon name="account-plus-outline" size={18} color={colors.primary} />
-          <Text style={styles.suggestText}>People you may know</Text>
+          <Text style={styles.suggestText}>{translate("People you may know")}</Text>
           <Icon name="chevron-right" size={18} color={colors.textFaint} />
         </TouchableOpacity>
       ) : null}

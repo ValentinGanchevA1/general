@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
@@ -49,6 +50,7 @@ function isSafeOAuthUrl(value: string): boolean {
 }
 
 export function SocialLinkingScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const dispatch = useAppDispatch();
   const links = useAppSelector((state) => state.profile.profile?.socialLinks ?? []);
@@ -123,7 +125,7 @@ export function SocialLinkingScreen(): React.JSX.Element {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.canvas }]}>
-      <ScreenHeader title="Connected profiles" />
+      <ScreenHeader title={translate("Connected profiles")} />
       <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
         <View
           style={[
@@ -136,10 +138,9 @@ export function SocialLinkingScreen(): React.JSX.Element {
         >
           <Icon name="account-link-outline" size={22} color={colors.discovery} />
           <View style={styles.identityNoteBody}>
-            <Text style={[styles.identityNoteTitle, { color: colors.textPrimary }]}>Supporting signal</Text>
+            <Text style={[styles.identityNoteTitle, { color: colors.textPrimary }]}>{translate("Supporting signal")}</Text>
             <Text style={[styles.identityNoteText, { color: colors.textSecondary }]}>
-              Connected profiles can strengthen identity context, but they are optional and never replace government ID verification.
-            </Text>
+              {translate("Connected profiles can strengthen identity context, but they are optional and never replace government ID verification.")} </Text>
           </View>
         </View>
 
@@ -181,7 +182,7 @@ export function SocialLinkingScreen(): React.JSX.Element {
                     </Text>
                   ) : (
                     <Text style={[styles.notLinked, { color: colors.textTertiary }]}>
-                      {unavailable ? 'Not available yet' : 'Not connected'}
+                      {unavailable ? translate("Not available yet") : translate("Not connected")}
                     </Text>
                   )}
                 </View>
@@ -194,7 +195,7 @@ export function SocialLinkingScreen(): React.JSX.Element {
                     accessibilityRole="button"
                     accessibilityLabel={`Disconnect ${config.label}`}
                   >
-                    <Text style={[styles.disconnect, { color: colors.danger }]}>Disconnect</Text>
+                    <Text style={[styles.disconnect, { color: colors.danger }]}>{translate("Disconnect")}</Text>
                   </TouchableOpacity>
                 ) : (
                   <TouchableOpacity
@@ -210,7 +211,7 @@ export function SocialLinkingScreen(): React.JSX.Element {
                     accessibilityState={{ disabled: unavailable }}
                   >
                     <Text style={[styles.connectText, { color: colors.onPrimary }]}>
-                      {unavailable ? 'Unavailable' : 'Connect'}
+                      {unavailable ? translate("Unavailable") : translate("Connect")}
                     </Text>
                   </TouchableOpacity>
                 )}

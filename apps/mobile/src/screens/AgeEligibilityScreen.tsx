@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
@@ -21,6 +22,7 @@ import { fontSize, radius, spacing, useAppTheme } from '@/theme';
 
 /** The only route reachable by an authenticated user without confirmed age status. */
 export function AgeEligibilityScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const dispatch = useAppDispatch();
   const userId = useAppSelector((state) => state.auth.user?.id ?? null);
@@ -55,39 +57,35 @@ export function AgeEligibilityScreen(): React.JSX.Element {
     <ScrollView
       contentContainerStyle={[styles.content, { backgroundColor: colors.canvas }]}
       keyboardShouldPersistTaps="handled"
-      accessibilityLabel="NEXUS account age eligibility"
+      accessibilityLabel={translate("NEXUS account age eligibility")}
     >
       <NexaWordmark />
       <View style={styles.copy}>
         <Text accessibilityRole="header" style={[styles.heading, { color: colors.textPrimary }]}>
-          Confirm your age
-        </Text>
+          {translate("Confirm your age")} </Text>
         <Text style={[styles.description, { color: colors.textSecondary }]}>
-          NEXUS Social is for adults 18 and over. Access to nearby people, events,
-          messages and the map stays restricted until the server confirms eligibility.
-        </Text>
+          {translate("NEXUS Social is for adults 18 and over. Access to nearby people, events, messages and the map stays restricted until the server confirms eligibility.")} </Text>
       </View>
 
       {busy ? (
         <View style={styles.loading}>
-          <ActivityIndicator accessibilityLabel="Checking age eligibility" size="large" color={colors.actionPrimary} />
+          <ActivityIndicator accessibilityLabel={translate("Checking age eligibility")} size="large" color={colors.actionPrimary} />
           <Text style={{ color: colors.textSecondary }}>
-            {phase === 'completing' ? 'Confirming your eligibility…' : 'Checking your account…'}
+            {phase === 'completing' ? translate("Confirming your eligibility…") : translate("Checking your account…")}
           </Text>
         </View>
       ) : null}
 
       {phase === 'required' ? (
         <View style={styles.form}>
-          <Text style={[styles.label, { color: colors.textPrimary }]}>Date of birth</Text>
+          <Text style={[styles.label, { color: colors.textPrimary }]}>{translate("Date of birth")}</Text>
           <BirthDateField
             value={dateOfBirth}
             onChange={(value) => { setDateOfBirth(value); setLocalError(null); }}
             error={localError ?? undefined}
           />
           <Text style={[styles.privacy, { color: colors.textSecondary }]}>
-            Your date of birth is private. Self-declaration does not replace identity verification.
-          </Text>
+            {translate("Your date of birth is private. Self-declaration does not replace identity verification.")} </Text>
           {gate.error ? (
             <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
               {gate.error}
@@ -95,22 +93,22 @@ export function AgeEligibilityScreen(): React.JSX.Element {
           ) : null}
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel="Confirm I am 18 or older"
+            accessibilityLabel={translate("Confirm I am 18 or older")}
             accessibilityState={{ disabled: busy }}
             style={[styles.button, { backgroundColor: colors.actionPrimary }]}
             onPress={submit}
             disabled={busy}
           >
-            <Text style={[styles.buttonText, { color: colors.onPrimary }]}>Confirm and continue</Text>
+            <Text style={[styles.buttonText, { color: colors.onPrimary }]}>{translate("Confirm and continue")}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel="Recheck age eligibility"
+            accessibilityLabel={translate("Recheck age eligibility")}
             style={styles.secondaryButton}
             onPress={retry}
             disabled={busy}
           >
-            <Text style={[styles.secondaryText, { color: colors.actionPrimary }]}>Recheck status</Text>
+            <Text style={[styles.secondaryText, { color: colors.actionPrimary }]}>{translate("Recheck status")}</Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -122,24 +120,24 @@ export function AgeEligibilityScreen(): React.JSX.Element {
           </Text>
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel="Retry age eligibility check"
+            accessibilityLabel={translate("Retry age eligibility check")}
             style={[styles.button, { backgroundColor: colors.actionPrimary }]}
             onPress={retry}
           >
-            <Text style={[styles.buttonText, { color: colors.onPrimary }]}>Try again</Text>
+            <Text style={[styles.buttonText, { color: colors.onPrimary }]}>{translate("Try again")}</Text>
           </TouchableOpacity>
         </View>
       ) : null}
 
       <TouchableOpacity
         accessibilityRole="button"
-        accessibilityLabel="Sign out"
+        accessibilityLabel={translate("Sign out")}
         accessibilityState={{ disabled: phase === 'completing' }}
         style={styles.secondaryButton}
         onPress={signOut}
         disabled={phase === 'completing'}
       >
-        <Text style={[styles.secondaryText, { color: colors.textSecondary }]}>Sign out</Text>
+        <Text style={[styles.secondaryText, { color: colors.textSecondary }]}>{translate("Sign out")}</Text>
       </TouchableOpacity>
     </ScrollView>
   );

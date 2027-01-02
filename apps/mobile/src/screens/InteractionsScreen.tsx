@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo, useState } from 'react';
 import {
   Modal,
@@ -17,6 +18,7 @@ import { InteractionsScreen as ConnectionsBaseScreen } from './InteractionsScree
 type GroupsMode = 'chats' | 'manage';
 
 export function InteractionsScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [groupsOpen, setGroupsOpen] = useState(false);
@@ -39,10 +41,10 @@ export function InteractionsScreen(): React.JSX.Element {
           setGroupsOpen(true);
         }}
         accessibilityRole="button"
-        accessibilityLabel="Open group chats"
+        accessibilityLabel={translate("Open group chats")}
       >
         <Icon name="account-group-outline" size={18} color={colors.onPrimary} />
-        <Text style={styles.groupsButtonText}>Groups</Text>
+        <Text style={styles.groupsButtonText}>{translate("Groups")}</Text>
       </TouchableOpacity>
 
       <Modal
@@ -56,12 +58,12 @@ export function InteractionsScreen(): React.JSX.Element {
             <View style={styles.sheetHeader}>
               <View style={styles.sheetHeaderCopy}>
                 <Text style={styles.sheetTitle}>
-                  {managementMode ? 'Manage groups' : 'Group chats'}
+                  {managementMode ? translate("Manage groups") : translate("Group chats")}
                 </Text>
                 <Text style={styles.sheetSubtitle}>
                   {managementMode
-                    ? 'Leave groups or manage members according to your role.'
-                    : 'Private groups built on the normalized membership model.'}
+                    ? translate("Leave groups or manage members according to your role.")
+                    : translate("Private groups built on the normalized membership model.")}
                 </Text>
               </View>
               <View style={styles.sheetActions}>
@@ -69,7 +71,7 @@ export function InteractionsScreen(): React.JSX.Element {
                   style={[styles.headerAction, managementMode && styles.headerActionActive]}
                   onPress={() => setGroupsMode(managementMode ? 'chats' : 'manage')}
                   accessibilityRole="button"
-                  accessibilityLabel={managementMode ? 'Back to group chats' : 'Manage group membership'}
+                  accessibilityLabel={managementMode ? translate("Back to group chats") : translate("Manage group membership")}
                   accessibilityState={{ selected: managementMode }}
                 >
                   <Icon
@@ -82,7 +84,7 @@ export function InteractionsScreen(): React.JSX.Element {
                   style={styles.closeButton}
                   onPress={closeGroups}
                   accessibilityRole="button"
-                  accessibilityLabel="Close groups"
+                  accessibilityLabel={translate("Close groups")}
                 >
                   <Icon name="close" size={22} color={colors.textSecondary} />
                 </TouchableOpacity>

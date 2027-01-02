@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -43,6 +44,7 @@ function validateReset(resetCode: string, password: string, confirmation: string
 }
 
 export function PasswordRecoveryScreen({ initialEmail, onClose }: Props): React.JSX.Element {
+  const { t: translate, language } = useLanguage();
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
@@ -111,57 +113,57 @@ export function PasswordRecoveryScreen({ initialEmail, onClose }: Props): React.
         <View style={styles.content}>
           <View style={styles.brand}><NexaWordmark /></View>
           <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>
-            {labels.title}
+            {translate(labels.title)}
           </Text>
           <Text accessibilityLiveRegion="polite" style={[styles.description, { color: colors.textSecondary }]}>
             {step === 'email'
-              ? 'Enter your account email to request a one-time reset code. If you signed up with Google, you can continue with Google instead.'
+              ? translate("Enter your account email to request a one-time reset code. If you signed up with Google, you can continue with Google instead.")
               : message}
           </Text>
           {step === 'email' ? (
-            <FormField accessibilityLabel="Recovery email" placeholder="Email" value={email} editable={!busy}
+            <FormField accessibilityLabel={translate("Recovery email")} placeholder={translate("Email")} value={email} editable={!busy}
               onChangeText={(value) => { setEmail(value); clearError(); }} keyboardType="email-address"
               autoCapitalize="none" autoCorrect={false} autoComplete="email" maxLength={254}
               returnKeyType="send" onSubmitEditing={send} />
           ) : null}
           {step === 'code' ? (
             <>
-              <Text style={[styles.description, { color: colors.textSecondary }]}>{email.trim()} · Code expires 15 minutes after the request.</Text>
-              <FormField accessibilityLabel="Reset code" placeholder="8-digit code" value={resetCode} editable={!busy}
+              <Text style={[styles.description, { color: colors.textSecondary }]}>{email.trim()} {translate("· Code expires 15 minutes after the request.")}</Text>
+              <FormField accessibilityLabel={translate("Reset code")} placeholder={translate("8-digit code")} value={resetCode} editable={!busy}
                 keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="off" maxLength={8}
                 onChangeText={(value) => { setResetCode(value.replace(/\D/g, '')); clearError(); }} />
-              <FormField accessibilityLabel="New password" placeholder="New password" value={newPassword} editable={!busy}
+              <FormField accessibilityLabel={translate("New password")} placeholder={translate("New password")} value={newPassword} editable={!busy}
                 secureTextEntry={!visible} autoCapitalize="none" autoCorrect={false} autoComplete="new-password"
                 onChangeText={(value) => { setNewPassword(value); clearError(); }} />
-              <FormField accessibilityLabel="Confirm password" placeholder="Confirm password" value={confirmation} editable={!busy}
+              <FormField accessibilityLabel={translate("Confirm password")} placeholder={translate("Confirm password")} value={confirmation} editable={!busy}
                 secureTextEntry={!visible} autoCapitalize="none" autoCorrect={false} autoComplete="new-password"
                 onChangeText={(value) => { setConfirmation(value); clearError(); }} returnKeyType="done" onSubmitEditing={confirm} />
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel={visibilityLabel}
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={translate(visibilityLabel)}
                 onPress={() => setVisible((value) => !value)} style={styles.textButton}>
-                <Text style={{ color: colors.actionPrimary }}>{visibilityLabel}</Text>
+                <Text style={{ color: colors.actionPrimary }}>{translate(visibilityLabel)}</Text>
               </TouchableOpacity>
             </>
           ) : null}
-          {displayedError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: colors.danger }}>{displayedError}</Text> : null}
+          {displayedError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: colors.danger }}>{translate(displayedError)}</Text> : null}
           <TouchableOpacity accessibilityRole="button" disabled={busy} accessibilityState={{ disabled: busy, busy }}
             style={[styles.primary, { backgroundColor: colors.actionPrimary }, busy && styles.disabled]}
             onPress={primaryAction}>
-            {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={[styles.buttonText, { color: colors.onPrimary }]}>{labels.action}</Text>}
+            {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={[styles.buttonText, { color: colors.onPrimary }]}>{translate(labels.action)}</Text>}
           </TouchableOpacity>
           {step === 'code' ? (
             <>
               <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: busy || remaining > 0 }}
                 disabled={busy || remaining > 0} style={styles.textButton} onPress={send}>
-                <Text style={{ color: remaining > 0 ? colors.textTertiary : colors.actionPrimary }}>{remaining > 0 ? `Resend code in ${remaining}s` : 'Resend code'}</Text>
+                <Text style={{ color: remaining > 0 ? colors.textTertiary : colors.actionPrimary }}>{remaining > 0 ? language === 'bg' ? `Нов код след ${remaining} сек.` : `Resend code in ${remaining}s` : translate("Resend code")}</Text>
               </TouchableOpacity>
               <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.textButton}
                 onPress={() => { dispatch(clearPasswordRecovery()); clearError(); setResetCode(''); setNewPassword(''); setConfirmation(''); setVisible(false); }}>
-                <Text style={{ color: colors.actionPrimary }}>Use another email</Text>
+                <Text style={{ color: colors.actionPrimary }}>{translate("Use another email")}</Text>
               </TouchableOpacity>
             </>
           ) : null}
           {step !== 'success' ? <TouchableOpacity accessibilityRole="button" disabled={busy} accessibilityState={{ disabled: busy }} style={styles.textButton} onPress={close}>
-            <Text style={{ color: colors.actionPrimary }}>Back to sign in</Text>
+            <Text style={{ color: colors.actionPrimary }}>{translate("Back to sign in")}</Text>
           </TouchableOpacity> : null}
         </View>
       </ScrollView>

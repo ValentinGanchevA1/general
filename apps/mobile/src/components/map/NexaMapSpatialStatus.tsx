@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Animated,
@@ -52,6 +53,7 @@ export function NexaMapSpatialStatus({
   onRetry,
   onZoomIn,
 }: NexaMapSpatialStatusProps): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors, shadow } = useAppTheme();
   const insets = useSafeAreaInsets();
   const reduceMotion = useNexaReducedMotion();
@@ -112,9 +114,9 @@ export function NexaMapSpatialStatus({
         )}
 
         <View style={[styles.copy, isEmpty && styles.emptyCopy]}>
-          <Text style={[styles.eyebrow, { color: accent }]} numberOfLines={1}>{presentation.eyebrow}</Text>
-          <Text style={[presentation.compact ? styles.compactTitle : isEmpty ? styles.emptyTitle : styles.title, { color: colors.textPrimary }]}>{presentation.title}</Text>
-          {!presentation.compact ? <Text style={[isEmpty ? styles.emptyBody : styles.body, { color: colors.textSecondary }]}>{presentation.body}</Text> : null}
+          <Text style={[styles.eyebrow, { color: accent }]} numberOfLines={1}>{translate(presentation.eyebrow)}</Text>
+          <Text style={[presentation.compact ? styles.compactTitle : isEmpty ? styles.emptyTitle : styles.title, { color: colors.textPrimary }]}>{translate(presentation.title)}</Text>
+          {!presentation.compact ? <Text style={[isEmpty ? styles.emptyBody : styles.body, { color: colors.textSecondary }]}>{translate(presentation.body)}</Text> : null}
         </View>
 
         {presentation.icon && !presentation.compact && !isEmpty ? (
@@ -126,7 +128,7 @@ export function NexaMapSpatialStatus({
         {presentation.actionLabel && onAction ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={presentation.actionLabel}
+            accessibilityLabel={translate(presentation.actionLabel)}
             onPress={onAction}
             hitSlop={6}
             style={({ pressed }) => [
@@ -134,7 +136,7 @@ export function NexaMapSpatialStatus({
               { backgroundColor: presentation.compact ? tintedSurface : colors.actionPrimary, borderColor: presentation.compact ? borderColor : colors.actionPrimary, opacity: pressed ? 0.82 : 1 },
             ]}
           >
-            <Text style={[presentation.compact ? styles.compactActionText : styles.actionText, { color: presentation.compact ? accent : colors.onPrimary }]}>{presentation.actionLabel}</Text>
+            <Text style={[presentation.compact ? styles.compactActionText : styles.actionText, { color: presentation.compact ? accent : colors.onPrimary }]}>{translate(presentation.actionLabel)}</Text>
           </Pressable>
         ) : null}
       </Animated.View>
@@ -143,11 +145,12 @@ export function NexaMapSpatialStatus({
 }
 
 function SpatialGeometry({ tone }: { tone: SpatialTone }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const listingColor = colors.textSecondary;
   const activeOutline = tone === 'warning' ? colors.warning : colors.discovery;
   return (
-    <View style={styles.geometry} accessible accessibilityRole="image" accessibilityLabel="NEXUS nearby discovery">
+    <View style={styles.geometry} accessible accessibilityRole="image" accessibilityLabel={translate("NEXUS nearby discovery")}>
       <View style={[styles.geometryRing, { borderColor: activeOutline + '66' }]} />
       <View style={[styles.circle, { backgroundColor: colors.entityPerson }]} />
       <View style={[styles.diamond, { backgroundColor: colors.entityEvent }]} />

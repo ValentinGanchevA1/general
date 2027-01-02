@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/navigation/CreateTabButton.tsx
 // Center tab action: open Create nearby (no real screen).
 
@@ -26,6 +27,7 @@ export function CreateTabButton({
 	onPress,
 	testID,
 }: BottomTabBarButtonProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const { colors, shadow } = useAppTheme();
 	const focused = accessibilityState?.selected === true;
 
@@ -38,7 +40,7 @@ export function CreateTabButton({
 	return (
 		<TouchableOpacity
 			accessibilityRole="button"
-			accessibilityLabel="Create nearby"
+			accessibilityLabel={translate("Create nearby")}
 			accessibilityState={accessibilityState}
 			onPress={handlePress}
 			activeOpacity={0.85}

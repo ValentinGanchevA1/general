@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import {
   StyleSheet,
@@ -27,6 +28,7 @@ export function SoftErrorBanner({
   onRetry,
   style,
 }: SoftErrorBannerProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -44,10 +46,10 @@ export function SoftErrorBanner({
         onPress={onRetry}
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel="Retry"
+        accessibilityLabel={translate("Retry")}
         style={styles.btn}
       >
-        <Text style={styles.btnText}>Retry</Text>
+        <Text style={styles.btnText}>{translate("Retry")}</Text>
       </TouchableOpacity>
     </View>
   );

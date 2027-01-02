@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export function LocationSessionBubble({ msg, isMine }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -18,9 +20,9 @@ export function LocationSessionBubble({ msg, isMine }: Props): React.JSX.Element
       <View style={[styles.card, isMine ? styles.cardMine : styles.cardTheirs]}>
         <Text style={styles.icon}>📍</Text>
         <View style={styles.copy}>
-          <Text style={[styles.title, isMine && styles.titleMine]}>Live location</Text>
+          <Text style={[styles.title, isMine && styles.titleMine]}>{translate("Live location")}</Text>
           <Text style={[styles.body, isMine && styles.bodyMine]} numberOfLines={3}>
-            {msg.body || (isMine ? 'You started sharing' : 'Started sharing')}
+            {msg.body || (isMine ? translate("You started sharing") : translate("Started sharing"))}
           </Text>
         </View>
       </View>

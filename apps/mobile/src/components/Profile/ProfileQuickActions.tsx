@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -10,6 +11,7 @@ interface Props {
 
 /** Single primary CTA — photos managed from gallery section; trust via TrustStrip. */
 export function ProfileQuickActions({ onEdit }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -17,7 +19,7 @@ export function ProfileQuickActions({ onEdit }: Props): React.JSX.Element {
     <View style={styles.actionsRow}>
       <TouchableOpacity style={styles.actionButton} onPress={onEdit} accessibilityRole="button">
         <Icon name="pencil" size={18} color={colors.textPrimary} />
-        <Text style={styles.actionButtonText}>Edit profile</Text>
+        <Text style={styles.actionButtonText}>{translate("Edit profile")}</Text>
       </TouchableOpacity>
     </View>
   );

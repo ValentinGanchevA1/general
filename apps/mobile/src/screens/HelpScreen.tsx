@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo, useState } from 'react';
 import {
   Linking,
@@ -24,6 +25,7 @@ import { NEXA_HELP_FAQS, type HelpFaq } from './helpFaqs';
 type Nav = NativeStackNavigationProp<AccountStackParamList>;
 
 function FaqItem({ q, a }: HelpFaq): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const [open, setOpen] = useState(false);
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -35,19 +37,20 @@ function FaqItem({ q, a }: HelpFaq): React.JSX.Element {
       activeOpacity={0.85}
     >
       <View style={styles.faqHead}>
-        <Text style={styles.faqQ}>{q}</Text>
+        <Text style={styles.faqQ}>{translate(q)}</Text>
         <Icon
           name={open ? 'chevron-up' : 'chevron-down'}
           size={22}
           color={colors.textMuted}
         />
       </View>
-      {open ? <Text style={styles.faqA}>{a}</Text> : null}
+      {open ? <Text style={styles.faqA}>{translate(a)}</Text> : null}
     </TouchableOpacity>
   );
 }
 
 export function HelpScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<Nav>();
@@ -73,33 +76,33 @@ export function HelpScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title="Help & Support" />
+      <ScreenHeader title={translate("Help & Support")} />
 
       <ScrollView contentContainerStyle={styles.body}>
-        <Text style={styles.sectionTitle}>Frequently asked</Text>
+        <Text style={styles.sectionTitle}>{translate("Frequently asked")}</Text>
         {NEXA_HELP_FAQS.map((f) => (
           <FaqItem key={f.q} {...f} />
         ))}
 
-        <Text style={[styles.sectionTitle, { marginTop: spacing.xl }]}>Still need help?</Text>
+        <Text style={[styles.sectionTitle, { marginTop: spacing.xl }]}>{translate("Still need help?")}</Text>
         <ListRow
           icon="email-outline"
-          title="Email support"
+          title={translate("Email support")}
           subtitle={SUPPORT_EMAIL}
           onPress={() => void emailSupport()}
         />
         <ListRow
           style={styles.rowSpaced}
           icon="shield-lock-outline"
-          title="Privacy"
-          subtitle="How your data, friends, and location are handled"
+          title={translate("Privacy")}
+          subtitle={translate("How your data, friends, and location are handled")}
           onPress={() => navigation.navigate('Privacy')}
         />
         <ListRow
           style={styles.rowSpaced}
           icon="file-document-outline"
-          title="Terms of Service"
-          subtitle="Rules for using NEXUS"
+          title={translate("Terms of Service")}
+          subtitle={translate("Rules for using NEXUS")}
           onPress={openTerms}
         />
       </ScrollView>

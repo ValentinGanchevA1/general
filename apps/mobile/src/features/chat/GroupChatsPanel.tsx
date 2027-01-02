@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -76,6 +77,7 @@ function GroupRow({
   group: GroupConversationSummary;
   onOpen: (group: GroupConversationSummary) => void;
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const memberCount = group.members.length;
@@ -96,7 +98,7 @@ function GroupRow({
       </View>
       <View style={styles.groupInfo}>
         <Text style={styles.groupTitle} numberOfLines={1}>{group.title}</Text>
-        <Text style={styles.groupMeta}>{memberCount} members{when ? ` · ${when}` : ''}</Text>
+        <Text style={styles.groupMeta}>{memberCount} {translate("members")}{when ? ` · ${when}` : ''}</Text>
         <Text style={styles.groupPreview} numberOfLines={1}>{preview}</Text>
       </View>
       <View style={styles.groupState}>
@@ -114,6 +116,7 @@ function GroupRow({
 }
 
 export function GroupChatsPanel(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -245,36 +248,36 @@ export function GroupChatsPanel(): React.JSX.Element {
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
         <View style={styles.sectionHeaderCopy}>
-          <Text style={styles.sectionTitle}>Group chats</Text>
-          <Text style={styles.sectionBody}>Create a private group from your close friends.</Text>
+          <Text style={styles.sectionTitle}>{translate("Group chats")}</Text>
+          <Text style={styles.sectionBody}>{translate("Create a private group from your close friends.")}</Text>
         </View>
         <TouchableOpacity
           style={styles.newGroupButton}
           onPress={openModal}
           accessibilityRole="button"
-          accessibilityLabel="Create group chat"
+          accessibilityLabel={translate("Create group chat")}
         >
           <Icon name="account-multiple-plus-outline" size={17} color={colors.onPrimary} />
-          <Text style={styles.newGroupButtonText}>New group</Text>
+          <Text style={styles.newGroupButtonText}>{translate("New group")}</Text>
         </TouchableOpacity>
       </View>
 
       {loadError ? (
         <TouchableOpacity style={styles.inlineNotice} onPress={() => void loadGroups()} accessibilityRole="button">
           <Icon name="refresh" size={16} color={colors.textSecondary} />
-          <Text style={styles.inlineNoticeText}>Group chats did not refresh. Tap to retry.</Text>
+          <Text style={styles.inlineNoticeText}>{translate("Group chats did not refresh. Tap to retry.")}</Text>
         </TouchableOpacity>
       ) : null}
 
       {loading ? (
-        <View style={styles.loadingRow} accessibilityRole="progressbar" accessibilityLabel="Loading group chats">
+        <View style={styles.loadingRow} accessibilityRole="progressbar" accessibilityLabel={translate("Loading group chats")}>
           <ActivityIndicator color={colors.actionPrimary} />
-          <Text style={styles.loadingText}>Loading groups…</Text>
+          <Text style={styles.loadingText}>{translate("Loading groups…")}</Text>
         </View>
       ) : groups.length === 0 ? (
         <View style={styles.emptyGroups}>
           <Icon name="account-group-outline" size={21} color={colors.textTertiary} />
-          <Text style={styles.emptyGroupsText}>No groups yet. Start one with at least two close friends.</Text>
+          <Text style={styles.emptyGroupsText}>{translate("No groups yet. Start one with at least two close friends.")}</Text>
         </View>
       ) : (
         <View style={styles.groupsList}>
@@ -287,15 +290,15 @@ export function GroupChatsPanel(): React.JSX.Element {
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <View style={styles.modalHeaderCopy}>
-                <Text style={styles.modalTitle}>New group</Text>
-                <Text style={styles.modalSubtitle}>Choose 2–31 close friends. Group messaging stays isolated from DM live-location behavior.</Text>
+                <Text style={styles.modalTitle}>{translate("New group")}</Text>
+                <Text style={styles.modalSubtitle}>{translate("Choose 2–31 close friends. Group messaging stays isolated from DM live-location behavior.")}</Text>
               </View>
               <TouchableOpacity
                 style={styles.closeButton}
                 onPress={closeModal}
                 disabled={creating}
                 accessibilityRole="button"
-                accessibilityLabel="Close create group"
+                accessibilityLabel={translate("Close create group")}
               >
                 <Icon name="close" size={22} color={colors.textSecondary} />
               </TouchableOpacity>
@@ -305,24 +308,24 @@ export function GroupChatsPanel(): React.JSX.Element {
               style={styles.titleInput}
               value={title}
               onChangeText={updateTitle}
-              placeholder="Group name"
+              placeholder={translate("Group name")}
               placeholderTextColor={colors.textTertiary}
               maxLength={80}
               editable={!creating}
               returnKeyType="done"
-              accessibilityLabel="Group name"
+              accessibilityLabel={translate("Group name")}
             />
 
             <View style={styles.selectionHeader}>
-              <Text style={styles.selectionTitle}>Members</Text>
-              <Text style={styles.selectionCount}>{selectedIds.length}/31 selected</Text>
+              <Text style={styles.selectionTitle}>{translate("Members")}</Text>
+              <Text style={styles.selectionCount}>{selectedIds.length}{translate("/31 selected")}</Text>
             </View>
 
             <ScrollView style={styles.friendScroller} contentContainerStyle={styles.friendList} keyboardShouldPersistTaps="handled">
               {friendsLoading ? (
                 <View style={styles.loadingRow}>
                   <ActivityIndicator color={colors.actionPrimary} />
-                  <Text style={styles.loadingText}>Loading close friends…</Text>
+                  <Text style={styles.loadingText}>{translate("Loading close friends…")}</Text>
                 </View>
               ) : friendsError ? (
                 <TouchableOpacity
@@ -338,10 +341,10 @@ export function GroupChatsPanel(): React.JSX.Element {
                   accessibilityRole="button"
                 >
                   <Icon name="refresh" size={16} color={colors.textSecondary} />
-                  <Text style={styles.inlineNoticeText}>Friends did not load. Tap to retry.</Text>
+                  <Text style={styles.inlineNoticeText}>{translate("Friends did not load. Tap to retry.")}</Text>
                 </TouchableOpacity>
               ) : friends.length === 0 ? (
-                <Text style={styles.noFriendsText}>You need at least two close friends before creating a group.</Text>
+                <Text style={styles.noFriendsText}>{translate("You need at least two close friends before creating a group.")}</Text>
               ) : friends.map((friend) => {
                 const selected = selectedIds.includes(friend.userId);
                 const selectionBlocked = !selected && selectedIds.length >= 31;
@@ -375,9 +378,9 @@ export function GroupChatsPanel(): React.JSX.Element {
               disabled={!canCreate}
               accessibilityRole="button"
               accessibilityState={{ disabled: !canCreate, busy: creating }}
-              accessibilityLabel="Create group"
+              accessibilityLabel={translate("Create group")}
             >
-              {creating ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.createButtonText}>Create group</Text>}
+              {creating ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.createButtonText}>{translate("Create group")}</Text>}
             </TouchableOpacity>
           </View>
         </View>

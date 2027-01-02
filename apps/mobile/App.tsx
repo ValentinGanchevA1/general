@@ -1,3 +1,4 @@
+import { LanguageProvider } from '@/i18n/LanguageProvider';
 import * as Sentry from '@sentry/react-native';
 import React from 'react';
 import { AppState, StatusBar, StyleSheet, View } from 'react-native';
@@ -235,7 +236,9 @@ function App(): React.JSX.Element {
       <Provider store={store}>
         <SafeAreaProvider>
           <EntitledThemeProvider>
-            <AppShell />
+            <LanguageProvider>
+              <AppShell />
+            </LanguageProvider>
           </EntitledThemeProvider>
         </SafeAreaProvider>
       </Provider>

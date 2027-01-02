@@ -1,3 +1,4 @@
+import { useLanguage, LanguagePicker } from '@/i18n/LanguageProvider';
 import React, { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -81,6 +82,7 @@ function validate(
 }
 
 export function AuthScreen(): React.JSX.Element {
+  const { t, language } = useLanguage();
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
@@ -151,7 +153,7 @@ export function AuthScreen(): React.JSX.Element {
 
   const openLink = (url: string): void => {
     void Linking.openURL(url).catch(() => {
-      Alert.alert('Unable to open link', `Please contact ${SUPPORT_EMAIL} for help.`);
+      Alert.alert(t('Unable to open link'), language === 'bg' ? `За помощ пиши на ${SUPPORT_EMAIL}.` : `Please contact ${SUPPORT_EMAIL} for help.`);
     });
   };
 
@@ -188,20 +190,21 @@ export function AuthScreen(): React.JSX.Element {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
+        <LanguagePicker />
         <OrbitHeader registration={!isLogin} />
         <View style={styles.content}>
           <Text accessibilityRole="header" style={[styles.title, !isLogin && styles.tightSpacing, { color: colors.textPrimary }]}>
-            {isLogin ? 'Welcome to NEXUS' : 'Create your NEXUS account'}
+            {isLogin ? t('Welcome to NEXUS') : t('Create your NEXUS account')}
           </Text>
           <View style={[styles.tabs, !isLogin && styles.tightSpacing, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderDefault }]}>
             {(['login', 'register'] as const).map((value) => {
               const active = mode === value;
-              const title = value === 'login' ? 'Sign in' : 'Create account';
+              const title = value === 'login' ? t('Sign in') : t('Create account');
               return (
                 <TouchableOpacity
                   key={value}
                   accessibilityRole="tab"
-                  accessibilityLabel={title + ' form'}
+                  accessibilityLabel={language === 'bg' ? 'Формуляр за ' + title.toLowerCase() : title + ' form'}
                   accessibilityState={{ selected: active, disabled: loading }}
                   disabled={loading}
                   onPress={() => { if (!active) toggleMode(); }}
@@ -213,12 +216,12 @@ export function AuthScreen(): React.JSX.Element {
             })}
           </View>
           {!isLogin ? (
-            <Text style={[styles.step, { color: colors.textSecondary }]}>1 / 3  ·  Account</Text>
+            <Text style={[styles.step, { color: colors.textSecondary }]}>{t('1 / 3  ·  Account')}</Text>
           ) : null}
           <View style={[styles.form, !isLogin && styles.registrationForm]}>
             {mode === 'register' ? (
               <FormField
-                placeholder="Display name"
+                placeholder={t('Display name')}
                 value={displayName}
                 onChangeText={(text) => {
                   setDisplayName(text);
@@ -227,15 +230,15 @@ export function AuthScreen(): React.JSX.Element {
                 autoCapitalize="words"
                 returnKeyType="next"
                 onSubmitEditing={() => emailRef.current?.focus()}
-                error={fieldErrors.displayName}
-                accessibilityLabel="Display name"
+                error={fieldErrors.displayName ? t(fieldErrors.displayName) : undefined}
+                accessibilityLabel={t('Display name')}
               />
             ) : null}
 
             <FormField
               ref={emailRef}
               leadingAccessory={<Icon name="email-outline" size={22} color={colors.textSecondary} style={styles.fieldIcon} />}
-              placeholder="Email"
+              placeholder={t('Email')}
               value={email}
               onChangeText={(text) => {
                 setEmail(text);
@@ -248,21 +251,21 @@ export function AuthScreen(): React.JSX.Element {
               onSubmitEditing={() =>
                 mode === 'register' ? phoneRef.current?.focus() : passwordRef.current?.focus()
               }
-              error={fieldErrors.email}
-              accessibilityLabel="Email"
+              error={fieldErrors.email ? t(fieldErrors.email) : undefined}
+              accessibilityLabel={t('Email')}
             />
 
             {mode === 'register' ? (
               <FormField
                 ref={phoneRef}
-                placeholder="Phone (optional) e.g. +359888123456"
+                placeholder={t('Phone (optional) e.g. +359888123456')}
                 value={phone}
                 onChangeText={setPhone}
                 keyboardType="phone-pad"
                 autoComplete="tel"
                 returnKeyType="next"
                 onSubmitEditing={() => passwordRef.current?.focus()}
-                accessibilityLabel="Phone number optional"
+                accessibilityLabel={t('Phone number optional')}
               />
             ) : null}
 
@@ -275,17 +278,17 @@ export function AuthScreen(): React.JSX.Element {
                     clearFieldError('dateOfBirth');
                   }}
                   onComplete={() => passwordRef.current?.focus()}
-                  error={fieldErrors.dateOfBirth}
+                  error={fieldErrors.dateOfBirth ? t(fieldErrors.dateOfBirth) : undefined}
                 />
                 <Text style={[styles.birthDateHint, { color: colors.textSecondary }]}>
-                  NEXUS Social is for adults aged 18+. Your date of birth stays private.
+                  {t('NEXUS Social is for adults aged 18+. Your date of birth stays private.')}
                 </Text>
               </View>
             ) : null}
 
             <FormField
               ref={passwordRef}
-              placeholder="Password"
+              placeholder={t('Password')}
               value={password}
               onChangeText={(text) => {
                 setPassword(text);
@@ -297,7 +300,7 @@ export function AuthScreen(): React.JSX.Element {
                   onPress={() => setPasswordVisible((visible) => !visible)}
                   style={styles.visibilityButton}
                   accessibilityRole="button"
-                  accessibilityLabel={passwordVisible ? 'Hide password' : 'Show password'}
+                  accessibilityLabel={passwordVisible ? t('Hide password') : t('Show password')}
                   accessibilityState={{ selected: passwordVisible }}
                 >
                   <Icon name={passwordVisible ? 'eye-off-outline' : 'eye-outline'} size={24} color={colors.textSecondary} />
@@ -309,17 +312,17 @@ export function AuthScreen(): React.JSX.Element {
               autoComplete={labels.autoComplete}
               returnKeyType="done"
               onSubmitEditing={submit}
-              error={fieldErrors.password}
-              accessibilityLabel="Password"
+              error={fieldErrors.password ? t(fieldErrors.password) : undefined}
+              accessibilityLabel={t('Password')}
             />
 
             {MANY_WORLDS_WALKTHROUGH_ENABLED && !isLogin ? (
-              <FormField placeholder="Confirm password" value={confirmPassword}
+              <FormField placeholder={t('Confirm password')} value={confirmPassword}
                 onChangeText={(text) => { setConfirmPassword(text); clearFieldError('confirmPassword'); }}
                 secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="new-password"
-                accessibilityLabel="Confirm password" error={fieldErrors.confirmPassword} onSubmitEditing={submit} />
+                accessibilityLabel={t('Confirm password')} error={fieldErrors.confirmPassword ? t(fieldErrors.confirmPassword) : undefined} onSubmitEditing={submit} />
             ) : null}
-            {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
+            {error ? <Text style={[styles.error, { color: colors.danger }]}>{t(error)}</Text> : null}
 
             <TouchableOpacity
               style={[styles.primaryButton, loading && styles.disabled]}
@@ -328,7 +331,7 @@ export function AuthScreen(): React.JSX.Element {
               activeOpacity={0.82}
               accessibilityRole="button"
               accessibilityState={{ disabled: loading, busy: loading }}
-              accessibilityLabel={labels.primary}
+              accessibilityLabel={t(labels.primary)}
             >
               <LinearGradient
                 colors={['#5944C6', '#7543C8']}
@@ -340,7 +343,7 @@ export function AuthScreen(): React.JSX.Element {
                   <ActivityIndicator color={colors.onPrimary} />
                 ) : (
                   <Text style={[styles.primaryButtonText, { color: colors.onPrimary }]}>
-                    {labels.primary}
+                    {t(labels.primary)}
                   </Text>
                 )}
               </LinearGradient>
@@ -351,16 +354,16 @@ export function AuthScreen(): React.JSX.Element {
                 onPress={requestPasswordHelp}
                 style={styles.textButton}
                 accessibilityRole="button"
-                accessibilityLabel="Forgot password?"
+                accessibilityLabel={t('Forgot password?')}
               >
-                <Text style={[styles.linkText, { color: colors.textSecondary }]}>Forgot password?</Text>
+                <Text style={[styles.linkText, { color: colors.textSecondary }]}>{t('Forgot password?')}</Text>
               </TouchableOpacity>
             ) : null}
           </View>
 
           <View style={styles.dividerRow}>
             <View style={[styles.dividerLine, { backgroundColor: colors.borderDefault }]} />
-            <Text style={[styles.dividerText, { color: colors.textSecondary }]}>or</Text>
+            <Text style={[styles.dividerText, { color: colors.textSecondary }]}>{t('or')}</Text>
             <View style={[styles.dividerLine, { backgroundColor: colors.borderDefault }]} />
           </View>
 
@@ -382,21 +385,21 @@ export function AuthScreen(): React.JSX.Element {
             activeOpacity={0.82}
             accessibilityRole="button"
             accessibilityState={{ disabled: loading }}
-            accessibilityLabel="Continue with Google"
+            accessibilityLabel={t('Continue with Google')}
           >
             <GoogleMark />
             <Text style={[styles.googleButtonText, { color: colors.textPrimary }]}>
-              Continue with Google
+              {t('Continue with Google')}
             </Text>
           </TouchableOpacity>
 
           <View style={styles.legalRow}>
             <TouchableOpacity accessibilityRole="link" onPress={() => openLink(TERMS_OF_SERVICE_URL)} style={styles.legalButton}>
-              <Text style={[styles.legalLink, { color: colors.textSecondary }]}>Terms of Service</Text>
+              <Text style={[styles.legalLink, { color: colors.textSecondary }]}>{t('Terms of Service')}</Text>
             </TouchableOpacity>
             <Text accessible={false} style={{ color: colors.textSecondary }}>·</Text>
             <TouchableOpacity accessibilityRole="link" onPress={() => openLink(PRIVACY_POLICY_URL)} style={styles.legalButton}>
-              <Text style={[styles.legalLink, { color: colors.textSecondary }]}>Privacy Policy</Text>
+              <Text style={[styles.legalLink, { color: colors.textSecondary }]}>{t('Privacy Policy')}</Text>
             </TouchableOpacity>
           </View>
         </View>

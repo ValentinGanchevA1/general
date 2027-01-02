@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/features/gamification/WeeklyRibbon.tsx
 //
 // Compact "this week" standing strip under the daily challenge card.
@@ -30,6 +31,7 @@ interface WeeklyRibbonProps {
 }
 
 export function WeeklyRibbon({ resetsAt, me }: WeeklyRibbonProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [now, setNow] = useState(() => Date.now());
@@ -60,7 +62,7 @@ export function WeeklyRibbon({ resetsAt, me }: WeeklyRibbonProps): React.JSX.Ele
       <View style={styles.body}>
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.sub}>
-          {standing}resets in {formatRemaining(remaining)}
+          {standing}{translate("resets in")} {formatRemaining(remaining)}
         </Text>
       </View>
     </View>

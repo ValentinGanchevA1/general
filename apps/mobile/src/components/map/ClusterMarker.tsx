@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useState } from 'react';
 import {
   Animated,
@@ -39,6 +40,7 @@ function ClusterMarkerImpl({
   showComposition = true,
   reduceMotion = true,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const visual = resolveNexaClusterVisual(point);
   const [selectionPulse] = useState(() => new Animated.Value(0));
@@ -114,7 +116,7 @@ function ClusterMarkerImpl({
       accessible
       accessibilityRole="button"
       accessibilityLabel={clusterAccessibilityLabel(point)}
-      accessibilityHint="Zooms in to reveal nearby items"
+      accessibilityHint={translate("Zooms in to reveal nearby items")}
       accessibilityState={{ selected }}
     >
       {animateSelection ? (

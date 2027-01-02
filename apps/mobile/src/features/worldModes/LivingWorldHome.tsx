@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -55,6 +56,7 @@ function Sky({ phase, running }: Pick<Props, 'phase' | 'running'>) {
 }
 
 export function LivingWorldHome({ id, phase, running, top, height, onDismiss }: Props) {
+  const { t: translate } = useLanguage();
   const { colors, scheme } = useAppTheme();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { title, destination } = worldHomes[id];
@@ -85,7 +87,7 @@ export function LivingWorldHome({ id, phase, running, top, height, onDismiss }: 
           <Text numberOfLines={1} style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>
         </View>
       </Pressable>
-      <Pressable onPress={onDismiss} accessibilityRole="button" accessibilityLabel="Hide World welcome"
+      <Pressable onPress={onDismiss} accessibilityRole="button" accessibilityLabel={translate("Hide World welcome")}
         style={styles.dismiss}>
         <Icon name="close" size={18} color={colors.textSecondary} />
       </Pressable>
