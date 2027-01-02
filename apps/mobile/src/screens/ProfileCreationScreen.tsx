@@ -427,13 +427,13 @@ export function ProfileCreationScreen({ condensed = false }: SetupProps = {}): R
 
       {error ? (
         <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.requirement, { color: colors.danger }]}>
-          {error}
+          {translate(error)}
         </Text>
       ) : null}
       {missing && !loading ? (
         <TouchableOpacity
           accessibilityRole="button"
-          accessibilityLabel={missing.text}
+          accessibilityLabel={translate(missing.text)}
           accessibilityHint={translate("Scroll to this section")}
           style={styles.jump}
           onPress={() => {
@@ -442,7 +442,7 @@ export function ProfileCreationScreen({ condensed = false }: SetupProps = {}): R
           }}
         >
           <Text style={[styles.requirement, { color: colors.discovery }]} accessibilityLiveRegion="polite">
-            {missing.text}
+            {translate(missing.text)}
           </Text>
           <Icon name="chevron-right" size={18} color={colors.discovery} />
         </TouchableOpacity>
@@ -590,7 +590,7 @@ export function MandatoryWorldWalkthrough({ condensed = false }: SetupProps = {}
                 onPress={() => setLabels((old) => active ? old.filter((item) => item !== label) : [...old, label])}
                 style={[styles.choiceChip, { backgroundColor: active ? colors.actionSoft : colors.surfaceSecondary, borderColor: active ? colors.actionPrimary : colors.borderDefault }]}>
                 {active ? <Icon name="check" size={18} color={colors.actionPrimary} /> : null}
-                <Text style={[styles.choiceLabel, { color: colors.textPrimary }]}>{labelTitle(label)}</Text>
+                <Text style={[styles.choiceLabel, { color: colors.textPrimary }]}>{translate(labelTitle(label))}</Text>
               </TouchableOpacity>;
             })}
           </View>
@@ -614,17 +614,17 @@ export function MandatoryWorldWalkthrough({ condensed = false }: SetupProps = {}
           <StepHeader eyebrow={translate("SUMMARY")} title={translate("Review your choices")} subtitle={translate("Edit any selection before opening the map.")} />
           {[
             ['Profile', form.displayName],
-            ['Interests', form.interests.map(interestLabel).join(', ')],
-            ['Goals', form.goals.map((goal) => PURPOSE_OPTIONS.find((option) => option.value === goal)?.label ?? goal).join(', ')],
-            ['Labels', labels.length ? labels.map(labelTitle).join(', ') : 'None selected'],
+            ['Interests', form.interests.map(interestLabel).map(translate).join(', ')],
+            ['Goals', form.goals.map((goal) => PURPOSE_OPTIONS.find((option) => option.value === goal)?.label ?? goal).map(translate).join(', ')],
+            ['Labels', labels.length ? labels.map(labelTitle).map(translate).join(', ') : 'None selected'],
             ['World', selectedWorld ? WORLD_MODES[selectedWorld].label : 'Not selected'],
             ['Map visibility', form.visibility === 'private' ? 'Private browsing' : 'Discoverable'],
           ].map(([title, value]) => <View key={title} style={[styles.visibilityCard, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderDefault }]}>
-            <View style={styles.visibilityText}><Text style={[styles.visibilityTitle, { color: colors.textPrimary }]}>{title}</Text>
-              <Text style={[styles.visibilitySub, { color: colors.textSecondary }]}>{value}</Text></View>
+            <View style={styles.visibilityText}><Text style={[styles.visibilityTitle, { color: colors.textPrimary }]}>{translate(title ?? '')}</Text>
+              <Text style={[styles.visibilitySub, { color: colors.textSecondary }]}>{title === 'Profile' ? value : translate(value ?? '')}</Text></View>
           </View>)}
         </> : null}
-        {error ? <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
+        {error ? <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{translate(error)}</Text> : null}
       </ScrollView>
       {last && !ready ? <Text style={[styles.requirement, { color: colors.textSecondary }]} accessibilityLiveRegion="polite">
         {!canAdvanceWalkthroughStep('profile', draft) ? translate("Check your name and birth date") :

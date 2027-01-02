@@ -322,7 +322,7 @@ export function AuthScreen(): React.JSX.Element {
                 secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="new-password"
                 accessibilityLabel={t('Confirm password')} error={fieldErrors.confirmPassword ? t(fieldErrors.confirmPassword) : undefined} onSubmitEditing={submit} />
             ) : null}
-            {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
+            {error ? <Text style={[styles.error, { color: colors.danger }]}>{t(error)}</Text> : null}
 
             <TouchableOpacity
               style={[styles.primaryButton, loading && styles.disabled]}

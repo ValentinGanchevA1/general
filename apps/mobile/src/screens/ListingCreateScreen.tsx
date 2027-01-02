@@ -264,7 +264,7 @@ export function ListingCreateScreen(): React.JSX.Element {
   return (
     <KeyboardAvoidingView style={S.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScreenHeader
-        title={headerTitle}
+        title={translate(headerTitle)}
         bordered
         right={(
           <TouchableOpacity
@@ -272,12 +272,12 @@ export function ListingCreateScreen(): React.JSX.Element {
             disabled={!canSubmit}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel={submitLabel}
+            accessibilityLabel={translate(submitLabel)}
           >
             {submitting ? (
               <ActivityIndicator size="small" color={colors.primary} />
             ) : (
-              <Text style={[S.create, !canSubmit && S.createDisabled]}>{submitLabel}</Text>
+              <Text style={[S.create, !canSubmit && S.createDisabled]}>{translate(submitLabel)}</Text>
             )}
           </TouchableOpacity>
         )}
@@ -342,7 +342,7 @@ export function ListingCreateScreen(): React.JSX.Element {
 
         <FormField
           label={translate("Title")}
-          placeholder={titlePlaceholder}
+          placeholder={translate(titlePlaceholder)}
           value={title}
           onChangeText={setTitle}
           maxLength={LISTING_LIMITS.titleMax}
@@ -352,7 +352,7 @@ export function ListingCreateScreen(): React.JSX.Element {
           testID="listing-create-title"
         />
 
-        <Text style={S.label}>{priceLabel}</Text>
+        <Text style={S.label}>{translate(priceLabel)}</Text>
         <View style={S.priceRow}>
           <TextInput
             ref={priceRef}
@@ -387,7 +387,7 @@ export function ListingCreateScreen(): React.JSX.Element {
         <FormField
           ref={descriptionRef}
           label={translate("Description (optional)")}
-          placeholder={descriptionPlaceholder}
+          placeholder={translate(descriptionPlaceholder)}
           value={description}
           onChangeText={setDescription}
           maxLength={LISTING_LIMITS.descriptionMax}
@@ -421,7 +421,7 @@ export function ListingCreateScreen(): React.JSX.Element {
         {error ? (
           <View style={S.errorBox}>
             <Icon name="alert-circle-outline" size={16} color={colors.danger} style={{ marginRight: 8 }} />
-            <Text style={S.errorText}>{error}</Text>
+            <Text style={S.errorText}>{translate(error)}</Text>
           </View>
         ) : null}
       </ScrollView>

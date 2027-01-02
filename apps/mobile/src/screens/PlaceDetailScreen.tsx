@@ -227,7 +227,7 @@ export function PlaceDetailScreen(): React.JSX.Element {
           size={21}
           color={colors.onPrimary}
         />
-        <Text style={styles.checkInButtonText}>{checkInLabel}</Text>
+        <Text style={styles.checkInButtonText}>{translate(checkInLabel)}</Text>
       </TouchableOpacity>
 
       {checkInCooldownActive && !checkedIn ? (

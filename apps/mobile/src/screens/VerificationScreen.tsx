@@ -45,7 +45,7 @@ export function VerificationScreen(): React.JSX.Element {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [devHint, setDevHint] = useState(false);
-  const verifyPhoneLabel = resolveNexaVerifyActionLabel('phone');
+  const verifyPhoneLabel = translate(resolveNexaVerifyActionLabel('phone'));
 
   const start = async (): Promise<void> => {
     setBusy(true);
@@ -91,7 +91,7 @@ export function VerificationScreen(): React.JSX.Element {
             <Text style={styles.title}>{verifyPhoneLabel}</Text>
             <Text style={styles.blurb}>{translate("We'll text you a code to confirm the number belongs to you. Use international format, e.g. +359888123456.")}</Text>
             <TextInput style={styles.input} value={phone} onChangeText={setPhone} placeholder="+359888123456" placeholderTextColor={colors.textFaint} keyboardType="phone-pad" autoFocus editable={!busy} />
-            {error ? <Text style={styles.error}>{error}</Text> : null}
+            {error ? <Text style={styles.error}>{translate(error)}</Text> : null}
             <TouchableOpacity
               style={[styles.button, (busy || phone.trim().length < 8) && styles.buttonDisabled]}
               onPress={() => void start()}
@@ -108,7 +108,7 @@ export function VerificationScreen(): React.JSX.Element {
             <Text style={styles.blurb}>{translate("We sent a code to")} {phone}. <Text style={styles.link} onPress={() => setStep('phone')}>{translate("Change number")}</Text></Text>
             {devHint ? <Text style={styles.devHint}>{translate("Dev mode: use 000000")}</Text> : null}
             <TextInput style={[styles.input, styles.codeInput]} value={code} onChangeText={setCode} placeholder="000000" placeholderTextColor={colors.textFaint} keyboardType="number-pad" maxLength={10} autoFocus editable={!busy} />
-            {error ? <Text style={styles.error}>{error}</Text> : null}
+            {error ? <Text style={styles.error}>{translate(error)}</Text> : null}
             <TouchableOpacity
               style={[styles.button, (busy || code.trim().length < 4) && styles.buttonDisabled]}
               onPress={() => void check()}

@@ -348,7 +348,7 @@ export function SettingsScreen(): React.JSX.Element {
           <Text style={styles.sectionTitle}>{t('Trust & posting')}</Text>
           <ListRow title={t('Trust')} subtitle={trustNext.kind === 'done' ? t('Identity verified · Email · Phone · ID') : trustNext.kind === 'pending' ? trustNext.detail : `${language === 'bg' ? 'Следва' : 'Next'}: ${trustNext.title} · ${trustNext.detail}`} onPress={() => navigation.navigate('TrustCenter')} />
           {trustNext.kind === 'actionable' && trustNext.nav && trustActionLabel ? (
-            <ListRow style={styles.rowSpaced} title={trustActionLabel} subtitle={trustNext.detail} onPress={() => {
+            <ListRow style={styles.rowSpaced} title={t(trustActionLabel)} subtitle={trustNext.detail} onPress={() => {
               if (trustNext.nav === 'EmailVerification') navigation.navigate('EmailVerification');
               else if (trustNext.nav === 'VerificationId') navigation.navigate('VerificationId');
               else navigation.navigate('Verification');
@@ -396,7 +396,7 @@ export function SettingsScreen(): React.JSX.Element {
             <Text style={styles.modalTitle}>{t('Delete account?')}</Text>
             <Text style={styles.modalBody}>{t('This permanently deletes your profile, photos, stories, messages, friends, and activity. It cannot be undone.')}</Text>
             <TextInput style={styles.input} value={deletePassword} onChangeText={setDeletePassword} placeholder={t('Password (if you signed up with email)')} placeholderTextColor={colors.textFaint} secureTextEntry autoCapitalize="none" editable={!authLoading} />
-            {authError ? <Text style={styles.modalError}>{authError}</Text> : null}
+            {authError ? <Text style={styles.modalError}>{t(authError)}</Text> : null}
             <View style={styles.modalActions}>
               <TouchableOpacity style={[styles.modalBtn, styles.modalCancel]} onPress={() => setDeleteOpen(false)} disabled={authLoading}>
                 <Text style={styles.modalCancelText}>{t('Cancel')}</Text>

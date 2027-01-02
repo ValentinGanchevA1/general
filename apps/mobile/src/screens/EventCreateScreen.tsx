@@ -62,7 +62,7 @@ function timeLabel(minutes: number): string {
 }
 
 export function EventCreateScreen(): React.JSX.Element {
-  const { t: translate } = useLanguage();
+  const { t: translate, language } = useLanguage();
 	const { colors } = useAppTheme();
 	const S = useMemo(() => createStyles(colors), [colors]);
 	const nav = useNavigation<Nav>();
@@ -186,7 +186,7 @@ export function EventCreateScreen(): React.JSX.Element {
 				<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={S.chips}>
 					{days.map((d, i) => (
 						<TouchableOpacity key={i} style={[S.chip, dayIdx === i && S.chipActive]} onPress={() => setDayIdx(i)}>
-							<Text style={[S.chipText, dayIdx === i && S.chipTextActive]}>{dayLabel(d, i)}</Text>
+							<Text style={[S.chipText, dayIdx === i && S.chipTextActive]}>{language === 'bg' && i > 1 ? d.toLocaleDateString('bg-BG', { weekday: 'short', month: 'short', day: 'numeric' }) : translate(dayLabel(d, i))}</Text>
 						</TouchableOpacity>
 					))}
 				</ScrollView>
@@ -203,7 +203,7 @@ export function EventCreateScreen(): React.JSX.Element {
 				<View style={S.chips}>
 					{DURATIONS.map((d, i) => (
 						<TouchableOpacity key={d.label} style={[S.chip, durationIdx === i && S.chipActive]} onPress={() => setDurationIdx(i)}>
-							<Text style={[S.chipText, durationIdx === i && S.chipTextActive]}>{d.label}</Text>
+							<Text style={[S.chipText, durationIdx === i && S.chipTextActive]}>{translate(d.label)}</Text>
 						</TouchableOpacity>
 					))}
 				</View>
@@ -243,7 +243,7 @@ export function EventCreateScreen(): React.JSX.Element {
 					) : null}
 				</TouchableOpacity>
 
-				{error ? <Text style={S.error}>{error}</Text> : null}
+				{error ? <Text style={S.error}>{translate(error)}</Text> : null}
 			</ScrollView>
 		</KeyboardAvoidingView>
 	);

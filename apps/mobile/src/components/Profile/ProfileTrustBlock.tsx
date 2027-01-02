@@ -70,7 +70,7 @@ export function ProfileTrustBlock({
         ) : (
           chips.map((chip) => (
             <View
-              key={translate(chip.label)}
+              key={chip.label}
               style={[
                 styles.trustChip,
                 {

@@ -361,7 +361,7 @@ function FusionPair({ model, styles, colors }: FusionSectionProps): React.JSX.El
         </View>
       </View>
       <Text style={styles.detail} testID="fusion-saved-state">
-        {savedFusionLabel(model)}
+        {translate(savedFusionLabel(model))}
       </Text>
     </View>
   );
@@ -428,9 +428,9 @@ function FusionPreview({ model, styles, colors }: FusionSectionProps): React.JSX
             ? translate("No discovery World selected")
             : `${WORLD_MODES[secondary].label} discovery inspiration`}
         </Text>
-        {secondary ? <Text style={styles.detail}>{WORLD_MODES[secondary].description}</Text> : null}
+        {secondary ? <Text style={styles.detail}>{translate(WORLD_MODES[secondary].description)}</Text> : null}
         <Text style={styles.detail} testID="fusion-lens-suggestion">
-          {suggestedLensCopy(preview.suggestedLens)}
+          {translate(suggestedLensCopy(preview.suggestedLens))}
         </Text>
       </View>
       <Text style={styles.hint}>
@@ -462,7 +462,7 @@ function FusionLensShortcut({ model, styles, openSuggestedLens }: Omit<FusionSec
         </Text>
       </TouchableOpacity>
       {blockedMessage != null ? (
-        <Text testID="fusion-lens-blocked" style={styles.hint}>{blockedMessage}</Text>
+        <Text testID="fusion-lens-blocked" style={styles.hint}>{translate(blockedMessage)}</Text>
       ) : null}
     </View>
   );
@@ -502,7 +502,7 @@ function FusionFooter({ model, styles, colors, apply, remove, retryHydration }: 
           <>
             <Icon name="check-circle-outline" size={19} color={colors.onPrimary} />
             <Text style={styles.primaryText}>
-              {applyButtonLabel(model)}
+              {translate(applyButtonLabel(model))}
             </Text>
           </>
         )}

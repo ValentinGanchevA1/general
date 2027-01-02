@@ -118,7 +118,7 @@ export function TermsAcceptanceScreen({ onContinueWithoutPosting }: Readonly<{ o
           </TouchableOpacity>
           {gate.error || localError ? (
             <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
-              {localError ?? gate.error}
+              {translate(localError ?? gate.error ?? '')}
             </Text>
           ) : null}
           <TouchableOpacity
@@ -137,7 +137,7 @@ export function TermsAcceptanceScreen({ onContinueWithoutPosting }: Readonly<{ o
       {phase === 'error' ? (
         <View style={styles.form}>
           <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>
-            {gate.error ?? 'The current Terms could not be verified. Posting and uploads stay unavailable until verification succeeds.'}
+            {translate(gate.error ?? 'The current Terms could not be verified. Posting and uploads stay unavailable until verification succeeds.')}
           </Text>
           <TouchableOpacity
             accessibilityRole="button"
@@ -151,7 +151,7 @@ export function TermsAcceptanceScreen({ onContinueWithoutPosting }: Readonly<{ o
       ) : null}
 
       {localError && phase !== 'required' && phase !== 'error' ? (
-        <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>{localError}</Text>
+        <Text accessibilityLiveRegion="polite" style={[styles.error, { color: colors.danger }]}>{translate(localError)}</Text>
       ) : null}
 
       <View style={styles.links}>

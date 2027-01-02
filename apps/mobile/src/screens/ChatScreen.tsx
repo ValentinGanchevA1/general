@@ -341,7 +341,7 @@ export function ChatScreen(): React.JSX.Element {
     setShareOpen(false);
   }, [liveLocationEnabled, startShare]);
 
-  const groupTitle = groupConversation?.title ?? otherUserName ?? 'Group chat';
+  const groupTitle = groupConversation?.title ?? otherUserName ?? translate('Group chat');
   const groupMemberCount = groupConversation?.members.length ?? 0;
 
   return (
@@ -353,7 +353,7 @@ export function ChatScreen(): React.JSX.Element {
       <ScreenHeader
         bordered
         center={isGroup ? (
-          <View style={styles.groupHeader} accessibilityLabel={`${groupTitle}, ${groupMemberCount} members`}>
+          <View style={styles.groupHeader} accessibilityLabel={`${groupTitle}, ${groupMemberCount} ${translate('members')}`}>
             <View style={styles.groupHeaderIcon}>
               <Icon name="account-group-outline" size={20} color={colors.action} />
             </View>
@@ -371,8 +371,8 @@ export function ChatScreen(): React.JSX.Element {
             accessibilityLabel={`Open profile for ${otherUserName || 'user'}`}
             activeOpacity={0.7}
           >
-            <Avatar uri={peerAvatarUrl} name={otherUserName || 'Chat'} size={32} />
-            <Text style={styles.headerName} numberOfLines={1}>{otherUserName || 'Chat'}</Text>
+            <Avatar uri={peerAvatarUrl} name={otherUserName || translate('Chat')} size={32} />
+            <Text style={styles.headerName} numberOfLines={1}>{otherUserName || translate('Chat')}</Text>
             <VerificationBadge verification={badgeVerification} idVerified={badgeIdVerified} size={18} />
           </TouchableOpacity>
         )}
@@ -409,7 +409,7 @@ export function ChatScreen(): React.JSX.Element {
             const isMine = item.senderId === myUserId;
             const groupMember = isGroup ? groupMemberById.get(item.senderId) : undefined;
             const senderName = isGroup
-              ? (groupMember?.displayName ?? 'Group member')
+              ? (groupMember?.displayName ?? translate('Group member'))
               : peerDisplayName;
             const senderAvatarUrl = isGroup
               ? (groupMember?.avatarUrl ?? null)

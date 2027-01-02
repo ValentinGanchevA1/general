@@ -44,7 +44,7 @@ function validateReset(resetCode: string, password: string, confirmation: string
 }
 
 export function PasswordRecoveryScreen({ initialEmail, onClose }: Props): React.JSX.Element {
-  const { t: translate } = useLanguage();
+  const { t: translate, language } = useLanguage();
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
@@ -138,9 +138,9 @@ export function PasswordRecoveryScreen({ initialEmail, onClose }: Props): React.
               <FormField accessibilityLabel={translate("Confirm password")} placeholder={translate("Confirm password")} value={confirmation} editable={!busy}
                 secureTextEntry={!visible} autoCapitalize="none" autoCorrect={false} autoComplete="new-password"
                 onChangeText={(value) => { setConfirmation(value); clearError(); }} returnKeyType="done" onSubmitEditing={confirm} />
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel={visibilityLabel}
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={translate(visibilityLabel)}
                 onPress={() => setVisible((value) => !value)} style={styles.textButton}>
-                <Text style={{ color: colors.actionPrimary }}>{visibilityLabel}</Text>
+                <Text style={{ color: colors.actionPrimary }}>{translate(visibilityLabel)}</Text>
               </TouchableOpacity>
             </>
           ) : null}
@@ -154,7 +154,7 @@ export function PasswordRecoveryScreen({ initialEmail, onClose }: Props): React.
             <>
               <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: busy || remaining > 0 }}
                 disabled={busy || remaining > 0} style={styles.textButton} onPress={send}>
-                <Text style={{ color: remaining > 0 ? colors.textTertiary : colors.actionPrimary }}>{remaining > 0 ? `Resend code in ${remaining}s` : translate("Resend code")}</Text>
+                <Text style={{ color: remaining > 0 ? colors.textTertiary : colors.actionPrimary }}>{remaining > 0 ? language === 'bg' ? `Нов код след ${remaining} сек.` : `Resend code in ${remaining}s` : translate("Resend code")}</Text>
               </TouchableOpacity>
               <TouchableOpacity accessibilityRole="button" disabled={busy} style={styles.textButton}
                 onPress={() => { dispatch(clearPasswordRecovery()); clearError(); setResetCode(''); setNewPassword(''); setConfirmation(''); setVisible(false); }}>
