@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -19,13 +20,14 @@ export function ProfileErrorState({
   message: string;
   onRetry: () => void;
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   return (
     <View style={styles.container}>
       <View style={styles.centered}>
         <Icon name="alert-circle-outline" size={40} color={colors.danger} />
         <Text style={styles.errorText}>{message}</Text>
         <TouchableOpacity style={styles.retryBtn} onPress={onRetry}>
-          <Text style={styles.retryText}>Retry</Text>
+          <Text style={styles.retryText}>{translate("Retry")}</Text>
         </TouchableOpacity>
       </View>
     </View>

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/components/VerificationBadge.tsx
 //
 // Compact verification glyph for other-user surfaces (chat header, profile
@@ -26,6 +27,7 @@ export function VerificationBadge({
   idVerified = false,
   size = 16,
 }: Props): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
 
   if (idVerified) {
@@ -34,7 +36,7 @@ export function VerificationBadge({
         name="check-decagram"
         size={size}
         color={colors.primary}
-        accessibilityLabel="ID verified"
+        accessibilityLabel={translate("ID verified")}
       />
     );
   }
@@ -51,7 +53,7 @@ export function VerificationBadge({
             backgroundColor: colors.primary,
           },
         ]}
-        accessibilityLabel="Verified"
+        accessibilityLabel={translate("Verified")}
       >
         <Text style={[styles.partialText, { color: colors.onPrimary, fontSize: dim * 0.62 }]}>✓</Text>
       </View>

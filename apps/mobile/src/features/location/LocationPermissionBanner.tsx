@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -12,25 +13,25 @@ interface Props {
  * into an empty map with no recovery path (UX-11).
  */
 export function LocationPermissionBanner({ onRetry }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   return (
     <View style={styles.banner} accessibilityRole="summary">
       <View style={styles.copy}>
-        <Text style={styles.title}>Location is off</Text>
+        <Text style={styles.title}>{translate("Location is off")}</Text>
         <Text style={styles.body}>
-          Enable location to see people and places nearby.
-        </Text>
+          {translate("Enable location to see people and places nearby.")} </Text>
       </View>
       <View style={styles.actions}>
         <TouchableOpacity
           style={styles.secondary}
           onPress={onRetry}
           accessibilityRole="button"
-          accessibilityLabel="Try location permission again"
+          accessibilityLabel={translate("Try location permission again")}
         >
-          <Text style={styles.secondaryText}>Retry</Text>
+          <Text style={styles.secondaryText}>{translate("Retry")}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.primary}
@@ -38,9 +39,9 @@ export function LocationPermissionBanner({ onRetry }: Props): React.JSX.Element 
             void Linking.openSettings();
           }}
           accessibilityRole="button"
-          accessibilityLabel="Open system settings"
+          accessibilityLabel={translate("Open system settings")}
         >
-          <Text style={styles.primaryText}>Settings</Text>
+          <Text style={styles.primaryText}>{translate("Settings")}</Text>
         </TouchableOpacity>
       </View>
     </View>

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -43,6 +44,7 @@ export function StoryCreateSheet({
   location,
   pickAndUpload,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dispatch = useAppDispatch();
@@ -124,10 +126,9 @@ export function StoryCreateSheet({
     <Modal visible={visible} animationType="slide" transparent>
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
-          <Text style={styles.title}>New story</Text>
+          <Text style={styles.title}>{translate("New story")}</Text>
           <Text style={styles.hint}>
-            Photo or video (max {STORY_LIMITS.videoMaxSeconds}s) · nearby · 24h
-          </Text>
+            {translate("Photo or video (max")} {STORY_LIMITS.videoMaxSeconds}{translate("s) · nearby · 24h")} </Text>
 
           {pending ? (
             <View style={styles.previewWrap}>
@@ -151,7 +152,7 @@ export function StoryCreateSheet({
                     playWhenInactive={false}
                   />
                   <View style={styles.previewVideoBadge} pointerEvents="none">
-                    <Text style={styles.previewVideoLabel}>Video · max {STORY_LIMITS.videoMaxSeconds}s</Text>
+                    <Text style={styles.previewVideoLabel}>{translate("Video · max")} {STORY_LIMITS.videoMaxSeconds}s</Text>
                   </View>
                 </View>
               )}
@@ -160,17 +161,17 @@ export function StoryCreateSheet({
                 style={styles.changeMedia}
                 disabled={busy}
                 accessibilityRole="button"
-                accessibilityLabel="Change story media"
+                accessibilityLabel={translate("Change story media")}
                 accessibilityState={disabledState}
               >
-                <Text style={styles.changeMediaText}>Change media</Text>
+                <Text style={styles.changeMediaText}>{translate("Change media")}</Text>
               </Pressable>
             </View>
           ) : null}
 
           <TextInput
             style={styles.caption}
-            placeholder="Add a caption (optional)"
+            placeholder={translate("Add a caption (optional)")}
             placeholderTextColor={colors.textMuted}
             value={caption}
             onChangeText={setCaption}
@@ -187,10 +188,10 @@ export function StoryCreateSheet({
               style={styles.cancelBtn}
               disabled={busy}
               accessibilityRole="button"
-              accessibilityLabel="Cancel story creation"
+              accessibilityLabel={translate("Cancel story creation")}
               accessibilityState={disabledState}
             >
-              <Text style={styles.cancelText}>Cancel</Text>
+              <Text style={styles.cancelText}>{translate("Cancel")}</Text>
             </Pressable>
 
             {!pending ? (
@@ -199,13 +200,13 @@ export function StoryCreateSheet({
                 style={[styles.postBtn, busy && styles.postBtnDisabled]}
                 disabled={busy}
                 accessibilityRole="button"
-                accessibilityLabel="Pick story media"
+                accessibilityLabel={translate("Pick story media")}
                 accessibilityState={disabledState}
               >
                 {picking ? (
                   <ActivityIndicator color={colors.textPrimary} />
                 ) : (
-                  <Text style={styles.postText}>Pick media</Text>
+                  <Text style={styles.postText}>{translate("Pick media")}</Text>
                 )}
               </Pressable>
             ) : (
@@ -214,13 +215,13 @@ export function StoryCreateSheet({
                 style={[styles.postBtn, busy && styles.postBtnDisabled]}
                 disabled={busy}
                 accessibilityRole="button"
-                accessibilityLabel="Post story"
+                accessibilityLabel={translate("Post story")}
                 accessibilityState={disabledState}
               >
                 {posting ? (
                   <ActivityIndicator color={colors.textPrimary} />
                 ) : (
-                  <Text style={styles.postText}>Post</Text>
+                  <Text style={styles.postText}>{translate("Post")}</Text>
                 )}
               </Pressable>
             )}

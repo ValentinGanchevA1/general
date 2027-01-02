@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/screens/MutualFriendsScreen.tsx
 // Mutual close friends of viewer and a peer (intersection only).
 // Entry: UserProfile → mutual friends line.
@@ -28,6 +29,7 @@ import { spacing, radius, fontSize, useAppTheme, type ThemeColors } from '@/them
 type Props = NativeStackScreenProps<RootStackParamList, 'MutualFriends'>;
 
 export function MutualFriendsScreen({ route, navigation }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const S = useMemo(() => createStyles(colors), [colors]);
   const { peerUserId, peerName } = route.params;
@@ -97,9 +99,9 @@ export function MutualFriendsScreen({ route, navigation }: Props): React.JSX.Ele
             {item.displayName}
           </Text>
           {item.online === true ? (
-            <Text style={S.metaOnline}>Online</Text>
+            <Text style={S.metaOnline}>{translate("Online")}</Text>
           ) : item.online === false ? (
-            <Text style={S.meta}>Offline</Text>
+            <Text style={S.meta}>{translate("Offline")}</Text>
           ) : null}
         </View>
       </TouchableOpacity>
@@ -122,7 +124,7 @@ export function MutualFriendsScreen({ route, navigation }: Props): React.JSX.Ele
         <View style={S.center}>
           <Text style={S.errorText}>{error}</Text>
           <TouchableOpacity style={S.retry} onPress={() => void load()}>
-            <Text style={S.retryText}>Retry</Text>
+            <Text style={S.retryText}>{translate("Retry")}</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -149,7 +151,7 @@ export function MutualFriendsScreen({ route, navigation }: Props): React.JSX.Ele
             <EmptyState
               variant="plain"
               icon="account-group-outline"
-              title="No mutual friends yet"
+              title={translate("No mutual friends yet")}
               body={`When you and ${peerName ?? 'this person'} share close friends, they show up here.`}
             />
           }

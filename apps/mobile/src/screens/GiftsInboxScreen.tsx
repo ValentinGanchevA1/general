@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo, useState } from 'react';
 import {
   RefreshControl,
@@ -29,6 +30,7 @@ function timeAgo(iso: string): string {
 }
 
 function ReceivedRow({ g }: { g: ReceivedGift }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   return (
@@ -36,7 +38,7 @@ function ReceivedRow({ g }: { g: ReceivedGift }): React.JSX.Element {
       <Text style={styles.emoji}>{g.emoji}</Text>
       <View style={styles.info}>
         <Text style={styles.rowTitle}>
-          <Text style={styles.peer}>{g.sender.displayName}</Text> sent you a {g.label}
+          <Text style={styles.peer}>{g.sender.displayName}</Text> {translate("sent you a")} {g.label}
         </Text>
         {g.message ? <Text style={styles.message}>“{g.message}”</Text> : null}
         <Text style={styles.time}>{timeAgo(g.createdAt)}</Text>
@@ -46,6 +48,7 @@ function ReceivedRow({ g }: { g: ReceivedGift }): React.JSX.Element {
 }
 
 function SentRow({ g }: { g: SentGift }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   return (
@@ -53,7 +56,7 @@ function SentRow({ g }: { g: SentGift }): React.JSX.Element {
       <Text style={styles.emoji}>{g.emoji}</Text>
       <View style={styles.info}>
         <Text style={styles.rowTitle}>
-          You sent a {g.label} to <Text style={styles.peer}>{g.recipient.displayName}</Text>
+          {translate("You sent a")} {g.label} {translate("to")} <Text style={styles.peer}>{g.recipient.displayName}</Text>
         </Text>
         {g.message ? <Text style={styles.message}>“{g.message}”</Text> : null}
         <Text style={styles.time}>
@@ -65,6 +68,7 @@ function SentRow({ g }: { g: SentGift }): React.JSX.Element {
 }
 
 export function GiftsInboxScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [tab, setTab] = useState<Tab>('received');
@@ -91,7 +95,7 @@ export function GiftsInboxScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title="Gifts" />
+      <ScreenHeader title={translate("Gifts")} />
 
       <ScrollView
         style={styles.flex}
@@ -101,7 +105,7 @@ export function GiftsInboxScreen(): React.JSX.Element {
         <View style={styles.balanceCard}>
           <Icon name="star-four-points" size={20} color={colors.premium} />
           <Text style={styles.balanceValue}>{spendableXp.toLocaleString()} XP</Text>
-          <Text style={styles.balanceLabel}>to spend on gifts</Text>
+          <Text style={styles.balanceLabel}>{translate("to spend on gifts")}</Text>
         </View>
 
         <View style={styles.tabs}>
@@ -112,7 +116,7 @@ export function GiftsInboxScreen(): React.JSX.Element {
               onPress={() => setTab(t)}
             >
               <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>
-                {t === 'received' ? 'Received' : 'Sent'}
+                {t === 'received' ? translate("Received") : translate("Sent")}
               </Text>
             </TouchableOpacity>
           ))}
@@ -131,17 +135,17 @@ export function GiftsInboxScreen(): React.JSX.Element {
             <EmptyState
               variant="plain"
               icon="alert-circle-outline"
-              title="Couldn't load gifts"
-              body="Check your connection and try again."
-              actionLabel="Retry"
+              title={translate("Couldn't load gifts")}
+              body={translate("Check your connection and try again.")}
+              actionLabel={translate("Retry")}
               onAction={onRefresh}
             />
           ) : (
             <EmptyState
               variant="plain"
               icon="gift-outline"
-              title="No gifts yet"
-              body="Earn XP and send one to a friend nearby."
+              title={translate("No gifts yet")}
+              body={translate("Earn XP and send one to a friend nearby.")}
             />
           )
         ) : sent.length > 0 ? (
@@ -156,17 +160,17 @@ export function GiftsInboxScreen(): React.JSX.Element {
           <EmptyState
             variant="plain"
             icon="alert-circle-outline"
-            title="Couldn't load sent gifts"
-            body="Check your connection and try again."
-            actionLabel="Retry"
+            title={translate("Couldn't load sent gifts")}
+            body={translate("Check your connection and try again.")}
+            actionLabel={translate("Retry")}
             onAction={onRefresh}
           />
         ) : (
           <EmptyState
             variant="plain"
             icon="gift-outline"
-            title="No gifts sent"
-            body="You haven't sent any gifts yet."
+            title={translate("No gifts sent")}
+            body={translate("You haven't sent any gifts yet.")}
           />
         )}
       </ScrollView>

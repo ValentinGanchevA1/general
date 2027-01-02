@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import * as Sentry from '@sentry/react-native';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -15,15 +16,16 @@ interface State {
 const DEFAULT_ERROR_MESSAGE = 'An unexpected error occurred. Try again.';
 
 function DefaultErrorFallback({ message, onRetry }: { message: string; onRetry: () => void }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   return (
     <View style={styles.root}>
-      <Text style={styles.title}>Something went wrong</Text>
+      <Text style={styles.title}>{translate("Something went wrong")}</Text>
       <Text style={styles.message}>{message}</Text>
       <TouchableOpacity style={styles.btn} onPress={onRetry} accessibilityRole="button">
-        <Text style={styles.btnText}>Try again</Text>
+        <Text style={styles.btnText}>{translate("Try again")}</Text>
       </TouchableOpacity>
     </View>
   );

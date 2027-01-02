@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // Concept-board “Nearby People” map overlay.
 // Uses a compact translucent panel so nearby identity remains readable without
 // competing with the map itself.
@@ -64,6 +65,7 @@ export function NearbyPeopleRail({
 	onPressUser,
 	limit = 24,
 }: NearbyPeopleRailProps): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
 	const navigation = useNavigation<Nav>();
 	const { colors } = useAppTheme();
 	const { coords } = useUserLocation();
@@ -96,14 +98,14 @@ export function NearbyPeopleRail({
 			pointerEvents="box-none"
 		>
 			<View style={styles.header}>
-				<Text style={[styles.headerTitle, { color: colors.textPrimary }]}>Nearby People ({users.length})</Text>
+				<Text style={[styles.headerTitle, { color: colors.textPrimary }]}>{translate("Nearby People (")}{users.length})</Text>
 				<Pressable
 					onPress={() => navigation.navigate('Main', { screen: 'Pulse', params: { filter: 'nearby' } })}
 					hitSlop={8}
 					accessibilityRole="button"
-					accessibilityLabel="See all nearby people"
+					accessibilityLabel={translate("See all nearby people")}
 				>
-					<Text style={[styles.seeAll, { color: colors.primary }]}>See all</Text>
+					<Text style={[styles.seeAll, { color: colors.primary }]}>{translate("See all")}</Text>
 				</Pressable>
 			</View>
 

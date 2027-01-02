@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/components/AmbientToastHost.tsx
 // Tokenized gradients (colors.toast*) + shadowInk — see theme/index.ts ownership.
 
@@ -151,6 +152,7 @@ function hapticIntentFor(item: ToastItem): NexaHapticIntent {
 }
 
 export function AmbientToastHost(): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { on } = useSocket();
@@ -387,7 +389,7 @@ export function AmbientToastHost(): React.JSX.Element | null {
             </View>
           ) : isCelebration && current.kind === 'level' ? (
             <View style={[styles.xpChip, { backgroundColor: v.accent + '22' }]}>
-              <Text style={[styles.xpText, { color: v.accent }]}>Lv {current.data.level}</Text>
+              <Text style={[styles.xpText, { color: v.accent }]}>{translate("Lv")} {current.data.level}</Text>
             </View>
           ) : null}
         </View>

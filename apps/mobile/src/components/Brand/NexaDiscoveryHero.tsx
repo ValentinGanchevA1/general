@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React from 'react';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
@@ -18,6 +19,7 @@ interface NexaDiscoveryHeroProps {
 export function NexaDiscoveryHero({
   compact = false,
 }: NexaDiscoveryHeroProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const availableWidth = Math.max(240, width - (compact ? 40 : 56));
@@ -32,7 +34,7 @@ export function NexaDiscoveryHero({
       pointerEvents="none"
       accessible
       accessibilityRole="image"
-      accessibilityLabel="NEXUS. Your local world."
+      accessibilityLabel={translate("NEXUS. Your local world.")}
       style={[styles.root, compact ? styles.compactRoot : styles.defaultRoot]}
     >
       <View
@@ -84,8 +86,7 @@ export function NexaDiscoveryHero({
           { color: colors.discovery },
         ]}
       >
-        YOUR LOCAL WORLD
-      </Text>
+        {translate("YOUR LOCAL WORLD")} </Text>
     </View>
   );
 }

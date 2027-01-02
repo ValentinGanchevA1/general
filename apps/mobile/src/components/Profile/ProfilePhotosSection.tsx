@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import {
   Dimensions,
@@ -34,6 +35,7 @@ export function ProfilePhotosSection({
   onManage,
   padded = true,
 }: Props): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -44,10 +46,10 @@ export function ProfilePhotosSection({
   return (
     <View style={[styles.section, padded && styles.padded]}>
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Photos</Text>
+        <Text style={styles.sectionTitle}>{translate("Photos")}</Text>
         {isSelf && onManage ? (
           <TouchableOpacity onPress={onManage}>
-            <Text style={styles.sectionAction}>Manage</Text>
+            <Text style={styles.sectionAction}>{translate("Manage")}</Text>
           </TouchableOpacity>
         ) : null}
       </View>
@@ -61,7 +63,7 @@ export function ProfilePhotosSection({
                 style={[styles.gridPhotoImage, { width: photoSize, height: photoSize }]}
               />
               {active ? (
-                <View style={styles.activeBadge} accessibilityLabel="Primary photo">
+                <View style={styles.activeBadge} accessibilityLabel={translate("Primary photo")}>
                   <Icon name="check-circle" size={16} color={colors.primary} />
                 </View>
               ) : null}
@@ -96,7 +98,7 @@ export function ProfilePhotosSection({
           <TouchableOpacity
             style={[styles.addPhotoButton, { width: photoSize, height: photoSize }]}
             onPress={onManage}
-            accessibilityLabel="Add photo"
+            accessibilityLabel={translate("Add photo")}
           >
             <Icon name="plus" size={28} color={colors.primary} />
           </TouchableOpacity>

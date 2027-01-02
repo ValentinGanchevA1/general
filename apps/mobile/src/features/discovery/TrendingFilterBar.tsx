@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/features/discovery/TrendingFilterBar.tsx
 //
 // P3.6 "filter map by topic": a compact trending strip overlaid on the map.
@@ -20,6 +21,7 @@ interface Props {
 export function TrendingFilterBar({
   topics, activeTopic, onSelect, topOffset = 52,
 }: Props): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   // Nothing to surface unless there are topics or a filter is currently applied.
   if (topics.length === 0 && !activeTopic) return null;
 
@@ -32,10 +34,10 @@ export function TrendingFilterBar({
     <View style={[styles.wrap, { top: topOffset }]} pointerEvents="box-none">
       <View style={styles.labelRow}>
         <Icon name="fire" size={14} color={colors.warning} />
-        <Text style={styles.label}>Trending nearby</Text>
+        <Text style={styles.label}>{translate("Trending nearby")}</Text>
         {activeTopic ? (
           <TouchableOpacity onPress={() => onSelect(null)} hitSlop={8} style={styles.clear}>
-            <Text style={styles.clearText}>Clear filter</Text>
+            <Text style={styles.clearText}>{translate("Clear filter")}</Text>
           </TouchableOpacity>
         ) : null}
       </View>

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -22,6 +23,7 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { fontSize, spacing, radius, useAppTheme, type ThemeColors } from '@/theme';
 
 export default function EmailVerificationScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
@@ -68,10 +70,10 @@ export default function EmailVerificationScreen(): React.JSX.Element {
 
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScreenHeader title="Verify email" bordered />
+      <ScreenHeader title={translate("Verify email")} bordered />
       <View style={styles.body}>
         <Icon name="email-check" size={48} color={colors.primary} />
-        <Text style={styles.title}>Confirm your email</Text>
+        <Text style={styles.title}>{translate("Confirm your email")}</Text>
         <Text style={styles.blurb}>
           {devHint
             ? `Development verification is active for ${masked || 'your account'}. Use the configured development verification flow.`
@@ -81,7 +83,7 @@ export default function EmailVerificationScreen(): React.JSX.Element {
           style={styles.input}
           value={code}
           onChangeText={setCode}
-          placeholder="Verification code"
+          placeholder={translate("Verification code")}
           placeholderTextColor={colors.textFaint}
           keyboardType="number-pad"
           maxLength={10}
@@ -90,10 +92,10 @@ export default function EmailVerificationScreen(): React.JSX.Element {
         />
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <TouchableOpacity style={[styles.button, (busy || code.trim().length < 4) && styles.buttonDisabled]} onPress={() => void confirm()} disabled={busy || code.trim().length < 4}>
-          {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.buttonText}>Verify</Text>}
+          {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.buttonText}>{translate("Verify")}</Text>}
         </TouchableOpacity>
         <TouchableOpacity style={styles.resend} onPress={() => void send()} disabled={sending}>
-          <Text style={styles.resendText}>{sending ? 'Sending…' : 'Resend code'}</Text>
+          <Text style={styles.resendText}>{sending ? translate("Sending…") : translate("Resend code")}</Text>
         </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>

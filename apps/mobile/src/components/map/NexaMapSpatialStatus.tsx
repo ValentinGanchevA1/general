@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Animated,
@@ -143,11 +144,12 @@ export function NexaMapSpatialStatus({
 }
 
 function SpatialGeometry({ tone }: { tone: SpatialTone }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const listingColor = colors.textSecondary;
   const activeOutline = tone === 'warning' ? colors.warning : colors.discovery;
   return (
-    <View style={styles.geometry} accessible accessibilityRole="image" accessibilityLabel="NEXUS nearby discovery">
+    <View style={styles.geometry} accessible accessibilityRole="image" accessibilityLabel={translate("NEXUS nearby discovery")}>
       <View style={[styles.geometryRing, { borderColor: activeOutline + '66' }]} />
       <View style={[styles.circle, { backgroundColor: colors.entityPerson }]} />
       <View style={[styles.diamond, { backgroundColor: colors.entityEvent }]} />

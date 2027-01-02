@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -43,6 +44,7 @@ function Point({
  * hosted policy (PRIVACY_POLICY_URL) — this screen is product-aligned explainer only.
  */
 export function PrivacyScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<Nav>();
@@ -57,13 +59,11 @@ export function PrivacyScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title="Privacy" />
+      <ScreenHeader title={translate("Privacy")} />
 
       <ScrollView contentContainerStyle={styles.body}>
         <Text style={styles.intro}>
-          Privacy is a core design constraint of NEXUS. Here is what that means with
-          the features we ship today.
-        </Text>
+          {translate("Privacy is a core design constraint of NEXUS. Here is what that means with the features we ship today.")} </Text>
 
         {point('map-marker-off', 'Nearby map shows a coarsened position', 'NEXUS coarsens your location for public discovery. Other people do not see exact map-presence coordinates. Live location sharing in a 1:1 chat is a separate, opt-in feature.')}
         {point('map-marker-path', 'Live location in chat is optional', 'If you choose Share live location, your chat partner sees your precise GPS coordinates until you stop or the session ends. The service stores the session\'s last coordinates and the initial shared position in a chat message; stopping does not immediately erase that history.')}
@@ -80,26 +80,24 @@ export function PrivacyScreen(): React.JSX.Element {
 
         <View style={styles.divider} />
 
-        <Text style={styles.sectionTitle}>Manage your data</Text>
+        <Text style={styles.sectionTitle}>{translate("Manage your data")}</Text>
         <ListRow
           icon="cog"
-          title="Visibility & account"
-          subtitle="Map presence, friends online, blocked users, delete account"
+          title={translate("Visibility & account")}
+          subtitle={translate("Map presence, friends online, blocked users, delete account")}
           onPress={() => navigation.navigate('Settings')}
         />
         <ListRow
           style={styles.rowSpaced}
           icon="file-document-outline"
-          title="Read the full policy"
-          subtitle="Opens our complete privacy policy"
+          title={translate("Read the full policy")}
+          subtitle={translate("Opens our complete privacy policy")}
           onPress={openFullPolicy}
           trailing={<Icon name="open-in-new" size={20} color={colors.textFaint} />}
         />
 
         <Text style={styles.footnote}>
-          Deleting your account (Settings → Delete account) is immediate and
-          permanently removes your profile, photos, stories, messages, friends, and activity.
-        </Text>
+          {translate("Deleting your account (Settings → Delete account) is immediate and permanently removes your profile, photos, stories, messages, friends, and activity.")} </Text>
       </ScrollView>
     </View>
   );

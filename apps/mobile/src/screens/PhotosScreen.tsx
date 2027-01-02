@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -52,6 +53,7 @@ function createStyles(colors: ThemeColors) {
 }
 
 export function PhotosScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dispatch = useAppDispatch();
@@ -99,10 +101,10 @@ export function PhotosScreen(): React.JSX.Element {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Photos" />
+      <ScreenHeader title={translate("Photos")} />
       {loading ? <ActivityIndicator style={{ flex: 1 }} color={colors.primary} /> : (
         <ScrollView contentContainerStyle={styles.scroll}>
-          <Text style={styles.hint}>Main = avatar. Cover = profile background. Tap a photo to set main, set cover, or delete.</Text>
+          <Text style={styles.hint}>{translate("Main = avatar. Cover = profile background. Tap a photo to set main, set cover, or delete.")}</Text>
           <View style={styles.grid}>
             {photos.map((photo, index) => {
               const isMain = index === 0;
@@ -110,22 +112,22 @@ export function PhotosScreen(): React.JSX.Element {
               return (
                 <TouchableOpacity key={photo.id} style={styles.tile} onPress={() => onTapPhoto(photo, isMain)} disabled={busy}>
                   <Image source={{ uri: photo.url }} style={styles.tileImage} onLoad={() => setFailedPhotoIds((prev) => { const next = new Set(prev); next.delete(photo.id); return next; })} onError={() => { setFailedPhotoIds((prev) => new Set(prev).add(photo.id)); console.warn("[PhotosScreen] image load failed", { photoIndex: index }); }} />
-                  {failedPhotoIds.has(photo.id) ? <View style={[styles.badgeRow, { top: "45%", justifyContent: "center" }]}><Text style={styles.error}>Image unavailable</Text></View> : null}
+                  {failedPhotoIds.has(photo.id) ? <View style={[styles.badgeRow, { top: "45%", justifyContent: "center" }]}><Text style={styles.error}>{translate("Image unavailable")}</Text></View> : null}
                   {(isMain || isCover) ? <View style={styles.badgeRow}>
-                    {isMain ? <View style={[styles.tag, styles.mainTag]}><Text style={styles.mainTagText}>MAIN</Text></View> : null}
-                    {isCover ? <View style={[styles.tag, styles.coverTag]}><Text style={styles.coverTagText}>COVER</Text></View> : null}
+                    {isMain ? <View style={[styles.tag, styles.mainTag]}><Text style={styles.mainTagText}>{translate("MAIN")}</Text></View> : null}
+                    {isCover ? <View style={[styles.tag, styles.coverTag]}><Text style={styles.coverTagText}>{translate("COVER")}</Text></View> : null}
                   </View> : null}
                 </TouchableOpacity>
               );
             })}
             {photos.length < MAX_PHOTOS ? (
               <TouchableOpacity style={[styles.tile, styles.addTile]} onPress={() => void onAdd()} disabled={busy}>
-                {busy ? <ActivityIndicator color={colors.primary} /> : <><Icon name="plus" size={32} color={colors.primary} /><Text style={styles.addText}>Add photo</Text></>}
+                {busy ? <ActivityIndicator color={colors.primary} /> : <><Icon name="plus" size={32} color={colors.primary} /><Text style={styles.addText}>{translate("Add photo")}</Text></>}
               </TouchableOpacity>
             ) : null}
           </View>
           {error ? <Text style={styles.error}>{error}</Text> : null}
-          <Text style={styles.count}>{photos.length}/{MAX_PHOTOS} photos</Text>
+          <Text style={styles.count}>{photos.length}/{MAX_PHOTOS} {translate("photos")}</Text>
         </ScrollView>
       )}
     </View>

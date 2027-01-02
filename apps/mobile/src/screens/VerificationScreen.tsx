@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -32,6 +33,7 @@ import { resolveNexaVerifyActionLabel } from '@/product/nexaActionLanguage';
 type Step = 'phone' | 'code';
 
 export function VerificationScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
@@ -87,7 +89,7 @@ export function VerificationScreen(): React.JSX.Element {
         {step === 'phone' ? (
           <>
             <Text style={styles.title}>{verifyPhoneLabel}</Text>
-            <Text style={styles.blurb}>We'll text you a code to confirm the number belongs to you. Use international format, e.g. +359888123456.</Text>
+            <Text style={styles.blurb}>{translate("We'll text you a code to confirm the number belongs to you. Use international format, e.g. +359888123456.")}</Text>
             <TextInput style={styles.input} value={phone} onChangeText={setPhone} placeholder="+359888123456" placeholderTextColor={colors.textFaint} keyboardType="phone-pad" autoFocus editable={!busy} />
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <TouchableOpacity
@@ -95,16 +97,16 @@ export function VerificationScreen(): React.JSX.Element {
               onPress={() => void start()}
               disabled={busy || phone.trim().length < 8}
               accessibilityRole="button"
-              accessibilityLabel="Send verification code"
+              accessibilityLabel={translate("Send verification code")}
             >
-              {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.buttonText}>Send verification code</Text>}
+              {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.buttonText}>{translate("Send verification code")}</Text>}
             </TouchableOpacity>
           </>
         ) : (
           <>
-            <Text style={styles.title}>Enter the code</Text>
-            <Text style={styles.blurb}>We sent a code to {phone}. <Text style={styles.link} onPress={() => setStep('phone')}>Change number</Text></Text>
-            {devHint ? <Text style={styles.devHint}>Dev mode: use 000000</Text> : null}
+            <Text style={styles.title}>{translate("Enter the code")}</Text>
+            <Text style={styles.blurb}>{translate("We sent a code to")} {phone}. <Text style={styles.link} onPress={() => setStep('phone')}>{translate("Change number")}</Text></Text>
+            {devHint ? <Text style={styles.devHint}>{translate("Dev mode: use 000000")}</Text> : null}
             <TextInput style={[styles.input, styles.codeInput]} value={code} onChangeText={setCode} placeholder="000000" placeholderTextColor={colors.textFaint} keyboardType="number-pad" maxLength={10} autoFocus editable={!busy} />
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <TouchableOpacity
@@ -116,7 +118,7 @@ export function VerificationScreen(): React.JSX.Element {
             >
               {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.buttonText}>{verifyPhoneLabel}</Text>}
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => void start()} disabled={busy} style={styles.resend} accessibilityRole="button" accessibilityLabel="Resend verification code"><Text style={styles.link}>Resend code</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => void start()} disabled={busy} style={styles.resend} accessibilityRole="button" accessibilityLabel={translate("Resend verification code")}><Text style={styles.link}>{translate("Resend code")}</Text></TouchableOpacity>
           </>
         )}
       </View>

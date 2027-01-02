@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/features/gifts/SendGiftSheet.tsx
 //
 // Bottom-sheet (Modal) for sending a gift from a user's profile. Shows the
@@ -46,6 +47,7 @@ export function SendGiftSheet({
   onClose,
   onSent,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const xpGold = colors.premium;
@@ -97,13 +99,13 @@ export function SendGiftSheet({
         <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
           <View style={styles.handle} />
           <View style={styles.header}>
-            <Text style={styles.title}>Send a gift</Text>
+            <Text style={styles.title}>{translate("Send a gift")}</Text>
             <View style={styles.balancePill}>
               <Icon name="star-four-points" size={13} color={xpGold} />
               <Text style={[styles.balanceText, { color: xpGold }]}>{spendableXp.toLocaleString()} XP</Text>
             </View>
           </View>
-          <Text style={styles.subtitle}>To {recipientName}</Text>
+          <Text style={styles.subtitle}>{translate("To")} {recipientName}</Text>
 
           <View style={styles.grid}>
             {catalog.map((item) => {
@@ -139,7 +141,7 @@ export function SendGiftSheet({
 
           <TextInput
             style={styles.note}
-            placeholder="Add a note (optional)"
+            placeholder={translate("Add a note (optional)")}
             placeholderTextColor={colors.textFaint}
             value={message}
             onChangeText={setMessage}
@@ -157,7 +159,7 @@ export function SendGiftSheet({
               <ActivityIndicator color={colors.onPrimary} />
             ) : (
               <Text style={styles.sendBtnText}>
-                {selected ? `Send ${selected.label} · ${selected.costXp} XP` : 'Pick a gift'}
+                {selected ? `Send ${selected.label} · ${selected.costXp} XP` : translate("Pick a gift")}
               </Text>
             )}
           </TouchableOpacity>

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useMemo } from 'react';
 import {
   Pressable,
@@ -50,6 +51,7 @@ interface PrimaryAction {
 }
 
 export function TrustCenterScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
@@ -122,7 +124,7 @@ export function TrustCenterScreen(): React.JSX.Element {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.canvas }]}>
-      <ScreenHeader title="Trust & verification" />
+      <ScreenHeader title={translate("Trust & verification")} />
       <ScrollView
         contentContainerStyle={styles.body}
         refreshControl={
@@ -150,7 +152,7 @@ export function TrustCenterScreen(): React.JSX.Element {
             accessibilityLabel={`${trust.label}. ${trust.detail}`}
           />
           <View style={styles.summaryBody}>
-            <Text style={[styles.eyebrow, { color: colors.discovery }]}>NEXUS IDENTITY</Text>
+            <Text style={[styles.eyebrow, { color: colors.discovery }]}>{translate("NEXUS IDENTITY")}</Text>
             <Text style={[styles.summaryTitle, { color: colors.textPrimary }]}>
               {trust.label}
             </Text>
@@ -161,15 +163,13 @@ export function TrustCenterScreen(): React.JSX.Element {
               <View style={styles.inlineState}>
                 <Icon name="clock-outline" size={15} color={colors.warning} />
                 <Text style={[styles.inlineStateText, { color: colors.warning }]}>
-                  Identity review in progress
-                </Text>
+                  {translate("Identity review in progress")} </Text>
               </View>
             ) : trust.identityVerified ? (
               <View style={styles.inlineState}>
                 <Icon name="check-decagram" size={15} color={colors.verified} />
                 <Text style={[styles.inlineStateText, { color: colors.verified }]}>
-                  Government ID verified
-                </Text>
+                  {translate("Government ID verified")} </Text>
               </View>
             ) : null}
           </View>
@@ -193,7 +193,7 @@ export function TrustCenterScreen(): React.JSX.Element {
           </Pressable>
         ) : null}
 
-        <Text style={[styles.sectionTitle, { color: colors.textTertiary }]}>Identity signals</Text>
+        <Text style={[styles.sectionTitle, { color: colors.textTertiary }]}>{translate("Identity signals")}</Text>
         <View style={styles.list}>
           {items.map((item) => {
             const color = statusColor[item.status];
@@ -227,7 +227,7 @@ export function TrustCenterScreen(): React.JSX.Element {
                       {item.title}
                     </Text>
                     {item.optional ? (
-                      <Text style={[styles.optionalLabel, { color: colors.textTertiary }]}>Optional</Text>
+                      <Text style={[styles.optionalLabel, { color: colors.textTertiary }]}>{translate("Optional")}</Text>
                     ) : null}
                   </View>
                   <Text
@@ -259,16 +259,14 @@ export function TrustCenterScreen(): React.JSX.Element {
         >
           <Icon name="shield-account-outline" size={22} color={colors.discovery} />
           <View style={styles.explainerBody}>
-            <Text style={[styles.explainerTitle, { color: colors.textPrimary }]}>What verification means</Text>
+            <Text style={[styles.explainerTitle, { color: colors.textPrimary }]}>{translate("What verification means")}</Text>
             <Text style={[styles.explainerText, { color: colors.textSecondary }]}> 
-              NEXUS confirms specific identity signals. A verified or trusted profile is not a guarantee of a person’s behavior or safety.
-            </Text>
+              {translate("NEXUS confirms specific identity signals. A verified or trusted profile is not a guarantee of a person’s behavior or safety.")} </Text>
           </View>
         </View>
 
         <Text style={[styles.footnote, { color: colors.textTertiary }]}> 
-          Verification status is shown as clear states, not a public numeric trust score.
-        </Text>
+          {translate("Verification status is shown as clear states, not a public numeric trust score.")} </Text>
       </ScrollView>
     </View>
   );

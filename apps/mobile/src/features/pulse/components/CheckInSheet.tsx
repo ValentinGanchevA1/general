@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -43,6 +44,7 @@ export function CheckInSheet({
   onClose,
   onSubmit,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
@@ -133,24 +135,23 @@ export function CheckInSheet({
           onPress={(event) => event.stopPropagation()}
         >
           <View style={styles.handle} />
-          <Text style={styles.title}>Check in nearby</Text>
+          <Text style={styles.title}>{translate("Check in nearby")}</Text>
           <Text style={styles.subtitle}>
-            Share a place you chose to visit. NEXA never creates check-ins automatically from GPS.
-          </Text>
+            {translate("Share a place you chose to visit. NEXA never creates check-ins automatically from GPS.")} </Text>
 
-          <Text style={styles.label}>Place</Text>
+          <Text style={styles.label}>{translate("Place")}</Text>
           <View style={styles.inputWrap}>
             <TextInput
               value={placeLabel}
               onChangeText={onChangePlace}
-              placeholder="Search a place"
+              placeholder={translate("Search a place")}
               placeholderTextColor={colors.textMuted}
               maxLength={80}
               editable={!submitting}
               autoCapitalize="words"
               returnKeyType="done"
               style={styles.input}
-              accessibilityLabel="Place name"
+              accessibilityLabel={translate("Place name")}
             />
             {showSearching ? (
               <ActivityIndicator size="small" color={colors.actionPrimary} style={styles.searchSpinner} />
@@ -176,24 +177,24 @@ export function CheckInSheet({
           ) : null}
 
           {selectedPlace ? (
-            <Text style={styles.canonicalNote}>Canonical place selected · eligible for local trends</Text>
+            <Text style={styles.canonicalNote}>{translate("Canonical place selected · eligible for local trends")}</Text>
           ) : normalizedLabel.length >= 2 ? (
-            <Text style={styles.customNote}>Custom place · visible in your check-in, but not used for local trends</Text>
+            <Text style={styles.customNote}>{translate("Custom place · visible in your check-in, but not used for local trends")}</Text>
           ) : null}
 
-          <Text style={styles.label}>Who can see this?</Text>
+          <Text style={styles.label}>{translate("Who can see this?")}</Text>
           <View style={styles.audienceRow}>
             <AudienceOption
-              label="Friends"
-              detail="Safer default"
+              label={translate("Friends")}
+              detail={translate("Safer default")}
               selected={audience === 'friends'}
               disabled={submitting}
               onPress={() => setAudience('friends')}
               colors={colors}
             />
             <AudienceOption
-              label="Nearby"
-              detail="People around you"
+              label={translate("Nearby")}
+              detail={translate("People around you")}
               selected={audience === 'nearby'}
               disabled={submitting}
               onPress={() => setAudience('nearby')}
@@ -203,11 +204,10 @@ export function CheckInSheet({
 
           <View style={styles.privacyNote}>
             <Text style={styles.privacyText}>
-              Your current coordinate is used only to derive a coarse nearby area. Exact user and venue coordinates are not stored; the check-in expires after 6 hours.
-            </Text>
+              {translate("Your current coordinate is used only to derive a coarse nearby area. Exact user and venue coordinates are not stored; the check-in expires after 6 hours.")} </Text>
           </View>
 
-          {!locationReady ? <Text style={styles.locationWarning}>Location permission is required to check in.</Text> : null}
+          {!locationReady ? <Text style={styles.locationWarning}>{translate("Location permission is required to check in.")}</Text> : null}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
           <TouchableOpacity
@@ -216,13 +216,13 @@ export function CheckInSheet({
             onPress={submit}
             activeOpacity={0.85}
             accessibilityRole="button"
-            accessibilityLabel="Check in"
+            accessibilityLabel={translate("Check in")}
           >
-            {submitting ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.submitText}>Check in</Text>}
+            {submitting ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.submitText}>{translate("Check in")}</Text>}
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.cancel} disabled={submitting} onPress={close} activeOpacity={0.8}>
-            <Text style={styles.cancelText}>Cancel</Text>
+            <Text style={styles.cancelText}>{translate("Cancel")}</Text>
           </TouchableOpacity>
         </Pressable>
       </Pressable>

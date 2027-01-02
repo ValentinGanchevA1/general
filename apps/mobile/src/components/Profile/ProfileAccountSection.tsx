@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -20,13 +21,14 @@ export function ProfileAccountSection({
   phoneVerified,
   onAddPhone,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const verifyPhoneLabel = resolveNexaVerifyActionLabel('phone');
 
   return (
     <View style={styles.section}>
-      <Text style={styles.sectionTitle}>Account</Text>
+      <Text style={styles.sectionTitle}>{translate("Account")}</Text>
       <View style={styles.infoCard}>
         <View style={styles.infoRow}>
           <Icon name="email-outline" size={20} color={colors.textMuted} />
@@ -49,9 +51,9 @@ export function ProfileAccountSection({
                 size={18}
                 color={phoneVerified ? colors.success : colors.borderStrong}
               />
-              <TouchableOpacity onPress={onAddPhone} accessibilityRole="button" accessibilityLabel={phoneVerified ? 'Change phone' : verifyPhoneLabel}>
+              <TouchableOpacity onPress={onAddPhone} accessibilityRole="button" accessibilityLabel={phoneVerified ? translate("Change phone") : verifyPhoneLabel}>
                 <Text style={styles.sectionAction}>
-                  {phoneVerified ? 'Change' : verifyPhoneLabel}
+                  {phoneVerified ? translate("Change") : verifyPhoneLabel}
                 </Text>
               </TouchableOpacity>
             </>

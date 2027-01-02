@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, {useMemo} from 'react';
 import {
   ActivityIndicator,
@@ -72,6 +73,7 @@ export function PreviewCallout({
   onOpenDetail,
   onDismiss,
 }: PreviewCalloutProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const {colors} = useAppTheme();
   const styles = useMemo(() => createPreviewCalloutStyles(colors), [colors]);
   const subtitle = useMemo(
@@ -155,7 +157,7 @@ export function PreviewCallout({
             style={styles.dismissBtn}
             onPress={onDismiss}
             accessibilityRole="button"
-            accessibilityLabel="Dismiss"
+            accessibilityLabel={translate("Dismiss")}
             hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
           >
             <Text style={styles.dismissText}>✕</Text>
@@ -188,9 +190,9 @@ export function PreviewCallout({
           style={styles.openBtn}
           onPress={onOpenDetail}
           accessibilityRole="button"
-          accessibilityLabel="Open detail"
+          accessibilityLabel={translate("Open detail")}
         >
-          <Text style={styles.openBtnText}>Open</Text>
+          <Text style={styles.openBtnText}>{translate("Open")}</Text>
         </TouchableOpacity>
       </View>
     </View>

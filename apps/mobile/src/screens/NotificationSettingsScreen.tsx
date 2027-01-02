@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/screens/NotificationSettingsScreen.tsx
 
 import React, { useMemo } from 'react';
@@ -63,34 +64,30 @@ function createStyles(colors: ThemeColors) {
 }
 
 export function NotificationSettingsScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { prefs, loading, saving, setChannel } = useNotificationPreferences();
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title="Notifications" />
+      <ScreenHeader title={translate("Notifications")} />
 
       <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
         <Text style={styles.intro}>
-          Choose which NEXUS signals can reach you when the app is closed.
-        </Text>
+          {translate("Choose which NEXUS signals can reach you when the app is closed.")} </Text>
 
         <View style={styles.privacyCard} accessibilityRole="summary">
-          <Text style={styles.privacyEyebrow}>Private by default</Text>
+          <Text style={styles.privacyEyebrow}>{translate("Private by default")}</Text>
           <Text style={styles.privacyBody}>
-            Lock-screen copy stays intentionally minimal. Open NEXUS to reveal message,
-            trust and nearby details.
-          </Text>
+            {translate("Lock-screen copy stays intentionally minimal. Open NEXUS to reveal message, trust and nearby details.")} </Text>
         </View>
 
         {loading && !prefs ? (
           <ActivityIndicator style={{ marginTop: 40 }} color={colors.discovery} />
         ) : !prefs ? (
           <Text style={styles.error}>
-            Notification preferences are unavailable right now. Your current choices remain
-            unchanged.
-          </Text>
+            {translate("Notification preferences are unavailable right now. Your current choices remain unchanged.")} </Text>
         ) : (
           <View style={styles.list}>
             {NOTIFICATION_CHANNELS.map((channel) => {

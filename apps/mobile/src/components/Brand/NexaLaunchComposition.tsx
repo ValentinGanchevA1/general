@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -30,6 +31,7 @@ export function NexaLaunchComposition({
   reduceMotion,
   onComplete,
 }: NexaLaunchCompositionProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const progress = useSharedValue(reduceMotion ? 1 : 0);
   const containerOpacity = useSharedValue(reduceMotion ? 0 : 1);
 
@@ -177,7 +179,7 @@ export function NexaLaunchComposition({
         <Text allowFontScaling={false} style={styles.wordmark} accessibilityElementsHidden>
           NEXUS
         </Text>
-        <Text allowFontScaling={false} style={styles.worlds}>MANY WORLDS</Text>
+        <Text allowFontScaling={false} style={styles.worlds}>{translate("MANY WORLDS")}</Text>
       </Animated.View>
     </Animated.View>
   );

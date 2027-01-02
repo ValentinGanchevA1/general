@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useState } from 'react';
 import { StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { useAppSelector } from '@/hooks/redux';
@@ -8,18 +9,17 @@ import { suggestWorld, WORLD_FITS } from './adaptiveSuggestions';
 type Props = { userId: string; onPreview: (id: WorldModeId) => void };
 
 export function AdaptiveWorlds(props: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const [enabled, setEnabled] = useState(false);
   return (
     <View style={[styles.panel, { backgroundColor: colors.surfaceSecondary }]}>
       <View style={styles.row}>
-        <Text style={[styles.heading, { color: colors.textPrimary }]}>Adaptive Worlds</Text>
-        <Switch accessibilityLabel="Adaptive Worlds" value={enabled} onValueChange={setEnabled} />
+        <Text style={[styles.heading, { color: colors.textPrimary }]}>{translate("Adaptive Worlds")}</Text>
+        <Switch accessibilityLabel={translate("Adaptive Worlds")} value={enabled} onValueChange={setEnabled} />
       </View>
       <Text style={[styles.copy, { color: colors.textSecondary }]}>
-        Get a suggestion on this device using your profile interests, goals and activities below.
-        Turn off, open the portal or leave this picker to clear your activity choices.
-      </Text>
+        {translate("Get a suggestion on this device using your profile interests, goals and activities below. Turn off, open the portal or leave this picker to clear your activity choices.")} </Text>
       {enabled && <Suggestions {...props} />}
     </View>
   );
@@ -27,6 +27,7 @@ export function AdaptiveWorlds(props: Props): React.JSX.Element {
 
 // Unmounting on opt-out also drops the activity list and profile subscription.
 function Suggestions({ userId, onPreview }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const [activities, setActivities] = useState<WorldModeId[]>([]);
   const profile = useAppSelector(state => {
@@ -36,7 +37,7 @@ function Suggestions({ userId, onPreview }: Props): React.JSX.Element {
   const match = suggestWorld(activities, profile?.interests, profile?.goals);
   return (
     <>
-      <Text style={[styles.heading, { color: colors.textPrimary }]}>What would you like to do?</Text>
+      <Text style={[styles.heading, { color: colors.textPrimary }]}>{translate("What would you like to do?")}</Text>
       <View style={styles.choices}>
         {WORLD_MODE_IDS.map(id => {
           const selected = activities.includes(id);
@@ -55,15 +56,15 @@ function Suggestions({ userId, onPreview }: Props): React.JSX.Element {
       {match ? (
         <>
           <Text style={[styles.copy, { color: colors.textSecondary }]}>
-            Suggested for {match.reasons.join(' + ')}
+            {translate("Suggested for")} {match.reasons.join(' + ')}
           </Text>
           <TouchableOpacity accessibilityRole="button" onPress={() => onPreview(match.id)}
             style={[styles.choice, { borderColor: colors.primary }]}>
-            <Text style={[styles.heading, { color: colors.textPrimary }]}>Preview {WORLD_MODES[match.id].label}</Text>
+            <Text style={[styles.heading, { color: colors.textPrimary }]}>{translate("Preview")} {WORLD_MODES[match.id].label}</Text>
           </TouchableOpacity>
         </>
       ) : (
-        <Text style={[styles.copy, { color: colors.textSecondary }]}>Choose an activity for a suggestion.</Text>
+        <Text style={[styles.copy, { color: colors.textSecondary }]}>{translate("Choose an activity for a suggestion.")}</Text>
       )}
     </>
   );

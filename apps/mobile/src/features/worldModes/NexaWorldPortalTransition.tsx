@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, StatusBar, StyleSheet, Text, View } from 'react-native';
 
@@ -37,6 +38,7 @@ export function NexaWorldPortalTransition({
   worldId,
   onComplete,
 }: NexaWorldPortalTransitionProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const palette = worldModePalettes[worldId];
   const world = WORLD_MODES[worldId];
   const [progress] = useState(() => new Animated.Value(0));
@@ -155,9 +157,9 @@ export function NexaWorldPortalTransition({
           <Text style={[styles.symbol, { color: palette.accent }]}>{world.symbol}</Text>
         </Animated.View>
         <Animated.View style={[styles.copy, labelStyle]}>
-          <Text style={[styles.eyebrow, { color: palette.secondary }]}>NEXUS WORLDS 2.0</Text>
-          <Text style={styles.title}>ENTERING {world.label.toUpperCase()}</Text>
-          <Text style={styles.subtitle}>Your world is ready</Text>
+          <Text style={[styles.eyebrow, { color: palette.secondary }]}>{translate("NEXUS WORLDS 2.0")}</Text>
+          <Text style={styles.title}>{translate("ENTERING")} {world.label.toUpperCase()}</Text>
+          <Text style={styles.subtitle}>{translate("Your world is ready")}</Text>
           <View style={[styles.flare, { backgroundColor: palette.accent }]} />
         </Animated.View>
       </View>

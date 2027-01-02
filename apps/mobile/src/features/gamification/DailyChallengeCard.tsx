@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // Compact, dismissible supporting banner for the next incomplete daily challenge.
 
 import React, { useMemo, useState } from 'react';
@@ -21,6 +22,7 @@ interface Props {
 }
 
 export function DailyChallengeCard({ top, onDismiss }: Props): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const navigation = useNavigation<Nav>();
   const { colors, shadow } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -38,12 +40,12 @@ export function DailyChallengeCard({ top, onDismiss }: Props): React.JSX.Element
         <TouchableOpacity activeOpacity={0.82} style={styles.main} onPress={() => openRootScreen(navigation, 'Challenges')} accessibilityRole="button" accessibilityLabel={`Today's challenge: ${next.title}, ${next.progress} of ${next.target}`}>
           <View style={styles.iconWrap}><Icon name="target" size={17} color={colors.primary} /></View>
           <View style={styles.body}>
-            <Text style={styles.label}>Today's challenge</Text>
+            <Text style={styles.label}>{translate("Today's challenge")}</Text>
             <Text style={styles.title} numberOfLines={1}>{next.title}</Text>
           </View>
           <View style={styles.progressPill}><Text style={styles.progressText}>{next.progress}/{next.target}</Text></View>
         </TouchableOpacity>
-        <TouchableOpacity hitSlop={10} style={styles.close} accessibilityRole="button" accessibilityLabel="Dismiss today's challenge" onPress={() => { if (onDismiss) onDismiss(); else setLocalDismissed(true); }}>
+        <TouchableOpacity hitSlop={10} style={styles.close} accessibilityRole="button" accessibilityLabel={translate("Dismiss today's challenge")} onPress={() => { if (onDismiss) onDismiss(); else setLocalDismissed(true); }}>
           <Icon name="close" size={15} color={colors.textMuted} />
         </TouchableOpacity>
       </View>

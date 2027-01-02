@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // First map session after sign-in / profile setup.
 // Four steps: pin → create (+ / long-press) → wave → pulse. v2 key re-shows for users who finished v1.
 // Skip always available — never block power users.
@@ -61,6 +62,7 @@ interface Props {
 }
 
 export function MapCoachMarks({ mapReady }: Props): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
@@ -155,7 +157,7 @@ export function MapCoachMarks({ mapReady }: Props): React.JSX.Element | null {
       <View style={[styles.backdrop, { paddingBottom: Math.max(insets.bottom, 24) }]}>
         <View style={styles.card}>
           <Text style={styles.progress}>
-            {step + 1} of {STEPS.length}
+            {step + 1} {translate("of")} {STEPS.length}
           </Text>
           <Text style={styles.emoji}>{current.emoji}</Text>
           <Text style={styles.title}>{current.title}</Text>
@@ -175,17 +177,17 @@ export function MapCoachMarks({ mapReady }: Props): React.JSX.Element | null {
               onPress={onSkip}
               hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel="Skip introduction"
+              accessibilityLabel={translate("Skip introduction")}
             >
-              <Text style={styles.skip}>Skip</Text>
+              <Text style={styles.skip}>{translate("Skip")}</Text>
             </Pressable>
             <Pressable
               style={styles.nextBtn}
               onPress={onNext}
               accessibilityRole="button"
-              accessibilityLabel={isLast ? 'Finish introduction' : 'Next step'}
+              accessibilityLabel={isLast ? translate("Finish introduction") : translate("Next step")}
             >
-              <Text style={styles.nextLabel}>{isLast ? 'Got it' : 'Next'}</Text>
+              <Text style={styles.nextLabel}>{isLast ? translate("Got it") : translate("Next")}</Text>
             </Pressable>
           </View>
         </View>

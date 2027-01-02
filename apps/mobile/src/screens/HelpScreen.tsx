@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo, useState } from 'react';
 import {
   Linking,
@@ -48,6 +49,7 @@ function FaqItem({ q, a }: HelpFaq): React.JSX.Element {
 }
 
 export function HelpScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<Nav>();
@@ -73,33 +75,33 @@ export function HelpScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title="Help & Support" />
+      <ScreenHeader title={translate("Help & Support")} />
 
       <ScrollView contentContainerStyle={styles.body}>
-        <Text style={styles.sectionTitle}>Frequently asked</Text>
+        <Text style={styles.sectionTitle}>{translate("Frequently asked")}</Text>
         {NEXA_HELP_FAQS.map((f) => (
           <FaqItem key={f.q} {...f} />
         ))}
 
-        <Text style={[styles.sectionTitle, { marginTop: spacing.xl }]}>Still need help?</Text>
+        <Text style={[styles.sectionTitle, { marginTop: spacing.xl }]}>{translate("Still need help?")}</Text>
         <ListRow
           icon="email-outline"
-          title="Email support"
+          title={translate("Email support")}
           subtitle={SUPPORT_EMAIL}
           onPress={() => void emailSupport()}
         />
         <ListRow
           style={styles.rowSpaced}
           icon="shield-lock-outline"
-          title="Privacy"
-          subtitle="How your data, friends, and location are handled"
+          title={translate("Privacy")}
+          subtitle={translate("How your data, friends, and location are handled")}
           onPress={() => navigation.navigate('Privacy')}
         />
         <ListRow
           style={styles.rowSpaced}
           icon="file-document-outline"
-          title="Terms of Service"
-          subtitle="Rules for using NEXUS"
+          title={translate("Terms of Service")}
+          subtitle={translate("Rules for using NEXUS")}
           onPress={openTerms}
         />
       </ScrollView>

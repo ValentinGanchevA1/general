@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -43,6 +44,7 @@ interface Props {
 
 /** Full-screen sequential story viewer — progress logic lives in useStoryProgress. */
 export function StoryViewer({ stories, initialIndex, visible, onClose }: Props) {
+  const { t: translate } = useLanguage();
   const dispatch = useAppDispatch();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -207,12 +209,12 @@ export function StoryViewer({ stories, initialIndex, visible, onClose }: Props) 
               <Pressable
                 onPress={() => setMuted((m) => !m)}
                 hitSlop={12}
-                accessibilityLabel={muted ? 'Unmute' : 'Mute'}
+                accessibilityLabel={muted ? translate("Unmute") : translate("Mute")}
               >
                 <Text style={styles.mute}>{muted ? '🔇' : '🔊'}</Text>
               </Pressable>
             ) : null}
-            <Pressable onPress={openOptions} hitSlop={12} accessibilityLabel="Story options">
+            <Pressable onPress={openOptions} hitSlop={12} accessibilityLabel={translate("Story options")}>
               <Text style={styles.more}>···</Text>
             </Pressable>
             <Pressable onPress={onClose} hitSlop={12}>
@@ -250,10 +252,9 @@ export function StoryViewer({ stories, initialIndex, visible, onClose }: Props) 
               />
               {imageFailed ? (
                 <View style={[StyleSheet.absoluteFillObject, styles.videoFailed]}>
-                  <Text style={styles.videoFailedTitle}>Image unavailable</Text>
+                  <Text style={styles.videoFailedTitle}>{translate("Image unavailable")}</Text>
                   <Text style={styles.videoFailedBody}>
-                    This story media could not be loaded.
-                  </Text>
+                    {translate("This story media could not be loaded.")} </Text>
                 </View>
               ) : null}
             </>
@@ -284,26 +285,25 @@ export function StoryViewer({ stories, initialIndex, visible, onClose }: Props) 
               ) : null}
               {videoFailed ? (
                 <View style={styles.videoFailed} pointerEvents="box-none">
-                  <Text style={styles.videoFailedTitle}>{"Couldn't play this video"}</Text>
+                  <Text style={styles.videoFailedTitle}>{translate("Couldn't play this video")}</Text>
                   <Text style={styles.videoFailedBody}>
-                    Check your connection, or skip to the next story.
-                  </Text>
+                    {translate("Check your connection, or skip to the next story.")} </Text>
                   <View style={styles.videoFailedActions}>
                     <Pressable
                       style={styles.videoFailedBtn}
                       onPress={onRetryVideo}
                       accessibilityRole="button"
-                      accessibilityLabel="Retry video"
+                      accessibilityLabel={translate("Retry video")}
                     >
-                      <Text style={styles.videoFailedBtnText}>Retry</Text>
+                      <Text style={styles.videoFailedBtnText}>{translate("Retry")}</Text>
                     </Pressable>
                     <Pressable
                       style={[styles.videoFailedBtn, styles.videoFailedBtnSecondary]}
                       onPress={onSkipFailedVideo}
                       accessibilityRole="button"
-                      accessibilityLabel="Skip story"
+                      accessibilityLabel={translate("Skip story")}
                     >
-                      <Text style={styles.videoFailedBtnSecondaryText}>Skip</Text>
+                      <Text style={styles.videoFailedBtnSecondaryText}>{translate("Skip")}</Text>
                     </Pressable>
                   </View>
                 </View>
@@ -332,8 +332,7 @@ export function StoryViewer({ stories, initialIndex, visible, onClose }: Props) 
             <Text style={styles.reactEmoji}>👋</Text>
           </Pressable>
           <Text style={styles.counts}>
-            {current.viewCount} views · {current.reactionCount} reacts
-          </Text>
+            {current.viewCount} {translate("views ·")} {current.reactionCount} {translate("reacts")} </Text>
         </View>
 
         <BottomSheetModal
@@ -351,7 +350,7 @@ export function StoryViewer({ stories, initialIndex, visible, onClose }: Props) 
         >
           <BottomSheetView style={sheetChrome.content}>
             <ActionSheetList
-              title="Story"
+              title={translate("Story")}
               items={[
                 {
                   key: 'report',

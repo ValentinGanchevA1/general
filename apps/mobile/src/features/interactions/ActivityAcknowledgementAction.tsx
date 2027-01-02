@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -12,6 +13,7 @@ export function ActivityAcknowledgementAction({
 }: {
   items: readonly InboxItem[];
 }): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const { hasUnseen, acknowledge } = useActivityAcknowledgement(items);
 
@@ -22,10 +24,10 @@ export function ActivityAcknowledgementAction({
       <TouchableOpacity
         onPress={acknowledge}
         accessibilityRole="button"
-        accessibilityLabel="Mark Activity as read"
+        accessibilityLabel={translate("Mark Activity as read")}
         hitSlop={8}
       >
-        <Text style={[styles.label, { color: colors.primary }]}>Mark as read</Text>
+        <Text style={[styles.label, { color: colors.primary }]}>{translate("Mark as read")}</Text>
       </TouchableOpacity>
     </View>
   );

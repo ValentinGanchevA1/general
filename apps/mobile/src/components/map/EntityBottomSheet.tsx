@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
 	ActivityIndicator,
@@ -138,6 +139,7 @@ interface UserCardProps {
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
 function UserCard({point, waving, onWave, onClose, viewerMode, onOpenFull, onLike, onPass, onMessage: onMessageFromParent, likeSentControlled, isMatchControlled, actionPending}: UserCardProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const navigation = useNavigation<Nav>();
 	const {colors} = useAppTheme();
 	const styles = useMemo(() => createEntityBottomSheetStyles(colors), [colors]);
@@ -281,12 +283,12 @@ function UserCard({point, waving, onWave, onClose, viewerMode, onOpenFull, onLik
 	const isDating = viewerMode === 'dating';
 	const handleLike = (): void => { if (!liking && !likeSent && !blocked && isDating) onLike?.(); };
 	const handlePass = (): void => { if (!passing && !blocked && isDating) onPass?.(); };
-	const profileButton = <TouchableOpacity key="profile" style={[styles.profileBtn, styles.fullProfileBtn]} onPress={handleOpenProfile} accessibilityRole="button" accessibilityLabel="View full profile"><Text style={styles.profileBtnText}>View Full Profile</Text></TouchableOpacity>;
+	const profileButton = <TouchableOpacity key="profile" style={[styles.profileBtn, styles.fullProfileBtn]} onPress={handleOpenProfile} accessibilityRole="button" accessibilityLabel={translate("View full profile")}><Text style={styles.profileBtnText}>{translate("View Full Profile")}</Text></TouchableOpacity>;
 	const messageButton = <TouchableOpacity key="message" style={[styles.primaryBtn, styles.messageBtn, opening ? styles.btnDisabled : undefined, styles.ctaFlex]} onPress={() => void onMessage()} disabled={opening} accessibilityRole="button" accessibilityLabel={messageActionLabel}><Text style={styles.primaryBtnText}>{opening ? '…' : messageActionLabel}</Text></TouchableOpacity>;
 	const waveButton = <TouchableOpacity key="wave" style={[styles.primaryBtn, styles.waveBtn, waving ? styles.btnDisabled : undefined, styles.ctaFlex]} onPress={onWave} disabled={waving} accessibilityRole="button" accessibilityLabel={waveActionLabel}><Text style={styles.primaryBtnText}>{waving ? '…' : waveActionLabel}</Text></TouchableOpacity>;
-	const likeButton = <TouchableOpacity key="like" style={[styles.primaryBtn, styles.likeBtn, liking || likeSent ? styles.btnDisabled : undefined, styles.ctaFlex]} onPress={handleLike} disabled={liking || likeSent} accessibilityRole="button" accessibilityLabel={likeSent ? 'Liked' : 'Like'}><Text style={styles.primaryBtnText}>{liking ? '…' : likeSent ? 'Liked' : 'Like'}</Text></TouchableOpacity>;
-	const passButton = <TouchableOpacity key="pass" style={[styles.profileBtn, styles.ctaFlexShrink, passing ? styles.btnDisabled : undefined]} onPress={handlePass} disabled={passing} accessibilityRole="button" accessibilityLabel="Pass"><Text style={styles.profileBtnText}>{passing ? '…' : 'Pass'}</Text></TouchableOpacity>;
-	const ctaSkeleton = <View key="cta-skeleton" style={[styles.primaryBtn, styles.ctaSkeleton, styles.ctaFlex]} accessibilityLabel="Loading actions" />;
+	const likeButton = <TouchableOpacity key="like" style={[styles.primaryBtn, styles.likeBtn, liking || likeSent ? styles.btnDisabled : undefined, styles.ctaFlex]} onPress={handleLike} disabled={liking || likeSent} accessibilityRole="button" accessibilityLabel={likeSent ? translate("Liked") : translate("Like")}><Text style={styles.primaryBtnText}>{liking ? '…' : likeSent ? translate("Liked") : translate("Like")}</Text></TouchableOpacity>;
+	const passButton = <TouchableOpacity key="pass" style={[styles.profileBtn, styles.ctaFlexShrink, passing ? styles.btnDisabled : undefined]} onPress={handlePass} disabled={passing} accessibilityRole="button" accessibilityLabel={translate("Pass")}><Text style={styles.profileBtnText}>{passing ? '…' : translate("Pass")}</Text></TouchableOpacity>;
+	const ctaSkeleton = <View key="cta-skeleton" style={[styles.primaryBtn, styles.ctaSkeleton, styles.ctaFlex]} accessibilityLabel={translate("Loading actions")} />;
 
 	let actionOrder: React.ReactNode[];
 	if (!relationshipKnown) actionOrder = fetching ? [ctaSkeleton, profileButton] : [profileButton];
@@ -297,20 +299,20 @@ function UserCard({point, waving, onWave, onClose, viewerMode, onOpenFull, onLik
 	else if (messageAllowed) actionOrder = [messageButton, profileButton];
 	else actionOrder = [profileButton];
 
-	const overflowAction = <TouchableOpacity style={styles.overflowBtn} onPress={onOverflow} disabled={blocking || (fetching && profile == null)} accessibilityRole="button" accessibilityLabel="More actions" hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}><Text style={styles.overflowBtnText}>···</Text></TouchableOpacity>;
+	const overflowAction = <TouchableOpacity style={styles.overflowBtn} onPress={onOverflow} disabled={blocking || (fetching && profile == null)} accessibilityRole="button" accessibilityLabel={translate("More actions")} hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}><Text style={styles.overflowBtnText}>···</Text></TouchableOpacity>;
 
 	return <View style={styles.sheet}>
 		<NexaSpatialKindHeader kind="person" arrivalKey={point.id} trailing={overflowAction} />
 		<View style={styles.userHeader}><View style={styles.userHeaderMain}><IdentityBlock name={displayName} avatarUrl={meta.avatarUrl ?? null} verification={meta.verification ?? profile?.verification ?? 'none'} idVerified={idVerified} online={meta.online} subtitle={subtitle} ringVariant={ringVariant} size={104} layout="centered" onPress={handleOpenProfile} /></View></View>
 		{!fetching && profile != null ? <View style={styles.identityLineWrap}><ProfileIdentityLine mode="other" align="center" identityLine={identityLine} hometownLine={hometownLine} /></View> : null}
 		{!fetching && sharedInterests.length > 0 ? (
-			<View style={styles.interestChips} accessibilityLabel="Shared interests">
+			<View style={styles.interestChips} accessibilityLabel={translate("Shared interests")}>
 				{sharedInterests.slice(0, 6).map((tag) => <View key={tag} style={styles.interestChip}><Text style={styles.interestChipText}>{interestLabel(tag)}</Text></View>)}
 			</View>
 		) : null}
 		{!fetching && purposes.length > 0 ? (
 			<View style={styles.purposeSection}>
-				<Text style={styles.sectionLabel}>Purpose</Text>
+				<Text style={styles.sectionLabel}>{translate("Purpose")}</Text>
 				<View style={styles.interestChips}>
 					{purposes.map((purpose) => <View key={purpose} style={styles.interestChip}><Text style={styles.interestChipText}>{PURPOSE_OPTIONS.find((option) => option.value === purpose)?.label ?? purpose}</Text></View>)}
 				</View>
@@ -318,20 +320,21 @@ function UserCard({point, waving, onWave, onClose, viewerMode, onOpenFull, onLik
 		) : null}
 		{!fetching && profile != null && (compatibility != null || sharedInterests.length > 0 || mutualCount > 0) ? (
 			<View style={styles.compatRow}>
-				{compatibility != null ? <View style={styles.compatStat}><Text style={styles.compatValue}>{compatibility}%</Text><Text style={styles.compatLabel}>Compatibility</Text></View> : null}
-				{sharedInterests.length > 0 ? <View style={styles.compatStat}><Text style={styles.compatValue}>{sharedInterests.length}</Text><Text style={styles.compatLabel}>Mutual interests</Text></View> : null}
-				{mutualCount > 0 ? <TouchableOpacity style={styles.compatStat} onPress={openMutualFriends} accessibilityRole="button" accessibilityLabel={`${mutualCount} mutual friends`}><Text style={styles.compatValue}>{mutualCount}</Text><Text style={styles.compatLabel}>Mutual friends</Text></TouchableOpacity> : null}
+				{compatibility != null ? <View style={styles.compatStat}><Text style={styles.compatValue}>{compatibility}%</Text><Text style={styles.compatLabel}>{translate("Compatibility")}</Text></View> : null}
+				{sharedInterests.length > 0 ? <View style={styles.compatStat}><Text style={styles.compatValue}>{sharedInterests.length}</Text><Text style={styles.compatLabel}>{translate("Mutual interests")}</Text></View> : null}
+				{mutualCount > 0 ? <TouchableOpacity style={styles.compatStat} onPress={openMutualFriends} accessibilityRole="button" accessibilityLabel={`${mutualCount} mutual friends`}><Text style={styles.compatValue}>{mutualCount}</Text><Text style={styles.compatLabel}>{translate("Mutual friends")}</Text></TouchableOpacity> : null}
 			</View>
 		) : null}
-		{fetching && profile == null ? <View accessibilityRole="progressbar" accessibilityLabel="Loading nearby profile"><ActivityIndicator color={colors.primary} size="small" style={{alignSelf: 'center'}} /><Text style={styles.fetchErrorText}>Loading profile…</Text></View> : null}
-		{fetchError && profile == null ? <View style={styles.fetchErrorRow}><Text style={styles.fetchErrorText}>Could not load profile</Text><TouchableOpacity onPress={onRetryProfile} accessibilityRole="button" accessibilityLabel={retryProfileLabel} hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}><Text style={styles.fetchErrorRetry}>{retryProfileLabel}</Text></TouchableOpacity></View> : null}
+		{fetching && profile == null ? <View accessibilityRole="progressbar" accessibilityLabel={translate("Loading nearby profile")}><ActivityIndicator color={colors.primary} size="small" style={{alignSelf: 'center'}} /><Text style={styles.fetchErrorText}>{translate("Loading profile…")}</Text></View> : null}
+		{fetchError && profile == null ? <View style={styles.fetchErrorRow}><Text style={styles.fetchErrorText}>{translate("Could not load profile")}</Text><TouchableOpacity onPress={onRetryProfile} accessibilityRole="button" accessibilityLabel={retryProfileLabel} hitSlop={{top: 6, bottom: 6, left: 6, right: 6}}><Text style={styles.fetchErrorRetry}>{retryProfileLabel}</Text></TouchableOpacity></View> : null}
 		<View style={styles.actions}>{actionOrder}</View>
-		{!fetching && profile != null ? <TouchableOpacity style={styles.trustBlock} onPress={() => openProfile('trust')} accessibilityRole="button" accessibilityLabel="View trust on profile" activeOpacity={0.85}><ProfileTrustBlock verification={profile.verification} idVerified={profile.idVerified} verificationScore={profile.verificationScore} /></TouchableOpacity> : null}
-		{!fetching && profile != null && (profile.status?.level != null || profile.status?.allTimeRank != null || (profile.status?.achievementIcons?.length ?? 0) > 0) ? <TouchableOpacity style={styles.statsBlock} onPress={() => openProfile('stats')} accessibilityRole="button" accessibilityLabel="View activity on profile" activeOpacity={0.85}><ProfileStatsRow {...(profile.status?.level != null ? {level: profile.status.level} : {})} {...(profile.status?.allTimeRank != null ? {allTimeRank: profile.status.allTimeRank} : {})} {...(profile.status?.achievementIcons != null ? {achievementIcons: profile.status.achievementIcons} : {})} /></TouchableOpacity> : null}
+		{!fetching && profile != null ? <TouchableOpacity style={styles.trustBlock} onPress={() => openProfile('trust')} accessibilityRole="button" accessibilityLabel={translate("View trust on profile")} activeOpacity={0.85}><ProfileTrustBlock verification={profile.verification} idVerified={profile.idVerified} verificationScore={profile.verificationScore} /></TouchableOpacity> : null}
+		{!fetching && profile != null && (profile.status?.level != null || profile.status?.allTimeRank != null || (profile.status?.achievementIcons?.length ?? 0) > 0) ? <TouchableOpacity style={styles.statsBlock} onPress={() => openProfile('stats')} accessibilityRole="button" accessibilityLabel={translate("View activity on profile")} activeOpacity={0.85}><ProfileStatsRow {...(profile.status?.level != null ? {level: profile.status.level} : {})} {...(profile.status?.allTimeRank != null ? {allTimeRank: profile.status.allTimeRank} : {})} {...(profile.status?.achievementIcons != null ? {achievementIcons: profile.status.achievementIcons} : {})} /></TouchableOpacity> : null}
 	</View>;
 }
 
 function EventCard({point, onClose}: { point: EventEntityPoint; onClose: () => void }): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const navigation = useNavigation<Nav>();
 	const {colors} = useAppTheme();
 	const styles = useMemo(() => createEntityBottomSheetStyles(colors), [colors]);
@@ -348,10 +351,11 @@ function EventCard({point, onClose}: { point: EventEntityPoint; onClose: () => v
 	if (PORTAL_EVENT_PREVIEW_ENABLED) {
 		return <PortalEventPreview meta={meta} distanceLabel={distanceLabel} onEnter={openDetail} />;
 	}
-	return <View style={styles.sheet}><NexaSpatialKindHeader kind="event" arrivalKey={point.id} /><Text style={styles.entityTitle}>{meta.title}</Text><View style={styles.metaRow}><Text style={styles.metaText}>{formatStartsAt(meta.startsAt)}</Text>{distanceLabel != null ? <><Text style={styles.metaDot}>·</Text><Text style={styles.metaText}>{distanceLabel}</Text></> : null}</View>{capacityLine ? <Text style={styles.metaText}>{capacityLine}</Text> : null}<View style={styles.actions}><TouchableOpacity style={[styles.primaryBtn, styles.eventPrimaryBtn, styles.ctaFlex, rsvpBusy || going ? styles.btnDisabled : undefined]} onPress={() => void onRsvpGoing()} disabled={rsvpBusy || going} accessibilityRole="button" accessibilityLabel={joinLabel}><Text style={styles.primaryBtnText}>{rsvpBusy ? '…' : joinLabel}</Text></TouchableOpacity><TouchableOpacity style={[styles.profileBtn, styles.ctaFlexShrink]} onPress={openDetail} accessibilityRole="button" accessibilityLabel="View event details"><Text style={styles.profileBtnText}>Details</Text></TouchableOpacity></View></View>;
+	return <View style={styles.sheet}><NexaSpatialKindHeader kind="event" arrivalKey={point.id} /><Text style={styles.entityTitle}>{meta.title}</Text><View style={styles.metaRow}><Text style={styles.metaText}>{formatStartsAt(meta.startsAt)}</Text>{distanceLabel != null ? <><Text style={styles.metaDot}>·</Text><Text style={styles.metaText}>{distanceLabel}</Text></> : null}</View>{capacityLine ? <Text style={styles.metaText}>{capacityLine}</Text> : null}<View style={styles.actions}><TouchableOpacity style={[styles.primaryBtn, styles.eventPrimaryBtn, styles.ctaFlex, rsvpBusy || going ? styles.btnDisabled : undefined]} onPress={() => void onRsvpGoing()} disabled={rsvpBusy || going} accessibilityRole="button" accessibilityLabel={joinLabel}><Text style={styles.primaryBtnText}>{rsvpBusy ? '…' : joinLabel}</Text></TouchableOpacity><TouchableOpacity style={[styles.profileBtn, styles.ctaFlexShrink]} onPress={openDetail} accessibilityRole="button" accessibilityLabel={translate("View event details")}><Text style={styles.profileBtnText}>{translate("Details")}</Text></TouchableOpacity></View></View>;
 }
 
 function ListingCard({point, onClose}: { point: ListingEntityPoint; onClose: () => void }): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const navigation = useNavigation<Nav>();
 	const {colors} = useAppTheme();
 	const styles = useMemo(() => createEntityBottomSheetStyles(colors), [colors]);
@@ -373,14 +377,15 @@ function ListingCard({point, onClose}: { point: ListingEntityPoint; onClose: () 
 		finally { setMessaging(false); }
 	};
 	const hasSeller = sellerId != null && sellerId !== '';
-	return <View style={styles.sheet}><NexaSpatialKindHeader kind="listing" arrivalKey={point.id} /><Text style={styles.entityTitle}>{meta.title}</Text><View style={styles.metaRow}>{isWanted ? <><Text style={styles.metaText}>Wanted</Text><Text style={styles.metaDot}>·</Text></> : null}<Text style={styles.metaText}>{formatPrice(meta.priceCents, meta.currency)}</Text>{distanceLabel != null ? <><Text style={styles.metaDot}>·</Text><Text style={styles.metaText}>{distanceLabel}</Text></> : null}{meta.category ? <><Text style={styles.metaDot}>·</Text><Text style={styles.metaText}>{meta.category}</Text></> : null}</View>{hasSeller && meta.sellerDisplayName ? <Text style={styles.metaText}>Seller · {meta.sellerDisplayName}</Text> : null}<View style={styles.actions}>{hasSeller ? <><TouchableOpacity style={[styles.primaryBtn, styles.ctaFlex, messaging ? styles.btnDisabled : undefined]} onPress={() => void onMessageSeller()} disabled={messaging} accessibilityRole="button" accessibilityLabel={`${messageLabel} seller`}><Text style={styles.primaryBtnText}>{messaging ? '…' : `${messageLabel} seller`}</Text></TouchableOpacity><TouchableOpacity style={[styles.profileBtn, styles.ctaFlexShrink]} onPress={openDetail} accessibilityRole="button" accessibilityLabel={offerLabel}><Text style={styles.profileBtnText}>{offerLabel}</Text></TouchableOpacity></> : <TouchableOpacity style={[styles.primaryBtn, styles.entityPrimaryBtn, styles.ctaFlex]} onPress={openDetail} accessibilityRole="button" accessibilityLabel="View listing"><Text style={styles.primaryBtnText}>View</Text></TouchableOpacity>}</View></View>;
+	return <View style={styles.sheet}><NexaSpatialKindHeader kind="listing" arrivalKey={point.id} /><Text style={styles.entityTitle}>{meta.title}</Text><View style={styles.metaRow}>{isWanted ? <><Text style={styles.metaText}>{translate("Wanted")}</Text><Text style={styles.metaDot}>·</Text></> : null}<Text style={styles.metaText}>{formatPrice(meta.priceCents, meta.currency)}</Text>{distanceLabel != null ? <><Text style={styles.metaDot}>·</Text><Text style={styles.metaText}>{distanceLabel}</Text></> : null}{meta.category ? <><Text style={styles.metaDot}>·</Text><Text style={styles.metaText}>{meta.category}</Text></> : null}</View>{hasSeller && meta.sellerDisplayName ? <Text style={styles.metaText}>{translate("Seller ·")} {meta.sellerDisplayName}</Text> : null}<View style={styles.actions}>{hasSeller ? <><TouchableOpacity style={[styles.primaryBtn, styles.ctaFlex, messaging ? styles.btnDisabled : undefined]} onPress={() => void onMessageSeller()} disabled={messaging} accessibilityRole="button" accessibilityLabel={`${messageLabel} seller`}><Text style={styles.primaryBtnText}>{messaging ? '…' : `${messageLabel} seller`}</Text></TouchableOpacity><TouchableOpacity style={[styles.profileBtn, styles.ctaFlexShrink]} onPress={openDetail} accessibilityRole="button" accessibilityLabel={offerLabel}><Text style={styles.profileBtnText}>{offerLabel}</Text></TouchableOpacity></> : <TouchableOpacity style={[styles.primaryBtn, styles.entityPrimaryBtn, styles.ctaFlex]} onPress={openDetail} accessibilityRole="button" accessibilityLabel={translate("View listing")}><Text style={styles.primaryBtnText}>{translate("View")}</Text></TouchableOpacity>}</View></View>;
 }
 
 export function EntityBottomSheet({point, waving, onClose, onWave, viewerMode = 'social', onOpenFull, onLike, onPass, onMessage, likeSent, isMatch, actionPending}: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const {colors} = useAppTheme();
 	const styles = useMemo(() => createEntityBottomSheetStyles(colors), [colors]);
 	if (point.kind === 'user') return <UserCard key={point.id} point={point as UserEntityPoint} waving={waving} onClose={onClose} viewerMode={viewerMode} {...(onWave != null ? {onWave} : {})} {...(onOpenFull != null ? {onOpenFull} : {})} {...(onLike != null ? {onLike} : {})} {...(onPass != null ? {onPass} : {})} {...(onMessage != null ? {onMessage} : {})} {...(likeSent != null ? {likeSentControlled: likeSent} : {})} {...(isMatch != null ? {isMatchControlled: isMatch} : {})} {...(actionPending != null ? {actionPending} : {})} />;
 	if (point.kind === 'event') return <EventCard point={point as EventEntityPoint} onClose={onClose} />;
 	if (point.kind === 'listing') return <ListingCard point={point as ListingEntityPoint} onClose={onClose} />;
-	return <View style={styles.sheet}><Text style={styles.entityTitle}>Unknown</Text></View>;
+	return <View style={styles.sheet}><Text style={styles.entityTitle}>{translate("Unknown")}</Text></View>;
 }

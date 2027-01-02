@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import { WorldBackdrop } from '@/features/worldModes/WorldArt';
 // Compact "Trending nearby" card from viewport points (client-only).
 // Collapsed: title + activity counters. Expanded: ranked entity rows.
@@ -52,6 +53,7 @@ function formatSummary(summary: TrendingSummary | undefined): string | null {
 }
 
 export function TrendingCard({ items, onPressItem, top, visible, collapsed = true, onToggleCollapse, summary }: TrendingCardProps): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
 	const { colors, shadow } = useAppTheme();
 	const worldVisuals = useWorldModeVisuals();
 	const styles = useMemo(() => createStyles(colors), [colors]);
@@ -92,14 +94,14 @@ export function TrendingCard({ items, onPressItem, top, visible, collapsed = tru
 					onPress={canToggle ? onToggleCollapse : undefined}
 					style={({ pressed }) => [styles.headerBlock, pressed && canToggle && styles.pressed]}
 					accessibilityRole={canToggle ? 'button' : undefined}
-					accessibilityLabel={canToggle ? (collapsed ? `Expand trending nearby. ${summaryLine ?? ''}` : 'Collapse trending nearby') : `Trending nearby. ${summaryLine ?? ''}`}
+					accessibilityLabel={canToggle ? (collapsed ? `Expand trending nearby. ${summaryLine ?? ''}` : translate("Collapse trending nearby")) : `Trending nearby. ${summaryLine ?? ''}`}
 					accessibilityState={canToggle ? { expanded: !collapsed } : undefined}
 					hitSlop={6}
 				>
 					<View style={styles.headerTextCol}>
 						<View style={styles.headingRow}>
 							<Icon name="trending-up" size={15} color={colors.discovery} />
-							<Text style={styles.heading} numberOfLines={1}>Trending nearby</Text>
+							<Text style={styles.heading} numberOfLines={1}>{translate("Trending nearby")}</Text>
 						</View>
 						{summaryLine ? <Text style={styles.summary} numberOfLines={1}>{summaryLine}</Text> : null}
 					</View>

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -29,6 +30,7 @@ export function ProfileActivityLinks({
   onGifts,
   onMarketplace,
 }: Props): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   // Progressive disclosure: hide gamification chrome until the user has real signal.
@@ -46,7 +48,7 @@ export function ProfileActivityLinks({
     <>
       {showProgress && gamification ? (
         <View style={styles.sectionPadded}>
-          <Text style={styles.blockLabel}>Activity</Text>
+          <Text style={styles.blockLabel}>{translate("Activity")}</Text>
           <ProfileProgressCard summary={gamification} />
           {challenges.length > 0 ? <ProfileChallengesCard challenges={challenges} /> : null}
         </View>
@@ -56,15 +58,15 @@ export function ProfileActivityLinks({
         <View style={styles.gamificationRow}>
           <TouchableOpacity style={styles.gamificationCard} onPress={onChallenges}>
             <Icon name="checkbox-marked-circle-outline" size={24} color={colors.primary} />
-            <Text style={styles.gamificationTitle}>Challenges</Text>
+            <Text style={styles.gamificationTitle}>{translate("Challenges")}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.gamificationCard} onPress={onLeaderboard}>
             <Icon name="podium-gold" size={24} color={colors.warning} />
-            <Text style={styles.gamificationTitle}>Ranks</Text>
+            <Text style={styles.gamificationTitle}>{translate("Ranks")}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.gamificationCard} onPress={onAchievements}>
             <Icon name="trophy" size={24} color={colors.accent} />
-            <Text style={styles.gamificationTitle}>Badges</Text>
+            <Text style={styles.gamificationTitle}>{translate("Badges")}</Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -73,8 +75,8 @@ export function ProfileActivityLinks({
         <TouchableOpacity style={styles.giftsCard} onPress={onGifts}>
           <Icon name="gift" size={22} color={colors.accent} />
           <View style={styles.giftsCardBody}>
-            <Text style={styles.giftsCardTitle}>Gifts</Text>
-            <Text style={styles.giftsCardSubtitle}>{spendableXp.toLocaleString()} XP · inbox</Text>
+            <Text style={styles.giftsCardTitle}>{translate("Gifts")}</Text>
+            <Text style={styles.giftsCardSubtitle}>{spendableXp.toLocaleString()} {translate("XP · inbox")}</Text>
           </View>
           <Icon name="chevron-right" size={22} color={colors.textFaint} />
         </TouchableOpacity>
@@ -84,12 +86,12 @@ export function ProfileActivityLinks({
         style={styles.giftsCard}
         onPress={onMarketplace}
         accessibilityRole="button"
-        accessibilityLabel="Marketplace"
+        accessibilityLabel={translate("Marketplace")}
       >
         <Icon name="storefront-outline" size={22} color={colors.primary} />
         <View style={styles.giftsCardBody}>
-          <Text style={styles.giftsCardTitle}>Marketplace</Text>
-          <Text style={styles.giftsCardSubtitle}>Nearby listings</Text>
+          <Text style={styles.giftsCardTitle}>{translate("Marketplace")}</Text>
+          <Text style={styles.giftsCardSubtitle}>{translate("Nearby listings")}</Text>
         </View>
         <Icon name="chevron-right" size={22} color={colors.textFaint} />
       </TouchableOpacity>

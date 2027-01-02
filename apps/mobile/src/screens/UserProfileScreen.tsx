@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
 	ActivityIndicator,
@@ -41,6 +42,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'UserProfile'>;
  * Layout lives in ProfileView mode="other" (PR-C).
  */
 export function UserProfileScreen({ route, navigation }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const dispatch = useAppDispatch();
 	const { colors } = useAppTheme();
 	const styles = useMemo(() => createStyles(colors), [colors]);
@@ -200,7 +202,7 @@ export function UserProfileScreen({ route, navigation }: Props): React.JSX.Eleme
 						style={[styles.footerBtn, styles.menuBtn]}
 						onPress={openMenu}
 						accessibilityRole="button"
-						accessibilityLabel="More options, including report"
+						accessibilityLabel={translate("More options, including report")}
 					>
 						<Icon name="dots-horizontal" size={22} color={colors.textPrimary} />
 					</TouchableOpacity>
@@ -209,7 +211,7 @@ export function UserProfileScreen({ route, navigation }: Props): React.JSX.Eleme
 					onPress={() => void unblock()}
 					disabled={blocking}
 				>
-					<Text style={styles.unblockBtnText}>Unblock</Text>
+					<Text style={styles.unblockBtnText}>{translate("Unblock")}</Text>
 				</TouchableOpacity>
 				</>
 			) : (
@@ -217,7 +219,7 @@ export function UserProfileScreen({ route, navigation }: Props): React.JSX.Eleme
 					style={[styles.footerBtn, styles.menuBtn, styles.footerMenuOnly]}
 					onPress={openMenu}
 					accessibilityRole="button"
-					accessibilityLabel="More options"
+					accessibilityLabel={translate("More options")}
 				>
 					<Icon name="dots-horizontal" size={22} color={colors.textPrimary} />
 				</TouchableOpacity>

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/screens/EventDetailScreen.tsx
 //
 // P3.5 event detail: RSVP + attendee list + live polls + Q&A.
@@ -59,6 +60,7 @@ function useEventDetailTheme(): { colors: ThemeColors; styles: Styles } {
 }
 
 export function EventDetailScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors, styles } = useEventDetailTheme();
   const route = useRoute<R>();
   const navigation = useNavigation<NativeStackNavigationProp<EventsStackParamList>>();
@@ -100,12 +102,12 @@ export function EventDetailScreen(): React.JSX.Element {
   if (!event) {
     return (
       <View style={styles.container}>
-        <ScreenHeader title="Event" />
+        <ScreenHeader title={translate("Event")} />
         <View style={[styles.container, styles.center]}>
           {loading ? <ActivityIndicator color={colors.primary} /> : error != null ? (
-            <EmptyState variant="plain" icon="alert-circle-outline" title="Couldn't load event" body="Check your connection and try again." actionLabel={resolveNexaRetryActionLabel('event')} onAction={refresh} />
+            <EmptyState variant="plain" icon="alert-circle-outline" title={translate("Couldn't load event")} body={translate("Check your connection and try again.")} actionLabel={resolveNexaRetryActionLabel('event')} onAction={refresh} />
           ) : (
-            <EmptyState variant="plain" icon="calendar-remove" title="Event not found" body="This event may have been removed or the link is invalid." />
+            <EmptyState variant="plain" icon="calendar-remove" title={translate("Event not found")} body={translate("This event may have been removed or the link is invalid.")} />
           )}
         </View>
       </View>
@@ -123,19 +125,19 @@ export function EventDetailScreen(): React.JSX.Element {
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={colors.primary} colors={[colors.primary]} progressBackgroundColor={colors.surfaceRaised} />}
     >
-      <ScreenHeader title="Event" />
+      <ScreenHeader title={translate("Event")} />
       {event.coverUrl ? <Image source={{ uri: event.coverUrl }} style={styles.cover} /> : (
         <View style={[styles.cover, styles.coverPlaceholder]}><Icon name="calendar-star" size={40} color={colors.primary} /></View>
       )}
       <Text style={styles.title}>{event.title}</Text>
       <View style={styles.metaRow}><Icon name="clock-outline" size={16} color={colors.primary} /><Text style={styles.metaText}>{formatEventWhen(event.startsAt, event.endsAt)}</Text></View>
-      <View style={styles.metaRow}><Icon name="account-group" size={16} color={colors.primary} /><Text style={styles.metaText}>{event.attendeeCount} going{event.capacity != null ? ` · ${event.capacity} cap` : ''}</Text></View>
+      <View style={styles.metaRow}><Icon name="account-group" size={16} color={colors.primary} /><Text style={styles.metaText}>{event.attendeeCount} {translate("going")}{event.capacity != null ? ` · ${event.capacity} cap` : ''}</Text></View>
       <TouchableOpacity style={styles.metaRow} onPress={() => openRootScreen(navigation, 'UserProfile', { userId: event.hostId })} activeOpacity={0.7}>
-        <Icon name="account" size={16} color={colors.textMuted} /><Text style={styles.metaSubtle}>Hosted by {event.hostDisplayName}</Text><Icon name="chevron-right" size={18} color={colors.textFaint} />
+        <Icon name="account" size={16} color={colors.textMuted} /><Text style={styles.metaSubtle}>{translate("Hosted by")} {event.hostDisplayName}</Text><Icon name="chevron-right" size={18} color={colors.textFaint} />
       </TouchableOpacity>
       {event.description ? <Text style={styles.description}>{event.description}</Text> : null}
 
-      <Text style={styles.sectionTitle}>Your RSVP</Text>
+      <Text style={styles.sectionTitle}>{translate("Your RSVP")}</Text>
       <View style={styles.rsvpRow}>
         {RSVP_STATUSES.map((status) => {
           const active = event.myRsvp === status;
@@ -158,17 +160,16 @@ export function EventDetailScreen(): React.JSX.Element {
           );
         })}
       </View>
-      {full && event.myRsvp !== 'going' ? <Text style={styles.fullNote}>This event is at capacity.</Text> : null}
+      {full && event.myRsvp !== 'going' ? <Text style={styles.fullNote}>{translate("This event is at capacity.")}</Text> : null}
 
       {event.visibility === 'public' && event.myRsvp === 'going' ? (
         <View style={styles.pulseShareCard}>
           <View style={styles.pulseShareHeader}>
             <Icon name="pulse" size={20} color={colors.primary} />
-            <Text style={styles.pulseShareTitle}>Share to Pulse</Text>
+            <Text style={styles.pulseShareTitle}>{translate("Share to Pulse")}</Text>
           </View>
           <Text style={styles.pulseShareBody}>
-            Post “You joined {event.title}” to nearby Pulse. RSVP alone never publishes this.
-          </Text>
+            {translate("Post “You joined")} {event.title}{translate("” to nearby Pulse. RSVP alone never publishes this.")} </Text>
           <TouchableOpacity
             style={[
               styles.pulseShareBtn,
@@ -177,7 +178,7 @@ export function EventDetailScreen(): React.JSX.Element {
             disabled={pulseShareBusy || pulseShared}
             onPress={() => void onShareToPulse()}
             accessibilityRole="button"
-            accessibilityLabel={pulseShared ? 'Shared to Pulse' : 'Share event RSVP to Pulse'}
+            accessibilityLabel={pulseShared ? translate("Shared to Pulse") : translate("Share event RSVP to Pulse")}
             accessibilityState={{ disabled: pulseShareBusy || pulseShared }}
           >
             {pulseShareBusy ? (
@@ -185,7 +186,7 @@ export function EventDetailScreen(): React.JSX.Element {
             ) : (
               <>
                 <Icon name={pulseShared ? 'check' : 'broadcast'} size={17} color={colors.onPrimary} />
-                <Text style={styles.pulseShareBtnText}>{pulseShared ? 'Shared to Pulse' : 'Share to Pulse'}</Text>
+                <Text style={styles.pulseShareBtnText}>{pulseShared ? translate("Shared to Pulse") : translate("Share to Pulse")}</Text>
               </>
             )}
           </TouchableOpacity>
@@ -194,7 +195,7 @@ export function EventDetailScreen(): React.JSX.Element {
       ) : null}
 
       {event.attendees.length > 0 ? <>
-        <Text style={styles.sectionTitle}>Going ({event.attendeeCount})</Text>
+        <Text style={styles.sectionTitle}>{translate("Going (")}{event.attendeeCount})</Text>
         {event.attendees.map((a) => (
           <TouchableOpacity key={a.userId} style={styles.attendeeRow} activeOpacity={0.7} onPress={() => openRootScreen(navigation, 'UserProfile', { userId: a.userId })}>
             {a.avatarUrl ? <Image source={{ uri: a.avatarUrl }} style={styles.attendeeAvatar} /> : (
@@ -214,6 +215,7 @@ export function EventDetailScreen(): React.JSX.Element {
 }
 
 function PollsSection({ polls, isHost, eventId, onChanged }: { polls: PollResult[]; isHost: boolean; eventId: string; onChanged: () => void }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors, styles } = useEventDetailTheme();
   const [composing, setComposing] = useState(false);
   const onVote = useCallback(async (pollId: string, optionId: string) => {
@@ -222,11 +224,11 @@ function PollsSection({ polls, isHost, eventId, onChanged }: { polls: PollResult
   return (
     <View>
       <View style={styles.sectionHeaderRow}>
-        <Text style={styles.sectionTitle}>Polls</Text>
+        <Text style={styles.sectionTitle}>{translate("Polls")}</Text>
         {isHost ? <TouchableOpacity onPress={() => setComposing((v) => !v)} hitSlop={8}><Icon name={composing ? 'close-circle' : 'plus-circle'} size={22} color={colors.primary} /></TouchableOpacity> : null}
       </View>
       {composing ? <PollComposer eventId={eventId} onCreated={() => { setComposing(false); onChanged(); }} /> : null}
-      {polls.length === 0 && !composing ? <Text style={styles.emptyHint}>No polls yet.</Text> : polls.map((poll) => (
+      {polls.length === 0 && !composing ? <Text style={styles.emptyHint}>{translate("No polls yet.")}</Text> : polls.map((poll) => (
         <View key={poll.id} style={styles.card}>
           <Text style={styles.pollQuestion}>{poll.question}</Text>
           {poll.options.map((opt) => {
@@ -239,7 +241,7 @@ function PollsSection({ polls, isHost, eventId, onChanged }: { polls: PollResult
               </TouchableOpacity>
             );
           })}
-          <Text style={styles.pollTotal}>{poll.totalVotes} vote{poll.totalVotes === 1 ? '' : 's'}{poll.closedAt ? ' · closed' : ''}</Text>
+          <Text style={styles.pollTotal}>{poll.totalVotes} {translate("vote")}{poll.totalVotes === 1 ? '' : 's'}{poll.closedAt ? ' · closed' : ''}</Text>
         </View>
       ))}
     </View>
@@ -247,6 +249,7 @@ function PollsSection({ polls, isHost, eventId, onChanged }: { polls: PollResult
 }
 
 function PollComposer({ eventId, onCreated }: { eventId: string; onCreated: () => void }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors, styles } = useEventDetailTheme();
   const [question, setQuestion] = useState('');
   const [options, setOptions] = useState<string[]>(['', '']);
@@ -263,20 +266,21 @@ function PollComposer({ eventId, onCreated }: { eventId: string; onCreated: () =
   }, [canSubmit, eventId, question, filled, onCreated]);
   return (
     <View style={styles.card}>
-      <TextInput style={styles.composerInput} placeholder="Poll question" placeholderTextColor={colors.textFaint} value={question} onChangeText={setQuestion} maxLength={EVENT_LIMITS.pollQuestionMax} />
+      <TextInput style={styles.composerInput} placeholder={translate("Poll question")} placeholderTextColor={colors.textFaint} value={question} onChangeText={setQuestion} maxLength={EVENT_LIMITS.pollQuestionMax} />
       {options.map((opt, i) => <View key={i} style={styles.composerOptionRow}>
         <TextInput style={[styles.composerInput, { flex: 1 }]} placeholder={`Option ${i + 1}`} placeholderTextColor={colors.textFaint} value={opt} onChangeText={(v) => setOption(i, v)} maxLength={EVENT_LIMITS.pollOptionMax} />
         {options.length > EVENT_LIMITS.pollOptionsMin ? <TouchableOpacity onPress={() => removeOption(i)} hitSlop={8}><Icon name="minus-circle-outline" size={22} color={colors.textMuted} /></TouchableOpacity> : null}
       </View>)}
-      {options.length < EVENT_LIMITS.pollOptionsMax ? <TouchableOpacity style={styles.composerAdd} onPress={addOption}><Icon name="plus" size={16} color={colors.primary} /><Text style={styles.composerAddText}>Add option</Text></TouchableOpacity> : null}
+      {options.length < EVENT_LIMITS.pollOptionsMax ? <TouchableOpacity style={styles.composerAdd} onPress={addOption}><Icon name="plus" size={16} color={colors.primary} /><Text style={styles.composerAddText}>{translate("Add option")}</Text></TouchableOpacity> : null}
       <TouchableOpacity style={[styles.composerSubmit, !canSubmit && styles.askBtnDisabled]} disabled={!canSubmit} onPress={() => void onSubmit()}>
-        {submitting ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.composerSubmitText}>Create poll</Text>}
+        {submitting ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.composerSubmitText}>{translate("Create poll")}</Text>}
       </TouchableOpacity>
     </View>
   );
 }
 
 function QuestionsSection({ eventId, questions, onChanged }: { eventId: string; questions: ReturnType<typeof useEvent>['questions']; onChanged: () => void }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors, styles } = useEventDetailTheme();
   const [body, setBody] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -293,12 +297,12 @@ function QuestionsSection({ eventId, questions, onChanged }: { eventId: string; 
     <View>
       <Text style={styles.sectionTitle}>Q&A</Text>
       <View style={styles.askRow}>
-        <TextInput style={styles.askInput} placeholder="Ask the host a question…" placeholderTextColor={colors.textFaint} value={body} onChangeText={setBody} multiline />
+        <TextInput style={styles.askInput} placeholder={translate("Ask the host a question…")} placeholderTextColor={colors.textFaint} value={body} onChangeText={setBody} multiline />
         <TouchableOpacity style={[styles.askBtn, (!body.trim() || submitting) && styles.askBtnDisabled]} disabled={!body.trim() || submitting} onPress={() => void onAsk()}>
           {submitting ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Icon name="send" size={18} color={colors.onPrimary} />}
         </TouchableOpacity>
       </View>
-      {questions.length === 0 ? <Text style={styles.emptyHint}>No questions yet — be the first to ask.</Text> : questions.map((q) => (
+      {questions.length === 0 ? <Text style={styles.emptyHint}>{translate("No questions yet — be the first to ask.")}</Text> : questions.map((q) => (
         <View key={q.id} style={styles.questionRow}>
           <TouchableOpacity style={[styles.upvoteBtn, q.upvotedByMe && styles.upvoteBtnActive]} onPress={() => void onUpvote(q.id)}>
             <Icon name="arrow-up-bold" size={16} color={q.upvotedByMe ? colors.onPrimary : colors.primary} />

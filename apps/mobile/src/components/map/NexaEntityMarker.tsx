@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useState } from 'react';
 import {
   Animated,
@@ -62,6 +63,7 @@ export function NexaEntityMarker({
   accessibilityLabel,
   reduceMotion = true,
 }: NexaEntityMarkerProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const visual = resolveNexaMarkerVisual(entityType, density, state);
   const [selectionPulse] = useState(() => new Animated.Value(0));
@@ -154,7 +156,7 @@ export function NexaEntityMarker({
         accessibilityLabel ??
         `${entityType}${caption ? `, ${caption}` : ''}${stateSuffix(state)}`
       }
-      accessibilityHint="Shows details for this map item"
+      accessibilityHint={translate("Shows details for this map item")}
     >
       <View style={styles.markerStage}>
         {animateSelection ? (

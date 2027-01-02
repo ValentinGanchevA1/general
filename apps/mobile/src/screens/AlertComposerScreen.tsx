@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/screens/AlertComposerScreen.tsx
 
 import React, { useCallback, useMemo, useRef, useState } from 'react';
@@ -46,6 +47,7 @@ const CATEGORY_META: Record<AreaCategory, { label: string; icon: string }> = {
 };
 
 export function AlertComposerScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const S = useMemo(() => createStyles(colors), [colors]);
 
@@ -92,7 +94,7 @@ export function AlertComposerScreen(): React.JSX.Element {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScreenHeader
-        title="Post an alert"
+        title={translate("Post an alert")}
         bordered
         onBack={() => nav.goBack()}
         right={
@@ -102,12 +104,12 @@ export function AlertComposerScreen(): React.JSX.Element {
             testID="alert-composer-submit"
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel="Post alert"
+            accessibilityLabel={translate("Post alert")}
           >
             {submitting ? (
               <ActivityIndicator size="small" color={colors.primary} />
             ) : (
-              <Text style={[S.postBtn, !canSubmit && S.postBtnDisabled]}>Post</Text>
+              <Text style={[S.postBtn, !canSubmit && S.postBtnDisabled]}>{translate("Post")}</Text>
             )}
           </TouchableOpacity>
         }
@@ -118,7 +120,7 @@ export function AlertComposerScreen(): React.JSX.Element {
         contentContainerStyle={S.scrollContent}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={S.sectionLabel}>Category</Text>
+        <Text style={S.sectionLabel}>{translate("Category")}</Text>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -146,12 +148,12 @@ export function AlertComposerScreen(): React.JSX.Element {
           })}
         </ScrollView>
 
-        <Text style={S.sectionLabel}>What's happening?</Text>
+        <Text style={S.sectionLabel}>{translate("What's happening?")}</Text>
         <FormField
           ref={bodyRef}
           value={body}
           onChangeText={setBody}
-          placeholder="Share a local alert, tip, or update…"
+          placeholder={translate("Share a local alert, tip, or update…")}
           multiline
           maxLength={BODY_MAX}
           textAlignVertical="top"
@@ -169,13 +171,13 @@ export function AlertComposerScreen(): React.JSX.Element {
         ) : null}
 
         <Text style={S.sectionLabel}>
-          Topic tag <Text style={S.optional}>(optional)</Text>
+          {translate("Topic tag")} <Text style={S.optional}>{translate("(optional)")}</Text>
         </Text>
         <FormField
           ref={tagRef}
           value={tag}
           onChangeText={setTag}
-          placeholder="#open-mic, #garage-sale…"
+          placeholder={translate("#open-mic, #garage-sale…")}
           maxLength={TAG_MAX}
           autoCapitalize="none"
           autoCorrect={false}

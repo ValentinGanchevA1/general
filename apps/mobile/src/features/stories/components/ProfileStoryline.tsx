@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -36,6 +37,7 @@ const EMPTY_STORIES: StoryCard[] = [];
  * when images scale or layout shifts.
  */
 export function ProfileStoryline({ userId, isSelf = false }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dispatch = useAppDispatch();
@@ -77,8 +79,8 @@ export function ProfileStoryline({ userId, isSelf = false }: Props): React.JSX.E
   return (
     <View style={styles.wrap}>
       <View style={styles.header}>
-        <Text style={styles.title}>Storyline</Text>
-        <Text style={styles.hint}>Active + recent</Text>
+        <Text style={styles.title}>{translate("Storyline")}</Text>
+        <Text style={styles.hint}>{translate("Active + recent")}</Text>
       </View>
 
       {loading && sorted.length === 0 ? (
@@ -86,8 +88,8 @@ export function ProfileStoryline({ userId, isSelf = false }: Props): React.JSX.E
       ) : sorted.length === 0 ? (
         <Text style={styles.empty}>
           {isSelf
-            ? 'Your stories will show up here. Post from the Pulse tab.'
-            : 'No stories on this profile yet.'}
+            ? translate("Your stories will show up here. Post from the Pulse tab.")
+            : translate("No stories on this profile yet.")}
         </Text>
       ) : (
         <FlatList
@@ -109,10 +111,10 @@ export function ProfileStoryline({ userId, isSelf = false }: Props): React.JSX.E
               >
                 <View style={styles.thumbWrap}>
                   <Image source={{ uri: item.mediaUrl }} style={styles.thumb} onLoad={() => setFailedStoryIds((prev) => { const next = new Set(prev); next.delete(item.id); return next; })} onError={() => { setFailedStoryIds((prev) => new Set(prev).add(item.id)); console.warn("[ProfileStoryline] thumbnail load failed"); }} />
-                  {failedStoryIds.has(item.id) ? <View style={[styles.captionGradient, { justifyContent: "center" }]}><Text style={styles.caption}>Image unavailable</Text></View> : null}
+                  {failedStoryIds.has(item.id) ? <View style={[styles.captionGradient, { justifyContent: "center" }]}><Text style={styles.caption}>{translate("Image unavailable")}</Text></View> : null}
                   {active ? (
                     <View style={styles.liveBadge}>
-                      <Text style={styles.liveText}>LIVE</Text>
+                      <Text style={styles.liveText}>{translate("LIVE")}</Text>
                     </View>
                   ) : null}
                   <LinearGradient

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -14,15 +15,16 @@ interface Props {
 }
 
 export function ProfileSocialSection({ links, onManage }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   return (
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Connected accounts</Text>
+        <Text style={styles.sectionTitle}>{translate("Connected accounts")}</Text>
         <TouchableOpacity onPress={onManage}>
-          <Text style={styles.sectionAction}>Manage</Text>
+          <Text style={styles.sectionAction}>{translate("Manage")}</Text>
         </TouchableOpacity>
       </View>
       <View style={styles.infoCard}>
@@ -51,8 +53,8 @@ export function ProfileSocialSection({ links, onManage }: Props): React.JSX.Elem
         ) : (
           <TouchableOpacity style={styles.connectSocialButton} onPress={onManage}>
             <Icon name="link-plus" size={22} color={colors.primary} />
-            <Text style={styles.connectSocialText}>Connect social accounts</Text>
-            <Text style={styles.connectSocialSubtext}>Boost your trust score</Text>
+            <Text style={styles.connectSocialText}>{translate("Connect social accounts")}</Text>
+            <Text style={styles.connectSocialSubtext}>{translate("Boost your trust score")}</Text>
           </TouchableOpacity>
         )}
       </View>

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/screens/EventCreateScreen.tsx
 //
 // P3.5 event creation. Deliberately dependency-free on the datetime side —
@@ -61,6 +62,7 @@ function timeLabel(minutes: number): string {
 }
 
 export function EventCreateScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const { colors } = useAppTheme();
 	const S = useMemo(() => createStyles(colors), [colors]);
 	const nav = useNavigation<Nav>();
@@ -168,19 +170,19 @@ export function EventCreateScreen(): React.JSX.Element {
 	return (
 		<KeyboardAvoidingView style={S.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
 			<ScreenHeader
-				title="New event"
+				title={translate("New event")}
 				right={
-					<TouchableOpacity onPress={() => { void onSubmit(); }} disabled={!canSubmit} hitSlop={8} accessibilityRole="button" accessibilityLabel="Create event">
-						{submitting ? <ActivityIndicator size="small" color={colors.primary} /> : <Text style={[S.saveLink, !canSubmit && S.saveDisabled]}>Create</Text>}
+					<TouchableOpacity onPress={() => { void onSubmit(); }} disabled={!canSubmit} hitSlop={8} accessibilityRole="button" accessibilityLabel={translate("Create event")}>
+						{submitting ? <ActivityIndicator size="small" color={colors.primary} /> : <Text style={[S.saveLink, !canSubmit && S.saveDisabled]}>{translate("Create")}</Text>}
 					</TouchableOpacity>
 				}
 			/>
 
 			<ScrollView contentContainerStyle={S.scroll} keyboardShouldPersistTaps="handled">
-				<FormField label="Title" value={title} onChangeText={setTitle} placeholder="What's happening?" maxLength={EVENT_LIMITS.titleMax} returnKeyType="next" onSubmitEditing={() => descriptionRef.current?.focus()} testID="event-create-title" />
-				<FormField ref={descriptionRef} label="Description" value={description} onChangeText={setDescription} placeholder="Optional details" multiline maxLength={EVENT_LIMITS.descriptionMax} style={S.bio} returnKeyType="next" onSubmitEditing={() => capacityRef.current?.focus()} testID="event-create-description" />
+				<FormField label={translate("Title")} value={title} onChangeText={setTitle} placeholder={translate("What's happening?")} maxLength={EVENT_LIMITS.titleMax} returnKeyType="next" onSubmitEditing={() => descriptionRef.current?.focus()} testID="event-create-title" />
+				<FormField ref={descriptionRef} label={translate("Description")} value={description} onChangeText={setDescription} placeholder={translate("Optional details")} multiline maxLength={EVENT_LIMITS.descriptionMax} style={S.bio} returnKeyType="next" onSubmitEditing={() => capacityRef.current?.focus()} testID="event-create-description" />
 
-				<Text style={S.label}>When</Text>
+				<Text style={S.label}>{translate("When")}</Text>
 				<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={S.chips}>
 					{days.map((d, i) => (
 						<TouchableOpacity key={i} style={[S.chip, dayIdx === i && S.chipActive]} onPress={() => setDayIdx(i)}>
@@ -197,7 +199,7 @@ export function EventCreateScreen(): React.JSX.Element {
 					))}
 				</ScrollView>
 
-				<Text style={S.label}>Duration</Text>
+				<Text style={S.label}>{translate("Duration")}</Text>
 				<View style={S.chips}>
 					{DURATIONS.map((d, i) => (
 						<TouchableOpacity key={d.label} style={[S.chip, durationIdx === i && S.chipActive]} onPress={() => setDurationIdx(i)}>
@@ -206,37 +208,37 @@ export function EventCreateScreen(): React.JSX.Element {
 					))}
 				</View>
 
-				<FormField ref={capacityRef} label="Capacity (optional)" value={capacity} onChangeText={setCapacity} placeholder="Unlimited" keyboardType="number-pad" testID="event-create-capacity" />
+				<FormField ref={capacityRef} label={translate("Capacity (optional)")} value={capacity} onChangeText={setCapacity} placeholder={translate("Unlimited")} keyboardType="number-pad" testID="event-create-capacity" />
 
-				<Text style={S.label}>Visibility</Text>
+				<Text style={S.label}>{translate("Visibility")}</Text>
 				<View style={S.chips}>
 					{(['public', 'private'] as const).map((v) => (
 						<TouchableOpacity key={v} style={[S.chip, visibility === v && S.chipActive]} onPress={() => setVisibility(v)}>
-							<Text style={[S.chipText, visibility === v && S.chipTextActive]}>{v === 'public' ? 'Public on map' : 'Private'}</Text>
+							<Text style={[S.chipText, visibility === v && S.chipTextActive]}>{v === 'public' ? translate("Public on map") : translate("Private")}</Text>
 						</TouchableOpacity>
 					))}
 				</View>
 
-				<Text style={S.label}>Venue pin</Text>
-				<Text style={S.hint}>{initialLocation ? 'Pinned from the map long-press. Drag to adjust.' : 'Drag the pin to set the venue. Defaults to your location.'}</Text>
+				<Text style={S.label}>{translate("Venue pin")}</Text>
+				<Text style={S.hint}>{initialLocation ? translate("Pinned from the map long-press. Drag to adjust.") : translate("Drag the pin to set the venue. Defaults to your location.")}</Text>
 				<View style={S.mapWrap}>
 					<MapView ref={mapRef} provider={PROVIDER_GOOGLE} style={S.map} initialRegion={{ latitude: pin.lat, longitude: pin.lng, latitudeDelta: 0.02, longitudeDelta: 0.02 }}>
 						<Marker coordinate={{ latitude: pin.lat, longitude: pin.lng }} draggable onDragEnd={(e) => onDragEnd(e.nativeEvent.coordinate)} />
 					</MapView>
 				</View>
 
-				<Text style={S.label}>Cover photo</Text>
+				<Text style={S.label}>{translate("Cover photo")}</Text>
 				<TouchableOpacity style={S.photoBtn} onPress={() => { void onPickPhoto(); }} disabled={uploading}>
 					{coverUrl ? <Image source={{ uri: coverUrl }} style={S.photo} /> : (
 						<View style={S.photoPlaceholder}>
 							<Icon name="camera-plus-outline" size={28} color={colors.primary} />
-							<Text style={S.photoPlaceholderText}>{uploading ? 'Uploading…' : 'Add cover'}</Text>
+							<Text style={S.photoPlaceholderText}>{uploading ? translate("Uploading…") : translate("Add cover")}</Text>
 						</View>
 					)}
 					{coverUrl ? (
 						<View style={S.photoEdit}>
 							<Icon name="pencil" size={14} color={colors.textInverse} />
-							<Text style={S.photoEditText}>Change</Text>
+							<Text style={S.photoEditText}>{translate("Change")}</Text>
 						</View>
 					) : null}
 				</TouchableOpacity>

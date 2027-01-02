@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import type { NexaSpatialLens } from '@/features/map/nexaSpatialLens.store';
 // NEXUS primary map chrome: search + locate, semantic public layers + private overlays.
 // Keep high-frequency controls visible without horizontal scrolling or duplicate floating actions.
@@ -105,6 +106,7 @@ export function MapFilterRow({
 	placeholder: suppliedPlaceholder,
 	lens,
 }: MapFilterRowProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const navigation = useNavigation<Nav>();
 	const { colors, shadow } = useAppTheme();
 	const worldVisuals = useWorldModeVisuals();
@@ -209,14 +211,14 @@ export function MapFilterRow({
 						returnKeyType="search"
 						autoCorrect={false}
 						autoCapitalize="none"
-						accessibilityLabel="Search nearby"
+						accessibilityLabel={translate("Search nearby")}
 					/>
 					{value.length > 0 ? (
 						<Pressable
 							onPress={() => onChangeText('')}
 							style={({ pressed }) => [styles.clearButton, pressed && styles.pressed]}
 							accessibilityRole="button"
-							accessibilityLabel="Clear nearby search"
+							accessibilityLabel={translate("Clear nearby search")}
 						>
 							<Icon name="close-circle" size={19} color={colors.textTertiary} />
 						</Pressable>
@@ -228,7 +230,7 @@ export function MapFilterRow({
 					onPress={recenterMap}
 					style={({ pressed }) => [styles.locateButton, shadow(0.1), worldVisuals.active ? { borderColor: worldVisuals.accent } : undefined, pressed && styles.pressed]}
 					accessibilityRole="button"
-					accessibilityLabel="Center map on my location"
+					accessibilityLabel={translate("Center map on my location")}
 				>
 					<Icon name="crosshairs-gps" size={20} color={colors.discovery} />
 				</Pressable>
@@ -277,10 +279,10 @@ export function MapFilterRow({
 						]}
 						accessibilityRole="button"
 						accessibilityState={{ selected: publicPlacesEnabled }}
-						accessibilityLabel="Places layer"
+						accessibilityLabel={translate("Places layer")}
 					>
 						<Icon name="map-marker-radius" size={15} color={publicPlacesEnabled ? colors.discovery : colors.textSecondary} />
-						<Text numberOfLines={1} style={[styles.layerText, { color: publicPlacesEnabled ? colors.discovery : colors.textSecondary }]}>Places</Text>
+						<Text numberOfLines={1} style={[styles.layerText, { color: publicPlacesEnabled ? colors.discovery : colors.textSecondary }]}>{translate("Places")}</Text>
 					</Pressable>
 				</View>
 
@@ -292,7 +294,7 @@ export function MapFilterRow({
 						pressed && styles.pressed,
 					]}
 					accessibilityRole="button"
-					accessibilityLabel={activeAdvancedFilterCount > 0 ? `Map filters, ${activeAdvancedFilterCount} active` : 'Map filters'}
+					accessibilityLabel={activeAdvancedFilterCount > 0 ? `Map filters, ${activeAdvancedFilterCount} active` : translate("Map filters")}
 				>
 					<Icon name="tune-variant" size={19} color={activeAdvancedFilterCount > 0 ? colors.actionPrimary : colors.textSecondary} />
 					{activeAdvancedFilterCount > 0 ? (
@@ -349,53 +351,54 @@ interface FilterModalProps {
 }
 
 function FilterModal(props: FilterModalProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const { colors, styles } = props;
 	return (
 		<Modal visible={props.visible} transparent animationType="fade" onRequestClose={props.onClose}>
-			<Pressable style={styles.modalBackdrop} onPress={props.onClose} accessibilityRole="button" accessibilityLabel="Dismiss filters">
+			<Pressable style={styles.modalBackdrop} onPress={props.onClose} accessibilityRole="button" accessibilityLabel={translate("Dismiss filters")}>
 				<Pressable style={styles.modalCard} onPress={(event) => event.stopPropagation()}>
-					<Text style={styles.modalTitle}>Map filters</Text>
-					<Text style={styles.modalSubtitle}>Refine what NEXUS shows in this area.</Text>
+					<Text style={styles.modalTitle}>{translate("Map filters")}</Text>
+					<Text style={styles.modalSubtitle}>{translate("Refine what NEXUS shows in this area.")}</Text>
 					<ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.modalScroll}>
-						<SectionLabel styles={styles}>Sort</SectionLabel>
+						<SectionLabel styles={styles}>{translate("Sort")}</SectionLabel>
 						{SORT_OPTIONS.map((option) => (
 							<ChoiceRow key={option.id} styles={styles} colors={colors} label={option.label} active={props.rankBy === option.id} onPress={() => props.onRankByChange(option.id)} />
 						))}
 
 						{props.showPeople ? <>
-							<SectionLabel styles={styles}>People</SectionLabel>
-							<ChoiceRow styles={styles} colors={colors} label="Friends only" active={props.friendsOnly} onPress={() => { props.onFriendsOnlyChange(!props.friendsOnly); if (!props.friendsOnly) props.onDatingOnlyChange(false); }} />
-							{DATING_ENABLED ? <ChoiceRow styles={styles} colors={colors} label="Dating" active={props.datingOnly} onPress={() => { props.onDatingOnlyChange(!props.datingOnly); if (!props.datingOnly) props.onFriendsOnlyChange(false); }} /> : null}
+							<SectionLabel styles={styles}>{translate("People")}</SectionLabel>
+							<ChoiceRow styles={styles} colors={colors} label={translate("Friends only")} active={props.friendsOnly} onPress={() => { props.onFriendsOnlyChange(!props.friendsOnly); if (!props.friendsOnly) props.onDatingOnlyChange(false); }} />
+							{DATING_ENABLED ? <ChoiceRow styles={styles} colors={colors} label={translate("Dating")} active={props.datingOnly} onPress={() => { props.onDatingOnlyChange(!props.datingOnly); if (!props.datingOnly) props.onFriendsOnlyChange(false); }} /> : null}
 						</> : null}
 
 						{props.showListings ? <>
-							<SectionLabel styles={styles}>Listings</SectionLabel>
+							<SectionLabel styles={styles}>{translate("Listings")}</SectionLabel>
 							{LISTING_OPTIONS.map((option) => (
 								<ChoiceRow key={option.id} styles={styles} colors={colors} label={option.label} active={props.listingMode === option.id} onPress={() => props.onListingModeChange(option.id)} />
 							))}
-							<SectionLabel styles={styles}>Marketplace type</SectionLabel>
+							<SectionLabel styles={styles}>{translate("Marketplace type")}</SectionLabel>
 							{MARKETPLACE_KIND_OPTIONS.map((option) => (
 								<ChoiceRow key={option.id} styles={styles} colors={colors} label={option.label} active={props.marketplaceKind === option.id} onPress={() => props.onMarketplaceKindChange(option.id)} />
 							))}
 						</> : null}
 
-						<SectionLabel styles={styles}>Private map</SectionLabel>
+						<SectionLabel styles={styles}>{translate("Private map")}</SectionLabel>
 						<ChoiceRow
 							styles={styles}
 							colors={colors}
-							label="Saved places"
+							label={translate("Saved places")}
 							active={props.savedPlacesEnabled}
 							onPress={() => props.onSavedPlacesEnabledChange(!props.savedPlacesEnabled)}
 						/>
 
-						<SectionLabel styles={styles}>Local</SectionLabel>
-						<Pressable onPress={props.onOpenAlerts} style={({ pressed }) => [styles.modalRow, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="Create a local alert">
-							<View style={styles.modalActionLabel}><Icon name="bell-outline" size={18} color={colors.discovery} /><Text style={styles.modalRowText}>Local alerts</Text></View>
+						<SectionLabel styles={styles}>{translate("Local")}</SectionLabel>
+						<Pressable onPress={props.onOpenAlerts} style={({ pressed }) => [styles.modalRow, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={translate("Create a local alert")}>
+							<View style={styles.modalActionLabel}><Icon name="bell-outline" size={18} color={colors.discovery} /><Text style={styles.modalRowText}>{translate("Local alerts")}</Text></View>
 							<Icon name="chevron-right" size={18} color={colors.textTertiary} />
 						</Pressable>
 					</ScrollView>
-					<Pressable style={({ pressed }) => [styles.modalDone, pressed && styles.pressed]} onPress={props.onClose} accessibilityRole="button" accessibilityLabel="Done">
-						<Text style={styles.modalDoneText}>Done</Text>
+					<Pressable style={({ pressed }) => [styles.modalDone, pressed && styles.pressed]} onPress={props.onClose} accessibilityRole="button" accessibilityLabel={translate("Done")}>
+						<Text style={styles.modalDoneText}>{translate("Done")}</Text>
 					</Pressable>
 				</Pressable>
 			</Pressable>

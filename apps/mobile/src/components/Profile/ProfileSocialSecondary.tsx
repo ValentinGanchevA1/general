@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
@@ -35,6 +36,7 @@ export function ProfileSocialSecondary({
   onFollowToggle,
   onFriendAction,
 }: ProfileSocialSecondaryProps): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -56,13 +58,13 @@ export function ProfileSocialSecondary({
           <ActivityIndicator size="small" color={colors.primary} />
         ) : (
           <Text style={[styles.socialLink, isFollowing && styles.socialLinkActive]}>
-            {isFollowing ? 'Following' : 'Follow'}
+            {isFollowing ? translate("Following") : translate("Follow")}
           </Text>
         )}
       </TouchableOpacity>
       <Text style={styles.socialDot}>·</Text>
       {isFriends ? (
-        <Text style={styles.socialLinkMuted}>Friends</Text>
+        <Text style={styles.socialLinkMuted}>{translate("Friends")}</Text>
       ) : (
         <TouchableOpacity
           onPress={onFriendAction}

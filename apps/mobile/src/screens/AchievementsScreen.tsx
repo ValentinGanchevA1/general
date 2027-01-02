@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import {
   RefreshControl,
@@ -45,6 +46,7 @@ function AchievementRow({ a, styles, colors }: { a: AchievementStatus; styles: S
 }
 
 export function AchievementsScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { achievements, loading, error, refresh } = useAchievements();
@@ -53,7 +55,7 @@ export function AchievementsScreen(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title="Achievements" />
+      <ScreenHeader title={translate("Achievements")} />
 
       <ScrollView
         style={styles.flex}
@@ -73,8 +75,7 @@ export function AchievementsScreen(): React.JSX.Element {
         ) : null}
         {achievements.length > 0 ? (
           <Text style={styles.summary}>
-            {unlockedCount} of {achievements.length} unlocked
-          </Text>
+            {unlockedCount} {translate("of")} {achievements.length} {translate("unlocked")} </Text>
         ) : loading ? (
           <>
             <SkeletonListRow />
@@ -87,9 +88,9 @@ export function AchievementsScreen(): React.JSX.Element {
           <EmptyState
             variant="plain"
             icon="alert-circle-outline"
-            title="Couldn't load achievements"
-            body="Check your connection and try again."
-            actionLabel="Retry"
+            title={translate("Couldn't load achievements")}
+            body={translate("Check your connection and try again.")}
+            actionLabel={translate("Retry")}
             onAction={refresh}
           />
         ) : null}

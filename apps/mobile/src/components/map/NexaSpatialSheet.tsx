@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -178,6 +179,7 @@ export function NexaSpatialKindHeader({
   trailing?: ReactNode;
   arrivalKey?: string;
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const reduceMotion = useNexaReducedMotion();
   const visual = resolveNexaSpatialSheetVisual(kind);
@@ -249,7 +251,7 @@ export function NexaSpatialKindHeader({
         </View>
         <View>
           <Text style={[styles.kindEyebrow, { color: tone }]}>{visual.label.toUpperCase()}</Text>
-          <Text style={[styles.kindHint, { color: colors.textTertiary }]}>Nearby discovery</Text>
+          <Text style={[styles.kindHint, { color: colors.textTertiary }]}>{translate("Nearby discovery")}</Text>
         </View>
       </View>
       {trailing}

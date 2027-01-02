@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import {
   StyleSheet,
@@ -46,6 +47,7 @@ export function IdentityBlock({
   style,
   layout = 'row',
 }: IdentityBlockProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const content = (
@@ -57,7 +59,7 @@ export function IdentityBlock({
           <VerificationBadge verification={verification} idVerified={idVerified} size={16} />
         </View>
         {subtitle ? <Text style={[styles.subtitle, layout === 'centered' && styles.centeredSubtitle]} numberOfLines={layout === 'centered' ? 2 : 1}>{subtitle}</Text> : null}
-        {online === true ? <Text style={styles.online}>Online</Text> : online === false ? <Text style={styles.offline}>Offline</Text> : null}
+        {online === true ? <Text style={styles.online}>{translate("Online")}</Text> : online === false ? <Text style={styles.offline}>{translate("Offline")}</Text> : null}
       </View>
     </View>
   );

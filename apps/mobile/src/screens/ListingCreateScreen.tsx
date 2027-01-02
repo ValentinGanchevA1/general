@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/screens/ListingCreateScreen.tsx
 // Listing creation: Wanted posts use the legacy buy flow; sell-side Marketplace
 // creation writes an explicit first-class marketplace kind.
@@ -114,6 +115,7 @@ function copyForKind(kind: MarketplaceKind): {
 }
 
 export function ListingCreateScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const S = useMemo(() => createStyles(colors), [colors]);
   const nav = useNavigation<Nav>();
@@ -288,7 +290,7 @@ export function ListingCreateScreen(): React.JSX.Element {
       >
         {mode === 'sell' ? (
           <>
-            <Text style={S.label}>Type</Text>
+            <Text style={S.label}>{translate("Type")}</Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -307,7 +309,7 @@ export function ListingCreateScreen(): React.JSX.Element {
           </>
         ) : null}
 
-        <Text style={S.label}>Photo <Text style={S.optional}>(optional)</Text></Text>
+        <Text style={S.label}>{translate("Photo")} <Text style={S.optional}>{translate("(optional)")}</Text></Text>
         <TouchableOpacity
           style={S.photoWrap}
           onPress={() => void onPickPhoto()}
@@ -320,26 +322,26 @@ export function ListingCreateScreen(): React.JSX.Element {
               {!uploading ? (
                 <View style={S.photoEditBadge}>
                   <Icon name="camera" size={14} color="#FFFFFF" />
-                  <Text style={S.photoEditText}>Change</Text>
+                  <Text style={S.photoEditText}>{translate("Change")}</Text>
                 </View>
               ) : null}
             </>
           ) : !uploading ? (
             <View style={S.photoEmpty}>
               <Icon name="camera-plus-outline" size={28} color={colors.primary} />
-              <Text style={S.photoEmptyText}>Add a photo</Text>
+              <Text style={S.photoEmptyText}>{translate("Add a photo")}</Text>
             </View>
           ) : null}
           {uploading ? (
             <View style={S.photoUploading}>
               <ActivityIndicator color="#FFFFFF" />
-              <Text style={S.photoOverlayText}>Uploading…</Text>
+              <Text style={S.photoOverlayText}>{translate("Uploading…")}</Text>
             </View>
           ) : null}
         </TouchableOpacity>
 
         <FormField
-          label="Title"
+          label={translate("Title")}
           placeholder={titlePlaceholder}
           value={title}
           onChangeText={setTitle}
@@ -369,7 +371,7 @@ export function ListingCreateScreen(): React.JSX.Element {
           </View>
         </View>
 
-        <Text style={S.label}>Category</Text>
+        <Text style={S.label}>{translate("Category")}</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={S.chips}>
           {categories.map((item) => (
             <Chip
@@ -384,7 +386,7 @@ export function ListingCreateScreen(): React.JSX.Element {
 
         <FormField
           ref={descriptionRef}
-          label="Description (optional)"
+          label={translate("Description (optional)")}
           placeholder={descriptionPlaceholder}
           value={description}
           onChangeText={setDescription}
@@ -395,7 +397,7 @@ export function ListingCreateScreen(): React.JSX.Element {
           testID="listing-create-description"
         />
 
-        <Text style={S.label}>Location <Text style={S.optional}>(drag the pin)</Text></Text>
+        <Text style={S.label}>{translate("Location")} <Text style={S.optional}>{translate("(drag the pin)")}</Text></Text>
         <View style={S.mapWrap}>
           <MapView
             ref={mapRef}

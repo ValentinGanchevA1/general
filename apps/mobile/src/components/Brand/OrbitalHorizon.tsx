@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
@@ -21,12 +22,13 @@ export function OrbitalHorizon({ launch = false }: Readonly<{ launch?: boolean }
 }
 
 export function OrbitHeader({ compact = false, registration = false }: Readonly<{ compact?: boolean; registration?: boolean }>): React.JSX.Element {
+  const { t: translate } = useLanguage();
   return (
     <View style={[styles.banner, registration ? styles.registration : compact && styles.compact]}>
       <OrbitalHorizon />
-      <View accessible accessibilityLabel="NEXUS · Many Worlds" style={styles.lockup}>
+      <View accessible accessibilityLabel={translate("NEXUS · Many Worlds")} style={styles.lockup}>
         <Text allowFontScaling={false} style={styles.name}>NE<Text style={styles.accent}>X</Text>US</Text>
-        <Text allowFontScaling={false} style={styles.worlds}>MANY WORLDS</Text>
+        <Text allowFontScaling={false} style={styles.worlds}>{translate("MANY WORLDS")}</Text>
       </View>
     </View>
   );

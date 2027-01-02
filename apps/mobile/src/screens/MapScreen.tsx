@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
 	BackHandler,
@@ -1139,15 +1140,15 @@ export function MapScreen(): React.JSX.Element {
 }
 
 function MapUnavailableFallback(): React.JSX.Element {
+  const { t: translate } = useLanguage();
 	const { colors } = useAppTheme();
 	const styles = useMemo(() => createStyles(colors), [colors]);
 	return (
 		<View style={styles.unavailable}>
-			<Text style={styles.unavailableEyebrow}>NEXUS MAP</Text>
-			<Text style={styles.unavailableTitle}>Map view interrupted</Text>
+			<Text style={styles.unavailableEyebrow}>{translate("NEXUS MAP")}</Text>
+			<Text style={styles.unavailableTitle}>{translate("Map view interrupted")}</Text>
 			<Text style={styles.unavailableBody}>
-				NEXUS could not render the map surface. Reopen this screen or restart the app.
-			</Text>
+				{translate("NEXUS could not render the map surface. Reopen this screen or restart the app.")}</Text>
 		</View>
 	);
 }

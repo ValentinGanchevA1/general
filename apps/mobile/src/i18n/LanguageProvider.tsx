@@ -1,26 +1,14 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppTheme } from '@/theme';
 import { languageFromStorage, translator, type Language } from './translations';
 
+import { LanguageContext, useLanguage } from './useLanguage';
+export { useLanguage } from './useLanguage';
+
 const KEY = '@nexus/language';
 const options = { en: 'English', bg: 'Български' } as const;
-
-interface LanguageState {
-  language: Language;
-  t: (source: string) => string;
-  select: (next: Language) => void;
-  failed: boolean;
-}
-
-const LanguageContext = createContext<LanguageState>({
-  language: 'en', t: translator('en'), select: () => undefined, failed: false,
-});
-
-export function useLanguage(): LanguageState {
-  return useContext(LanguageContext);
-}
 
 export function LanguageProvider({ children }: React.PropsWithChildren): React.JSX.Element {
   const [language, setLanguage] = useState<Language>('en');

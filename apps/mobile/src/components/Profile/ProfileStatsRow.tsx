@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 
@@ -39,6 +40,7 @@ export function ProfileStatsRow({
   achievementIcons,
   onLayout,
 }: ProfileStatsRowProps): React.JSX.Element | null {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const activity = buildPublicProfileActivity(level, achievementIcons);
@@ -47,11 +49,11 @@ export function ProfileStatsRow({
 
   return (
     <View style={styles.statsBlock} onLayout={onLayout}>
-      <Text style={styles.sectionLabel}>Activity</Text>
+      <Text style={styles.sectionLabel}>{translate("Activity")}</Text>
       <View style={styles.statsRow}>
         {activity.level != null ? (
           <View style={styles.statPill}>
-            <Text style={styles.statPillValue}>Lv {activity.level}</Text>
+            <Text style={styles.statPillValue}>{translate("Lv")} {activity.level}</Text>
           </View>
         ) : null}
         {activity.achievementIcons.length > 0 ? (

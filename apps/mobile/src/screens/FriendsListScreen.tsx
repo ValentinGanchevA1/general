@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/screens/FriendsListScreen.tsx
 // Tabs: Friends · Following · Followers · Requests
 // Entry: Profile → Friends card / openRootScreen('FriendsList') → Social stack
@@ -83,6 +84,7 @@ function rowMetaText(meta: FriendListMetaItem | undefined): string {
 }
 
 export function FriendsListScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const S = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<Nav>();
@@ -380,7 +382,7 @@ export function FriendsListScreen(): React.JSX.Element {
                 {item.displayName}
               </Text>
               {item.online === true && focused && appActive && AppState.currentState === 'active'
-                && remainingPresenceLease(list.presenceLease, friendPresenceClock()) > 0 ? <View style={S.onlineDot} accessibilityLabel="Online" /> : null}
+                && remainingPresenceLease(list.presenceLease, friendPresenceClock()) > 0 ? <View style={S.onlineDot} accessibilityLabel={translate("Online")} /> : null}
             </View>
             <Text style={S.meta} numberOfLines={1}>
               {rowMetaText(metaByUserId[item.userId])}
@@ -437,7 +439,7 @@ export function FriendsListScreen(): React.JSX.Element {
             <Text style={S.name} numberOfLines={1}>
               {item.displayName}
             </Text>
-            <Text style={S.meta}>Wants to be friends</Text>
+            <Text style={S.meta}>{translate("Wants to be friends")}</Text>
           </View>
           <View style={S.actions}>
             <TouchableOpacity
@@ -450,7 +452,7 @@ export function FriendsListScreen(): React.JSX.Element {
               accessibilityRole="button"
               accessibilityLabel={`Decline friend request from ${item.displayName}`}
             >
-              <Text style={S.declineBtnText}>Decline</Text>
+              <Text style={S.declineBtnText}>{translate("Decline")}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={S.primaryBtn}
@@ -462,7 +464,7 @@ export function FriendsListScreen(): React.JSX.Element {
               accessibilityRole="button"
               accessibilityLabel={`Accept friend request from ${item.displayName}`}
             >
-              <Text style={S.primaryBtnText}>Accept</Text>
+              <Text style={S.primaryBtnText}>{translate("Accept")}</Text>
             </TouchableOpacity>
           </View>
         </TouchableOpacity>
@@ -483,14 +485,14 @@ export function FriendsListScreen(): React.JSX.Element {
             onPress={openSuggestions}
             activeOpacity={0.75}
             accessibilityRole="button"
-            accessibilityLabel="Find more friends"
+            accessibilityLabel={translate("Find more friends")}
           >
             <View style={S.findMoreIcon}>
               <Icon name="account-plus-outline" size={26} color={colors.primary} />
             </View>
             <View style={S.findMoreCopy}>
-              <Text style={S.findMoreTitle}>Find More Friends</Text>
-              <Text style={S.findMoreSubtitle}>Connect with people near you</Text>
+              <Text style={S.findMoreTitle}>{translate("Find More Friends")}</Text>
+              <Text style={S.findMoreSubtitle}>{translate("Connect with people near you")}</Text>
             </View>
             <Icon name="chevron-right" size={28} color={colors.textMuted} />
           </TouchableOpacity>
@@ -504,13 +506,13 @@ export function FriendsListScreen(): React.JSX.Element {
   return (
     <View style={S.root}>
       <ScreenHeader
-        title="Friends"
+        title={translate("Friends")}
         right={
           <TouchableOpacity
             onPress={openSuggestions}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel="Suggestions"
+            accessibilityLabel={translate("Suggestions")}
           >
             <Icon name="account-plus-outline" size={25} color={colors.primary} />
           </TouchableOpacity>
@@ -549,20 +551,20 @@ export function FriendsListScreen(): React.JSX.Element {
         <TextInput
           value={searchQuery}
           onChangeText={setSearchQuery}
-          placeholder={tab === 'requests' ? 'Search requests...' : 'Search friends...'}
+          placeholder={tab === 'requests' ? translate("Search requests...") : translate("Search friends...")}
           placeholderTextColor={colors.textMuted}
           style={S.searchInput}
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
-          accessibilityLabel="Search friends"
+          accessibilityLabel={translate("Search friends")}
         />
         {searchQuery.length > 0 ? (
           <TouchableOpacity
             onPress={() => setSearchQuery('')}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel="Clear search"
+            accessibilityLabel={translate("Clear search")}
           >
             <Icon name="close-circle" size={19} color={colors.textMuted} />
           </TouchableOpacity>
@@ -585,9 +587,9 @@ export function FriendsListScreen(): React.JSX.Element {
             style={S.retry}
             onPress={onRefresh}
             accessibilityRole="button"
-            accessibilityLabel="Retry loading friends"
+            accessibilityLabel={translate("Retry loading friends")}
           >
-            <Text style={S.retryText}>Retry</Text>
+            <Text style={S.retryText}>{translate("Retry")}</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -615,7 +617,7 @@ export function FriendsListScreen(): React.JSX.Element {
               <EmptyState
                 variant="plain"
                 icon="account-search-outline"
-                title="No matches"
+                title={translate("No matches")}
                 body={`No people match “${searchQuery.trim()}”.`}
               />
             ) : (
@@ -624,7 +626,7 @@ export function FriendsListScreen(): React.JSX.Element {
                 icon={emptyCopy.icon}
                 title={emptyCopy.title}
                 body={emptyCopy.hint}
-                actionLabel={emptyCopy.showSuggestions ? 'See suggestions' : undefined}
+                actionLabel={emptyCopy.showSuggestions ? translate("See suggestions") : undefined}
                 onAction={emptyCopy.showSuggestions ? openSuggestions : undefined}
               />
             )

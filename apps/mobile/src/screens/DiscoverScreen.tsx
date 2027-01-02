@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
 import { WorldCue } from '@/features/worldModes/WorldCue';
 import React, { useCallback, useMemo } from 'react';
@@ -63,6 +64,7 @@ const LANES: readonly DiscoverLane[] = [
 ] as const;
 
 export function DiscoverScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const worldVisuals = useWorldModeVisuals();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -86,7 +88,7 @@ export function DiscoverScreen(): React.JSX.Element {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Discover" bordered />
+      <ScreenHeader title={translate("Discover")} bordered />
       <ScrollView contentContainerStyle={styles.content}>
         <View style={[styles.hero, worldVisuals.active ? { borderColor: worldVisuals.accent } : undefined]} accessibilityRole="summary">
           {worldVisuals.id ? <WorldBackdrop id={worldVisuals.id} radius={radius.xl} animated /> : null}
@@ -95,17 +97,16 @@ export function DiscoverScreen(): React.JSX.Element {
           </View>
           <View style={styles.heroCopy}>
             <Text style={[styles.eyebrow, worldVisuals.active ? { color: worldVisuals.accent } : undefined]}>
-              {worldVisuals.id ? 'NEXUS // ' + WORLD_MODES[worldVisuals.id].label.toUpperCase() : 'NEXUS DISCOVERY'}
+              {worldVisuals.id ? 'NEXUS // ' + WORLD_MODES[worldVisuals.id].label.toUpperCase() : translate("NEXUS DISCOVERY")}
             </Text>
-            <Text style={styles.heroTitle}>Choose a local discovery lane</Text>
+            <Text style={styles.heroTitle}>{translate("Choose a local discovery lane")}</Text>
             <Text style={styles.heroBody}>
-              The map stays home. Discover gives you focused paths into people, events and local activity.
-            </Text>
+              {translate("The map stays home. Discover gives you focused paths into people, events and local activity.")} </Text>
           </View>
         </View>
 
         <WorldCue surface="Discover" />
-        <Text style={styles.sectionTitle}>Explore nearby</Text>
+        <Text style={styles.sectionTitle}>{translate("Explore nearby")}</Text>
         <View style={styles.grid}>
           {LANES.map((lane) => {
             const accent = lane.tone === 'discovery'
@@ -162,8 +163,7 @@ export function DiscoverScreen(): React.JSX.Element {
         <View style={styles.note}>
           <MaterialCommunityIcons name="map-marker-radius-outline" size={20} color={colors.discovery} />
           <Text style={styles.noteText}>
-            Nearby ranking and location privacy still come from the existing map and discovery systems. This hub does not request or store new location data.
-          </Text>
+            {translate("Nearby ranking and location privacy still come from the existing map and discovery systems. This hub does not request or store new location data.")} </Text>
         </View>
       </ScrollView>
     </View>

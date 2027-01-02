@@ -242,7 +242,7 @@ export function BirthDateField({
             </View>
 
             <Text style={[styles.sheetHint, { color: colors.textTertiary }]}>
-              Your exact date stays private. NEXUS stores it as {toIsoDate(draftDate)}.
+              {t('Your exact date stays private. NEXUS stores it as')} {toIsoDate(draftDate)}.
             </Text>
 
             <View style={styles.pickerHeaderRow}>
@@ -314,6 +314,7 @@ export const CityAutocompleteField = forwardRef<TextInput, CityAutocompleteField
     ref,
   ): React.JSX.Element {
     const { colors } = useAppTheme();
+    const { t } = useLanguage();
     const [suggestions, setSuggestions] = useState<CitySuggestion[]>([]);
     const [loading, setLoading] = useState(false);
     const [searchFailed, setSearchFailed] = useState(false);
@@ -364,11 +365,11 @@ export const CityAutocompleteField = forwardRef<TextInput, CityAutocompleteField
         <View style={styles.cityFieldWrap}>
           <FormField
             ref={ref}
-            label="From"
+            label={t('From')}
             value={city}
             onChangeText={handleCityChange}
             onFocus={() => setShowSuggestions(true)}
-            placeholder="e.g. Varna"
+            placeholder={t('e.g. Varna')}
             autoCapitalize="words"
             autoCorrect={false}
             maxLength={80}
@@ -426,16 +427,16 @@ export const CityAutocompleteField = forwardRef<TextInput, CityAutocompleteField
 
           {shouldSearch && searchFailed ? (
             <Text style={[styles.autocompleteHint, { color: colors.textTertiary }]}>
-              Suggestions unavailable — you can enter the city and country manually.
+              {t('Suggestions unavailable — you can enter the city and country manually.')}
             </Text>
           ) : null}
         </View>
 
         <FormField
-          label="Country"
+          label={t('Country')}
           value={country}
           onChangeText={(value) => onCountryChange(value.toUpperCase())}
-          placeholder="Auto-filled, e.g. BG"
+          placeholder={t('Auto-filled, e.g. BG')}
           autoCapitalize="characters"
           autoCorrect={false}
           maxLength={40}

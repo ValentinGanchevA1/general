@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -116,6 +117,7 @@ export function PortalEventPreview({
   distanceLabel,
   onEnter,
 }: PortalEventPreviewProps): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   // Capture the preview's reference time once, not as an impure call in render.
@@ -131,7 +133,7 @@ export function PortalEventPreview({
         <View style={styles.portalIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Icon name="door-open" color={colors.entityEvent} size={24} />
         </View>
-        <Text style={styles.portalLabel}>NEXA / EVENT PORTAL</Text>
+        <Text style={styles.portalLabel}>{translate("NEXA / EVENT PORTAL")}</Text>
       </View>
       <Text
         style={styles.status}
@@ -141,7 +143,7 @@ export function PortalEventPreview({
         {preview.statusLabel}
       </Text>
       <Text style={styles.title} accessibilityRole="header">{meta.title}</Text>
-      <Text style={styles.subtitle}>Explore this experience before choosing whether to RSVP.</Text>
+      <Text style={styles.subtitle}>{translate("Explore this experience before choosing whether to RSVP.")}</Text>
       <View style={styles.information}>
         <View style={styles.infoRow}>
           <Icon name="calendar-clock" color={colors.entityEvent} size={18} />
@@ -150,7 +152,7 @@ export function PortalEventPreview({
         {distanceLabel != null ? (
           <View style={styles.infoRow}>
             <Icon name="map-marker-distance" color={colors.entityEvent} size={18} />
-            <Text style={styles.infoText}>Approximately {distanceLabel} away</Text>
+            <Text style={styles.infoText}>{translate("Approximately")} {distanceLabel} {translate("away")}</Text>
           </View>
         ) : null}
         <View style={styles.infoRow}>
@@ -162,7 +164,7 @@ export function PortalEventPreview({
         {meta.hostDisplayName?.trim() ? (
           <View style={styles.infoRow}>
             <Icon name="account-outline" color={colors.entityEvent} size={18} />
-            <Text style={styles.infoText}>Hosted by {meta.hostDisplayName.trim()}</Text>
+            <Text style={styles.infoText}>{translate("Hosted by")} {meta.hostDisplayName.trim()}</Text>
           </View>
         ) : null}
       </View>
@@ -171,15 +173,14 @@ export function PortalEventPreview({
         style={styles.primaryButton}
         accessibilityRole="button"
         accessibilityLabel={`Explore Portal for ${meta.title}`}
-        accessibilityHint="Opens event details. Does not reserve a place or publish your participation."
+        accessibilityHint={translate("Opens event details. Does not reserve a place or publish your participation.")}
         testID="portal-event-enter"
       >
         <Icon name="door-open" color={colors.onPrimary} size={20} />
-        <Text style={styles.primaryText}>Explore Portal</Text>
+        <Text style={styles.primaryText}>{translate("Explore Portal")}</Text>
       </TouchableOpacity>
       <Text style={styles.privacyNote}>
-        Entering a Portal does not RSVP or share your activity.
-      </Text>
+        {translate("Entering a Portal does not RSVP or share your activity.")} </Text>
     </View>
   );
 }

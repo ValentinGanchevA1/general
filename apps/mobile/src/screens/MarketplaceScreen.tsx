@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/screens/MarketplaceScreen.tsx
 // Reference-style Marketplace backed by first-class marketplace kinds.
 
@@ -116,6 +117,7 @@ function emptyCopy(kind: MarketplaceKind): { title: string; body: string } {
 }
 
 export function MarketplaceScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const S = useMemo(() => createStyles(colors), [colors]);
   const nav = useNavigation<Nav>();
@@ -157,7 +159,7 @@ export function MarketplaceScreen(): React.JSX.Element {
           style={S.headerIconButton}
           hitSlop={10}
           accessibilityRole="button"
-          accessibilityLabel={searchOpen ? 'Close marketplace search' : 'Search marketplace'}
+          accessibilityLabel={searchOpen ? translate("Close marketplace search") : translate("Search marketplace")}
         >
           <Icon
             name={searchOpen ? 'close' : 'magnify'}
@@ -302,7 +304,7 @@ export function MarketplaceScreen(): React.JSX.Element {
               onPress={() => setQuery('')}
               hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel="Clear marketplace search"
+              accessibilityLabel={translate("Clear marketplace search")}
             >
               <Icon name="close-circle" size={20} color={colors.textTertiary} />
             </Pressable>
@@ -333,16 +335,16 @@ export function MarketplaceScreen(): React.JSX.Element {
             <EmptyState
               variant="plain"
               icon="alert-circle-outline"
-              title="Couldn't load Marketplace"
-              body="Check your connection and try again."
-              actionLabel="Retry"
+              title={translate("Couldn't load Marketplace")}
+              body={translate("Check your connection and try again.")}
+              actionLabel={translate("Retry")}
               onAction={browse.refresh}
             />
           ) : showSearchEmpty ? (
             <EmptyState
               variant="plain"
               icon="magnify"
-              title="No matching results"
+              title={translate("No matching results")}
               body={`No ${activeLabel.toLowerCase()} match “${query.trim()}”.`}
             />
           ) : (
@@ -351,7 +353,7 @@ export function MarketplaceScreen(): React.JSX.Element {
               icon={fallbackIcon(marketplaceKind)}
               title={empty.title}
               body={empty.body}
-              actionLabel="Create"
+              actionLabel={translate("Create")}
               onAction={() => nav.navigate('ListingCreate', { mode: 'sell', marketplaceKind })}
             />
           )

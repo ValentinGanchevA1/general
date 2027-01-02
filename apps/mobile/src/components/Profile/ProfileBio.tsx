@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -17,12 +18,13 @@ export function ProfileBio({
   showTitle = false,
   padded = true,
 }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   return (
     <View style={[styles.section, padded && styles.padded]}>
-      {showTitle ? <Text style={styles.title}>About</Text> : null}
+      {showTitle ? <Text style={styles.title}>{translate("About")}</Text> : null}
       <Text style={styles.bio}>{bio}</Text>
     </View>
   );

@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -73,6 +74,7 @@ function MessageBubble({
   showSenderName: boolean;
   allowLocationSession: boolean;
 }): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -83,8 +85,7 @@ function MessageBubble({
     return (
       <View style={[styles.bubble, isMine ? styles.bubbleMine : styles.bubbleTheirs]}>
         <Text style={[styles.bubbleText, isMine ? styles.bubbleTextMine : styles.bubbleTextTheirs]}>
-          Live location is unavailable in group chats.
-        </Text>
+          {translate("Live location is unavailable in group chats.")} </Text>
       </View>
     );
   }
@@ -102,9 +103,9 @@ function MessageBubble({
         <TouchableOpacity
           onPress={onRetry}
           accessibilityRole="button"
-          accessibilityLabel="Retry sending message"
+          accessibilityLabel={translate("Retry sending message")}
         >
-          <Text style={styles.statusFailed}>! Tap to retry</Text>
+          <Text style={styles.statusFailed}>{translate("! Tap to retry")}</Text>
         </TouchableOpacity>
       ) : null}
     </View>
@@ -131,6 +132,7 @@ function MessageBubble({
 }
 
 export function ChatScreen(): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dispatch = useAppDispatch();
@@ -357,7 +359,7 @@ export function ChatScreen(): React.JSX.Element {
             </View>
             <View style={styles.groupHeaderCopy}>
               <Text style={styles.headerName} numberOfLines={1}>{groupTitle}</Text>
-              <Text style={styles.groupHeaderMeta}>{groupMemberCount} members</Text>
+              <Text style={styles.groupHeaderMeta}>{groupMemberCount} {translate("members")}</Text>
             </View>
           </View>
         ) : (
@@ -380,8 +382,8 @@ export function ChatScreen(): React.JSX.Element {
         <View style={styles.requestBanner}>
           <Text style={styles.requestBannerText}>
             {requestLocked
-              ? 'Request sent — you can send another message once they reply.'
-              : "Message request — they'll see one message until they reply."}
+              ? translate("Request sent — you can send another message once they reply.")
+              : translate("Message request — they'll see one message until they reply.")}
           </Text>
         </View>
       ) : null}
@@ -447,7 +449,7 @@ export function ChatScreen(): React.JSX.Element {
             onPress={() => setShareOpen(true)}
             disabled={shareStarting}
             accessibilityRole="button"
-            accessibilityLabel="Share live location"
+            accessibilityLabel={translate("Share live location")}
             hitSlop={8}
           ><Text style={styles.locBtnText}>📍</Text></TouchableOpacity>
         ) : null}
@@ -456,7 +458,7 @@ export function ChatScreen(): React.JSX.Element {
             style={styles.giftBtn}
             onPress={() => setGiftOpen(true)}
             accessibilityRole="button"
-            accessibilityLabel="Send a gift"
+            accessibilityLabel={translate("Send a gift")}
             hitSlop={8}
           ><Text style={styles.giftBtnText}>🎁</Text></TouchableOpacity>
         ) : null}
@@ -464,7 +466,7 @@ export function ChatScreen(): React.JSX.Element {
           style={styles.input}
           value={body}
           onChangeText={setBody}
-          placeholder={requestLocked ? 'Waiting for a reply…' : 'Message…'}
+          placeholder={requestLocked ? translate("Waiting for a reply…") : translate("Message…")}
           placeholderTextColor={colors.textFaint}
           editable={!requestLocked}
           multiline
@@ -472,14 +474,14 @@ export function ChatScreen(): React.JSX.Element {
           returnKeyType="send"
           onSubmitEditing={send}
           blurOnSubmit={false}
-          accessibilityLabel="Message"
+          accessibilityLabel={translate("Message")}
         />
         <TouchableOpacity
           style={[styles.sendBtn, (!body.trim() || sending || requestLocked) && styles.sendBtnDisabled]}
           onPress={send}
           disabled={!body.trim() || sending || requestLocked}
           accessibilityRole="button"
-          accessibilityLabel="Send message"
+          accessibilityLabel={translate("Send message")}
         >
           {sending ? <ActivityIndicator color={colors.onPrimary} size="small" /> : <Text style={styles.sendBtnText}>↑</Text>}
         </TouchableOpacity>

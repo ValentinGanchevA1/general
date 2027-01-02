@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 // apps/mobile/src/features/pulse/components/ShareCTA.tsx
 import React from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
@@ -9,16 +10,17 @@ interface Props {
 }
 
 export function ShareCTA({ onPress }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   return (
     <Pressable
       style={({ pressed }) => [S.cta, pressed && S.ctaPressed]}
       onPress={onPress}
       testID="share-cta"
       accessibilityRole="button"
-      accessibilityLabel="Post an alert about what's happening around you"
+      accessibilityLabel={translate("Post an alert about what's happening around you")}
     >
       <MCI name="map-marker-radius" size={20} color={colors.onPrimary} style={{ marginRight: 10 }} />
-      <Text style={S.text}>Share what's happening around you</Text>
+      <Text style={S.text}>{translate("Share what's happening around you")}</Text>
       <MCI name="chevron-right" size={20} color={colors.onPrimary} style={{ marginLeft: 'auto' }} />
     </Pressable>
   );
