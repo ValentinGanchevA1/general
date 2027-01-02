@@ -1,5 +1,7 @@
+import { WorldPortal } from './WorldPortal';
+import { NexaWorldPortalTransition } from './NexaWorldPortalTransition';
 import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -80,7 +82,12 @@ export interface WorldModesScreenProps {
   onComplete?: () => void;
 }
 
-export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): React.JSX.Element {
+export function WorldModesScreen(props: WorldModesScreenProps = {}): React.JSX.Element {
+  const account = useAppSelector(state => state.auth.user?.id);
+  return <WorldPicker key={account ?? null} {...props} />;
+}
+
+function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
   const { colors, scheme } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<NativeStackNavigationProp<AccountStackParamList>>();
@@ -88,6 +95,15 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
   const userId = useAppSelector((state) => state.auth.user?.id ?? null);
   const { selectedId, ownerId, hydrated: loaded, saving, error } = useAppSelector((state) => state.worldModes);
   const hydrated = loaded && ownerId === userId;
+  const [portal, setPortal] = useState(false);
+  const [entering, setEntering] = useState<WorldModeId | null>(null);
+  const discovery = useAppSelector(({ worldFusion }) =>
+    worldFusion.hydrated && worldFusion.ownerId === userId ? worldFusion.discoveryWorld : null,
+  );
+  const finish = useCallback(() => {
+    if (navigation.isFocused()) navigation.goBack();
+    else setEntering(null);
+  }, [navigation]);
   const [filter, setFilter] = useState<CategoryFilter>('all');
   const [requestedPreviewId, setRequestedPreviewId] = useState<WorldModeId | null>(null);
   const previewId = requestedPreviewId ?? selectedId;
@@ -109,7 +125,8 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
         return;
       }
       await dispatch(activateWorldMode({ userId, id: previewId })).unwrap();
-      navigation.goBack();
+      if (portal) setEntering(previewId);
+      else navigation.goBack();
     } catch {
       // Rejection is displayed through the Redux error state below.
     }
@@ -127,68 +144,93 @@ export function WorldModesScreen({ onComplete }: WorldModesScreenProps = {}): Re
     onComplete();
   };
 
+  if (entering && hydrated) {
+    return <NexaWorldPortalTransition worldId={entering} onComplete={finish} />;
+  }
+
   return (
     <View style={styles.root}>
       <ScreenHeader title={onComplete ? "Choose Your World" : "World Modes"} bordered />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={[styles.eyebrow, { marginTop: spacing.xl }]}>NEXUS WORLDS 2.0</Text>
-        <Text style={styles.heroTitle}>Choose your world.</Text>
-        <Text style={styles.intro}>{onComplete ? "Choose the world that best fits your experience. You can switch worlds later in Identity." : "Same people. Same places. A new perspective. Preview freely. Your privacy and access stay the same."}</Text>
-        <Text style={styles.scopeNote}>Select a card to preview its artwork. Activate the World to use it across the app.</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
-          {FILTERS.map((item) => (
-            <TouchableOpacity
-              key={item.id}
-              onPress={() => setFilter(item.id)}
-              style={[styles.filter, filter === item.id ? styles.filterActive : undefined]}
-              accessibilityRole="button"
-              accessibilityState={{ selected: filter === item.id }}
-              accessibilityLabel={'Filter World Modes: ' + item.label}
-              testID={'world-filter-' + item.id}
-            >
-              <Text style={[styles.filterLabel, filter === item.id ? styles.filterLabelActive : undefined]}>{item.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-        <View style={styles.grid}>
-          {visibleIds.map((id) => {
-            const mode = WORLD_MODES[id];
-            const palette = worldModePalettes[id];
-            const selected = previewId === id;
-            return (
-              <TouchableOpacity
-                key={id}
-                testID={'world-mode-' + id}
-                disabled={!hydrated || !userId || saving}
-                onPress={() => { dispatch(clearWorldModeError()); setRequestedPreviewId(id); }}
-                style={[styles.card, selected ? { borderWidth: 2, borderColor: scheme === 'dark' ? palette.accent : colors.textPrimary } : undefined]}
-                accessibilityRole="button"
-                accessibilityState={{ selected, disabled: !hydrated || !userId || saving }}
-                accessibilityLabel={mode.label + ', ' + mode.subtitle + (selectedId === id ? ', currently active' : '')}
-                accessibilityHint="Preview this World Mode. Does not change your preference."
-              >
-                <WorldBackdrop id={id} radius={radius.lg} />
-                <View style={styles.cardSymbol}><WorldIcon id={id} size={32} /></View>
-                <Text style={styles.cardName}>{mode.label}</Text>
-                <Text style={styles.cardSubtitle}>{mode.subtitle}</Text>
-                <Text style={styles.tag}>{selectedId === id ? 'ACTIVE WORLD' : mode.category}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-        <View style={[styles.preview, { borderColor: accent }]}>
-          <WorldBackdrop id={previewId} radius={radius.xl} animated />
-          <View style={styles.previewTop}>
-            <Text style={[styles.eyebrow, { color: accent }]}>MODE PREVIEW</Text>
-            {isActive ? <Text style={[styles.activeLabel, { color: accent }]}>● ACTIVE</Text> : null}
-          </View>
-          <Text style={styles.previewTitle}>{preview.label}</Text>
-          <Text style={styles.previewBody}>{preview.description}</Text>
-          {preview.highlights.map((highlight) => (
-            <Text key={highlight} style={styles.bullet}>✦  {highlight}</Text>
-          ))}
-        </View>
-        {!onComplete ? (
+        {!onComplete && (
+          <TouchableOpacity
+            accessibilityRole="button"
+            testID="world-portal-toggle"
+            disabled={!hydrated || saving || !userId}
+            onPress={() => {
+              if (portal) setRequestedPreviewId(null);
+              setPortal(!portal);
+            }}
+            style={[styles.filter, { marginTop: spacing.md }]}
+          >
+            <Text style={styles.filterLabel}>{portal ? 'Cancel preview · Back to cards' : 'Open World Portal'}</Text>
+          </TouchableOpacity>
+        )}
+        {portal ? (
+          <WorldPortal id={previewId} discovery={discovery} disabled={!hydrated || saving || !userId}
+            onSelect={(id) => { dispatch(clearWorldModeError()); setRequestedPreviewId(id); }} />
+        ) : (
+          <>
+            <Text style={[styles.eyebrow, { marginTop: spacing.xl }]}>NEXUS WORLDS 2.0</Text>
+            <Text style={styles.heroTitle}>Choose your world.</Text>
+            <Text style={styles.intro}>{onComplete ? "Choose the world that best fits your experience. You can switch worlds later in Identity." : "Same people. Same places. A new perspective. Preview freely. Your privacy and access stay the same."}</Text>
+            <Text style={styles.scopeNote}>Select a card to preview its artwork. Activate the World to use it across the app.</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
+              {FILTERS.map((item) => (
+                <TouchableOpacity
+                  key={item.id}
+                  onPress={() => setFilter(item.id)}
+                  style={[styles.filter, filter === item.id ? styles.filterActive : undefined]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: filter === item.id }}
+                  accessibilityLabel={'Filter World Modes: ' + item.label}
+                  testID={'world-filter-' + item.id}
+                >
+                  <Text style={[styles.filterLabel, filter === item.id ? styles.filterLabelActive : undefined]}>{item.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            <View style={styles.grid}>
+              {visibleIds.map((id) => {
+                const mode = WORLD_MODES[id];
+                const palette = worldModePalettes[id];
+                const selected = previewId === id;
+                return (
+                  <TouchableOpacity
+                    key={id}
+                    testID={'world-mode-' + id}
+                    disabled={!hydrated || !userId || saving}
+                    onPress={() => { dispatch(clearWorldModeError()); setRequestedPreviewId(id); }}
+                    style={[styles.card, selected ? { borderWidth: 2, borderColor: scheme === 'dark' ? palette.accent : colors.textPrimary } : undefined]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected, disabled: !hydrated || !userId || saving }}
+                    accessibilityLabel={mode.label + ', ' + mode.subtitle + (selectedId === id ? ', currently active' : '')}
+                    accessibilityHint="Preview this World Mode. Does not change your preference."
+                  >
+                    <WorldBackdrop id={id} radius={radius.lg} />
+                    <View style={styles.cardSymbol}><WorldIcon id={id} size={32} /></View>
+                    <Text style={styles.cardName}>{mode.label}</Text>
+                    <Text style={styles.cardSubtitle}>{mode.subtitle}</Text>
+                    <Text style={styles.tag}>{selectedId === id ? 'ACTIVE WORLD' : mode.category}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <View style={[styles.preview, { borderColor: accent }]}>
+              <WorldBackdrop id={previewId} radius={radius.xl} animated />
+              <View style={styles.previewTop}>
+                <Text style={[styles.eyebrow, { color: accent }]}>MODE PREVIEW</Text>
+                {isActive ? <Text style={[styles.activeLabel, { color: accent }]}>● ACTIVE</Text> : null}
+              </View>
+              <Text style={styles.previewTitle}>{preview.label}</Text>
+              <Text style={styles.previewBody}>{preview.description}</Text>
+              {preview.highlights.map((highlight) => (
+                <Text key={highlight} style={styles.bullet}>✦  {highlight}</Text>
+              ))}
+            </View>
+          </>
+        )}
+        {!onComplete && !portal ? (
           <TouchableOpacity
             testID="world-fusion-open"
             accessibilityRole="button"

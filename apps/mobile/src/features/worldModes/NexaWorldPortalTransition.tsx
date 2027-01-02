@@ -29,7 +29,7 @@ export interface NexaWorldPortalTransitionProps {
 }
 
 /**
- * A short, world-specific portal reveal shown after the first-run choice has
+ * A short, world-specific portal reveal shown after the selected World has
  * been persisted. It is intentionally separate from the cold-start Radiant Eye
  * so physical launch calibration (#669) and its timings remain untouched.
  */
@@ -58,8 +58,8 @@ export function NexaWorldPortalTransition({
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       });
-      animation.start(({ finished }) => {
-        if (finished && !cancelled) onComplete();
+      animation.start(() => {
+        if (!cancelled) onComplete();
       });
     });
 
