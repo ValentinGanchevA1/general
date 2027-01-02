@@ -40,7 +40,8 @@ function blend(base: string, tint: string, amount: number): string {
 
 export function worldCartography(id: WorldModeId, phase: DayPhase) {
   const { accent, secondary } = worldModePalettes[id];
-  const tint = blend(accent, skies[phase].tint, 0.3);
+  // Preserve a distinct hue even for Worlds with near-identical primary accents.
+  const tint = blend(blend(accent, secondary, 0.25), skies[phase].tint, 0.3);
   return {
     road: blend('#171726', tint, 0.16),
     water: blend('#061426', secondary, 0.1),

@@ -11,7 +11,9 @@ it.each([
 
 it('provides all ten homes with independent map palettes', () => {
   expect(Object.keys(worldHomes).sort()).toEqual([...WORLD_MODE_IDS].sort());
-  expect(new Set(WORLD_MODE_IDS.map(id => worldCartography(id, 'Dawn').outline)).size).toBe(10);
+  for (const phase of ['Dawn', 'Day', 'Dusk', 'Night'] as const) {
+    expect(new Set(WORLD_MODE_IDS.map(id => worldCartography(id, phase).outline)).size).toBe(10);
+  }
   expect(worldCartography('noir', 'Day').road).not.toEqual(worldCartography('noir', 'Night').road);
 });
 
