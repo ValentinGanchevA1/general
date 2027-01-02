@@ -6,6 +6,7 @@ import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { useAppTheme } from '@/theme';
 import { worldModePalettes } from '@/theme/worldModePalettes';
 import { WorldReveal } from './WorldReveal';
+import { skies, type DayPhase } from './livingWorld';
 import { worldArtwork } from './worldArtwork';
 import type { WorldModeId } from './worldModes';
 
@@ -20,8 +21,8 @@ export function WorldIcon({ id, size = 24 }: Props & Readonly<{ size?: number }>
 }
 
 /** Decoration only. Keep the parent surface, hit targets and reading order intact. */
-export function WorldBackdrop({ id, radius = 0, compact = false, animated = false }: Props & Readonly<{
-  radius?: number; compact?: boolean; animated?: boolean;
+export function WorldBackdrop({ id, radius = 0, compact = false, animated = false, phase }: Props & Readonly<{
+  radius?: number; compact?: boolean; animated?: boolean; phase?: DayPhase;
 }>): React.JSX.Element {
   const key = 'world-' + useId().replaceAll(':', '');
   const { colors, scheme } = useAppTheme();
@@ -29,6 +30,7 @@ export function WorldBackdrop({ id, radius = 0, compact = false, animated = fals
   const art = worldArtwork[id];
   const palette = worldModePalettes[id];
   const line = dark ? palette.accent : colors.textSecondary;
+  const horizon = phase && dark ? skies[phase].tint : line;
   const detail = dark ? palette.secondary : colors.textPrimary;
 
   const artwork = (
@@ -40,7 +42,7 @@ export function WorldBackdrop({ id, radius = 0, compact = false, animated = fals
           <LinearGradient id={key} x1="0%" y1="100%" x2="100%" y2="0%">
             <Stop offset="0%" stopColor={dark ? art.ink : colors.surfaceSecondary} stopOpacity={0.85} />
             <Stop offset="60%" stopColor={dark ? art.ink : colors.surfaceSecondary} stopOpacity={0.46} />
-            <Stop offset="100%" stopColor={line} stopOpacity={dark ? 0.26 : 0.09} />
+            <Stop offset="100%" stopColor={horizon} stopOpacity={dark ? 0.26 : 0.09} />
           </LinearGradient>
         </Defs>
         <Rect width="100%" height="100%" fill={'url(#' + key + ')'} />

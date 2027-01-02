@@ -1,3 +1,5 @@
+import type { WorldCartography } from '@/features/worldModes/livingWorld';
+
 /** Branded Google Maps styles. POI labels/icons stay hidden so NEXA entities remain primary. */
 export const DARK_MAP_STYLE = [
   { elementType: 'geometry', stylers: [{ color: '#0a0a0f' }] },
@@ -77,9 +79,22 @@ export const PROTOS_NEXUS_MAP_STYLE = [
 export type MapAppearanceMode = 'light' | 'dark' | 'system' | 'protos-nexus';
 export type MapResolvedScheme = 'light' | 'dark';
 
-export function resolveMapStyle(mode: MapAppearanceMode, scheme: MapResolvedScheme) {
+export function resolveMapStyle(mode: MapAppearanceMode, scheme: MapResolvedScheme, world?: WorldCartography | null) {
   if (mode === 'protos-nexus') return PROTOS_NEXUS_MAP_STYLE;
-  return scheme === 'dark' ? DARK_MAP_STYLE : LIGHT_MAP_STYLE;
+  if (scheme !== 'dark') return LIGHT_MAP_STYLE;
+  if (!world) return DARK_MAP_STYLE;
+  return DARK_MAP_STYLE.map(rule => {
+    if (rule.featureType === 'water' && rule.elementType === 'geometry') {
+      return { ...rule, stylers: [{ color: world.water }] };
+    }
+    if (rule.featureType === 'poi.park' && rule.elementType === 'geometry') {
+      return { ...rule, stylers: [{ color: world.park }, { visibility: 'on' as const }] };
+    }
+    if (rule.featureType === 'road.highway' && rule.elementType === 'geometry') {
+      return { ...rule, stylers: [{ color: world.road }] };
+    }
+    return rule;
+  });
 }
 
 /** @deprecated Use resolveMapStyle for mode-aware map rendering. */

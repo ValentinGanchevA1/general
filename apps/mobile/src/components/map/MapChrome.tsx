@@ -20,6 +20,7 @@ import {
 } from './mapChromeLayout';
 
 interface Props {
+	homeOffset?: number;
 	/** Entity bottom sheet open → hide challenge/nudge/weather. */
 	sheetOpen: boolean;
 	/** Retained for caller compatibility; Interactions is bottom-tab only. */
@@ -33,14 +34,15 @@ interface Props {
 }
 
 export function MapChrome({
+	homeOffset = 0,
 	sheetOpen,
 	topStack,
 	onDismissChallenge,
 }: Props): React.JSX.Element {
 	const insets = useSafeAreaInsets();
 	const { coords, permissionDenied, retryPermission } = useUserLocation();
-	const weatherTop = mapWeatherTop(insets.top, sheetOpen, topStack);
-	const secondaryTop = mapChallengeTop(insets.top);
+	const weatherTop = mapWeatherTop(insets.top + homeOffset, sheetOpen, topStack);
+	const secondaryTop = mapChallengeTop(insets.top + homeOffset);
 	const showNudge = topStack.nudgeVisible;
 	const showChallenge = !showNudge && topStack.challengeVisible;
 

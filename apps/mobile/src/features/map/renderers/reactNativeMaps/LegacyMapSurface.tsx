@@ -12,6 +12,7 @@ import type { MapCoordinate, NexaMapController } from '../../contracts/mapRender
 import { LegacyDiscoveryLayer } from './LegacyDiscoveryLayer';
 
 export interface LegacyMapSurfaceProps {
+  cartography?: Parameters<typeof resolveMapStyle>[2];
   points: MapDiscoveryPoint[];
   selectedEntityKey: string | null;
   dimUnselected: boolean;
@@ -32,6 +33,7 @@ export const LegacyMapSurface = React.forwardRef<NexaMapController, LegacyMapSur
       dimUnselected,
       mode,
       scheme,
+      cartography,
       onReady,
       onRegionChangeComplete,
       onLongPress,
@@ -40,6 +42,7 @@ export const LegacyMapSurface = React.forwardRef<NexaMapController, LegacyMapSur
     },
     ref,
   ): React.JSX.Element {
+    const style = React.useMemo(() => resolveMapStyle(mode, scheme, cartography), [mode, scheme, cartography]);
     const mapRef = React.useRef<MapView>(null);
 
     React.useImperativeHandle(ref, () => ({
@@ -90,7 +93,7 @@ export const LegacyMapSurface = React.forwardRef<NexaMapController, LegacyMapSur
       <MapView
         ref={mapRef}
         provider={PROVIDER_GOOGLE}
-        customMapStyle={resolveMapStyle(mode, scheme)}
+        customMapStyle={style}
         style={StyleSheet.absoluteFill}
         showsUserLocation
         showsMyLocationButton={false}

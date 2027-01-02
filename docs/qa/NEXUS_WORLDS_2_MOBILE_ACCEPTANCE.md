@@ -20,6 +20,15 @@ Historical implementation baseline: [PR #1147](https://github.com/ValentinGanche
 - Remove Fusion and select Nexus to restore the default appearance and hints. The current lens remains under manual control.
 - On Android and iOS, check small screens, large text, light and dark modes, screen reader labels, Back and persistence failure. Record device results separately.
 
+## Living Worlds on regular builds
+
+Each hydrated account gets a dismissible welcome on the main Map when vertical space permits. Appearance sets the artwork and shortcut. The secondary Fusion choice still controls discovery hints. A tap opens a destination without submitting an action.
+
+- Check all ten Worlds. Compare Dawn (05–09), Day (09–17), Dusk (17–21) and Night (21–05) in the portal. These fixed device-local hours require no location. Preview changes must stay local.
+- Return from the background after a boundary or time zone change. Verify the welcome updates, stops animating offscreen and respects Reduce Motion. Dismiss it and check search, weather and alerts remain aligned.
+- Check dark Google Maps highway, park and water colors. On MapLibre check regular point outlines. Provider URLs, entity fills, selection, saved places, labels and camera must stay intact. Light and PROTOS map styles retain their original colors.
+- Check small screens, large text, open sheets, account switching, screen readers and offline use on physical devices.
+
 ## World Portal on regular builds
 
 Open Settings → World Modes → Open World Portal. The first-run picker keeps the card view.
