@@ -98,6 +98,7 @@ const DISCOVERY_SELECTED_HALO_RADIUS: CircleRadius = [
 
 export interface MapLibreMapSurfaceProps {
   mapStyle: MapStyle;
+  worldOutline?: string;
   points: readonly MapDiscoveryPoint[];
   selectedKey: MapDiscoveryPointKey | null;
   dimUnselected: boolean;
@@ -172,6 +173,7 @@ export const MapLibreMapSurface = React.forwardRef<NexaMapController, MapLibreMa
   function MapLibreMapSurface(
     {
       mapStyle,
+      worldOutline = '#FFFFFF',
       points,
       selectedKey,
       dimUnselected,
@@ -302,7 +304,7 @@ export const MapLibreMapSurface = React.forwardRef<NexaMapController, MapLibreMa
               'circle-opacity': baseOpacity,
               'circle-opacity-transition': SELECTION_TRANSITION,
               'circle-radius': DISCOVERY_MARKER_RADIUS,
-              'circle-stroke-color': '#FFFFFF',
+              'circle-stroke-color': worldOutline,
               'circle-stroke-width': 1.5,
             }}
           />

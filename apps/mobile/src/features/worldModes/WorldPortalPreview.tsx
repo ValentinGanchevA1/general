@@ -6,12 +6,15 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { NEXA_MAIN_TAB_ORDER, NEXA_TAB_VISUALS, type NexaMainTab } from '@/navigation/nexaTabIdentity';
 import { useAppTheme } from '@/theme';
 import { worldModePalettes } from '@/theme/worldModePalettes';
+import { phaseAt, worldCartography, worldHomes, type DayPhase } from './livingWorld';
 import { WorldBackdrop, WorldIcon } from './WorldArt';
 import { WorldReveal } from './WorldReveal';
 import { WORLD_MODES, type WorldModeId } from './worldModes';
 import { resolveWorldSearchPlaceholder } from './worldSearchPlaceholder';
 
 type Props = Readonly<{ appearance: WorldModeId; discovery: WorldModeId | null }>;
+
+const phases: readonly DayPhase[] = ['Dawn', 'Day', 'Dusk', 'Night'];
 
 const samples: Record<NexaMainTab, string> = {
   Map: 'Trending nearby',
@@ -21,14 +24,15 @@ const samples: Record<NexaMainTab, string> = {
   Identity: 'Your World',
 };
 
-function SampleMap({ tab }: Readonly<{ tab: NexaMainTab }>) {
-  const { colors } = useAppTheme();
+function SampleMap({ tab, appearance, phase }: Readonly<{ tab: NexaMainTab; appearance: WorldModeId; phase: DayPhase }>) {
+  const { colors, scheme } = useAppTheme();
+  const palette = scheme === 'dark' ? worldCartography(appearance, phase) : null;
   const x = tab === 'Experiences' ? 100 : tab === 'Opportunities' ? 220 : 155;
   return (
     <Svg height={80} width="100%" viewBox="0 0 320 80" accessible={false}>
       <Path d="M0 65L86 16L160 52L230 10L320 60 M30 0L114 80 M116 0L45 80 M250 0L310 80 M220 80L177 0"
-        fill="none" stroke={colors.borderStrong} strokeWidth={4} />
-      <Path d="M0 18Q90 90 170 39T320 24" fill="none" stroke={colors.discovery} strokeWidth={6} opacity={0.28} />
+        fill="none" stroke={palette?.road ?? colors.borderStrong} strokeWidth={4} />
+      <Path d="M0 18Q90 90 170 39T320 24" fill="none" stroke={palette?.water ?? colors.discovery} strokeWidth={6} opacity={palette ? 1 : 0.28} />
       <Circle cx={x} cy={38} r={17} fill={colors.discovery} opacity={0.2} />
       <Circle cx={x} cy={38} r={8} fill={colors.discovery} stroke={colors.surfacePrimary} strokeWidth={3} />
     </Svg>
@@ -37,6 +41,7 @@ function SampleMap({ tab }: Readonly<{ tab: NexaMainTab }>) {
 
 /** Local, interactive facsimile. Never mounts a live screen or changes a map store. */
 export function WorldPortalPreview({ appearance, discovery }: Props) {
+  const [phase, setPhase] = useState(() => phaseAt(new Date().getHours()));
   const [tab, setTab] = useState<NexaMainTab>('Map');
   const { colors, scheme } = useAppTheme();
   const accent = scheme === 'dark' ? worldModePalettes[appearance].accent : colors.textPrimary;
@@ -49,21 +54,30 @@ export function WorldPortalPreview({ appearance, discovery }: Props) {
   return (
     <View style={[styles.shell, { borderColor: colors.borderDefault, backgroundColor: colors.surfacePrimary }]}>
       <Text style={[styles.note, { color: colors.textSecondary }]}>INTERACTIVE PREVIEW · SAMPLE DATA</Text>
-      <WorldReveal identity={appearance + tab}>
+      <View style={styles.tabs}>
+        {phases.map(period => (
+          <Pressable key={period} accessibilityRole="button" accessibilityState={{ selected: phase === period }}
+            accessibilityLabel={'Preview ' + period} onPress={() => setPhase(period)}
+            style={[styles.tab, { borderTopColor: period === phase ? accent : 'transparent' }]}>
+            <Text style={{ color: period === phase ? accent : colors.textSecondary }}>{period}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <WorldReveal identity={appearance + tab + phase}>
         <View style={styles.scene}>
-          <WorldBackdrop id={appearance} radius={14} compact />
+          <WorldBackdrop id={appearance} radius={14} compact phase={phase} />
           <View style={styles.row}>
             <WorldIcon id={appearance} />
             <Text style={[styles.title, { color: colors.textPrimary }]}>{tab}</Text>
           </View>
           <Text style={{ color: colors.textSecondary }}>{caption}</Text>
-          {spatial ? <SampleMap tab={tab} /> : (
+          {spatial ? <SampleMap tab={tab} appearance={appearance} phase={phase} /> : (
             <View style={styles.row}>
               <Icon name={NEXA_TAB_VISUALS[tab].icon} size={40} color={accent} />
               <Text style={[styles.title, { color: accent }]}>{world.label}</Text>
             </View>
           )}
-          <Text style={{ color: colors.textPrimary }}>{samples[tab]}</Text>
+          <Text style={{ color: colors.textPrimary }}>{tab === 'Map' ? worldHomes[appearance].title : samples[tab]}</Text>
         </View>
       </WorldReveal>
       <View style={styles.tabs} accessibilityRole="tablist">

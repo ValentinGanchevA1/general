@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
 	BackHandler,
+	useWindowDimensions,
 	StyleSheet,
 	Text,
 	View,
@@ -61,6 +62,9 @@ import {
 	type ListingModeFilterValue,
 } from '@/components/map/MapFilterRow';
 import { mapEmptyCopy } from '@/components/map/mapEmptyCopy';
+import { LivingWorldHome } from '@/features/worldModes/LivingWorldHome';
+import { worldCartography } from '@/features/worldModes/livingWorld';
+import { useWorldClock } from '@/features/worldModes/useWorldClock';
 import { MapChrome } from '@/components/map/MapChrome';
 import { TrendingCard } from '@/components/map/TrendingCard';
 import {
@@ -837,8 +841,22 @@ export function MapScreen(): React.JSX.Element {
 				challenges.some((challenge) => !challenge.completed),
 		};
 	}, [challengeDismissed, challenges, nudge]);
-	const filterRowTop = mapFilterRowTop(insets.top, sheetOpen, topStack);
-	const trendingTop = mapTrendingTop(insets.top, sheetOpen, topStack);
+	const appearance = useAppSelector(({ worldModes, auth }) =>
+		worldModes.hydrated && worldModes.ownerId === auth.user?.id ? worldModes.selectedId : null,
+	);
+	const { phase, running } = useWorldClock(mapFocused && appearance != null);
+	const cartography = useMemo(() =>
+		appearance && scheme === 'dark' && mode !== 'protos-nexus' ? worldCartography(appearance, phase) : null,
+		[appearance, phase, scheme, mode],
+	);
+	const { height, fontScale } = useWindowDimensions();
+	const [hiddenWorld, setHiddenWorld] = useState<{ owner: string | null; id: typeof appearance } | null>(null);
+	const homeHeight = Math.ceil(62 * Math.max(1, Math.min(1.6, fontScale)));
+	const showHome = appearance != null && !(hiddenWorld?.id === appearance && hiddenWorld.owner === fusionOwnerId) && activeLens === 'map' &&
+		!sheetOpen && !createNearbyOpen && height - insets.top - insets.bottom >= 490 + homeHeight;
+	const homeOffset = showHome ? homeHeight + 8 : 0;
+	const filterRowTop = mapFilterRowTop(insets.top + homeOffset, sheetOpen, topStack);
+	const trendingTop = mapTrendingTop(insets.top + homeOffset, sheetOpen, topStack);
 
 	const openCreateNearby = useCallback(() => {
 		setCreateNearbyOpen(true);
@@ -940,6 +958,7 @@ export function MapScreen(): React.JSX.Element {
 					placeRefreshRequestId={placeRefreshRequestId}
 					selectedEntityKey={selectedMarkerKey}
 					dimUnselected={selected != null}
+					cartography={cartography}
 					mode={mode}
 					scheme={scheme}
 					onReady={markMapSurfaceReady}
@@ -953,7 +972,18 @@ export function MapScreen(): React.JSX.Element {
 				/>
 			</ErrorBoundary>
 
+			{showHome && appearance ? (
+				<LivingWorldHome
+					id={appearance}
+					phase={phase}
+					running={running}
+					top={insets.top + 8}
+					height={homeHeight}
+					onDismiss={() => setHiddenWorld({ id: appearance, owner: fusionOwnerId })}
+				/>
+			) : null}
 			<MapChrome
+				homeOffset={homeOffset}
 				sheetOpen={sheetOpen}
 				interactionUnread={interactionUnread}
 				onPressInteractions={() => openRootScreen(navigation, 'Interactions')}

@@ -59,6 +59,7 @@ export const NexaMapRuntimeSurface = React.forwardRef<
       <MapLibreMapSurface
         ref={ref}
         mapStyle={mapLibreStyle}
+        worldOutline={surfaceProps.cartography?.outline ?? '#FFFFFF'}
         points={points}
         selectedKey={renderableSelection.selectedEntityKey}
         dimUnselected={renderableSelection.interactionFocused}

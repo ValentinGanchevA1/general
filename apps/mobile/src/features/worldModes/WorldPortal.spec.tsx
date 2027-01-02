@@ -30,6 +30,9 @@ it('previews all five tabs locally and respects the saved discovery choice', () 
   const select = jest.fn();
   const screen = render(<WorldPortal id="noir" discovery="bazaar" disabled={false} onSelect={select} />);
   expect(screen.getByText('Search listings')).toBeTruthy();
+  fireEvent.press(screen.getByLabelText('Preview Dusk'));
+  expect(screen.getByLabelText('Preview Dusk').props.accessibilityState.selected).toBe(true);
+  expect(screen.getByText('Catch up with friends')).toBeTruthy();
   for (const name of NEXA_MAIN_TAB_ORDER) {
     fireEvent.press(screen.getByLabelText('Preview ' + name));
     expect(screen.getByText(name)).toBeTruthy();
