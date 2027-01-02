@@ -14,11 +14,11 @@ type Props = Readonly<{
   onSelect: (id: WorldModeId) => void;
 }>;
 
-const step = 360 / WORLD_MODE_IDS.length;
 const target = 44;
 
 // Move the highlight, never the buttons under a user's finger.
 function OrbitIndicator({ index, color }: Readonly<{ index: number; color: string }>) {
+  const step = 360 / WORLD_MODE_IDS.length;
   const reduced = useNexaReducedMotion();
   const destination = useRef(index * step);
   const [angle] = useState(() => new Animated.Value(index * step));
@@ -34,7 +34,7 @@ function OrbitIndicator({ index, color }: Readonly<{ index: number; color: strin
     });
     turn.start();
     return () => turn.stop();
-  }, [index, angle, reduced]);
+  }, [index, angle, reduced, step]);
 
   const rotate = angle.interpolate({ inputRange: [0, 360], outputRange: ['0deg', '360deg'], extrapolate: 'extend' });
   return (
@@ -67,7 +67,7 @@ export function WorldPortal({ id, discovery, disabled, onSelect }: Props) {
           </>
         )}
         {WORLD_MODE_IDS.map((world, index) => {
-          const radians = index * step * Math.PI / 180;
+          const radians = index * 2 * Math.PI / WORLD_MODE_IDS.length;
           const active = world === id;
           const position = compact ? undefined : {
             position: 'absolute' as const,
