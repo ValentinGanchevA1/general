@@ -20,6 +20,12 @@ Historical implementation baseline: [PR #1147](https://github.com/ValentinGanche
 - Remove Fusion and select Nexus to restore the default appearance and hints. The current lens remains under manual control.
 - On Android and iOS, check small screens, large text, light and dark modes, screen reader labels, Back and persistence failure. Record device results separately.
 
+## Adaptive Worlds on regular builds
+
+- Open World Modes. Suggestions start off. Enable to use only the current account's loaded interests and goals. Check Explore area + Travel suggests Pathfinder. With no matches, expect an activity prompt.
+- Select Unwind and check the reason and Sanctuary preview. Opening the portal clears the temporary inputs. Cancel restores the active world. Only explicit activation changes appearance.
+- Turn off and re-enable, leave and reopen, then switch accounts. Confirm no previous activity choices survive and no other account's profile contributes. No new storage, network requests, location access or first-run step.
+
 ## Living Worlds on regular builds
 
 Each hydrated account gets a dismissible welcome on the main Map when vertical space permits. Appearance sets the artwork and shortcut. The secondary Fusion choice still controls discovery hints. A tap opens a destination without submitting an action.

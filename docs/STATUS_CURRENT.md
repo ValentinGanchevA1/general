@@ -31,6 +31,7 @@ Public product identity is **NEXUS**. Compatibility identifiers such as `@g88/*`
 | GitHub Releases — Android sideload | [G88 v1.0 (build 998)](https://github.com/ValentinGanchevA1/general/releases/tag/apk-v1.0.998), published 2026-11-24 | Historical standalone APK distribution, separate from Play. Release label is `1.0 (998)`; the tagged Gradle source declares `1.0.0` for the standard variant. The installed binary manifest has not been reverified. |
 | Android standard build on `master` | `versionName 1.0.1`, `com.g88` | [Gradle source](../apps/mobile/android/app/build.gradle); `versionCode` is set by the build override (local default 1), not evidence of an uploaded Play version. |
 | World Modes and Fusion | Regular mobile builds | Optional under Map and Settings. Account-local appearance and discovery preferences. Device validation and publication pending. |
+| Adaptive Worlds | Regular World Modes picker | Off by default. Local, temporary suggestions use the current profile and chosen activities. Preview only. Device validation pending. |
 | Many Worlds QA variant | `1.0.0-qa`, `com.g88.qa` | Separate QA app identity; offline-only/frozen scope; not a Play candidate. |
 | Mobile workspace package | `0.1.0` | [Internal package version](../apps/mobile/package.json) for `@g88/mobile`; not the public Android release version. |
 
