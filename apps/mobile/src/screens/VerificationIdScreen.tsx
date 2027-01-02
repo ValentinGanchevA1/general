@@ -284,10 +284,10 @@ export default function VerificationIdScreen(): React.ReactElement {
           </View>
         )}
 
-        <Text style={[styles.eyebrow, { color: colors.discovery }]}>{currentStep.eyebrow}</Text>
-        <Text style={[styles.stepTitle, { color: colors.textPrimary }]}>{currentStep.title}</Text>
+        <Text style={[styles.eyebrow, { color: colors.discovery }]}>{translate(currentStep.eyebrow)}</Text>
+        <Text style={[styles.stepTitle, { color: colors.textPrimary }]}>{translate(currentStep.title)}</Text>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}> 
-          {currentStep.description}
+          {translate(currentStep.description)}
         </Text>
         {currentStep.optional ? (
           <Text style={[styles.optionalHint, { color: colors.textTertiary }]}>{translate("Optional — you can skip this step")}</Text>

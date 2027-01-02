@@ -262,7 +262,7 @@ export function MapFilterRow({
 									fillColor={active ? fill : 'transparent'}
 									strokeWidth={1.6}
 								/>
-								<Text numberOfLines={1} style={[styles.layerText, { color: active ? tone : colors.textSecondary }]}>{option.label}</Text>
+								<Text numberOfLines={1} style={[styles.layerText, { color: active ? tone : colors.textSecondary }]}>{translate(option.label)}</Text>
 							</Pressable>
 						);
 					})}
@@ -362,7 +362,7 @@ function FilterModal(props: FilterModalProps): React.JSX.Element {
 					<ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.modalScroll}>
 						<SectionLabel styles={styles}>{translate("Sort")}</SectionLabel>
 						{SORT_OPTIONS.map((option) => (
-							<ChoiceRow key={option.id} styles={styles} colors={colors} label={option.label} active={props.rankBy === option.id} onPress={() => props.onRankByChange(option.id)} />
+							<ChoiceRow key={option.id} styles={styles} colors={colors} label={translate(option.label)} active={props.rankBy === option.id} onPress={() => props.onRankByChange(option.id)} />
 						))}
 
 						{props.showPeople ? <>
@@ -374,11 +374,11 @@ function FilterModal(props: FilterModalProps): React.JSX.Element {
 						{props.showListings ? <>
 							<SectionLabel styles={styles}>{translate("Listings")}</SectionLabel>
 							{LISTING_OPTIONS.map((option) => (
-								<ChoiceRow key={option.id} styles={styles} colors={colors} label={option.label} active={props.listingMode === option.id} onPress={() => props.onListingModeChange(option.id)} />
+								<ChoiceRow key={option.id} styles={styles} colors={colors} label={translate(option.label)} active={props.listingMode === option.id} onPress={() => props.onListingModeChange(option.id)} />
 							))}
 							<SectionLabel styles={styles}>{translate("Marketplace type")}</SectionLabel>
 							{MARKETPLACE_KIND_OPTIONS.map((option) => (
-								<ChoiceRow key={option.id} styles={styles} colors={colors} label={option.label} active={props.marketplaceKind === option.id} onPress={() => props.onMarketplaceKindChange(option.id)} />
+								<ChoiceRow key={option.id} styles={styles} colors={colors} label={translate(option.label)} active={props.marketplaceKind === option.id} onPress={() => props.onMarketplaceKindChange(option.id)} />
 							))}
 						</> : null}
 

@@ -57,7 +57,7 @@ export function CategoryFilterBar({
 									<Text
 										style={[styles.chipText, active && styles.chipTextActive]}
 									>
-										{opt.label}
+										{translate(opt.label)}
 									</Text>
 								</Pressable>
 							);

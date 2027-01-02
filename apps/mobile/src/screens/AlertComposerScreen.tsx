@@ -142,7 +142,7 @@ export function AlertComposerScreen(): React.JSX.Element {
                   color={active ? colors.onPrimary : colors.textSecondary}
                   style={{ marginRight: 6 }}
                 />
-                <Text style={[S.chipText, active && S.chipTextActive]}>{meta.label}</Text>
+                <Text style={[S.chipText, active && S.chipTextActive]}>{translate(meta.label)}</Text>
               </Pressable>
             );
           })}

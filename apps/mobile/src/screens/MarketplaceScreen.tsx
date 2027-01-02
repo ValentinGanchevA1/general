@@ -169,7 +169,7 @@ export function MarketplaceScreen(): React.JSX.Element {
         </TouchableOpacity>
       ),
     });
-  }, [S.headerIconButton, colors.textPrimary, nav, searchOpen]);
+  }, [translate, S.headerIconButton, colors.textPrimary, nav, searchOpen]);
 
   const visibleListings = useMemo(() => {
     const immediateQuery = query.trim().toLowerCase();
@@ -276,9 +276,9 @@ export function MarketplaceScreen(): React.JSX.Element {
               onPress={() => setMarketplaceKind(tab.key)}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              accessibilityLabel={tab.label}
+              accessibilityLabel={translate(tab.label)}
             >
-              <Text style={[S.marketTabText, active && S.marketTabTextActive]}>{tab.label}</Text>
+              <Text style={[S.marketTabText, active && S.marketTabTextActive]}>{translate(tab.label)}</Text>
             </Pressable>
           );
         })}
@@ -351,8 +351,8 @@ export function MarketplaceScreen(): React.JSX.Element {
             <EmptyState
               variant="plain"
               icon={fallbackIcon(marketplaceKind)}
-              title={empty.title}
-              body={empty.body}
+              title={translate(empty.title)}
+              body={translate(empty.body)}
               actionLabel={translate("Create")}
               onAction={() => nav.navigate('ListingCreate', { mode: 'sell', marketplaceKind })}
             />

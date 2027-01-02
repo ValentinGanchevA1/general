@@ -376,7 +376,7 @@ export function AmbientToastHost(): React.JSX.Element | null {
 
           <View style={styles.body}>
             <Text style={[styles.eyebrow, { color: v.accent }]} numberOfLines={1}>
-              {v.eyebrow}
+              {translate(v.eyebrow)}
             </Text>
             <Text style={styles.title} numberOfLines={2}>
               {v.title}

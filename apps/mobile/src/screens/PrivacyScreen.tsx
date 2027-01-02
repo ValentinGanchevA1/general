@@ -54,7 +54,7 @@ export function PrivacyScreen(): React.JSX.Element {
   };
 
   const point = (icon: string, title: string, body: string): React.JSX.Element => (
-    <Point icon={icon} title={title} body={body} colors={colors} styles={styles} />
+    <Point icon={icon} title={translate(title)} body={translate(body)} colors={colors} styles={styles} />
   );
 
   return (

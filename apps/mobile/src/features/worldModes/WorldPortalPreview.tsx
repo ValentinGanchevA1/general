@@ -76,7 +76,7 @@ export function WorldPortalPreview({ appearance, discovery }: Props) {
           {spatial ? <SampleMap tab={tab} appearance={appearance} phase={phase} /> : (
             <View style={styles.row}>
               <Icon name={NEXA_TAB_VISUALS[tab].icon} size={40} color={accent} />
-              <Text style={[styles.title, { color: accent }]}>{world.label}</Text>
+              <Text style={[styles.title, { color: accent }]}>{translate(world.label)}</Text>
             </View>
           )}
           <Text style={{ color: colors.textPrimary }}>{tab === 'Map' ? worldHomes[appearance].title : samples[tab]}</Text>

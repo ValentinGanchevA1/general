@@ -521,7 +521,7 @@ export function InteractionsScreen(): React.JSX.Element {
                 size={18}
                 color={selected ? colors.actionPrimary : colors.textTertiary}
               />
-              <Text style={[styles.tabText, selected && styles.tabTextActive]}>{identity.label}</Text>
+              <Text style={[styles.tabText, selected && styles.tabTextActive]}>{translate(identity.label)}</Text>
               {badge ? (
                 <View style={styles.tabBadge}><Text style={styles.tabBadgeText}>{badge}</Text></View>
               ) : showAttentionDot ? (
@@ -571,8 +571,8 @@ export function InteractionsScreen(): React.JSX.Element {
             <EmptyState
               variant="plain"
               icon={emptyCopy.icon}
-              title={emptyCopy.title}
-              body={emptyCopy.body}
+              title={translate(emptyCopy.title)}
+              body={translate(emptyCopy.body)}
               actionLabel={emptyCopy.actionLabel}
               onAction={openMapDiscovery}
             />

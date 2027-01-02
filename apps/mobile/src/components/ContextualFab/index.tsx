@@ -148,13 +148,13 @@ export function ContextualFab(props: Props): React.JSX.Element {
             style={[S.itemRow, { bottom, opacity, transform: [{ translateY }] }]}
             pointerEvents="box-none"
           >
-            <Text style={S.itemLabel}>{def.label}</Text>
+            <Text style={S.itemLabel}>{translate(def.label)}</Text>
             <Pressable
               testID={`fab-secondary-${id}`}
               style={S.item}
               onPress={() => { void runAction(id); }}
               accessibilityRole="button"
-              accessibilityLabel={def.label}
+              accessibilityLabel={translate(def.label)}
             >
               <MCI name={def.icon} size={20} color={colors.primary} />
             </Pressable>

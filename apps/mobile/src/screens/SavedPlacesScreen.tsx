@@ -153,7 +153,7 @@ export function SavedPlacesScreen(): React.JSX.Element {
         ) : null}
       </View>
     );
-  }, [
+  }, [translate, 
     colors.danger,
     colors.discovery,
     colors.textMuted,

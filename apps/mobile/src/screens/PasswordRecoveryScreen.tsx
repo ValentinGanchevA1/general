@@ -113,7 +113,7 @@ export function PasswordRecoveryScreen({ initialEmail, onClose }: Props): React.
         <View style={styles.content}>
           <View style={styles.brand}><NexaWordmark /></View>
           <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>
-            {labels.title}
+            {translate(labels.title)}
           </Text>
           <Text accessibilityLiveRegion="polite" style={[styles.description, { color: colors.textSecondary }]}>
             {step === 'email'
@@ -144,11 +144,11 @@ export function PasswordRecoveryScreen({ initialEmail, onClose }: Props): React.
               </TouchableOpacity>
             </>
           ) : null}
-          {displayedError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: colors.danger }}>{displayedError}</Text> : null}
+          {displayedError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: colors.danger }}>{translate(displayedError)}</Text> : null}
           <TouchableOpacity accessibilityRole="button" disabled={busy} accessibilityState={{ disabled: busy, busy }}
             style={[styles.primary, { backgroundColor: colors.actionPrimary }, busy && styles.disabled]}
             onPress={primaryAction}>
-            {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={[styles.buttonText, { color: colors.onPrimary }]}>{labels.action}</Text>}
+            {busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={[styles.buttonText, { color: colors.onPrimary }]}>{translate(labels.action)}</Text>}
           </TouchableOpacity>
           {step === 'code' ? (
             <>

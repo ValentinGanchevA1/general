@@ -149,10 +149,10 @@ export function DiscoverScreen(): React.JSX.Element {
                     <MaterialCommunityIcons name={lane.icon} size={22} color={accent} />
                   ) : null}
                 </View>
-                <Text style={styles.cardTitle}>{lane.title}</Text>
-                <Text style={styles.cardBody}>{lane.detail}</Text>
+                <Text style={styles.cardTitle}>{translate(lane.title)}</Text>
+                <Text style={styles.cardBody}>{translate(lane.detail)}</Text>
                 <View style={styles.cardActionRow}>
-                  <Text style={[styles.cardAction, { color: accent }]}>{lane.action}</Text>
+                  <Text style={[styles.cardAction, { color: accent }]}>{translate(lane.action)}</Text>
                   <MaterialCommunityIcons name="arrow-right" size={17} color={accent} />
                 </View>
               </Pressable>

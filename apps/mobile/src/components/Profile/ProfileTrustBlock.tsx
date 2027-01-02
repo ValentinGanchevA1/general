@@ -70,7 +70,7 @@ export function ProfileTrustBlock({
         ) : (
           chips.map((chip) => (
             <View
-              key={chip.label}
+              key={translate(chip.label)}
               style={[
                 styles.trustChip,
                 {
@@ -85,7 +85,7 @@ export function ProfileTrustBlock({
                   { color: chip.strong ? colors.verified : colors.textSecondary },
                 ]}
               >
-                {chip.label}
+                {translate(chip.label)}
               </Text>
             </View>
           ))

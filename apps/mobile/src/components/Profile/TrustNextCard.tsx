@@ -61,7 +61,7 @@ export function TrustNextCard({
           <Icon name="shield-check" size={22} color={colors.verified} />
           <View style={styles.body}>
             <Text style={[styles.kicker, { color: colors.discovery }]}>{translate("TRUST")}</Text>
-            <Text style={[styles.title, { color: colors.textPrimary }]}>{trust.label}</Text>
+            <Text style={[styles.title, { color: colors.textPrimary }]}>{translate(trust.label)}</Text>
             <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={2}>
               {needsSupportingProfile
                 ? translate("Government ID verified. Add a connected profile as an optional supporting signal.")

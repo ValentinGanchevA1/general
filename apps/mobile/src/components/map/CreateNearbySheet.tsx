@@ -115,8 +115,8 @@ export function CreateNearbySheet({
                 activeOpacity={0.85}
                 testID={`create-nearby-${opt.key}`}
                 accessibilityRole="button"
-                accessibilityLabel={opt.title}
-                accessibilityHint={opt.hint}
+                accessibilityLabel={translate(opt.title)}
+                accessibilityHint={translate(opt.hint)}
               >
                 <View style={S.iconWrap}>
                   {opt.entityGlyph ? (
@@ -130,8 +130,8 @@ export function CreateNearbySheet({
                   ) : null}
                 </View>
                 <View style={S.rowText}>
-                  <Text style={S.rowTitle}>{opt.title}</Text>
-                  <Text style={S.rowHint}>{opt.hint}</Text>
+                  <Text style={S.rowTitle}>{translate(opt.title)}</Text>
+                  <Text style={S.rowHint}>{translate(opt.hint)}</Text>
                 </View>
                 <MCI name="chevron-right" size={20} color={colors.textMuted} />
               </TouchableOpacity>

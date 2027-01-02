@@ -25,6 +25,7 @@ import { NEXA_HELP_FAQS, type HelpFaq } from './helpFaqs';
 type Nav = NativeStackNavigationProp<AccountStackParamList>;
 
 function FaqItem({ q, a }: HelpFaq): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const [open, setOpen] = useState(false);
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -36,14 +37,14 @@ function FaqItem({ q, a }: HelpFaq): React.JSX.Element {
       activeOpacity={0.85}
     >
       <View style={styles.faqHead}>
-        <Text style={styles.faqQ}>{q}</Text>
+        <Text style={styles.faqQ}>{translate(q)}</Text>
         <Icon
           name={open ? 'chevron-up' : 'chevron-down'}
           size={22}
           color={colors.textMuted}
         />
       </View>
-      {open ? <Text style={styles.faqA}>{a}</Text> : null}
+      {open ? <Text style={styles.faqA}>{translate(a)}</Text> : null}
     </TouchableOpacity>
   );
 }

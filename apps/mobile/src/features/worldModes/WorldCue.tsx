@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/useLanguage';
 import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -47,6 +48,7 @@ function shortcut(surface: Surface, id: WorldModeId) {
 type Props = Readonly<{ surface: Surface; children?: React.ReactNode }>;
 
 export function WorldCue({ surface, children }: Props): React.JSX.Element {
+  const { t: translate } = useLanguage();
   const navigation = useNavigation<Nav>();
   const { colors } = useAppTheme();
   const visuals = useWorldModeVisuals();
@@ -67,7 +69,7 @@ export function WorldCue({ surface, children }: Props): React.JSX.Element {
     <WorldReveal identity={label}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={label + ', ' + action.label}
+        accessibilityLabel={label + ', ' + translate(action.label)}
         onPress={() => action.open(navigation)}
         style={({ pressed }) => [
           styles.row,
@@ -79,7 +81,7 @@ export function WorldCue({ surface, children }: Props): React.JSX.Element {
         <WorldIcon id={primary.id} />
         <View style={styles.copy}>
           <Text style={[styles.label, { color: accent }]}>{label}</Text>
-          <Text style={[styles.action, { color: colors.textPrimary }]}>{action.label}</Text>
+          <Text style={[styles.action, { color: colors.textPrimary }]}>{translate(action.label)}</Text>
         </View>
         <Icon name="chevron-right" size={20} color={colors.textSecondary} />
       </Pressable>

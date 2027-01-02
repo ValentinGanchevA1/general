@@ -69,8 +69,8 @@ export function LocationShareSheet({
                     {selected ? <View style={styles.radioDot} /> : null}
                   </View>
                   <View style={styles.optionText}>
-                    <Text style={styles.optionLabel}>{opt.label}</Text>
-                    <Text style={styles.optionHint}>{opt.hint}</Text>
+                    <Text style={styles.optionLabel}>{translate(opt.label)}</Text>
+                    <Text style={styles.optionHint}>{translate(opt.hint)}</Text>
                   </View>
                 </TouchableOpacity>
               );

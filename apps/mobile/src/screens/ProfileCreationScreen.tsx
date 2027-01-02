@@ -141,7 +141,7 @@ function SelectableGrid({
             activeOpacity={0.72}
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
-            accessibilityLabel={option.label}
+            accessibilityLabel={translate(option.label)}
           >
             <Icon name={active ? 'check-circle' : 'circle-outline'} size={19}
               color={active ? activeBorder : colors.textSecondary} />
@@ -151,7 +151,7 @@ function SelectableGrid({
                 { color: active ? activeBorder : colors.textSecondary },
               ]}
             >
-              {option.label}
+              {translate(option.label)}
             </Text>
           </TouchableOpacity>
         );
@@ -602,12 +602,12 @@ export function MandatoryWorldWalkthrough({ condensed = false }: SetupProps = {}
               const active = selectedWorld === id;
               return <TouchableOpacity key={id} testID={'walkthrough-world-' + id} accessibilityRole="button" accessibilityState={{ selected: active }}
                 onPress={() => setSelectedWorld(id)} style={[styles.choiceChip, { minHeight: 88, flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', borderColor: active ? colors.actionPrimary : colors.borderDefault, backgroundColor: active ? colors.actionSoft : colors.surfaceSecondary }]}>
-                <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>{active ? '✓ ' : ''}{mode.label}</Text>
-                <Text style={{ color: colors.textSecondary, fontSize: fontSize.xs }}>{mode.subtitle}</Text>
+                <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>{active ? '✓ ' : ''}{translate(mode.label)}</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: fontSize.xs }}>{translate(mode.subtitle)}</Text>
               </TouchableOpacity>;
             })}
           </View>
-          {selectedWorld ? <Text style={[styles.stepSub, { color: colors.textSecondary }]}>{WORLD_MODES[selectedWorld].description}</Text> : null}
+          {selectedWorld ? <Text style={[styles.stepSub, { color: colors.textSecondary }]}>{translate(WORLD_MODES[selectedWorld].description)}</Text> : null}
         </> : null}
         {last && ready ? <>
           <StepHeader eyebrow={translate("SUMMARY")} title={translate("Review your choices")} subtitle={translate("Edit any selection before opening the map.")} />

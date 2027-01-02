@@ -420,7 +420,7 @@ export function FriendsListScreen(): React.JSX.Element {
         </TouchableOpacity>
       );
     },
-    [S, colors.textPrimary, messagingUserId, metaByUserId, openMessage, openProfile, openRowMenu, focused, appActive, list.presenceLease],
+    [translate, S, colors.textPrimary, messagingUserId, metaByUserId, openMessage, openProfile, openRowMenu, focused, appActive, list.presenceLease],
   );
 
   const renderRequest = useCallback(
@@ -470,7 +470,7 @@ export function FriendsListScreen(): React.JSX.Element {
         </TouchableOpacity>
       );
     },
-    [S, isBusy, onAccept, onDecline, openProfile],
+    [translate, S, isBusy, onAccept, onDecline, openProfile],
   );
 
   const listFooter = useMemo(() => {
@@ -499,7 +499,7 @@ export function FriendsListScreen(): React.JSX.Element {
         ) : null}
       </View>
     );
-  }, [S, colors.primary, colors.textMuted, list.loadingMore, openSuggestions, searchQuery, tab]);
+  }, [translate, S, colors.primary, colors.textMuted, list.loadingMore, openSuggestions, searchQuery, tab]);
 
   const showSearchEmpty = searchQuery.trim().length > 0 && filteredData.length === 0;
 
@@ -536,7 +536,7 @@ export function FriendsListScreen(): React.JSX.Element {
                 : item.label
             }
           >
-            <Text style={[S.tabText, tab === item.key && S.tabTextActive]}>{item.label}</Text>
+            <Text style={[S.tabText, tab === item.key && S.tabTextActive]}>{translate(item.label)}</Text>
             {item.key === 'requests' && pendingCount > 0 ? (
               <View style={S.badge}>
                 <Text style={S.badgeText}>{pendingCount > 99 ? '99+' : String(pendingCount)}</Text>
@@ -624,8 +624,8 @@ export function FriendsListScreen(): React.JSX.Element {
               <EmptyState
                 variant="plain"
                 icon={emptyCopy.icon}
-                title={emptyCopy.title}
-                body={emptyCopy.hint}
+                title={translate(emptyCopy.title)}
+                body={translate(emptyCopy.hint)}
                 actionLabel={emptyCopy.showSuggestions ? translate("See suggestions") : undefined}
                 onAction={emptyCopy.showSuggestions ? openSuggestions : undefined}
               />

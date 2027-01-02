@@ -50,9 +50,9 @@ export function ProfileMenuSection({ isPaid, onNavigate, onLogout }: Props): Rea
             variant="inset"
             last={index === MENU.length - 1}
             icon={item.icon}
-            title={item.label}
+            title={translate(item.label)}
             onPress={() => onNavigate(item.route)}
-            accessibilityLabel={item.label}
+            accessibilityLabel={translate(item.label)}
           />
         ))}
       </View>

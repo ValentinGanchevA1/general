@@ -124,7 +124,7 @@ export function SendGiftSheet({
                   activeOpacity={0.85}
                 >
                   <Text style={styles.giftEmoji}>{item.emoji}</Text>
-                  <Text style={styles.giftLabel}>{item.label}</Text>
+                  <Text style={styles.giftLabel}>{translate(item.label)}</Text>
                   <Text
                     style={[
                       styles.giftCost,

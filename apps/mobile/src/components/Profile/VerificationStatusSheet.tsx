@@ -174,7 +174,7 @@ export function VerificationStatusSheet({
               <View style={styles.rowBody}>
                 <View style={styles.titleRow}>
                   <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>
-                    {item.title}
+                    {translate(item.title)}
                   </Text>
                   {item.optional ? (
                     <Text style={[styles.optional, { color: colors.textTertiary }]}>{translate("Optional")}</Text>
@@ -184,7 +184,7 @@ export function VerificationStatusSheet({
                   style={[styles.rowDetail, { color: colors.textSecondary }]}
                   numberOfLines={2}
                 >
-                  {item.detail}
+                  {translate(item.detail)}
                 </Text>
               </View>
               <View style={styles.rowTrailing}>

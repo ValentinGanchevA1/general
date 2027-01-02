@@ -95,8 +95,8 @@ export function NotificationSettingsScreen(): React.JSX.Element {
               return (
                 <ListRow
                   key={channel}
-                  title={meta.label}
-                  subtitle={meta.description}
+                  title={translate(meta.label)}
+                  subtitle={translate(meta.description)}
                   trailing={
                     saving === channel ? (
                       <ActivityIndicator color={colors.discovery} />
@@ -109,11 +109,11 @@ export function NotificationSettingsScreen(): React.JSX.Element {
                           true: colors.primaryTrack,
                         }}
                         thumbColor={prefs[channel] ? colors.actionPrimary : colors.textFaint}
-                        accessibilityLabel={meta.label}
+                        accessibilityLabel={translate(meta.label)}
                       />
                     )
                   }
-                  accessibilityLabel={meta.label}
+                  accessibilityLabel={translate(meta.label)}
                 />
               );
             })}

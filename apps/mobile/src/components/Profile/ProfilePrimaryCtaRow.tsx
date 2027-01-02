@@ -45,7 +45,7 @@ export function ProfilePrimaryCtaRow({
           {messaging ? (
             <ActivityIndicator size="small" color={colors.onPrimary} />
           ) : (
-            <Text style={styles.primaryCtaText}>{primaryCta.label}</Text>
+            <Text style={styles.primaryCtaText}>{translate(primaryCta.label)}</Text>
           )}
         </TouchableOpacity>
       </View>
@@ -65,7 +65,7 @@ export function ProfilePrimaryCtaRow({
           {waving ? (
             <ActivityIndicator size="small" color={colors.onPrimary} />
           ) : (
-            <Text style={styles.primaryCtaText}>👋 {primaryCta.label}</Text>
+            <Text style={styles.primaryCtaText}>👋 {translate(primaryCta.label)}</Text>
           )}
         </TouchableOpacity>
       </View>

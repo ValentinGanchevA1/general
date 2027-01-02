@@ -160,8 +160,8 @@ export function MapCoachMarks({ mapReady }: Props): React.JSX.Element | null {
             {step + 1} {translate("of")} {STEPS.length}
           </Text>
           <Text style={styles.emoji}>{current.emoji}</Text>
-          <Text style={styles.title}>{current.title}</Text>
-          <Text style={styles.body}>{current.body}</Text>
+          <Text style={styles.title}>{translate(current.title)}</Text>
+          <Text style={styles.body}>{translate(current.body)}</Text>
 
           <View style={styles.dots}>
             {STEPS.map((_, i) => (

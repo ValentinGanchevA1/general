@@ -154,10 +154,10 @@ export function TrustCenterScreen(): React.JSX.Element {
           <View style={styles.summaryBody}>
             <Text style={[styles.eyebrow, { color: colors.discovery }]}>{translate("NEXUS IDENTITY")}</Text>
             <Text style={[styles.summaryTitle, { color: colors.textPrimary }]}>
-              {trust.label}
+              {translate(trust.label)}
             </Text>
             <Text style={[styles.summaryDetail, { color: colors.textSecondary }]}>
-              {trust.detail}
+              {translate(trust.detail)}
             </Text>
             {coreNext.kind === 'pending' ? (
               <View style={styles.inlineState}>
@@ -184,10 +184,10 @@ export function TrustCenterScreen(): React.JSX.Element {
             ]}
             onPress={() => openStep(primaryAction.id)}
             accessibilityRole="button"
-            accessibilityLabel={primaryAction.label}
+            accessibilityLabel={translate(primaryAction.label)}
           >
             <Text style={[styles.primaryCtaText, { color: colors.onPrimary }]}>
-              {primaryAction.label}
+              {translate(primaryAction.label)}
             </Text>
             <Icon name="chevron-right" size={20} color={colors.onPrimary} />
           </Pressable>
@@ -224,7 +224,7 @@ export function TrustCenterScreen(): React.JSX.Element {
                 <View style={styles.rowBody}>
                   <View style={styles.rowTitleLine}>
                     <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>
-                      {item.title}
+                      {translate(item.title)}
                     </Text>
                     {item.optional ? (
                       <Text style={[styles.optionalLabel, { color: colors.textTertiary }]}>{translate("Optional")}</Text>
@@ -234,7 +234,7 @@ export function TrustCenterScreen(): React.JSX.Element {
                     style={[styles.rowDetail, { color: colors.textSecondary }]}
                     numberOfLines={2}
                   >
-                    {item.detail}
+                    {translate(item.detail)}
                   </Text>
                 </View>
                 <View style={styles.rowTrailing}>

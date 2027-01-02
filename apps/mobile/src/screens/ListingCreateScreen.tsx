@@ -300,7 +300,7 @@ export function ListingCreateScreen(): React.JSX.Element {
                 <Chip
                   key={option.key}
                   active={option.key === marketplaceKind}
-                  label={option.label}
+                  label={translate(option.label)}
                   onPress={() => onKindChange(option.key)}
                   styles={S}
                 />

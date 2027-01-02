@@ -144,8 +144,8 @@ function AccountWorldSelector({ userId, onOpenFusion }: SelectorProps & Readonly
                       <WorldIcon id={id} />
                     </View>
                     <View style={styles.copy}>
-                      <Text style={styles.worldName}>{world.label}</Text>
-                      <Text style={styles.worldSubtitle}>{world.subtitle}</Text>
+                      <Text style={styles.worldName}>{translate(world.label)}</Text>
+                      <Text style={styles.worldSubtitle}>{translate(world.subtitle)}</Text>
                     </View>
                     {active ? <Icon name="check-circle" size={20} color={palette.accent} /> : <Icon name="chevron-right" size={18} color={colors.textTertiary} />}
                   </Pressable>

@@ -196,7 +196,7 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
                   accessibilityLabel={'Filter World Modes: ' + item.label}
                   testID={'world-filter-' + item.id}
                 >
-                  <Text style={[styles.filterLabel, filter === item.id ? styles.filterLabelActive : undefined]}>{item.label}</Text>
+                  <Text style={[styles.filterLabel, filter === item.id ? styles.filterLabelActive : undefined]}>{translate(item.label)}</Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -219,8 +219,8 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
                   >
                     <WorldBackdrop id={id} radius={radius.lg} />
                     <View style={styles.cardSymbol}><WorldIcon id={id} size={32} /></View>
-                    <Text style={styles.cardName}>{mode.label}</Text>
-                    <Text style={styles.cardSubtitle}>{mode.subtitle}</Text>
+                    <Text style={styles.cardName}>{translate(mode.label)}</Text>
+                    <Text style={styles.cardSubtitle}>{translate(mode.subtitle)}</Text>
                     <Text style={styles.tag}>{selectedId === id ? translate("ACTIVE WORLD") : mode.category}</Text>
                   </TouchableOpacity>
                 );
@@ -232,8 +232,8 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
                 <Text style={[styles.eyebrow, { color: accent }]}>{translate("MODE PREVIEW")}</Text>
                 {isActive ? <Text style={[styles.activeLabel, { color: accent }]}>{translate("● ACTIVE")}</Text> : null}
               </View>
-              <Text style={styles.previewTitle}>{preview.label}</Text>
-              <Text style={styles.previewBody}>{preview.description}</Text>
+              <Text style={styles.previewTitle}>{translate(preview.label)}</Text>
+              <Text style={styles.previewBody}>{translate(preview.description)}</Text>
               {preview.highlights.map((highlight) => (
                 <Text key={highlight} style={styles.bullet}>✦  {highlight}</Text>
               ))}

@@ -106,7 +106,7 @@ export function MutualFriendsScreen({ route, navigation }: Props): React.JSX.Ele
         </View>
       </TouchableOpacity>
     ),
-    [S, openProfile],
+    [translate, S, openProfile],
   );
 
   return (
