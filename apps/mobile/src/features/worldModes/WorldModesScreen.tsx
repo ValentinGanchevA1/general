@@ -193,7 +193,7 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
                   style={[styles.filter, filter === item.id ? styles.filterActive : undefined]}
                   accessibilityRole="button"
                   accessibilityState={{ selected: filter === item.id }}
-                  accessibilityLabel={'Filter World Modes: ' + item.label}
+                  accessibilityLabel={translate('Filter World Modes') + ': ' + translate(item.label)}
                   testID={'world-filter-' + item.id}
                 >
                   <Text style={[styles.filterLabel, filter === item.id ? styles.filterLabelActive : undefined]}>{translate(item.label)}</Text>
@@ -279,7 +279,7 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
           style={[styles.cta, { backgroundColor: accent, opacity: saving || !hydrated || !userId || (!onComplete && isActive) ? 0.55 : 1 }]}
         >
           {saving ? <ActivityIndicator color={colors.bg} /> : (
-            <Text style={styles.ctaText}>{!hydrated ? translate("Loading…") : onComplete && isActive ? 'Enter ' + preview.label : isActive ? translate("Current World") : 'Activate ' + preview.label}</Text>
+            <Text style={styles.ctaText}>{!hydrated ? translate("Loading…") : onComplete && isActive ? translate('Enter') + ' ' + preview.label : isActive ? translate("Current World") : translate('Activate') + ' ' + preview.label}</Text>
           )}
         </TouchableOpacity>
       </View>

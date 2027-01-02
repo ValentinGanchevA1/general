@@ -573,7 +573,7 @@ export function InteractionsScreen(): React.JSX.Element {
               icon={emptyCopy.icon}
               title={translate(emptyCopy.title)}
               body={translate(emptyCopy.body)}
-              actionLabel={emptyCopy.actionLabel}
+              actionLabel={emptyCopy.actionLabel ? translate(emptyCopy.actionLabel) : emptyCopy.actionLabel}
               onAction={openMapDiscovery}
             />
           )}

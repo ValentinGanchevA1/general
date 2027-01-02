@@ -143,7 +143,7 @@ export function EventDetailScreen(): React.JSX.Element {
           const active = event.myRsvp === status;
           const disabled = rsvpBusy || (status === 'going' && full && !active);
           const meta = RSVP_META[status];
-          const label = resolveNexaRsvpActionLabel(status, active);
+          const label = translate(resolveNexaRsvpActionLabel(status, active));
           return (
             <TouchableOpacity
               key={status}

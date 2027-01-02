@@ -227,9 +227,9 @@ function UserCard({point, waving, onWave, onClose, viewerMode, onOpenFull, onLik
 	const waveAllowed = Boolean(onWave) && !blocked;
 	const datingActionsAllowed = Boolean(onLike) && Boolean(onPass) && !blocked;
 	const preferMessagePrimary = relationshipKnown && (canMessage === 'chat' || matched) && messageAllowed;
-	const messageActionLabel = resolveNexaConnectActionLabel('message');
-	const waveActionLabel = resolveNexaConnectActionLabel('wave');
-	const retryProfileLabel = resolveNexaRetryActionLabel('profile');
+	const messageActionLabel = translate(resolveNexaConnectActionLabel('message'));
+	const waveActionLabel = translate(resolveNexaConnectActionLabel('wave'));
+	const retryProfileLabel = translate(resolveNexaRetryActionLabel('profile'));
 
 	const openProfile = (focus?: ProfileFocus): void => {
 		if (onOpenFull != null) { onOpenFull(focus); return; }
@@ -307,7 +307,7 @@ function UserCard({point, waving, onWave, onClose, viewerMode, onOpenFull, onLik
 		{!fetching && profile != null ? <View style={styles.identityLineWrap}><ProfileIdentityLine mode="other" align="center" identityLine={identityLine} hometownLine={hometownLine} /></View> : null}
 		{!fetching && sharedInterests.length > 0 ? (
 			<View style={styles.interestChips} accessibilityLabel={translate("Shared interests")}>
-				{sharedInterests.slice(0, 6).map((tag) => <View key={tag} style={styles.interestChip}><Text style={styles.interestChipText}>{interestLabel(tag)}</Text></View>)}
+				{sharedInterests.slice(0, 6).map((tag) => <View key={tag} style={styles.interestChip}><Text style={styles.interestChipText}>{translate(interestLabel(tag))}</Text></View>)}
 			</View>
 		) : null}
 		{!fetching && purposes.length > 0 ? (
@@ -347,7 +347,7 @@ function EventCard({point, onClose}: { point: EventEntityPoint; onClose: () => v
 	const onRsvpGoing = async (): Promise<void> => { if (rsvpBusy) return; setRsvpBusy(true); try { const res = await rsvpToEvent(point.id, 'going'); setMyRsvp(res.status ?? 'going'); } catch (e) { const msg = e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : 'Try again in a moment.'; appAlert('Could not RSVP', msg); } finally { setRsvpBusy(false); } };
 	const openDetail = (): void => { onClose(); openRootScreen(navigation, 'EventDetail', {eventId: point.id}); };
 	const going = myRsvp === 'going';
-	const joinLabel = resolveNexaRsvpActionLabel('going', going);
+	const joinLabel = translate(resolveNexaRsvpActionLabel('going', going));
 	if (PORTAL_EVENT_PREVIEW_ENABLED) {
 		return <PortalEventPreview meta={meta} distanceLabel={distanceLabel} onEnter={openDetail} />;
 	}
@@ -366,8 +366,8 @@ function ListingCard({point, onClose}: { point: ListingEntityPoint; onClose: () 
 	const sellerId = meta.sellerId;
 	const sellerName = meta.sellerDisplayName?.trim() || 'Seller';
 	const [messaging, setMessaging] = useState(false);
-	const messageLabel = resolveNexaConnectActionLabel('message');
-	const offerLabel = resolveNexaOfferActionLabel('start');
+	const messageLabel = translate(resolveNexaConnectActionLabel('message'));
+	const offerLabel = translate(resolveNexaOfferActionLabel('start'));
 	const openDetail = (): void => { onClose(); openRootScreen(navigation, 'ListingDetail', {listingId: point.id}); };
 	const onMessageSeller = async (): Promise<void> => {
 		if (messaging || sellerId == null || sellerId === '') return;

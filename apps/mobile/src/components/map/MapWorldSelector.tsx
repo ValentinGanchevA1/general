@@ -108,18 +108,18 @@ function AccountWorldSelector({ userId, onOpenFusion }: SelectorProps & Readonly
               }>
                 <WorldBackdrop id={candidate} radius={radius.lg} compact animated />
                 <Text style={styles.contextEyebrow}>{changed ? translate("PREVIEW") : translate("ACTIVE")} · {WORLD_MODES[secondary ?? candidate].label}</Text>
-                <Text style={styles.contextLabel}>{discoveryPreset?.label ?? 'Shared NEXUS map'}</Text>
+                <Text style={styles.contextLabel}>{translate(discoveryPreset?.label ?? 'Shared NEXUS map')}</Text>
                 {mapContext.spatialSuggestion ? (
                   <Text style={styles.contextLens}>
                     {translate("Suggested lens:")} {mapContext.spatialSuggestion.lens === 'experiences' ? translate("Experiences") : translate("Opportunities")}
                   </Text>
                 ) : null}
                 {discoveryPreset?.emphasis.length ? (
-                  <Text style={styles.contextEmphasis}>{discoveryPreset.emphasis.map(formatEmphasisLabel).join(' · ')}</Text>
+                  <Text style={styles.contextEmphasis}>{discoveryPreset.emphasis.map(formatEmphasisLabel).map(translate).join(' · ')}</Text>
                 ) : null}
                 {suggestedActions.length > 0 ? (
                   <Text style={styles.contextActions}>
-                    {translate("Suggested actions:")} {suggestedActions.map((action) => action.label).join(' · ')}
+                    {translate("Suggested actions:")} {suggestedActions.map((action) => translate(action.label)).join(' · ')}
                   </Text>
                 ) : (
                   <Text style={styles.contextActions}>{translate("Use the shared map controls for discovery")}</Text>
@@ -137,7 +137,7 @@ function AccountWorldSelector({ userId, onOpenFusion }: SelectorProps & Readonly
                     disabled={saving}
                     accessibilityRole="button"
                     accessibilityState={{ selected: candidate === id, disabled: saving }}
-                    accessibilityLabel={world.label + ', ' + world.subtitle + (active ? ', active' : '')}
+                    accessibilityLabel={world.label + ', ' + translate(world.subtitle) + (active ? ', ' + translate('Active') : '')}
                     style={({ pressed }) => [styles.worldRow, candidate === id ? { borderColor: palette.accent, backgroundColor: palette.glow } : undefined, pressed && styles.pressed]}
                   >
                     <View style={[styles.iconBox, { borderColor: palette.accent }]}>
@@ -161,7 +161,7 @@ function AccountWorldSelector({ userId, onOpenFusion }: SelectorProps & Readonly
                 onPress={() => { void apply(); }}
                 style={({ pressed }) => [styles.apply, pressed && styles.pressed]}
               >
-                <Text style={styles.worldName}>{saving ? translate("Saving…") : 'Apply ' + WORLD_MODES[candidate].label}</Text>
+                <Text style={styles.worldName}>{saving ? translate("Saving…") : translate('Apply') + ' ' + WORLD_MODES[candidate].label}</Text>
               </Pressable>
             ) : null}
           </View>

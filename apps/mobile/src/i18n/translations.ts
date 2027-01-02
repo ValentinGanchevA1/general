@@ -1461,6 +1461,20 @@ const bulgarian = new Map<string, string>([
   ["Condition, details, pickup notes…", "Състояние, подробности и получаване…"],
   ["List", "Публикувай"],
   ["What are you looking for?", "Какво търсиш?"],
+  ["Shared NEXUS map", "Обща карта на NEXUS"],
+  ["Retry discovery", "Обнови района"],
+  ["Retry profile", "Зареди профила отново"],
+  ["Activate", "Активирай"],
+  ["Enter", "Влез в"],
+  ["Apply", "Приложи"],
+  ["Filter World Modes", "Филтрирай световете"],
+  ["Active", "Активен"],
+  ["seller", "продавач"],
+  ["Offers", "Оферти"],
+  ["Community", "Общност"],
+  ["Invitation", "Покана"],
+  ["Experiences nearby", "Събития наблизо"],
+  ["New connections", "Нови контакти"],
 ]);
 
 export function languageFromStorage(value: string | null): Language {
