@@ -120,6 +120,7 @@ function SelectableGrid({
   tone: 'interest' | 'purpose';
 }): React.JSX.Element {
   const { colors } = useAppTheme();
+  const { t: translate } = useLanguage();
   const activeBackground = tone === 'interest' ? colors.discoverySoft : colors.actionSoft;
   const activeBorder = tone === 'interest' ? colors.discovery : colors.actionPrimary;
 
