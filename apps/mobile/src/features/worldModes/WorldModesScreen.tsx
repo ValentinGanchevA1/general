@@ -1,3 +1,4 @@
+import { AdaptiveWorlds } from './AdaptiveWorlds';
 import { WorldPortal } from './WorldPortal';
 import { NexaWorldPortalTransition } from './NexaWorldPortalTransition';
 import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
@@ -165,6 +166,13 @@ function WorldPicker({ onComplete }: WorldModesScreenProps): React.JSX.Element {
           >
             <Text style={styles.filterLabel}>{portal ? 'Cancel preview · Back to cards' : 'Open World Portal'}</Text>
           </TouchableOpacity>
+        )}
+        {!onComplete && !portal && hydrated && userId && !saving && (
+          <AdaptiveWorlds userId={userId} onPreview={id => {
+            dispatch(clearWorldModeError());
+            setRequestedPreviewId(id);
+            setPortal(true);
+          }} />
         )}
         {portal ? (
           <WorldPortal id={previewId} discovery={discovery} disabled={!hydrated || saving || !userId}

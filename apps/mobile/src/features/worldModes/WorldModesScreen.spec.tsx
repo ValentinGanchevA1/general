@@ -6,6 +6,7 @@ import { WorldModesScreen } from './WorldModesScreen';
 const mockDispatch = jest.fn();
 const mockState = {
   auth: { user: { id: 'a' } },
+  profile: { profile: { id: 'a', goals: ['explore'], interests: ['travel'] } },
   worldFusion: { ownerId: 'a', hydrated: true, discoveryWorld: null },
   worldModes: { ownerId: 'a', selectedId: 'nexus', hydrated: true, saving: false, error: null },
 };
@@ -81,5 +82,39 @@ it('keeps the portal on failure and enters the selected World only after a succe
 it('keeps the first-run picker independent', () => {
   const screen = render(<WorldModesScreen onComplete={jest.fn()} />);
   expect(screen.queryByTestId('world-portal-toggle')).toBeNull();
+  expect(screen.queryByLabelText('Adaptive Worlds')).toBeNull();
   expect(screen.getByTestId('world-selection-skip')).toBeTruthy();
+});
+
+it('suggests only after consent, clears on opt-out and previews without activation', () => {
+  const screen = render(<WorldModesScreen />);
+  const toggle = (value: boolean) => fireEvent(screen.getByLabelText('Adaptive Worlds'), 'valueChange', value);
+  expect(screen.queryByText('Preview Pathfinder')).toBeNull();
+  toggle(true);
+  expect(screen.getByText('Suggested for Explore area + Travel')).toBeTruthy();
+  fireEvent.press(screen.getByText('Unwind'));
+  expect(screen.getByText('Preview Sanctuary')).toBeTruthy();
+  toggle(false);
+  expect(screen.queryByText('Unwind')).toBeNull();
+  expect(screen.queryByText('Preview Sanctuary')).toBeNull();
+  toggle(true);
+  fireEvent.press(screen.getByText('Preview Pathfinder'));
+  expect(screen.getByTestId('world-portal')).toBeTruthy();
+  expect(screen.getByText('Activate Pathfinder')).toBeTruthy();
+  fireEvent.press(screen.getByTestId('world-portal-toggle'));
+  expect(screen.getByText('Current World')).toBeTruthy();
+  expect(screen.queryByText('Preview Pathfinder')).toBeNull();
+  expect(mockDispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'save' }));
+});
+
+it('drops consent on account change and ignores the previous profile', () => {
+  const screen = render(<WorldModesScreen />);
+  fireEvent(screen.getByLabelText('Adaptive Worlds'), 'valueChange', true);
+  mockState.auth.user.id = 'b';
+  mockState.worldModes.ownerId = 'b';
+  screen.rerender(<WorldModesScreen />);
+  expect(screen.queryByText('Preview Pathfinder')).toBeNull();
+  fireEvent(screen.getByLabelText('Adaptive Worlds'), 'valueChange', true);
+  expect(screen.getByText('Choose an activity for a suggestion.')).toBeTruthy();
+  mockState.worldModes.ownerId = 'a';
 });
