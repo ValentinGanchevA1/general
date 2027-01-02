@@ -10,9 +10,14 @@ export function useWorldClock(focused: boolean) {
   useEffect(() => {
     if (!focused) return;
     let timer: ReturnType<typeof setInterval> | undefined;
+    const stop = () => {
+      if (timer === undefined) return;
+      clearInterval(timer);
+      timer = undefined;
+    };
     const refresh = () => setPhase(phaseAt(new Date().getHours()));
     const sync = (state: string) => {
-      clearInterval(timer);
+      stop();
       setActive(state === 'active');
       if (state === 'active') {
         refresh();
@@ -22,7 +27,7 @@ export function useWorldClock(focused: boolean) {
     const listener = AppState.addEventListener('change', sync);
     sync(AppState.currentState);
     return () => {
-      clearInterval(timer);
+      stop();
       listener.remove();
     };
   }, [focused]);
