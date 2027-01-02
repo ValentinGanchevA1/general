@@ -20,6 +20,16 @@ Historical implementation baseline: [PR #1147](https://github.com/ValentinGanche
 - Remove Fusion and select Nexus to restore the default appearance and hints. The current lens remains under manual control.
 - On Android and iOS, check small screens, large text, light and dark modes, screen reader labels, Back and persistence failure. Record device results separately.
 
+## World Portal on regular builds
+
+Open Settings → World Modes → Open World Portal. The first-run picker keeps the card view.
+
+- Try all ten targets. The indicator should take the shorter arc across the boundary between Sanctuary and Nexus. Below 260 logical pixels of available width, check the compact grid instead.
+- Explore Map, Experiences, Opportunities, Connections and Identity in the sample preview. Check that the selected appearance changes while the saved Fusion discovery choice stays intact. The preview must not mount the real map, query location, fetch messages or navigate.
+- Cancel and confirm the original World is still active. Switch accounts while previewing and check that the draft disappears.
+- Activate another World and check that the transition starts after storage succeeds. Verify the selected World on reopening Settings. Simulate storage failure, retry and confirm the account remains usable.
+- Repeat on a small screen with large text, screen reader and Reduce Motion. Check that the selected World is announced and the motion is skipped.
+
 ## World artwork on regular builds
 
 - Compare all ten World cards with their previews. Check distinct icons, gradient backgrounds and line illustrations. Previewing a card must leave the saved appearance unchanged.

@@ -1,18 +1,31 @@
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { WORLD_MODE_IDS } from './worldModes';
 import { WorldModesScreen } from './WorldModesScreen';
 
 const mockDispatch = jest.fn();
 const mockState = {
   auth: { user: { id: 'a' } },
+  worldFusion: { ownerId: 'a', hydrated: true, discoveryWorld: null },
   worldModes: { ownerId: 'a', selectedId: 'nexus', hydrated: true, saving: false, error: null },
 };
 jest.mock('@/hooks/redux', () => ({
   useAppDispatch: () => mockDispatch,
   useAppSelector: (select: (state: typeof mockState) => unknown) => select(mockState),
 }));
-jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({}) }));
+const mockBack = jest.fn();
+const mockNavigation = { goBack: mockBack, isFocused: () => true };
+jest.mock('@react-navigation/native', () => ({ useNavigation: () => mockNavigation }));
+jest.mock('./worldModesSlice', () => ({
+  clearWorldModeError: () => ({ type: 'worldModes/clearWorldModeError' }),
+  activateWorldMode: (payload: unknown) => ({ type: 'save', payload }),
+}));
+jest.mock('./NexaWorldPortalTransition', () => ({ NexaWorldPortalTransition: 'PortalTransition' }));
+
+beforeEach(() => {
+  mockDispatch.mockReset();
+  mockState.auth.user.id = 'a';
+});
 jest.mock('@/components/ScreenHeader', () => ({ ScreenHeader: 'ScreenHeader' }));
 jest.mock('react-native-vector-icons/MaterialCommunityIcons', () => 'Icon');
 jest.mock('@/motion/useNexaReducedMotion', () => ({ useNexaReducedMotion: () => true }));
@@ -30,4 +43,43 @@ it('shows ten illustrated choices and changes only the preview on a card press',
   expect(count('nexus')).toBe(1);
   expect(screen.getByText('Activate Sanctuary')).toBeTruthy();
   expect(mockDispatch.mock.calls.map(([action]) => action.type)).toEqual(['worldModes/clearWorldModeError']);
+});
+
+function preview() {
+  const screen = render(<WorldModesScreen />);
+  fireEvent.press(screen.getByTestId('world-portal-toggle'));
+  fireEvent.press(screen.getByTestId('orbit-bazaar'));
+  return screen;
+}
+
+it('discards the preview without saving on cancel or account switch', () => {
+  const screen = preview();
+  expect(screen.getByText('Activate Bazaar')).toBeTruthy();
+  fireEvent.press(screen.getByTestId('world-portal-toggle'));
+  expect(screen.getByText('Current World')).toBeTruthy();
+  fireEvent.press(screen.getByTestId('world-portal-toggle'));
+  fireEvent.press(screen.getByTestId('orbit-noir'));
+  mockState.auth.user.id = 'b';
+  screen.rerender(<WorldModesScreen />);
+  expect(screen.queryByTestId('world-portal')).toBeNull();
+  expect(mockDispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'save' }));
+});
+
+it('keeps the portal on failure and enters the selected World only after a successful retry', async () => {
+  const screen = preview();
+  const unwrap = jest.fn().mockRejectedValueOnce(new Error('disk')).mockResolvedValueOnce(undefined);
+  mockDispatch.mockReturnValue({ unwrap });
+  await act(async () => { fireEvent.press(screen.getByTestId('world-mode-activate')); });
+  expect(screen.getByText('Activate Bazaar')).toBeTruthy();
+  expect(mockBack).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.press(screen.getByTestId('world-mode-activate')); });
+  expect(mockDispatch).toHaveBeenLastCalledWith({ type: 'save', payload: { userId: 'a', id: 'bazaar' } });
+  expect(screen.queryByTestId('world-portal')).toBeNull();
+  expect(screen.UNSAFE_getByProps({ worldId: 'bazaar' })).toBeTruthy();
+});
+
+it('keeps the first-run picker independent', () => {
+  const screen = render(<WorldModesScreen onComplete={jest.fn()} />);
+  expect(screen.queryByTestId('world-portal-toggle')).toBeNull();
+  expect(screen.getByTestId('world-selection-skip')).toBeTruthy();
 });
