@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/LanguageProvider';
 import { hydrateWorldFusion } from '@/features/worldModes/worldFusionSlice';
 // apps/mobile/src/navigation/AppNavigator.tsx
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -236,6 +237,7 @@ function createMainTabOptions(
   colors: ThemeColors,
   selectedLens: NexaSpatialLens,
   mapHostActive: boolean,
+  t: (source: string) => string,
 ): BottomTabNavigationOptions {
   const common: BottomTabNavigationOptions = {
     headerShown: false,
@@ -277,7 +279,7 @@ function createMainTabOptions(
       />
     ),
     tabBarActiveTintColor: activeTint,
-    tabBarAccessibilityLabel: visual.accessibilityLabel,
+    tabBarAccessibilityLabel: t(visual.accessibilityLabel),
     tabBarLabel: ({ focused }) => (
       <Text
         numberOfLines={1}
@@ -291,7 +293,7 @@ function createMainTabOptions(
           marginTop: 2,
         }}
       >
-        {visual.label}
+        {t(visual.label)}
       </Text>
     ),
     tabBarIcon: ({ focused }) => (
@@ -301,6 +303,7 @@ function createMainTabOptions(
 }
 
 function MainTabs(): React.JSX.Element {
+  const { t } = useLanguage();
   const { colors } = useAppTheme();
   const selectedLens = useSyncExternalStore(
     nexaSpatialLensStore.subscribe,
@@ -328,7 +331,7 @@ function MainTabs(): React.JSX.Element {
         const navigationState = navigation.getState();
         const mapHostActive =
           navigationState.routes[navigationState.index]?.name === 'Map';
-        return createMainTabOptions(route.name, colors, selectedLens, mapHostActive);
+        return createMainTabOptions(route.name, colors, selectedLens, mapHostActive, t);
       }}
     >
       <Tab.Screen

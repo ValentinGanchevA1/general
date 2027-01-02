@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/LanguageProvider';
 import { WorldBackdrop, WorldIcon } from '@/features/worldModes/WorldArt';
 import { WorldCue } from '@/features/worldModes/WorldCue';
 // apps/mobile/src/screens/ProfileScreen.tsx
@@ -139,6 +140,7 @@ function useProfileStyles() {
 }
 
 export function ProfileScreen(): React.JSX.Element {
+  const { t, language } = useLanguage();
   const { colors } = useAppTheme();
   const worldVisuals = useWorldModeVisuals();
   const S = useProfileStyles();
@@ -214,10 +216,10 @@ export function ProfileScreen(): React.JSX.Element {
         <View style={[S.heroHeader, { paddingTop: insets.top + 14 }]}>
           <View style={S.heroCopy}>
             <Text style={[S.eyebrow, worldVisuals.active ? { color: worldVisuals.accent } : undefined]}>NEXUS</Text>
-            <Text style={S.heroTitle}>Identity</Text>
-            <Text style={S.heroSub}>Your verified presence in your local world</Text>
+            <Text style={S.heroTitle}>{t('Identity')}</Text>
+            <Text style={S.heroSub}>{t('Your verified presence in your local world')}</Text>
           </View>
-          <Pressable style={S.settingsBtn} onPress={openSettings} accessibilityRole="button" accessibilityLabel="Settings" hitSlop={8}>
+          <Pressable style={S.settingsBtn} onPress={openSettings} accessibilityRole="button" accessibilityLabel={t('Settings')} hitSlop={8}>
             <MCI name="cog-outline" size={22} color={colors.textSecondary} />
           </Pressable>
         </View>
@@ -237,10 +239,10 @@ export function ProfileScreen(): React.JSX.Element {
         {!!identityLine && <Text style={S.subtitle}>{identityLine}</Text>}
       </View>
 
-      <View style={S.summaryCard} accessibilityLabel="Profile summary">
-        <SummaryCell value={`${verifiedSignals}/3`} label="Signals" />
-        <SummaryCell value={String(friendsCount)} label="Friends" divided />
-        <SummaryCell value={levelValue} label="Level" divided />
+      <View style={S.summaryCard} accessibilityLabel={t('Profile summary')}>
+        <SummaryCell value={`${verifiedSignals}/3`} label={t('Signals')} />
+        <SummaryCell value={String(friendsCount)} label={t('Friends')} divided />
+        <SummaryCell value={levelValue} label={t('Level')} divided />
       </View>
 
       <WorldCue surface="Identity" />
@@ -256,18 +258,18 @@ export function ProfileScreen(): React.JSX.Element {
           <Text style={[S.worldChipText, { color: worldVisuals.accent }]}>
             {WORLD_MODES[worldVisuals.id].label.toUpperCase()}
           </Text>
-          <Text style={S.worldChipAction}>Change ›</Text>
+          <Text style={S.worldChipAction}>{t('Change ›')}</Text>
         </Pressable>
       ) : null}
 
       <View style={S.sectionHeader}>
-        <Text style={S.sectionTitle}>About me</Text>
-        <Pressable style={S.sectionEdit} onPress={openEdit} accessibilityRole="button" accessibilityLabel="Edit about me">
+        <Text style={S.sectionTitle}>{t('About me')}</Text>
+        <Pressable style={S.sectionEdit} onPress={openEdit} accessibilityRole="button" accessibilityLabel={t('Edit about me')}>
           <MCI name="pencil-outline" size={18} color={colors.actionPrimary} />
         </Pressable>
       </View>
       <View style={S.aboutCard}>
-        {bio ? <Text style={S.bioText}>{bio}</Text> : <Text style={S.bioEmpty}>Add a short intro about yourself.</Text>}
+        {bio ? <Text style={S.bioText}>{bio}</Text> : <Text style={S.bioEmpty}>{t('Add a short intro about yourself.')}</Text>}
         <View style={S.detailsWrap}>
           {occupation ? <Detail icon="briefcase-outline" text={occupation} /> : null}
           {p.age != null ? <Detail icon="cake-variant-outline" text={`${p.age}${zodiac ? ` · ${zodiac}` : ''}`} /> : zodiac ? <Detail icon="star-four-points-outline" text={zodiac} /> : null}
@@ -277,8 +279,8 @@ export function ProfileScreen(): React.JSX.Element {
       </View>
 
       <View style={S.sectionHeader}>
-        <Text style={S.sectionTitle}>Interests & Purpose</Text>
-        <Pressable style={S.sectionEdit} onPress={openEdit} accessibilityRole="button" accessibilityLabel="Edit interests and purpose">
+        <Text style={S.sectionTitle}>{t('Interests & Purpose')}</Text>
+        <Pressable style={S.sectionEdit} onPress={openEdit} accessibilityRole="button" accessibilityLabel={t('Edit interests and purpose')}>
           <MCI name="pencil-outline" size={18} color={colors.actionPrimary} />
         </Pressable>
       </View>
@@ -286,44 +288,44 @@ export function ProfileScreen(): React.JSX.Element {
         <ProfileTagsSection interests={p.interests ?? []} goals={p.goals ?? []} />
       </View>
 
-      <Text style={S.sectionLabel}>Photos</Text>
-      <ProfileListRow icon="image-multiple-outline" title="Photos" subtitle={photoCount > 0 ? `${photoCount} photo${photoCount === 1 ? '' : 's'}` : 'Add photos'} tone="action" onPress={() => openRootScreen(navigation, 'Photos')} />
+      <Text style={S.sectionLabel}>{t('Photos')}</Text>
+      <ProfileListRow icon="image-multiple-outline" title={t('Photos')} subtitle={photoCount > 0 ? language === 'bg' ? `${photoCount} ${photoCount === 1 ? 'снимка' : 'снимки'}` : `${photoCount} photo${photoCount === 1 ? '' : 's'}` : t('Add photos')} tone="action" onPress={() => openRootScreen(navigation, 'Photos')} />
 
-      <Text style={S.sectionLabel}>Activity</Text>
+      <Text style={S.sectionLabel}>{t('Activity')}</Text>
       {myUserId ? <View style={S.storylineWrap}><ProfileStoryline userId={myUserId} isSelf /></View> : null}
-      <ProfileListRow icon="storefront-outline" title="Marketplace" subtitle="Your local listings and offers" tone="discovery" onPress={() => openRootScreen(navigation, 'Marketplace')} />
-      {activityLine ? <ProfileListRow icon="medal-outline" title="Achievements" subtitle={activityLine} tone="action" onPress={() => openRootScreen(navigation, 'Achievements')} /> : null}
+      <ProfileListRow icon="storefront-outline" title={t('Marketplace')} subtitle={t('Your local listings and offers')} tone="discovery" onPress={() => openRootScreen(navigation, 'Marketplace')} />
+      {activityLine ? <ProfileListRow icon="medal-outline" title={t('Achievements')} subtitle={activityLine} tone="action" onPress={() => openRootScreen(navigation, 'Achievements')} /> : null}
 
-      <Text style={S.sectionLabel}>Places</Text>
-      <ProfileListRow icon="bookmark-multiple-outline" title="Saved places" subtitle="Your private local bookmarks" tone="discovery" onPress={openSavedPlaces} />
+      <Text style={S.sectionLabel}>{t('Places')}</Text>
+      <ProfileListRow icon="bookmark-multiple-outline" title={t('Saved places')} subtitle={t('Your private local bookmarks')} tone="discovery" onPress={openSavedPlaces} />
 
-      <Text style={S.sectionLabel}>Connections</Text>
-      <ProfileListRow icon="account-group-outline" title="Friends" subtitle={pendingCount > 0 ? `${friendsCount} friends · ${pendingCount} request${pendingCount === 1 ? '' : 's'}` : `${friendsCount} friends`} tone="action" onPress={() => openRootScreen(navigation, 'FriendsList')} />
-      <ProfileListRow icon="map-marker-radius-outline" title="My map presence" subtitle={mapVisible ? 'Open your pin on the map' : 'Map visibility is private'} tone="discovery" onPress={() => navigation.navigate('Main', { screen: 'Map', params: { focusMyPin: true } })} />
+      <Text style={S.sectionLabel}>{t('Connections')}</Text>
+      <ProfileListRow icon="account-group-outline" title={t('Friends')} subtitle={language === 'bg' ? `Приятели: ${friendsCount}${pendingCount ? ' · Покани: ' + pendingCount : ''}` : pendingCount > 0 ? `${friendsCount} friends · ${pendingCount} request${pendingCount === 1 ? '' : 's'}` : `${friendsCount} friends`} tone="action" onPress={() => openRootScreen(navigation, 'FriendsList')} />
+      <ProfileListRow icon="map-marker-radius-outline" title={t('My map presence')} subtitle={mapVisible ? t('Open your pin on the map') : t('Map visibility is private')} tone="discovery" onPress={() => navigation.navigate('Main', { screen: 'Map', params: { focusMyPin: true } })} />
 
-      <Text style={S.sectionLabel}>Trust</Text>
+      <Text style={S.sectionLabel}>{t('Trust')}</Text>
       <View style={S.verificationCard}>
         <View style={S.verificationHeader}>
           <View style={S.verificationCopy}>
             <View style={S.verificationTitleRow}>
               <MCI name="shield-check-outline" size={20} color={colors.discovery} />
-              <Text style={S.verificationTitle}>Verification</Text>
+              <Text style={S.verificationTitle}>{t('Verification')}</Text>
             </View>
             <Text style={S.verificationBody}>{trustSummary}</Text>
           </View>
-          <Pressable style={S.manageTrustBtn} onPress={openTrust} accessibilityRole="button" accessibilityLabel="Open Trust Center">
-            <Text style={S.manageTrustText}>Manage</Text>
+          <Pressable style={S.manageTrustBtn} onPress={openTrust} accessibilityRole="button" accessibilityLabel={t('Open Trust Center')}>
+            <Text style={S.manageTrustText}>{t('Manage')}</Text>
           </Pressable>
         </View>
         <View style={S.signalRow}>
-          <VerificationSignal label="Email" ok={trustStatus.email} />
-          <VerificationSignal label="Phone" ok={trustStatus.phone} />
-          <VerificationSignal label="ID" ok={trustStatus.id} />
+          <VerificationSignal label={t('Email')} ok={trustStatus.email} />
+          <VerificationSignal label={t('Phone')} ok={trustStatus.phone} />
+          <VerificationSignal label={t('ID')} ok={trustStatus.id} />
         </View>
       </View>
 
-      <Text style={S.sectionLabel}>Account</Text>
-      <ProfileListRow icon={isPaid ? 'crown' : 'crown-outline'} title="Premium" subtitle={isPaid ? tierLabel : 'Unlock premium features'} tone="premium" onPress={() => openRootScreen(navigation, 'Subscription')} />
+      <Text style={S.sectionLabel}>{t('Account')}</Text>
+      <ProfileListRow icon={isPaid ? 'crown' : 'crown-outline'} title="Premium" subtitle={isPaid ? tierLabel : t('Unlock premium features')} tone="premium" onPress={() => openRootScreen(navigation, 'Subscription')} />
     </ScrollView>
   );
 

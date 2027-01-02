@@ -1,3 +1,4 @@
+import { useLanguage } from '@/i18n/LanguageProvider';
 import React, {
   forwardRef,
   useEffect,
@@ -106,6 +107,7 @@ export function BirthDateField({
   onChange,
   onComplete,
 }: BirthDateFieldProps): React.JSX.Element {
+  const { t } = useLanguage();
   const { colors } = useAppTheme();
   const bounds = useMemo(() => getBirthDateBounds(), []);
   const [visible, setVisible] = useState(false);
@@ -181,7 +183,7 @@ export function BirthDateField({
   return (
     <>
       <View style={styles.fieldWrap}>
-        <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Date of birth</Text>
+        <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>{t('Date of birth')}</Text>
         <TouchableOpacity
           style={[
             styles.selectorControl,
@@ -193,7 +195,7 @@ export function BirthDateField({
           onPress={openPicker}
           activeOpacity={0.8}
           accessibilityRole="button"
-          accessibilityLabel="Choose date of birth"
+          accessibilityLabel={t('Choose date of birth')}
           testID="onboarding-dob"
         >
           <Text
@@ -202,7 +204,7 @@ export function BirthDateField({
               { color: value ? colors.textPrimary : colors.textTertiary },
             ]}
           >
-            {value || 'YYYY-MM-DD'}
+            {value || t('YYYY-MM-DD')}
           </Text>
           <Icon name="calendar-blank-outline" size={22} color={colors.discovery} />
         </TouchableOpacity>
@@ -227,13 +229,13 @@ export function BirthDateField({
             </View>
             <View style={styles.sheetHeader}>
               <View>
-                <Text style={[styles.sheetEyebrow, { color: colors.discovery }]}>DATE OF BIRTH</Text>
-                <Text style={[styles.sheetTitle, { color: colors.textPrimary }]}>Choose your birthday</Text>
+                <Text style={[styles.sheetEyebrow, { color: colors.discovery }]}>{t('DATE OF BIRTH')}</Text>
+                <Text style={[styles.sheetTitle, { color: colors.textPrimary }]}>{t('Choose your birthday')}</Text>
               </View>
               <TouchableOpacity
                 onPress={() => setVisible(false)}
                 accessibilityRole="button"
-                accessibilityLabel="Close date picker"
+                accessibilityLabel={t('Close date picker')}
               >
                 <Icon name="close" size={26} color={colors.textSecondary} />
               </TouchableOpacity>
@@ -244,13 +246,13 @@ export function BirthDateField({
             </Text>
 
             <View style={styles.pickerHeaderRow}>
-              <Text style={[styles.pickerHeader, { color: colors.textTertiary }]}>YEAR</Text>
-              <Text style={[styles.pickerHeader, { color: colors.textTertiary }]}>MONTH</Text>
-              <Text style={[styles.pickerHeader, { color: colors.textTertiary }]}>DAY</Text>
+              <Text style={[styles.pickerHeader, { color: colors.textTertiary }]}>{t('YEAR')}</Text>
+              <Text style={[styles.pickerHeader, { color: colors.textTertiary }]}>{t('MONTH')}</Text>
+              <Text style={[styles.pickerHeader, { color: colors.textTertiary }]}>{t('DAY')}</Text>
             </View>
             <View style={[styles.pickerBox, { borderColor: colors.borderDefault, backgroundColor: colors.surfaceSecondary }]}>
               <NumberPickerColumn
-                accessibilityLabel="Year"
+                accessibilityLabel={t('Year')}
                 values={years}
                 selected={draftDate.getFullYear()}
                 format={(year) => String(year)}
@@ -258,15 +260,15 @@ export function BirthDateField({
               />
               <View style={[styles.pickerDivider, { backgroundColor: colors.borderSubtle }]} />
               <NumberPickerColumn
-                accessibilityLabel="Month"
+                accessibilityLabel={t('Month')}
                 values={months}
                 selected={draftDate.getMonth()}
-                format={(month) => MONTHS[month] ?? String(month + 1)}
+                format={(month) => t(MONTHS[month] ?? String(month + 1))}
                 onSelect={(month) => updateDraft(draftDate.getFullYear(), month, draftDate.getDate())}
               />
               <View style={[styles.pickerDivider, { backgroundColor: colors.borderSubtle }]} />
               <NumberPickerColumn
-                accessibilityLabel="Day"
+                accessibilityLabel={t('Day')}
                 values={days}
                 selected={draftDate.getDate()}
                 format={(day) => String(day).padStart(2, '0')}
@@ -280,7 +282,7 @@ export function BirthDateField({
                 onPress={() => setVisible(false)}
                 activeOpacity={0.8}
               >
-                <Text style={[styles.secondaryButtonText, { color: colors.textSecondary }]}>Cancel</Text>
+                <Text style={[styles.secondaryButtonText, { color: colors.textSecondary }]}>{t('Cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.doneButton, { backgroundColor: colors.actionPrimary }]}
@@ -288,7 +290,7 @@ export function BirthDateField({
                 activeOpacity={0.82}
                 testID="onboarding-dob-done"
               >
-                <Text style={[styles.doneButtonText, { color: colors.onPrimary }]}>Done</Text>
+                <Text style={[styles.doneButtonText, { color: colors.onPrimary }]}>{t('Done')}</Text>
                 <Icon name="check" size={20} color={colors.onPrimary} />
               </TouchableOpacity>
             </View>

@@ -1,3 +1,4 @@
+import { useLanguage, LanguagePicker } from '@/i18n/LanguageProvider';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -169,6 +170,7 @@ function createStyles(colors: ThemeColors) {
 }
 
 export function SettingsScreen(): React.JSX.Element {
+  const { t, language } = useLanguage();
   const { colors, mode, setMode, canUseProtosNexus } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -211,7 +213,7 @@ export function SettingsScreen(): React.JSX.Element {
     setToggling(true);
     try {
       const result = await dispatch(updateProfile({ visibility: isVisible ? 'private' : 'public' }));
-      if (updateProfile.rejected.match(result)) appAlert('Could not update', (result.payload as string) || 'Try again.');
+      if (updateProfile.rejected.match(result)) appAlert(t('Could not update'), (result.payload as string) || t('Try again.'));
     } finally {
       setToggling(false);
     }
@@ -222,7 +224,7 @@ export function SettingsScreen(): React.JSX.Element {
     setTogglingOnline(true);
     try {
       const result = await dispatch(updateProfile({ friendsSeeOnlineStatus: !friendsSeeOnline }));
-      if (updateProfile.rejected.match(result)) appAlert('Could not update', (result.payload as string) || 'Try again.');
+      if (updateProfile.rejected.match(result)) appAlert(t('Could not update'), (result.payload as string) || t('Try again.'));
     } finally {
       setTogglingOnline(false);
     }
@@ -239,10 +241,12 @@ export function SettingsScreen(): React.JSX.Element {
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Settings" />
+      <ScreenHeader title={t('Settings')} />
       <ScrollView contentContainerStyle={styles.body}>
+        <Text style={styles.sectionTitle}>{t('Language')}</Text>
+        <LanguagePicker />
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Appearance</Text>
+          <Text style={styles.sectionTitle}>{t('Appearance')}</Text>
           <View style={styles.appearanceCard} accessibilityRole="radiogroup">
             {THEME_OPTIONS.map((option, index) => {
               const isNexus = option.mode === 'protos-nexus';
@@ -250,7 +254,7 @@ export function SettingsScreen(): React.JSX.Element {
               const selected = mode === option.mode;
               const handlePress = (): void => {
                 if (locked) {
-                  appAlert('Coming later', 'Paid plans are disabled during NEXUS early access.');
+                  appAlert(t('Coming later'), t('Paid plans are disabled during NEXUS early access.'));
                   return;
                 }
                 setMode(option.mode);
@@ -263,18 +267,18 @@ export function SettingsScreen(): React.JSX.Element {
                   onPress={handlePress}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: selected }}
-                  accessibilityLabel={locked ? `${option.label} appearance. Not available during early access.` : `${option.label} appearance`}
-                  accessibilityHint={locked ? 'Not available in this version' : undefined}
+                  accessibilityLabel={language === 'bg' ? t(option.label) + (locked ? ', недостъпна при ранен достъп' : '') : locked ? `${t(option.label)} appearance. Not available during early access.` : `${t(option.label)} appearance`}
+                  accessibilityHint={locked ? t('Not available in this version') : undefined}
                 >
                   <View style={styles.appearanceCopy}>
-                    <Text style={[styles.appearanceLabel, isNexus ? styles.nexusLabel : undefined]}>{option.label}</Text>
-                    <Text style={styles.appearanceDescription}>{option.description}</Text>
+                    <Text style={[styles.appearanceLabel, isNexus ? styles.nexusLabel : undefined]}>{t(option.label)}</Text>
+                    <Text style={styles.appearanceDescription}>{t(option.description)}</Text>
                     {isNexus ? (
                       <View style={styles.nexusMeta}>
                         <View style={styles.premiumBadge}>
                           <Text style={styles.premiumBadgeText}>PREMIUM</Text>
                         </View>
-                        {locked ? <Text style={styles.lockedText}>Tap to unlock</Text> : null}
+                        {locked ? <Text style={styles.lockedText}>{t('Tap to unlock')}</Text> : null}
                       </View>
                     ) : null}
                   </View>
@@ -293,14 +297,14 @@ export function SettingsScreen(): React.JSX.Element {
             <>
               <ListRow
                 style={styles.rowSpaced}
-                title="World Modes"
-                subtitle="Choose your appearance from 10 Worlds"
+                title={t('World Modes')}
+                subtitle={t('Choose your appearance from 10 Worlds')}
                 onPress={() => navigation.navigate('WorldModes')}
               />
               <ListRow
                 style={styles.rowSpaced}
-                title="World Fusion"
-                subtitle="Pair your appearance with a discovery World"
+                title={t('World Fusion')}
+                subtitle={t('Pair your appearance with a discovery World')}
                 onPress={() => navigation.navigate('WorldFusion')}
               />
             </>
@@ -308,41 +312,41 @@ export function SettingsScreen(): React.JSX.Element {
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Discovery</Text>
+          <Text style={styles.sectionTitle}>{t('Discovery')}</Text>
           <ListRow
-            title="Appear on map"
-            subtitle={isVisible ? 'Others can see you nearby on the map' : 'Hidden from discovery — you can still browse'}
+            title={t('Appear on map')}
+            subtitle={isVisible ? t('Others can see you nearby on the map') : t('Hidden from discovery — you can still browse')}
             trailing={toggling ? <ActivityIndicator color={colors.primary} /> : (
-              <Switch value={isVisible} onValueChange={toggleVisibility} trackColor={{ false: colors.borderStrong, true: colors.primaryTrack }} thumbColor={isVisible ? colors.primary : colors.textFaint} accessibilityLabel="Appear on map" />
+              <Switch value={isVisible} onValueChange={toggleVisibility} trackColor={{ false: colors.borderStrong, true: colors.primaryTrack }} thumbColor={isVisible ? colors.primary : colors.textFaint} accessibilityLabel={t('Appear on map')} />
             )}
-            accessibilityLabel="Appear on map"
+            accessibilityLabel={t('Appear on map')}
           />
           <ListRow
             style={styles.rowSpaced}
-            title="Friends can see when I am online"
-            subtitle={friendsSeeOnline ? 'Close friends see you online in chat and the friends list' : 'Hidden from friends — you still appear in lists without a green dot'}
+            title={t('Friends can see when I am online')}
+            subtitle={friendsSeeOnline ? t('Close friends see you online in chat and the friends list') : t('Hidden from friends — you still appear in lists without a green dot')}
             trailing={togglingOnline ? <ActivityIndicator color={colors.primary} /> : (
-              <Switch value={friendsSeeOnline} onValueChange={toggleFriendsOnline} trackColor={{ false: colors.borderStrong, true: colors.primaryTrack }} thumbColor={friendsSeeOnline ? colors.primary : colors.textFaint} accessibilityLabel="Friends can see when I am online" />
+              <Switch value={friendsSeeOnline} onValueChange={toggleFriendsOnline} trackColor={{ false: colors.borderStrong, true: colors.primaryTrack }} thumbColor={friendsSeeOnline ? colors.primary : colors.textFaint} accessibilityLabel={t('Friends can see when I am online')} />
             )}
-            accessibilityLabel="Friends can see when I am online"
+            accessibilityLabel={t('Friends can see when I am online')}
           />
-          <ListRow style={styles.rowSpaced} title="Blocked users" subtitle="Hidden from map, chat, waves, and friend requests" onPress={() => navigation.navigate('BlockedUsers')} />
+          <ListRow style={styles.rowSpaced} title={t('Blocked users')} subtitle={t('Hidden from map, chat, waves, and friend requests')} onPress={() => navigation.navigate('BlockedUsers')} />
         </View>
 
         {standing.level !== 'clear' ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Standing</Text>
+            <Text style={styles.sectionTitle}>{t('Standing')}</Text>
             <View style={[styles.standingCard, standing.level === 'suspended' ? styles.standingDanger : undefined, standing.level === 'phone_required' ? styles.standingWarn : undefined]} accessibilityRole="summary">
               <Text style={styles.standingTitle}>{standing.title}</Text>
               <Text style={styles.standingBody}>{standing.body}</Text>
-              {standing.level === 'phone_required' ? <ListRow style={styles.rowSpaced} title="Verify phone" subtitle="Unlocks story posting after elevated strikes" onPress={() => navigation.navigate('Verification')} /> : null}
+              {standing.level === 'phone_required' ? <ListRow style={styles.rowSpaced} title={t('Verify phone')} subtitle={t('Unlocks story posting after elevated strikes')} onPress={() => navigation.navigate('Verification')} /> : null}
             </View>
           </View>
         ) : null}
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Trust & posting</Text>
-          <ListRow title="Trust" subtitle={trustNext.kind === 'done' ? 'Identity verified · Email · Phone · ID' : trustNext.kind === 'pending' ? trustNext.detail : `Next: ${trustNext.title} · ${trustNext.detail}`} onPress={() => navigation.navigate('TrustCenter')} />
+          <Text style={styles.sectionTitle}>{t('Trust & posting')}</Text>
+          <ListRow title={t('Trust')} subtitle={trustNext.kind === 'done' ? t('Identity verified · Email · Phone · ID') : trustNext.kind === 'pending' ? trustNext.detail : `${language === 'bg' ? 'Следва' : 'Next'}: ${trustNext.title} · ${trustNext.detail}`} onPress={() => navigation.navigate('TrustCenter')} />
           {trustNext.kind === 'actionable' && trustNext.nav && trustActionLabel ? (
             <ListRow style={styles.rowSpaced} title={trustActionLabel} subtitle={trustNext.detail} onPress={() => {
               if (trustNext.nav === 'EmailVerification') navigation.navigate('EmailVerification');
@@ -353,52 +357,52 @@ export function SettingsScreen(): React.JSX.Element {
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Connected accounts</Text>
-          <ListRow title="Social accounts" subtitle="Optional supporting identity signals — not a substitute for ID verification" onPress={() => navigation.navigate('SocialLinking')} />
+          <Text style={styles.sectionTitle}>{t('Connected accounts')}</Text>
+          <ListRow title={t('Social accounts')} subtitle={t('Optional supporting identity signals — not a substitute for ID verification')} onPress={() => navigation.navigate('SocialLinking')} />
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Profile</Text>
-          <ListRow title="Edit profile" subtitle="Name, bio, hometown, age visibility" onPress={() => navigation.navigate('ProfileEdit')} />
-          <ListRow style={styles.rowSpaced} title="Manage photos" subtitle="Gallery order and cover photo" onPress={() => navigation.navigate('Photos')} />
+          <Text style={styles.sectionTitle}>{t('Profile')}</Text>
+          <ListRow title={t('Edit profile')} subtitle={t('Name, bio, hometown, age visibility')} onPress={() => navigation.navigate('ProfileEdit')} />
+          <ListRow style={styles.rowSpaced} title={t('Manage photos')} subtitle={t('Gallery order and cover photo')} onPress={() => navigation.navigate('Photos')} />
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Notifications</Text>
-          <ListRow title="Push notifications" subtitle="Waves, friend requests, chats, stories, trades, and more" onPress={() => navigation.navigate('NotificationSettings')} />
+          <Text style={styles.sectionTitle}>{t('Notifications')}</Text>
+          <ListRow title={t('Push notifications')} subtitle={t('Waves, friend requests, chats, stories, trades, and more')} onPress={() => navigation.navigate('NotificationSettings')} />
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Account</Text>
-          <ListRow title="Privacy" subtitle="Policy and how we handle your data" onPress={() => navigation.navigate('Privacy')} />
-          <ListRow style={styles.rowSpaced} title="Terms of Service" subtitle="Rules for using NEXUS" onPress={() => void Linking.openURL(TERMS_OF_SERVICE_URL)} />
-          <ListRow style={styles.rowSpaced} title="Help & Support" subtitle="FAQ and contact" onPress={() => navigation.navigate('Help')} />
-          <ListRow style={styles.rowSpaced} title="About" subtitle="Version and product overview" onPress={() => navigation.navigate('About')} />
+          <Text style={styles.sectionTitle}>{t('Account')}</Text>
+          <ListRow title={t('Privacy')} subtitle={t('Policy and how we handle your data')} onPress={() => navigation.navigate('Privacy')} />
+          <ListRow style={styles.rowSpaced} title={t('Terms of Service')} subtitle={t('Rules for using NEXUS')} onPress={() => void Linking.openURL(TERMS_OF_SERVICE_URL)} />
+          <ListRow style={styles.rowSpaced} title={t('Help & Support')} subtitle={t('FAQ and contact')} onPress={() => navigation.navigate('Help')} />
+          <ListRow style={styles.rowSpaced} title={t('About')} subtitle={t('Version and product overview')} onPress={() => navigation.navigate('About')} />
 
-          <TouchableOpacity style={styles.logoutBtn} onPress={() => void dispatch(logout())} accessibilityRole="button" accessibilityLabel="Log out">
-            <Text style={styles.logoutText}>Log out</Text>
+          <TouchableOpacity style={styles.logoutBtn} onPress={() => void dispatch(logout())} accessibilityRole="button" accessibilityLabel={t('Log out')}>
+            <Text style={styles.logoutText}>{t('Log out')}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.deleteBtn} onPress={() => { setDeletePassword(''); setDeleteOpen(true); }} accessibilityRole="button" accessibilityLabel="Delete account">
-            <Text style={styles.deleteText}>Delete account</Text>
+          <TouchableOpacity style={styles.deleteBtn} onPress={() => { setDeletePassword(''); setDeleteOpen(true); }} accessibilityRole="button" accessibilityLabel={t('Delete account')}>
+            <Text style={styles.deleteText}>{t('Delete account')}</Text>
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.version}>Version {APP_VERSION}</Text>
+        <Text style={styles.version}>{t('Version')} {APP_VERSION}</Text>
       </ScrollView>
 
       <Modal visible={deleteOpen} transparent animationType="fade" onRequestClose={() => setDeleteOpen(false)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Delete account?</Text>
-            <Text style={styles.modalBody}>This permanently deletes your profile, photos, stories, messages, friends, and activity. It cannot be undone.</Text>
-            <TextInput style={styles.input} value={deletePassword} onChangeText={setDeletePassword} placeholder="Password (if you signed up with email)" placeholderTextColor={colors.textFaint} secureTextEntry autoCapitalize="none" editable={!authLoading} />
+            <Text style={styles.modalTitle}>{t('Delete account?')}</Text>
+            <Text style={styles.modalBody}>{t('This permanently deletes your profile, photos, stories, messages, friends, and activity. It cannot be undone.')}</Text>
+            <TextInput style={styles.input} value={deletePassword} onChangeText={setDeletePassword} placeholder={t('Password (if you signed up with email)')} placeholderTextColor={colors.textFaint} secureTextEntry autoCapitalize="none" editable={!authLoading} />
             {authError ? <Text style={styles.modalError}>{authError}</Text> : null}
             <View style={styles.modalActions}>
               <TouchableOpacity style={[styles.modalBtn, styles.modalCancel]} onPress={() => setDeleteOpen(false)} disabled={authLoading}>
-                <Text style={styles.modalCancelText}>Cancel</Text>
+                <Text style={styles.modalCancelText}>{t('Cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.modalBtn, styles.modalConfirm]} onPress={confirmDelete} disabled={authLoading}>
-                {authLoading ? <ActivityIndicator color={colors.textPrimary} /> : <Text style={styles.modalConfirmText}>Delete</Text>}
+                {authLoading ? <ActivityIndicator color={colors.textPrimary} /> : <Text style={styles.modalConfirmText}>{t('Delete')}</Text>}
               </TouchableOpacity>
             </View>
           </View>
